@@ -36,12 +36,15 @@ import {
  *
  * Stored outcomes are asserted before absences, so a vault the lane never
  * reached cannot make an absence pass.
+ *
+ * The export too large for one request, which is opened in the page and goes
+ * over in parts, is `seed-large-export.browser.e2e.test.ts`.
  */
 
 /** What the screen says, above the pickers, of the exports that come in as one file. */
 const JSON_NOTE =
   'A ChatGPT, Claude or Discord conversation export can come in as its .json file, or as ' +
-  'the .zip it arrived in.';
+  'the .zip it arrived in. A large one is opened on this device and goes over in parts.';
 
 /** A `.json` the vault turned away for what it holds. */
 const NOT_AN_EXPORT_LINE =
@@ -50,7 +53,7 @@ const NOT_AN_EXPORT_LINE =
 
 /** A `.json` past the one-document cap. */
 const TOO_LARGE_LINE =
-  'Skipped · larger than 10 MB, which is as much as one document can carry, so it was never ' +
+  'Skipped · larger than 10 MB, the largest single file this app sends, so it was never ' +
   "sent. If it is a conversation export, send the export's .zip instead.";
 
 /** A type nothing reads, decided on the device. */
@@ -147,12 +150,18 @@ test('a picked .json export lands, another .json is skipped, and an oversize one
   expect(uploadOf(uploads, digestOf(PACKAGE)).action).toBe('refused');
   expect(after.fragments.map((fragment) => fragment.digest)).toContain(digestOf(CONVERSATIONS));
   // Then the absences: the refused file is held nowhere, and neither the
-  // oversize `.json` nor the `.jsonl` was read or posted.
+  // oversize `.json` nor the `.jsonl` was posted. The oversize one was read,
+  // on the device only, to see whether it was a list that could go over in
+  // parts; it was not, so nothing of it left. The `.jsonl` was never opened.
   expect(after.fragments.map((fragment) => fragment.digest)).not.toContain(digestOf(PACKAGE));
   const filenames = importPosts(sent).map(
     (entry) => (JSON.parse(entry.body ?? '{}') as { filename?: string }).filename,
   );
   expect(filenames).toEqual(['conversations.json', 'package.json']);
-  expect([...(await fileReads(page))].sort()).toEqual(['conversations.json', 'package.json']);
+  expect([...new Set(await fileReads(page))].sort()).toEqual([
+    'conversations.json',
+    'everything.json',
+    'package.json',
+  ]);
   expect(after.received.map((entry) => entry.digest)).not.toContain(digestOf(JSON_LINES));
 });

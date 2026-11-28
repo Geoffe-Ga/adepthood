@@ -211,7 +211,7 @@ describe('choosing a folder on the seeding screen', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('seed-summary').props.children).toBe(
-        '2 landed · 0 failed · 0 remaining · 3 skipped (unsupported type)',
+        '2 landed · 0 failed · 0 remaining · 3 skipped',
       ),
     );
     expect(sentBodies().map((body) => body.source_relative_path)).toEqual([
@@ -279,11 +279,11 @@ describe('choosing a folder on the seeding screen', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('seed-summary').props.children).toBe(
-        '2 landed · 0 failed · 0 remaining · 3 skipped (unsupported type)',
+        '2 landed · 0 failed · 0 remaining · 3 skipped',
       ),
     );
     expect(screen.getByTestId('seed-batch-counts-batch-0').props.children).toBe(
-      '2 landed · 0 failed · 0 remaining · 3 skipped (unsupported type)',
+      '2 landed · 0 failed · 0 remaining · 3 skipped',
     );
     expect(screen.getByText('assets/diagram.png')).toBeTruthy();
     expect(screen.getByText('cache/example.bin')).toBeTruthy();
@@ -320,7 +320,7 @@ describe('choosing a folder on the seeding screen', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('seed-summary').props.children).toBe(
-        '0 landed · 0 failed · 2 remaining · 3 skipped (unsupported type)',
+        '0 landed · 0 failed · 2 remaining · 3 skipped',
       ),
     );
     expect(screen.getByTestId('seed-progress-line').props.children).toBe('Sending 1 of 2…');

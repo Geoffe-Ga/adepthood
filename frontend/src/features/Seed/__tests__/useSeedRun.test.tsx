@@ -7,7 +7,10 @@ import { Platform } from 'react-native';
 
 import { SEED_DOCUMENT_READ_TIMEOUT_MS } from '../readSeedDocument';
 import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from '../seedCopy';
+import { EXPORT_PART_MAX_BYTES } from '../splitSeedExport';
 import { useSeedRun } from '../useSeedRun';
+
+import { bytesOf, fileOf, noise, storedZip } from './exportTestSupport';
 
 import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
@@ -181,6 +184,49 @@ describe('a multi-document run', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockFetch.mock.calls[0][1].body).content_base64).toBe('c2VlZA==');
     expect(mocked.__fileBase64).not.toHaveBeenCalled();
+  });
+
+  test('a large export picked in the browser goes over as parts, each small enough to fit', async () => {
+    setPlatform('web');
+    const conversations = Array.from({ length: 24 }, (_unused, index) => ({
+      id: `conv-${index}`,
+      mapping: { root: { text: noise(90_000, index + 1) } },
+    }));
+    const zip = storedZip([
+      { path: 'file-1.png', bytes: bytesOf(noise(400_000, 99)) },
+      { path: 'conversations.json', bytes: bytesOf(JSON.stringify(conversations)) },
+    ]);
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          ...asset('chatgpt-history.zip'),
+          size: zip.length,
+          file: fileOf(zip, 'chatgpt-history.zip'),
+        },
+      ],
+    });
+    mockFetch.mockImplementation(() => vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    const bodies = mockFetch.mock.calls.map(
+      (call) => JSON.parse(call[1].body) as { filename: string; content_base64: string },
+    );
+    expect(bodies.length).toBeGreaterThan(1);
+    expect(bodies.map((body) => body.filename)).toEqual(
+      result.current.items.map((item) => item.name),
+    );
+    for (const [index, body] of bodies.entries()) {
+      expect(body.filename).toBe(`chatgpt-history.part-${String(index + 1).padStart(4, '0')}.zip`);
+      expect((body.content_base64.length * 3) / 4).toBeLessThanOrEqual(EXPORT_PART_MAX_BYTES + 2);
+    }
+    expect(statuses(result.current.items)).toEqual(bodies.map(() => 'ingested'));
+    expect(result.current.notice).toContain(`going over in ${bodies.length} parts`);
+    expect(result.current.tally.skipped).toBe(0);
   });
 
   test('becomes idle again after a browser read times out', async () => {

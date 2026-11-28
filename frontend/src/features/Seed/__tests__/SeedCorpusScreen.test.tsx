@@ -289,7 +289,7 @@ describe('per-document status', () => {
     const body = JSON.parse(String(mockFetch.mock.calls[0][1].body)) as { filename: string };
     expect(body.filename).toBe('conversations.json');
     expect(getByTestId('seed-summary').props.children).toBe(
-      '1 landed · 0 failed · 0 remaining · 0 skipped (unsupported type)',
+      '1 landed · 0 failed · 0 remaining · 0 skipped',
     );
   });
 
@@ -305,7 +305,7 @@ describe('per-document status', () => {
     });
     expect(queryByText(SEED_STATUS_LINES.unsupported_source)).toBeNull();
     expect(getByTestId('seed-summary').props.children).toBe(
-      '0 landed · 0 failed · 0 remaining · 1 skipped (unsupported type)',
+      '0 landed · 0 failed · 0 remaining · 1 skipped',
     );
     expect(queryByTestId('seed-retry-button')).toBeNull();
   });
