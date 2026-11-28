@@ -179,7 +179,10 @@ const LockedNote = ({
   stageNumber: number;
   corner: LabelCorner;
 }): React.JSX.Element => {
-  const padlock = <Lock {...decorativeHidden()} {...MAP_ICON.lock} />;
+  // Named, so the browser lane can measure where it sits (an icon is not text).
+  const padlock = (
+    <Lock {...decorativeHidden()} {...MAP_ICON.lock} testID={`stage-lock-${stageNumber}-1`} />
+  );
   return (
     <View style={[styles.lockedNote, LOCKED_NOTE_STYLE[corner]]}>
       {corner === 'left' ? padlock : null}
@@ -294,7 +297,11 @@ const StageTextBlock = ({
     >
       {locked ? (
         <View style={styles.lockLeft}>
-          <Lock {...decorativeHidden()} {...MAP_ICON.lock} />
+          <Lock
+            {...decorativeHidden()}
+            {...MAP_ICON.lock}
+            testID={`stage-lock-${display.stageNumber}-0`}
+          />
         </View>
       ) : null}
       <View
