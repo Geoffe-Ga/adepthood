@@ -15,6 +15,8 @@ This folder contains the modular sections for the GREEN stage of the APTITUDE co
 - [Advanced Shadow Work: Going Deeper](./08-advanced-shadow-work-going-deeper.md)
 - [Alternatives for Green Practice](./09-alternatives-for-green-practice.md)
 - [Green's Core Task: Find a Group to Practice Belonging With](./25-find-a-group-to-practice-belonging.md)
+- [Belonging in Practice: Help Yourself Fit In](./26-belonging-in-practice-help-yourself-fit-in.md)
+- [What Belonging Can Feel Like, and What to Beware Of](./27-what-belonging-can-feel-like-and-what-to-beware-of.md)
 - [The Default Habit of Green: Active Recovery](./10-the-default-habit-of-green-active-recovery.md)
 - [Why Active Recovery is Essential for Shadow Work](./11-why-active-recovery-is-essential-for-shadow-work.md)
 - [The Rhythm of Yang and Yin](./12-the-rhythm-of-yang-and-yin.md)
@@ -42,6 +44,6 @@ This folder contains the modular sections for the GREEN stage of the APTITUDE co
 
 Original monolithic file: `../6.GREEN.md` (preserved as backup)
 
-Total sections: 26
+Total sections: 28
 
-Note on numbering: chapter 25 (`25-find-a-group-to-practice-belonging.md`) is read after chapter 9 (`order: 10`). Chapter ids are stable once shipped, so the new chapter took the next free id and the `order` of chapters 10-24 moved up by one instead of renumbering them.
+Note on numbering: chapters 25-27 (the three group chapters: `25-find-a-group-to-practice-belonging.md`, `26-belonging-in-practice-help-yourself-fit-in.md`, `27-what-belonging-can-feel-like-and-what-to-beware-of.md`) are read after chapter 9 (`order: 10`-`12`). Chapter ids are stable once shipped, so new chapters take the next free id and the `order` of chapters 10-24 moves up instead of renumbering them. Chapters 26 and 27 were split out of chapter 25, which keeps its id and slug.
