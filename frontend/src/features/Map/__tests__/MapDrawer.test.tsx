@@ -4,6 +4,7 @@
 // (1 at top), each showing a color swatch plus its category and Aspect (no
 // persona/descriptor/balance-read copy in the visible row), the current-stage
 // marker, the locked-row unlock timeline, and the journey summary line.
+import { Lock } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { act, create } from 'react-test-renderer';
@@ -267,7 +268,7 @@ describe('MapDrawer', () => {
       />,
     );
     const row = tree.root.findByProps({ testID: 'map-drawer-stage-5' });
-    expect(row.findAll((n: TestNode) => n.props.children === '🔒').length).toBeGreaterThan(0);
+    expect(row.findAllByType(Lock).length).toBeGreaterThan(0);
     const unlockLine = tree.root.findByProps({ testID: 'map-drawer-unlock-5' });
     expect(unlockLine.props.children).toBe(unlockTimeline(5));
   });
@@ -287,7 +288,7 @@ describe('MapDrawer', () => {
       />,
     );
     const row = tree.root.findByProps({ testID: 'map-drawer-stage-6' });
-    expect(row.findAll((n: TestNode) => n.props.children === '🔒').length).toBeGreaterThan(0);
+    expect(row.findAllByType(Lock).length).toBeGreaterThan(0);
     expect(tree.root.findByProps({ testID: 'map-drawer-unlock-6' })).toBeTruthy();
     // Not yet served, it still reads: by its colour, never as a blank row.
     expect(row.props.accessibilityLabel).toBe('Green, locked');

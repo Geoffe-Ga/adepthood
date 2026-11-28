@@ -27,7 +27,7 @@
 
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { LucideIcon } from 'lucide-react-native';
+import { Feather, type LucideIcon } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -484,7 +484,7 @@ const SectionFooter = ({ section, onCreate }: SectionFooterProps): React.JSX.Ele
   return (
     <EmptyState
       inline
-      glyph="🪶"
+      icon={Feather}
       title={copy.title}
       body={copy.body}
       style={styles.sectionEmpty}

@@ -1,6 +1,8 @@
+import { Check } from 'lucide-react-native';
 import React from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { decorativeHidden } from '../../../components/a11yHidden';
 import { colors } from '../../../design/tokens';
 import { newPassSentence } from '../../Program/passCopy';
 import styles from '../Habits.styles';
@@ -69,6 +71,13 @@ const DestinationPill = ({ habitId, option, selected, onSelect }: DestinationPil
   </TouchableOpacity>
 );
 
+/** Side of the keep box, in dp: the same square whether or not it is ticked. */
+const KEEP_BOX_SIZE = 28;
+/** The tick, inset from the box's border. */
+const KEEP_TICK_SIZE = 20;
+/** Stroke of the tick: firm enough to read at this size. */
+const KEEP_TICK_STROKE = 2.5;
+
 interface ReviewRowTileProps {
   row: ReviewRow;
   onToggleKeep: (_habitId: number) => void;
@@ -85,7 +94,16 @@ const ReviewRowTile = ({ row, onToggleKeep, onSelectDestination }: ReviewRowTile
       style={reviewStyles.keepRow}
       onPress={() => onToggleKeep(row.habitId)}
     >
-      <Text style={reviewStyles.checkbox}>{row.keep ? '✓' : ' '}</Text>
+      <View style={reviewStyles.checkbox} testID={`review-keep-box-${row.habitId}`}>
+        {row.keep ? (
+          <Check
+            {...decorativeHidden()}
+            color={colors.secondary}
+            size={KEEP_TICK_SIZE}
+            strokeWidth={KEEP_TICK_STROKE}
+          />
+        ) : null}
+      </View>
       <Text style={styles.energyTileName}>
         {row.icon} {row.name}
       </Text>
@@ -166,16 +184,14 @@ const reviewStyles = StyleSheet.create({
     minHeight: 44,
   },
   checkbox: {
-    fontSize: 18,
-    width: 28,
-    height: 28,
-    lineHeight: 26,
-    textAlign: 'center',
+    width: KEEP_BOX_SIZE,
+    height: KEEP_BOX_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginRight: 8,
     borderWidth: 1,
     borderRadius: 4,
     borderColor: colors.mystical.glowLight,
-    color: colors.secondary,
   },
   pillRow: {
     flexDirection: 'row',

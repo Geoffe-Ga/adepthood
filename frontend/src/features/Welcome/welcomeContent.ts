@@ -1,8 +1,18 @@
 // Editorial copy for the program welcome (issue #836). Kept as data so the
 // WelcomeScreen stays a thin composition of ShowcaseCard heroes.
 
+import {
+  BookOpen,
+  Compass,
+  Flower2,
+  NotebookPen,
+  Sprout,
+  type LucideIcon,
+} from 'lucide-react-native';
+
 export interface WelcomePillar {
-  glyph: string;
+  /** The pillar's lucide icon: the one its row wears in the navigation drawer. */
+  icon: LucideIcon;
   name: string;
 }
 
@@ -25,11 +35,11 @@ const WELCOME_PRIVACY_NOTE =
 
 /** The five APTITUDE pillars introduced on the second panel. */
 export const WELCOME_PILLARS: readonly WelcomePillar[] = [
-  { glyph: '🌱', name: 'Habits' },
-  { glyph: '🪷', name: 'Practice' },
-  { glyph: '📖', name: 'Course' },
-  { glyph: '✒️', name: 'Journal' },
-  { glyph: '🧭', name: 'Map' },
+  { icon: Sprout, name: 'Habits' },
+  { icon: Flower2, name: 'Practice' },
+  { icon: BookOpen, name: 'Course' },
+  { icon: NotebookPen, name: 'Journal' },
+  { icon: Compass, name: 'Map' },
 ];
 
 /** The four swipeable editorial panels, in order. */

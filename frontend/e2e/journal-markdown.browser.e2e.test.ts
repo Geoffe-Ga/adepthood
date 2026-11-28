@@ -80,10 +80,12 @@ test('journal headings, numbered items, tasks and rules render after a cold relo
       '1. ',
       '10) ',
     ]);
-    await expect(read.locator('[data-testid^="journal-markdown-checkbox-"]')).toHaveText([
-      '\u2611 ',
-      '\u2610 ',
-    ]);
+    // Drawn boxes, not characters: one svg each, and the state rides ARIA.
+    const boxes = read.locator('[data-testid^="journal-markdown-checkbox-"]');
+    await expect(boxes).toHaveCount(2);
+    await expect(boxes.locator('svg')).toHaveCount(2);
+    await expect(boxes.nth(0)).toHaveAttribute('aria-checked', 'true');
+    await expect(boxes.nth(1)).toHaveAttribute('aria-checked', 'false');
     await expect(read.getByTestId('journal-markdown-task-done-31')).toHaveText('called Sam');
     await expect(read.locator('[data-testid^="journal-markdown-rule-"]')).toHaveCount(1);
     await expect(read).toContainText('after the rule');

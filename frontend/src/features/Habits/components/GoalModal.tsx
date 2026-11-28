@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, Folder, Pencil } from 'lucide-react-native';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Modal,
@@ -18,6 +18,7 @@ import type {
 } from 'react-native';
 
 import { goalGroups as goalGroupsApi, type ApiGoalGroup } from '../../../api';
+import { decorativeHidden } from '../../../components/a11yHidden';
 import { Button } from '../../../components/Button';
 import { useAuth } from '../../../context/AuthContext';
 import {
@@ -1342,8 +1343,15 @@ const GoalModalHeader = ({
     </ModalHeader>
     {goalGroup && (
       <View testID="goal-group-badge" style={goalGroupBadgeStyles.container}>
+        {goalGroup.icon == null ? (
+          <Folder
+            {...decorativeHidden()}
+            color={goalGroupBadgeStyles.text.color}
+            size={goalGroupBadgeStyles.text.fontSize}
+          />
+        ) : null}
         <Text style={goalGroupBadgeStyles.text}>
-          {goalGroup.icon ?? '📁'} {goalGroup.name}
+          {goalGroup.icon == null ? goalGroup.name : `${goalGroup.icon} ${goalGroup.name}`}
         </Text>
       </View>
     )}
@@ -1620,6 +1628,9 @@ export const GoalModal = ({
 const goalGroupBadgeStyles = StyleSheet.create({
   container: {
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#f0ede6',
     borderRadius: 12,
     paddingHorizontal: 10,

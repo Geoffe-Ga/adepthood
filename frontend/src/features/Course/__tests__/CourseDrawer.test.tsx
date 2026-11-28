@@ -4,6 +4,7 @@
 // time the drawer opens, cached across reopens, and shows an inline retry row
 // on a per-section failure (audit-ux-04 pattern).
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { Check, Lock } from 'lucide-react-native';
 import { useSyncExternalStore, type ReactElement } from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -239,8 +240,8 @@ describe('Course header drawer', () => {
     expect(getByText('Stage 3 Chapter A')).toBeTruthy();
 
     // Stage 2 is completed; stage 4 is locked.
-    expect(within(getByTestId('course-drawer-stage-2')).getByText('✓')).toBeTruthy();
-    expect(within(getByTestId('course-drawer-stage-4')).getByText('🔒')).toBeTruthy();
+    expect(within(getByTestId('course-drawer-stage-2')).UNSAFE_getByType(Check)).toBeTruthy();
+    expect(within(getByTestId('course-drawer-stage-4')).UNSAFE_getByType(Lock)).toBeTruthy();
 
     // Map-legend idiom: the stage color lives on a small swatch, not the header
     // row itself. The swatch's color equals the shared resolver applied to the
@@ -291,7 +292,7 @@ describe('Course header drawer', () => {
     expect(getByTestId('course-drawer-chapter-401')).toBeTruthy();
     const row401 = getByTestId('course-drawer-chapter-401');
     expect(row401.props.accessibilityState.disabled).toBe(true);
-    expect(within(row401).getByText('🔒')).toBeTruthy();
+    expect(within(row401).UNSAFE_getByType(Lock)).toBeTruthy();
 
     const stageProgressCallCount = mockStageProgress.mock.calls.length;
 

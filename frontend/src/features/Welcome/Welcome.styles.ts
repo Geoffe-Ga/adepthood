@@ -12,6 +12,9 @@ import {
   touchTarget,
 } from '@/design/tokens';
 
+/** A pillar's icon wears the ink of the name beside it. */
+export const PILLAR_ICON_COLOR = onShowcase.primary;
+
 /** Token-only styles for the program welcome (#836). */
 export const welcomeStyles = StyleSheet.create({
   ground: {
@@ -88,9 +91,6 @@ export const welcomeStyles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.md,
     minHeight: touchTarget.minimum,
-  },
-  pillarGlyph: {
-    ...editorialType.title,
   },
   pillarName: {
     ...editorialType.body,

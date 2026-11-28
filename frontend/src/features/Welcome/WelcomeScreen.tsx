@@ -3,10 +3,11 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { welcomeStyles as s } from './Welcome.styles';
+import { PILLAR_ICON_COLOR, welcomeStyles as s } from './Welcome.styles';
 import { WELCOME_PANELS, type WelcomePanel } from './welcomeContent';
 
 import { decorativeHidden } from '@/components/a11yHidden';
+import { NAV_ICON_SIZE, NAV_ICON_STROKE } from '@/components/drawer';
 import { CalloutBand } from '@/components/layout/CalloutBand';
 import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 import useResponsive from '@/design/useResponsive';
@@ -35,10 +36,15 @@ const WelcomePanelView = ({ panel, index, width }: PanelProps): React.JSX.Elemen
         <Text style={s.body}>{panel.body}</Text>
         {panel.pillars ? (
           <View style={s.pillars}>
-            {panel.pillars.map((pillar) => (
-              <View key={pillar.name} style={s.pillarRow}>
-                <Text style={s.pillarGlyph}>{pillar.glyph}</Text>
-                <Text style={s.pillarName}>{pillar.name}</Text>
+            {panel.pillars.map(({ icon: PillarIcon, name }) => (
+              <View key={name} style={s.pillarRow}>
+                <PillarIcon
+                  {...decorativeHidden()}
+                  color={PILLAR_ICON_COLOR}
+                  size={NAV_ICON_SIZE}
+                  strokeWidth={NAV_ICON_STROKE}
+                />
+                <Text style={s.pillarName}>{name}</Text>
               </View>
             ))}
           </View>

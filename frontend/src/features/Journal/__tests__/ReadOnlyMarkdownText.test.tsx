@@ -1,9 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { JOURNAL_TASK_GLYPHS } from '../JournalListBlock';
 import ReadOnlyMarkdownText, { splitTextStyle } from '../ReadOnlyMarkdownText';
 
 import { colors, editorialType } from '@/design/tokens';
@@ -43,7 +42,7 @@ describe('ReadOnlyMarkdownText -- block dialect (#3251)', () => {
     // The container takes the caller's box once; each text takes its type.
     expect(flat.type).toBe('View');
     expect(StyleSheet.flatten(flat.props.style)).toEqual({ paddingTop: 4 });
-    expect(renderedText(flat)).toBe(`Day1. a${JOURNAL_TASK_GLYPHS.done} b  \u2022 deepafter`);
+    expect(renderedText(flat)).toBe('Day1. ab  \u2022 deepafter');
     const row = getByTestId('journal-markdown-item-20');
     expect(StyleSheet.flatten(row.props.style).flexDirection).toBe('row');
     const text = getByTestId('journal-markdown-item-text-20');
@@ -134,7 +133,8 @@ describe('ReadOnlyMarkdownText -- continuation lines (#3800)', () => {
   it.each([
     ['a bullet', '- one\n  two', ['\u2022 ']],
     ['a numbered item', '1. one\n   two', ['0. ']],
-    ['a checkbox', '- [x] one\n      two', [`${JOURNAL_TASK_GLYPHS.done} `]],
+    // A checkbox column is a drawn cell, not sized by unseen text.
+    ['a checkbox', '- [x] one\n      two', []],
   ])(
     'sets a continuation line of %s as a row on its item’s marker column, with no marker',
     (_name, body, sizers) => {
@@ -154,6 +154,20 @@ describe('ReadOnlyMarkdownText -- continuation lines (#3800)', () => {
       expect(renderedText(getByTestId('flat')).endsWith('onetwo')).toBe(true);
     },
   );
+
+  it('gives a checkbox’s continuation line an empty cell as wide as the checkbox’s own', () => {
+    const { getByTestId } = render(<ReadOnlyMarkdownText body={'- [x] one\n      two'} />);
+    /** The style of the one cell a task row's marker column holds. */
+    const cellStyle = (id: string): { width?: number; height?: number } => {
+      const cell = within(getByTestId(id)).UNSAFE_getAllByType(View).at(-1);
+      return StyleSheet.flatten(cell?.props.style);
+    };
+    const item = cellStyle('journal-markdown-item-marker-0');
+    const continuation = cellStyle('journal-markdown-item-marker-10');
+    expect(continuation.width).toEqual(expect.any(Number));
+    expect(continuation.width).toBe(item.width);
+    expect(continuation.height).toBe(item.height);
+  });
 
   it('keeps the unseen sizers in the ordinal’s tabular figures', () => {
     const { UNSAFE_getAllByProps } = render(<ReadOnlyMarkdownText body={'12. one\n    two'} />);
