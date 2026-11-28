@@ -4,7 +4,8 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PILLAR_ICON_COLOR, welcomeStyles as s } from './Welcome.styles';
-import { WELCOME_PANELS, type WelcomePanel } from './welcomeContent';
+import { WELCOME_PANELS, type WelcomePanel, type WelcomePillarName } from './welcomeContent';
+import { WELCOME_PILLAR_ICONS } from './welcomePillarIcons';
 
 import { decorativeHidden } from '@/components/a11yHidden';
 import { NAV_ICON_SIZE, NAV_ICON_STROKE } from '@/components/drawer';
@@ -18,6 +19,19 @@ interface PanelProps {
   index: number;
   width: number;
 }
+
+/** A pillar's drawer icon, as decoration beside its name. */
+const PillarIcon = ({ name }: { name: WelcomePillarName }): React.JSX.Element => {
+  const Icon = WELCOME_PILLAR_ICONS[name];
+  return (
+    <Icon
+      {...decorativeHidden()}
+      color={PILLAR_ICON_COLOR}
+      size={NAV_ICON_SIZE}
+      strokeWidth={NAV_ICON_STROKE}
+    />
+  );
+};
 
 /** A single editorial panel rendered as a ShowcaseCard hero. */
 const WelcomePanelView = ({ panel, index, width }: PanelProps): React.JSX.Element => (
@@ -36,14 +50,9 @@ const WelcomePanelView = ({ panel, index, width }: PanelProps): React.JSX.Elemen
         <Text style={s.body}>{panel.body}</Text>
         {panel.pillars ? (
           <View style={s.pillars}>
-            {panel.pillars.map(({ icon: PillarIcon, name }) => (
+            {panel.pillars.map(({ name }) => (
               <View key={name} style={s.pillarRow}>
-                <PillarIcon
-                  {...decorativeHidden()}
-                  color={PILLAR_ICON_COLOR}
-                  size={NAV_ICON_SIZE}
-                  strokeWidth={NAV_ICON_STROKE}
-                />
+                <PillarIcon name={name} />
                 <Text style={s.pillarName}>{name}</Text>
               </View>
             ))}

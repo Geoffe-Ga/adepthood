@@ -15,7 +15,10 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 }));
 
 import { WELCOME_PANELS, WELCOME_PILLARS } from '../welcomeContent';
+import { WELCOME_PILLAR_ICONS } from '../welcomePillarIcons';
 import { WELCOME_PAGER_DOTS_TEST_ID, WelcomeScreen } from '../WelcomeScreen';
+
+import { NAV_DESTINATIONS } from '@/navigation/destinations';
 
 beforeEach(() => {
   mockReduced = false;
@@ -45,6 +48,15 @@ describe('WelcomeScreen', () => {
     });
     WELCOME_PILLARS.forEach((pillar) => {
       expect(getByText(pillar.name)).toBeTruthy();
+    });
+  });
+
+  it('draws each pillar with its navigation-drawer icon, hidden from assistive tech', () => {
+    const { UNSAFE_getByType } = setup();
+    WELCOME_PILLARS.forEach(({ name }) => {
+      const drawerIcon = NAV_DESTINATIONS.find((destination) => destination.name === name)?.icon;
+      expect(WELCOME_PILLAR_ICONS[name]).toBe(drawerIcon);
+      expect(UNSAFE_getByType(WELCOME_PILLAR_ICONS[name]).props['aria-hidden']).toBe(true);
     });
   });
 
