@@ -316,7 +316,7 @@ export function countsLine({
   remaining = 0,
   skipped = 0,
 }: RunCounts): string {
-  return `${landed} landed · ${failed} failed · ${remaining} remaining · ${skipped} skipped (unsupported type)`;
+  return `${landed} landed · ${failed} failed · ${remaining} remaining · ${skipped} skipped`;
 }
 
 /** The run row naming `relativePath`; rows are named by path, so two Index.md differ. */

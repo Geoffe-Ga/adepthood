@@ -10,6 +10,8 @@ import {
   SEED_STOP_ALL_LABEL,
   SEED_STOP_BATCH_LABEL,
   seedBatchHeaderLine,
+  seedExportOpeningNotice,
+  seedExportPartsNotice,
   uploadQueueIndicatorLine,
   SEED_ROW_DESCRIPTION,
   SEED_ROW_LABEL,
@@ -175,7 +177,7 @@ describe('what each outcome says', () => {
     const line = SEED_STATUS_LINES.managed_too_large;
 
     expect(line).toContain(MANAGED_SEED_DOCUMENT_LABEL);
-    expect(line).toContain('Too large for your Corpus');
+    expect(line).toContain('Too large for where your Corpus is kept');
     expect(line.toLowerCase()).toContain('nothing was stored');
     expect(line).not.toMatch(/try again|send it again|give it a minute/i);
     expect(line).not.toBe(SEED_STATUS_LINES.too_large);
@@ -277,21 +279,21 @@ describe('the run summary (#3771)', () => {
   test('names the four counts in order: landed, failed, remaining, skipped', () => {
     const line = seedSummaryLine(tally(73, 12, 40, 3, 0, { skipped: 18 }));
 
-    expect(line).toBe('12 landed · 3 failed · 40 remaining · 18 skipped (unsupported type)');
+    expect(line).toBe('12 landed · 3 failed · 40 remaining · 18 skipped');
   });
 
   test('always shows all four, zeros included, so the shape never moves', () => {
     expect(seedSummaryLine(tally(3, 3, 0, 0))).toBe(
-      '3 landed · 0 failed · 0 remaining · 0 skipped (unsupported type)',
+      '3 landed · 0 failed · 0 remaining · 0 skipped',
     );
     expect(seedSummaryLine(tally(60, 3, 37, 0, 0, { skipped: 20 }))).toBe(
-      '3 landed · 0 failed · 37 remaining · 20 skipped (unsupported type)',
+      '3 landed · 0 failed · 37 remaining · 20 skipped',
     );
   });
 
   test('adds what was stopped only when something was', () => {
     expect(seedSummaryLine(tally(5, 1, 0, 0, 0, { stopped: 4 }))).toBe(
-      '1 landed · 0 failed · 0 remaining · 0 skipped (unsupported type) · 4 stopped',
+      '1 landed · 0 failed · 0 remaining · 0 skipped · 4 stopped',
     );
   });
 
@@ -300,9 +302,7 @@ describe('the run summary (#3771)', () => {
     // letting "failed" claim it never arrived.
     const run = tally(4, 1, 0, 3, 2);
 
-    expect(seedSummaryLine(run)).toBe(
-      '1 landed · 3 failed · 0 remaining · 0 skipped (unsupported type)',
-    );
+    expect(seedSummaryLine(run)).toBe('1 landed · 3 failed · 0 remaining · 0 skipped');
     expect(seedUnconfirmedLine(run)).toBe(
       "2 of those couldn't be confirmed — they may have arrived. Sending again updates in " +
         'place rather than making a second copy.',
@@ -585,5 +585,57 @@ describe('waiting for a busy vault (#3770)', () => {
   test('a document the vault stayed busy for says nothing was stored, without blame', () => {
     expect(SEED_STATUS_LINES.vault_busy).toMatch(/nothing was stored/u);
     expect(SEED_STATUS_LINES.vault_busy).not.toMatch(/fail|error/iu);
+  });
+});
+
+describe('a large export opened on the device', () => {
+  test('says it is being opened here, by name', () => {
+    expect(seedExportOpeningNotice('chatgpt-history.zip')).toBe(
+      'Opening chatgpt-history.zip on this device…',
+    );
+  });
+
+  test('says how many parts it became and that the rest stays behind', () => {
+    const line = seedExportPartsNotice('discord-package.zip', 12);
+
+    expect(line).toContain('discord-package.zip is too large to send in one piece');
+    expect(line).toContain('going over in 12 parts');
+    expect(line).toContain('stays on this device');
+    expect(ranksOrShames(line)).toBe(false);
+    expect(line).not.toMatch(/vault|creek/i);
+  });
+
+  test('does not call one smaller file "parts"', () => {
+    const line = seedExportPartsNotice('export.zip', 1);
+
+    expect(line).toContain('as one smaller file');
+    expect(line).not.toContain('parts');
+  });
+});
+
+describe('the two size lines', () => {
+  test('name different ceilings as different things, so neither contradicts the other', () => {
+    const app = SEED_STATUS_LINES.too_large;
+    const place = SEED_STATUS_LINES.managed_too_large;
+
+    expect(app).toContain(
+      `larger than ${MAX_SEED_DOCUMENT_LABEL}, the largest single file this app sends`,
+    );
+    expect(place).toContain('where your Corpus is kept');
+    expect(app).not.toMatch(/as much as one document can carry/);
+  });
+
+  test('the skipped count names no single cause', () => {
+    expect(
+      seedSummaryLine({
+        total: 1,
+        landed: 0,
+        failed: 0,
+        remaining: 0,
+        skipped: 1,
+        stopped: 0,
+        unconfirmed: 0,
+      }),
+    ).toBe('0 landed · 0 failed · 0 remaining · 1 skipped');
   });
 });
