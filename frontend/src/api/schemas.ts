@@ -438,6 +438,11 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  *
  * ``unsupported_source`` (#3771) is the vault refusing the file's type with a
  * ``415``: nothing was stored, and the same file is refused the same way.
+ *
+ * ``vault_unresponsive`` (#3852) is the second wait: the vault never answered
+ * (a timeout or a dropped connection), so the document may or may not have
+ * arrived. Sending it again is safe because the upload is idempotent, and
+ * ``retry_after_seconds`` names the first wait.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
@@ -446,6 +451,7 @@ export const vaultUploadStatusSchema = z.enum([
   'degraded',
   'vault_busy',
   'unsupported_source',
+  'vault_unresponsive',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 
@@ -498,8 +504,10 @@ export const documentImportSchema = z.object({
   tags: z.array(z.string()),
   corpus_status: corpusImportStatusSchema.nullable().optional(),
   fragment_id: z.number().int().nullable().optional(),
-  /** For ``vault_busy`` only: whole seconds to wait before sending it again. */
+  /** For the two waits only: whole seconds to wait before sending it again. */
   retry_after_seconds: z.number().int().positive().nullable().optional(),
+  /** Whether a pass is going over this account's vault right now (#3855). */
+  vault_pass_running: z.boolean().optional(),
   message: z.string(),
 });
 export type DocumentImportT = z.infer<typeof documentImportSchema>;

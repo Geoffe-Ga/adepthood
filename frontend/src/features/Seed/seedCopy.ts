@@ -32,6 +32,12 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   vault_waiting:
     "Waiting for your Corpus… It's busy settling what it already holds, and this one goes " +
     "over as soon as it's free.",
+  // The vault has been slow to answer (#3852, #3853): the run is giving it room,
+  // either backing off before sending this one again or paused until a quick
+  // check finds it answering. Nothing has failed, and nothing is asked of anyone.
+  vault_catching_up:
+    'Your Corpus is catching up, so this one is giving it a little room. It goes over ' +
+    'by itself once your Corpus is answering again.',
   uploading: 'Going over now…',
   ingested: 'In your Corpus. It will show up in reflections from here on.',
   vault_unavailable:
@@ -66,6 +72,13 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   unsupported_source:
     "Skipped · your Corpus doesn't take this kind of file as a document, so nothing was " +
     'stored. It is still with you.',
+  // The vault never answered through every back-off the run would take, or the
+  // run stopped for now while it caught up (#3852). Nobody can say whether it
+  // arrived, so this says neither "stored" nor "not stored"; and sending again
+  // is safe, because the same file updates in place.
+  vault_unresponsive:
+    "Your Corpus was too slow to answer, so we couldn't tell whether this one arrived. " +
+    "Send it again once it's settled — the same file updates in place.",
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,
@@ -284,9 +297,13 @@ export function seedProgressLine(
   tally: SeedRunTally,
   paused = false,
   waitingOnVault = false,
+  catchingUp = false,
 ): string | null {
   if (tally.remaining === 0) {
     return null;
+  }
+  if (catchingUp) {
+    return SEED_CATCHING_UP_PROGRESS_LINE;
   }
   if (waitingOnVault) {
     return SEED_VAULT_BUSY_PROGRESS_LINE;
@@ -314,6 +331,15 @@ export const SEED_PAUSED_PROGRESS_LINE =
  */
 export const SEED_VAULT_BUSY_PROGRESS_LINE =
   "Waiting for your Corpus to finish what it's doing. The rest go over once it's free…";
+
+/**
+ * The progress line while the run gives a slow vault room (#3853): backing off,
+ * or paused until a quick check finds it answering. Calm on purpose. Nothing
+ * failed, nothing is asked of the person, and the run carries on by itself.
+ */
+export const SEED_CATCHING_UP_PROGRESS_LINE =
+  "Your Corpus is catching up, so we've slowed down to give it room. We'll carry on " +
+  'by ourselves as soon as it is answering again…';
 
 /**
  * The offer to send again the documents that did not go over (#3556), counting

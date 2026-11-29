@@ -49,9 +49,18 @@ export interface SeedAttempt {
   answered: boolean;
   /**
    * For `rate_limited`, the server's `Retry-After` in seconds when it named one;
-   * for `vault_busy`, the `retry_after_seconds` the answer named.
+   * for `vault_busy` and `vault_unresponsive`, the `retry_after_seconds` the
+   * answer named.
    */
   retryAfterSeconds: number | null;
+  /**
+   * Whether a request actually went to the server, whatever came back. False
+   * only for a document decided on device. The run reads its vault's health
+   * off the requests alone (#3853).
+   */
+  sent: boolean;
+  /** Whether the server said a pass is going over the vault right now (#3855). */
+  passRunning: boolean;
 }
 
 /** The 4xx range: the server's own answer that it turned the request away. */
@@ -72,6 +81,7 @@ const VAULT_SEED_STATUS: Record<VaultUploadStatusT, VaultSeedStatus> = {
   degraded: 'degraded',
   vault_busy: 'vault_busy',
   unsupported_source: 'unsupported_source',
+  vault_unresponsive: 'vault_unresponsive',
 };
 
 /**
@@ -128,15 +138,16 @@ function statusForError(error: unknown): SettledSeedStatus {
 /** One failed request as an attempt: a 429 carries its wait and was not counted. */
 function attemptForError(error: unknown): SeedAttempt {
   const status = statusForError(error);
+  const sent = { sent: true, passRunning: false };
   if (status === 'rate_limited' && error instanceof DocumentUploadError) {
-    return { status, answered: false, retryAfterSeconds: error.retryAfterSeconds };
+    return { status, answered: false, retryAfterSeconds: error.retryAfterSeconds, ...sent };
   }
-  return { status, answered: true, retryAfterSeconds: null };
+  return { status, answered: true, retryAfterSeconds: null, ...sent };
 }
 
 /** An attempt that never became a request. */
-function decidedOnDevice(status: SettledSeedStatus): SeedAttempt {
-  return { status, answered: false, retryAfterSeconds: null };
+export function decidedOnDevice(status: SettledSeedStatus): SeedAttempt {
+  return { status, answered: false, retryAfterSeconds: null, sent: false, passRunning: false };
 }
 
 /**
@@ -158,14 +169,21 @@ function settledStatus(outcome: DocumentImportT): SettledSeedStatus {
 
 /**
  * One 202 as an attempt. A busy vault is a wait the run takes, so it is not
- * charged against the pace and carries the wait it named (#3770).
+ * charged against the pace and carries the wait it named (#3770). An
+ * unresponsive vault is a wait too (#3852), but its request did reach the
+ * server's limiter, so it is counted.
  */
 function attemptForOutcome(outcome: DocumentImportT): SeedAttempt {
   const status = settledStatus(outcome);
+  const sent = { sent: true, passRunning: outcome.vault_pass_running === true };
+  const retryAfterSeconds = outcome.retry_after_seconds ?? null;
   if (status === 'vault_busy') {
-    return { status, answered: false, retryAfterSeconds: outcome.retry_after_seconds ?? null };
+    return { status, answered: false, retryAfterSeconds, ...sent };
   }
-  return { status, answered: true, retryAfterSeconds: null };
+  if (status === 'vault_unresponsive') {
+    return { status, answered: true, retryAfterSeconds, ...sent };
+  }
+  return { status, answered: true, retryAfterSeconds: null, ...sent };
 }
 
 /**

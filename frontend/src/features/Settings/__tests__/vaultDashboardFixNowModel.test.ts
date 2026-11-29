@@ -5,6 +5,7 @@ import {
   FIX_NOW_ALREADY_GOING,
   FIX_NOW_CANNOT,
   FIX_NOW_FAILED,
+  FIX_NOW_SEED_RUN_ACTIVE,
   FIX_NOW_TOO_SOON,
   FIX_NOW_UNREACHABLE,
   fixNowRefusalLine,
@@ -148,6 +149,8 @@ describe('fixNowRefusalLine', () => {
   test.each([
     [429, 'rate_limit_exceeded', FIX_NOW_TOO_SOON],
     [409, 'pipeline_already_running', FIX_NOW_ALREADY_GOING],
+    // #3855: a Seed run still sending defers the whole-corpus pass.
+    [409, 'seed_run_active', FIX_NOW_SEED_RUN_ACTIVE],
     [503, 'vault_unavailable', FIX_NOW_UNREACHABLE],
     [409, 'vault_not_connected', FIX_NOW_CANNOT],
     [409, 'pipeline_unsupported', FIX_NOW_CANNOT],
@@ -157,7 +160,12 @@ describe('fixNowRefusalLine', () => {
   });
 
   test('every sentence speaks of "your Corpus" or the press, never a token', () => {
-    for (const line of [FIX_NOW_TOO_SOON, FIX_NOW_ALREADY_GOING, FIX_NOW_UNREACHABLE]) {
+    for (const line of [
+      FIX_NOW_TOO_SOON,
+      FIX_NOW_ALREADY_GOING,
+      FIX_NOW_UNREACHABLE,
+      FIX_NOW_SEED_RUN_ACTIVE,
+    ]) {
       expect(line).toMatch(/your Corpus/iu);
       expect(line).not.toMatch(/_/u);
     }

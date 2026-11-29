@@ -265,12 +265,20 @@ export const FIX_NOW_TOO_SOON = 'Your Corpus was asked a moment ago. Try again i
 export const FIX_NOW_UNREACHABLE =
   "Where your Corpus is kept didn't answer just now. Your writing is safe; try again in a moment.";
 export const FIX_NOW_CANNOT = "Your Corpus can't go over its passes from here yet.";
+/**
+ * Your documents are still going over (#3855). A pass over everything now would
+ * compete with them for the same vault, so it waits until they have settled.
+ */
+export const FIX_NOW_SEED_RUN_ACTIVE =
+  'Your documents are still going over. Once they have settled, your Corpus can go over ' +
+  'everything again.';
 export const FIX_NOW_FAILED =
   "That didn't go through just now. Your writing is safe; try again in a moment.";
 
 const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 const ALREADY_GOING_DETAIL = 'pipeline_already_running';
+const SEED_RUN_ACTIVE_DETAIL = 'seed_run_active';
 const CANNOT_DETAILS: ReadonlySet<string> = new Set([
   'vault_not_connected',
   'pipeline_unsupported',
@@ -280,6 +288,7 @@ const CANNOT_DETAILS: ReadonlySet<string> = new Set([
 export function fixNowRefusalLine(status: number, detail: string): string {
   if (status === HTTP_TOO_MANY_REQUESTS) return FIX_NOW_TOO_SOON;
   if (detail === ALREADY_GOING_DETAIL) return FIX_NOW_ALREADY_GOING;
+  if (detail === SEED_RUN_ACTIVE_DETAIL) return FIX_NOW_SEED_RUN_ACTIVE;
   if (status === HTTP_SERVICE_UNAVAILABLE) return FIX_NOW_UNREACHABLE;
   if (CANNOT_DETAILS.has(detail)) return FIX_NOW_CANNOT;
   return FIX_NOW_FAILED;

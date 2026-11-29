@@ -40,6 +40,7 @@ import { registerStoreReset } from './registry';
 
 import type { JournalClassification } from '@/api';
 import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
+import { createVaultBackpressure, type VaultBackpressure } from '@/features/Seed/seedBackpressure';
 import {
   EMPTY_SEED_RUN,
   isLandedSeedStatus,
@@ -52,7 +53,12 @@ import {
   type SeedRunState,
 } from '@/features/Seed/seedRun';
 import { mintSeedRunId } from '@/features/Seed/seedRunId';
-import { sendOne, toQueuedDocuments, type SendableDocument } from '@/features/Seed/seedSend';
+import {
+  probeVaultRecovered,
+  sendOne,
+  toQueuedDocuments,
+  type SendableDocument,
+} from '@/features/Seed/seedSend';
 import { createSeedUploadPacer, type SeedUploadPacer } from '@/features/Seed/seedUploadPacing';
 
 /**
@@ -122,6 +128,8 @@ interface QueueRuntime {
   batchesMinted: number;
   held: Map<string, HeldDocument>;
   pacer: SeedUploadPacer;
+  /** The queue run's reading of its vault (#3853); forgotten when a run starts. */
+  backpressure: VaultBackpressure;
   /** Reaches the requests themselves; aborted only by a reset. */
   session: AbortController;
   /** The document being sent, and the controller that stops its waits. */
@@ -140,6 +148,7 @@ function freshRuntime(): QueueRuntime {
     held: new Map(),
     // Read through a closure so the clock is whatever `Date` is at the time.
     pacer: createSeedUploadPacer(() => Date.now()),
+    backpressure: createVaultBackpressure(() => Date.now()),
     session: new AbortController(),
     current: null,
     sentThisRun: new Set(),
@@ -282,6 +291,8 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
           signal: stop.signal,
           requestSignal: rt.session.signal,
           pacer: rt.pacer,
+          backpressure: rt.backpressure,
+          probe: () => probeVaultRecovered(),
           runId,
         });
   if (rt !== runtime) return null;
@@ -304,6 +315,9 @@ function startRun(runId: string): void {
   if (first === null) return;
   rt.pumping = true;
   rt.lastRunId = runId;
+  // Each run reads its vault afresh: a pause the last one ended in, or a gap it
+  // widened, says nothing about the vault an hour later (#3853).
+  rt.backpressure.reset();
   set({ isSending: true, runId });
   void (async () => {
     // Awaited inside the loop deliberately: this is the one-at-a-time guarantee.
