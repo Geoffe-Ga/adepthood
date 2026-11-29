@@ -78,12 +78,14 @@ _MIN_ATTEMPTS = 1
 #: :class:`services.creek_vault_pipeline.VaultPipelineTrigger`, which a model may
 #: not import; ``tests/test_corpus_import_complete.py`` pins the two together.
 #: ``bulk_import`` is one whole pass after a bulk upload drains (#3773);
-#: ``on_demand`` is the same pass, pressed by the owner from the dashboard.
+#: ``on_demand`` is the same pass, pressed by the owner from the dashboard;
+#: ``on_demand_stage`` is one stage alone, pressed from that stage's own row.
 PIPELINE_TRIGGERS: tuple[str, ...] = (
     "journal_write",
     "document_import",
     "bulk_import",
     "on_demand",
+    "on_demand_stage",
 )
 
 
