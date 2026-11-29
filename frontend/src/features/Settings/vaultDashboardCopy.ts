@@ -50,6 +50,21 @@ export const VAULT_DASHBOARD_WAKING =
 /** Said in place of "not reachable" once a check found the Corpus answering, while the page reads again. */
 export const VAULT_DASHBOARD_READING_AGAIN = 'Your Corpus answered. Reading what it holds again…';
 
+/**
+ * The outage, in the dashboard's own word for the vault. It says what is the
+ * matter, that the writing is kept, and what happens with no one doing
+ * anything: whatever needs the Corpus waits for it.
+ */
+export const VAULT_DASHBOARD_UNREACHABLE =
+  "Your Corpus isn't reachable just now. Your entries are saved here, and anything that needs it will wait until it is back.";
+
+/**
+ * What "Try again" is for. Once the waking minute is over this page asks
+ * nothing on its own, so the button is the way back without leaving the page.
+ */
+export const VAULT_DASHBOARD_TRY_AGAIN_HINT =
+  "This page isn't checking on its own. Try again asks once more and, when your Corpus answers, shows what it holds.";
+
 /** The entry point on Settings → Where your writing lives, and on a finished Seed run. */
 export const VAULT_DASHBOARD_OPEN_LABEL = 'See what is in your Corpus';
 export const SEED_SEE_WHERE_LABEL = 'See where everything went';

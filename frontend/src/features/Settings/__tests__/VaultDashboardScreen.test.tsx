@@ -23,7 +23,6 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import { Check } from 'lucide-react-native';
 import React from 'react';
 
-import { VAULT_UNREACHABLE } from '../vaultCopy';
 import {
   CORPUS_TOTALS_HEADING,
   CORPUS_TOTALS_NONE_WORKED,
@@ -33,6 +32,7 @@ import {
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_READ_FAILURE,
   VAULT_DASHBOARD_TITLE,
+  VAULT_DASHBOARD_UNREACHABLE,
   VAULT_UPDATE_NEEDED,
   WRITERLESS_LINE,
 } from '../vaultDashboardCopy';
@@ -282,7 +282,7 @@ describe('VaultDashboardScreen', () => {
     );
     const screen = await renderScreen();
 
-    expect(await screen.findByText(VAULT_UNREACHABLE)).toBeTruthy();
+    expect(await screen.findByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy();
     expect(screen.getByTestId('vault-check-now')).toBeTruthy();
     expect(screen.queryByText(VAULT_DASHBOARD_READ_FAILURE)).toBeNull();
   });

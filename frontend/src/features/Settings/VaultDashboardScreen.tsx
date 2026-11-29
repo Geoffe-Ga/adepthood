@@ -34,7 +34,6 @@ import {
 import { CORPUS_GROUP_TITLE } from './corpusConsentCopy';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
 import { refreshVaultPipeline, useVaultPipeline } from './useVaultPipeline';
-import { VAULT_UNREACHABLE } from './vaultCopy';
 import {
   batchCountsLine,
   batchHeading,
@@ -68,6 +67,8 @@ import {
   VAULT_DASHBOARD_READING_AGAIN,
   VAULT_DASHBOARD_RETRY,
   VAULT_DASHBOARD_TITLE,
+  VAULT_DASHBOARD_TRY_AGAIN_HINT,
+  VAULT_DASHBOARD_UNREACHABLE,
   VAULT_DASHBOARD_WAKING,
   VAULT_DOCUMENTS_HEADING,
   VAULT_SHAPE_HEADING,
@@ -210,9 +211,11 @@ function useWakingRetry(answer: VaultPipeline | null): boolean {
 }
 
 /**
- * The outage notice. Once "Check now" finds the Corpus answering, the page
- * reads it again and says so in place of "not reachable", so the two never
- * stand one above the other.
+ * The outage notice, built around its one action. It says what is the matter
+ * and that the writing is kept, then what "Try again" does, then the button,
+ * and under it the one status line a try that still found the Corpus out
+ * leaves. Once a try finds it answering the page reads again and says so in
+ * place of all of that, so "answered" never stands beside "not reachable".
  */
 const UnreachableNotice = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
   const { width } = useWindowDimensions();
@@ -222,13 +225,26 @@ const UnreachableNotice = ({ answer }: { answer: VaultPipeline }): React.JSX.Ele
     setAnsweredFor(answer);
     void refreshVaultPipeline();
   }, [answer]);
-  const answered = answeredFor === answer;
+  if (answeredFor === answer) {
+    return (
+      <View style={styles.notice} testID="vault-dashboard-unreachable">
+        <Text
+          style={[t.body, styles.noticeText]}
+          testID="vault-dashboard-unreachable-line"
+          accessibilityLiveRegion="polite"
+        >
+          {VAULT_DASHBOARD_READING_AGAIN}
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.notice} testID="vault-dashboard-unreachable">
-      <Text style={[t.body, styles.paragraph]} testID="vault-dashboard-unreachable-line">
-        {answered ? VAULT_DASHBOARD_READING_AGAIN : VAULT_UNREACHABLE}
+      <Text style={[t.body, styles.noticeText]} testID="vault-dashboard-unreachable-line">
+        {VAULT_DASHBOARD_UNREACHABLE}
       </Text>
-      <ManagedVaultReachability onReachable={readAgain} />
+      <Text style={[t.label, styles.noticeHint]}>{VAULT_DASHBOARD_TRY_AGAIN_HINT}</Text>
+      <ManagedVaultReachability alreadySaidOut onReachable={readAgain} />
     </View>
   );
 };
@@ -788,6 +804,12 @@ const styles = StyleSheet.create({
   },
   noticeText: {
     color: ink.primary,
+  },
+  noticeHint: {
+    color: ink.soft,
+    fontWeight: '400',
+    marginBottom: SPACING.lg,
+    marginTop: SPACING.sm,
   },
   noticeButton: {
     alignSelf: 'flex-start',
