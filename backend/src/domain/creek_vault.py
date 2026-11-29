@@ -38,11 +38,11 @@ from __future__ import annotations
 
 import enum
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from http import HTTPStatus
-from typing import Final, NoReturn, Protocol
+from typing import Final, NoReturn, Protocol, runtime_checkable
 from uuid import UUID
 
 from domain.vault_export import VaultExportPage
@@ -114,7 +114,17 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    declares 0.37 instead -- whose answer adds whole-corpus stage `totals`
 #    (Creek-Vault#2147, #3795, `PIPELINE_TOTALS_SINCE_MINOR`) -- to a vault
 #    listing 0.37; `tests/test_creek_contract_0_37_pipeline_totals.py` pins it.
+#  - The scoped classification (Creek-Vault#2182, #3859) declares 0.40
+#    (`CLASSIFICATION_SCOPE_SINCE_MINOR`) only to a vault listing it, and sends
+#    `journal_external_ids`; an older vault is asked nothing, so a Finish there
+#    classifies nothing rather than the whole corpus.
+#    `tests/test_creek_contract_0_40_classification_scope.py` pins it.
 CONTRACT_VERSION = "0.22.0"
+
+#: The first Creek minor whose ``POST /v1/classifications`` takes
+#: ``journal_external_ids``, a scope of the writer's own journal entries
+#: (Creek-Vault#2182). Below it the only pass on offer is the whole corpus.
+CLASSIFICATION_SCOPE_SINCE_MINOR: Final = "0.40"
 
 
 class CreekCapability(enum.StrEnum):
@@ -1754,6 +1764,23 @@ class CreekVaultLetterClient(CreekVaultVoiceDraftClient, Protocol):
         care escalation raises :class:`CreekVaultCareEscalationError`, outside
         that hierarchy, so it can never be degraded onto another source.
         """
+
+
+@runtime_checkable
+class CreekVaultScopedClassifyClient(Protocol):
+    """A client that can classify named journal entries rather than the corpus (#3859).
+
+    Its own narrow protocol rather than a member of :class:`CreekVaultClient`,
+    and checked at runtime, because it is reached only from the Finish path:
+    a double or adapter without it is a client whose vault cannot scope, which
+    is exactly the answer an older vault gives, and that path classifies
+    nothing rather than falling back to a whole-corpus pass.
+    """
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Classify only these entries' fragments, or raise when the vault cannot scope."""
 
 
 class CreekVaultPipelineClient(

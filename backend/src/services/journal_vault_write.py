@@ -4,7 +4,16 @@ Moved out of :mod:`routers.journal` so a second caller -- the corpus sort for a
 vault-bound writer (:mod:`services.corpus_vault_sort`) -- sends an entry down
 the same path a journal save does rather than a copy of it: the same
 destination binding (#3095), the same Intimate-fold masking (#3059), the same
-ref reconciliation, the same lineage shadow and the same pipeline nudge.
+ref reconciliation and the same lineage shadow.
+
+**Only a Finish classifies, and only its own entry (#3859).** A save no longer
+drives the vault's pipeline. Every save, autosaves included, used to end with
+a whole-corpus classification job that walked and parsed the whole vault under
+its content lock; on a shared-cpu-1x vault that blocked an upload. A save still
+replicates its entry. The explicit Finish (``finished=True``) then asks for a
+pass over that entry's fragments alone
+(:func:`services.journal_finish_classify.classify_finished_entry`). A vault too
+old to scope is asked nothing.
 
 The caller holds the account barrier and the entry's vault-mutation lock, and
 relays any provider key; this module takes neither, because both are
@@ -40,11 +49,11 @@ from domain.creek_vault import CreekVaultClient, VaultTierCeiling, tier_ceiling_
 from models.journal_entry import JournalEntry
 from services.account_egress_barrier import account_is_live, hold_account
 from services.creek_vault_client import LocalFallbackCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
 from services.creek_vault_relay import keyless_context
 from services.creek_vault_withdraw import is_pre_binding_copy
 from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus, store_and_classify
 from services.folded_quote_privacy import egress_body
+from services.journal_finish_classify import classify_finished_entry
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import journal_vault_mutations
 
@@ -89,7 +98,7 @@ async def record_vault_outcome(
     entry: JournalEntry,
     vault_client: CreekVaultClient,
     *,
-    drive_pipeline: bool = True,
+    finished: bool = False,
     foreground_budget: float | None = None,
 ) -> VaultWriteOutcome | None:
     """Store a committed entry via the Creek Vault, reconciling its ref columns.
@@ -104,11 +113,10 @@ async def record_vault_outcome(
     ``None``. ``None``, the default, waits for the vault as before: a sort runs
     off-request already and wants each answer.
 
-    ``drive_pipeline=False`` skips the classification nudge after an ingest. A
-    background sort (``services.corpus_sort_run``) sends many entries in a row,
-    and a nudge per entry spawned classification polling on the same client
-    beside the next send -- enough concurrent requests to make a managed vault
-    shed (``503 temporarily_unavailable``). The sort nudges once when it is done.
+    ``finished=True`` is the explicit Finish (#3859): after an ``INGESTED``
+    write, and only then, the vault is asked to classify this entry's own
+    fragments. Every other write -- an autosave, a create, a sort's send --
+    replicates and starts no pipeline stage at all.
 
     Best-effort: :func:`store_and_classify` never raises a vault error, so a
     missing, unreachable, or intimate-skipped write leaves the entry saved. An
@@ -118,14 +126,10 @@ async def record_vault_outcome(
     real column change re-commits, so the common no-op paths stay free of a
     redundant write.
 
-    The pipeline call is last and is a non-event for this request: it degrades
-    silently on a vault that never advertised the capability, stands down inside
-    its own per-stage interval, runs only the two cheap stages from here, bounds
-    itself in elapsed time, and never raises. It keeps the connection discipline
-    described below rather than undoing it -- it commits before it dials, so no
-    pooled connection is held across its network calls either. It is reached
-    only on an ``INGESTED`` outcome, because a pass over a corpus that did not
-    just gain a fragment has nothing new to classify.
+    The Finish's classification is last and is a non-event for this request: it
+    asks nothing of a vault that cannot scope, bounds itself in elapsed time and
+    never raises. It is reached only on an ``INGESTED`` outcome, after the
+    outcome commit, so no pooled connection is held across its call either.
 
     The commit below the id check is what keeps a pooled connection out of the
     network round trip. Callers reach here having already committed the entry,
@@ -163,14 +167,14 @@ async def record_vault_outcome(
         # Nothing is reconciled here: a destination this write staged stays
         # staged, because the cut-short ingest may already have landed, and the
         # continuation owns the outcome.
-        _defer_replication(session, entry, vault_client)
+        _defer_replication(session, entry, vault_client, finished=finished)
         return None
     # Bitwise ``|``, not ``or``: both helpers mutate ``entry`` and must both run.
     if _apply_vault_outcome(entry, outcome) | _unbind_if_nothing_sent(entry, binding, outcome):
         session.add(entry)
         await session.commit()
         await session.refresh(entry)
-    await _after_vault_write(session, entry, vault_client, outcome, drive_pipeline=drive_pipeline)
+    await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
 
 
@@ -180,26 +184,22 @@ async def _after_vault_write(
     vault_client: CreekVaultClient,
     outcome: VaultWriteOutcome,
     *,
-    drive_pipeline: bool,
+    finished: bool,
 ) -> None:
-    """Shadow-count a write that dialled, then drive the pipeline after one that stored.
+    """Shadow-count a write that dialled, then classify a Finished one that stored.
 
     The shadow (#3059) fires whenever the ingest was dialled: a DEGRADED write
     -- a lost acknowledgement, or ``stored=False`` -- has still handed the body
     to the vault. ``_NOTHING_SENT`` is the same predicate that decides whether
     the staged destination is kept. It commits straight away so nothing is held
-    across what follows; the pipeline runs only on a durable INGESTED write.
+    across what follows; the Finish's scoped classification runs only on a
+    durable INGESTED write.
     """
     if outcome.status not in _NOTHING_SENT:
         await observe_entry_lineage(session, LineageOperation.VAULT_WRITE, entry)
         await session.commit()
-    if drive_pipeline and outcome.status is VaultWriteStatus.INGESTED:
-        await drive_vault_pipeline(
-            session,
-            vault_client,
-            user_id=entry.user_id,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        )
+    if finished and outcome.status is VaultWriteStatus.INGESTED:
+        await classify_finished_entry(vault_client, entry)
 
 
 class _Binding(enum.Enum):
@@ -307,9 +307,17 @@ async def _send_within(
 
 
 def _defer_replication(
-    session: AsyncSession, entry: JournalEntry, vault_client: CreekVaultClient
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault_client: CreekVaultClient,
+    *,
+    finished: bool,
 ) -> None:
     """Carry one save's cut-short replication on off-request (#3856).
+
+    ``finished`` rides along, so a Finish whose replication ran long still
+    classifies its entry once the continuation lands it, and an autosave's
+    continuation still classifies nothing (#3859).
 
     Started in :func:`~services.creek_vault_relay.keyless_context`, so the
     request's relayed provider key ends with the request, and against the
@@ -320,7 +328,9 @@ def _defer_replication(
     factory = async_sessionmaker(session.bind, class_=AsyncSession, expire_on_commit=False)
     logger.info(_DEFERRED_EVENT, extra={"entry_id": entry.id})
     task = asyncio.create_task(
-        _replicate_off_request(factory, vault_client, user_id=entry.user_id, entry_id=entry.id),
+        _replicate_off_request(
+            factory, vault_client, user_id=entry.user_id, entry_id=entry.id, finished=finished
+        ),
         context=keyless_context(),
     )
     _DEFERRED.add(task)
@@ -333,6 +343,7 @@ async def _replicate_off_request(
     *,
     user_id: int,
     entry_id: int,
+    finished: bool,
 ) -> None:
     """Send one entry exactly as a save does, under the save's own two locks.
 
@@ -354,7 +365,7 @@ async def _replicate_off_request(
                 return
             entry = await _live_entry(session, user_id=user_id, entry_id=entry_id)
             if entry is not None:
-                await record_vault_outcome(session, entry, vault_client)
+                await record_vault_outcome(session, entry, vault_client, finished=finished)
     except (SQLAlchemyError, HTTPException, OSError):
         # The barrier refusing (503), the database or its connection failing:
         # the entry stays saved, exactly as a degraded write leaves it.

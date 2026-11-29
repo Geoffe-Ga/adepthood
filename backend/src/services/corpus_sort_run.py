@@ -219,15 +219,14 @@ async def _offer_to_corpus(session: AsyncSession, drive: _Drive, entry_id: int) 
 async def _send_once(
     session: AsyncSession, drive: _Drive, entry_id: int
 ) -> VaultWriteOutcome | None:
-    """One send down the journal save's own path, without the per-write pipeline nudge.
+    """One send down the journal save's own path, which starts no pipeline stage.
 
     The nudge is left to :func:`_nudge_the_vault` at the end: a nudge per entry
     spawned classification polling on this same client beside the next send,
-    which is what pushed a managed vault into shedding mid-sort.
+    which is what pushed a managed vault into shedding mid-sort. Since #3859 no
+    send nudges at all, so the sort no longer has to opt out.
     """
-    return await corpus_vault_sort.offer_to_vault(
-        session, drive.vault, entry_id, drive_pipeline=False
-    )
+    return await corpus_vault_sort.offer_to_vault(session, drive.vault, entry_id)
 
 
 def _waits(outcome: VaultWriteOutcome | None) -> bool:
