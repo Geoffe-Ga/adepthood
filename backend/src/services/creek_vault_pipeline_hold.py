@@ -37,10 +37,11 @@ from domain.creek_vault import (
 from domain.vault_pipeline_status import PIPELINE_STATUS_MIN_LIMIT, VaultStatusJobState
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline_join import StageContext, record
+from services.creek_vault_pipeline_scope import LONG_JOB_POLL_CEILING_SECONDS
 
 #: How long a detached climb waits out a pass the vault reports going: the same
-#: thirty minutes the pipeline polls its own durable job for.
-FOREIGN_PASS_WAIT_SECONDS = 30.0 * 60
+#: multi-hour ceiling the pipeline polls its own durable job for.
+FOREIGN_PASS_WAIT_SECONDS = float(LONG_JOB_POLL_CEILING_SECONDS)
 FOREIGN_PASS_POLL_INITIAL_SECONDS = 0.25
 FOREIGN_PASS_POLL_MAX_SECONDS = 30.0
 

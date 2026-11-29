@@ -12,6 +12,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import Final
 
 from sqlalchemy import case, or_
 from sqlalchemy.sql.elements import ColumnElement
@@ -112,6 +113,20 @@ WINDOW_FREE_TRIGGERS: frozenset[VaultPipelineTrigger] = frozenset(
     {VaultPipelineTrigger.BULK_IMPORT, VaultPipelineTrigger.ON_DEMAND}
 )
 
+
+#: How long the pipeline keeps following a durable job the vault still reports
+#: ``queued``/``running`` -- its own, or a pass a linker waits out -- before it
+#: records the run ``ambiguous`` and lets the slot go. Six hours, because:
+#:
+#: * a ~13,000-fragment managed vault's LLM classification ran past the old
+#:   thirty-minute ceiling, and corpora grow;
+#: * the polls are what keep that vault up. Fly's proxy auto-stops a Machine
+#:   about four minutes after proxied traffic stops and cannot see work inside
+#:   it, so abandoning the poll stopped the vault mid-pass four minutes later;
+#: * it is still a bound: a job Creek lost track of cannot hold this account's
+#:   continuation, or keep its vault awake, for ever. Past it, the row is left
+#:   as before -- ``ambiguous``, never a duplicate admission.
+LONG_JOB_POLL_CEILING_SECONDS: Final = 6 * 60 * 60
 
 # How long a stage stands down for after an attempt, successful or not.
 #
