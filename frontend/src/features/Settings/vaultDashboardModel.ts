@@ -74,7 +74,16 @@ const RUN_STATES: Readonly<Record<string, PassState>> = {
   queued: 'running',
   attempted: 'running',
   failed: 'unfinished',
+  deferred: 'deferred',
 };
+
+/** The pass states "Try to fix now" is offered for: anything short of done or going. */
+const NEEDS_FIXING: ReadonlySet<PassState> = new Set<PassState>([
+  'partly',
+  'unfinished',
+  'unconfirmed',
+  'deferred',
+]);
 
 const RUNNING_OUTCOMES: ReadonlySet<string> = new Set(['queued', 'attempted']);
 const RUNNING_JOB_STATES: ReadonlySet<VaultJob['state']> = new Set(['queued', 'running']);
@@ -128,6 +137,29 @@ export function isPipelineBusy(answer: VaultPipeline | null): boolean {
   if (answer === null) return false;
   if (answer.stage_runs.some((run) => RUNNING_OUTCOMES.has(run.outcome))) return true;
   return (answer.vault?.jobs ?? []).some((job) => RUNNING_JOB_STATES.has(job.state));
+}
+
+type StageTotals = NonNullable<NonNullable<VaultPipeline['vault']>['stage_totals']>;
+
+/** Whether any stage's newest pass is partly done, unfinished, unconfirmed or waiting. */
+export function passesNeedFixing(passes: readonly PassSummary[]): boolean {
+  return passes.some((pass) => NEEDS_FIXING.has(pass.state));
+}
+
+/** Whether Creek's whole-corpus counts leave any file partly done or not finished. */
+export function stageTotalsNeedFixing(totals: StageTotals | null | undefined): boolean {
+  return (totals?.stages ?? []).some((row) => row.partial > 0 || row.failed > 0);
+}
+
+/**
+ * Whether to offer "Try to fix now": something is short of done -- a pass, or
+ * a stage over the whole corpus -- nothing is going (the page is already
+ * following that one), and a vault is connected to go over it.
+ */
+export function canTryToFix(answer: VaultPipeline): boolean {
+  if (answer.vault_status === 'not_connected' || isPipelineBusy(answer)) return false;
+  const passes = passSummary(answer.stage_runs, answer.vault?.jobs ?? []);
+  return passesNeedFixing(passes) || stageTotalsNeedFixing(answer.vault?.stage_totals);
 }
 
 /**

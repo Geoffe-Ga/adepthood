@@ -1736,6 +1736,18 @@
     "coveredBy": "frontend/e2e/vault-dashboard.browser.e2e.test.ts"
   },
   {
+    "id": "vault.dashboard-try-to-fix-now",
+    "description": "A writer whose Corpus shows a pass partly done, didn't finish, didn't say, or waiting on the steps before it (a held-back 'deferred' stage) -- or whole-corpus counts that left files partly done -- sees \"Try to fix now\" under What has been done with your Corpus. Pressing it sends POST /vault/pipeline/run, which queues one on_demand pass over the whole ladder for the caller's own vault past every stage window and answers 202; the screen says \"Your Corpus is going over everything again. This page will follow along.\" and re-reads GET /vault/pipeline, where the queued pass shows as running and the existing poll follows it. The control is hidden while any pass is going. A press refused while a pass is already going (409 pipeline_already_running), too soon (429), against an unreachable vault (503) or one that cannot run passes (409) reads as one plain sentence in the Corpus voice. Files that couldn't be confirmed are counted under What came in with a second \"Try to fix now\" that opens Seed to send them again, which is safe because a re-sent file is kept once. The endpoint, its single-flight and cross-account scoping, refusals and per-account limit are pinned by backend/tests/test_vault_pipeline_run_now.py; the pass it queues by backend/tests/test_vault_pipeline_ladder_order.py; the control and its sentences by VaultDashboardFixNow.test.tsx. A managed Corpus stopped while idle wakes on the dashboard's own read and boots past the 10 s handshake: GET /vault/pipeline then says vault_waking, and the screen reads \"Your Corpus is waking up…\" and reads again on its own for about a minute before falling back to \"Not reachable just now\"; a Check now (POST /vault/connection/check) that finds it answering reads the dashboard again and replaces the not-reachable sentence rather than showing \"Reachable just now\" under it (backend/tests/routers/test_vault_pipeline.py, VaultDashboardWaking.test.tsx).",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/VaultDashboardFixNow.tsx",
+      "client": ["vault"],
+      "routes": ["GET /vault/pipeline", "POST /vault/pipeline/run", "POST /vault/connection/check"],
+      "tables": ["vaultpipelinerun"]
+    },
+    "status": "uncovered",
+    "issue": 3849
+  },
+  {
     "id": "journal.drawer-opens-the-dashboard",
     "description": "A writer opens the dashboard from the Journal's side drawer instead of going through Settings (#3794). The row sits directly under Corpus upload with an icon like its neighbours, carries no count, and is named by the dashboard's own title constant, so the spec reads the row's label and finds the same words as the screen's heading rather than spelling either. It is shown to every account and asks nothing first: the spec drives a fresh account with no vault, from the Journal shelf and again from an open entry, and each time the drawer closes and the dashboard's own answer to the live GET /vault/pipeline (vault_status not_connected) says nothing is connected. What the dashboard shows for an account with a vault is vault.dashboard-shows-where-uploads-landed; the row's place, icon and in-place navigation from both drawer hosts are also pinned in JournalDrawer.test.tsx, JournalShelfScreenDrawer.test.tsx and JournalEntryScreenDrawer.test.tsx.",
     "crosses": {

@@ -59,7 +59,7 @@ function outcomeOfFailure(error: unknown): CheckOutcome {
 }
 
 /** One press, one request; the answer lands only while the card is still on screen. */
-function useReachabilityCheck(): {
+function useReachabilityCheck(onReachable?: () => void): {
   pending: boolean;
   outcome: CheckOutcome | null;
   check: () => void;
@@ -80,6 +80,7 @@ function useReachabilityCheck(): {
         if (!mounted.current) return;
         setOutcome({ sentence: SENTENCE_BY_STATE[answer.state], checkedAt: answer.checked_at });
         setPending(false);
+        if (answer.state === 'reachable') onReachable?.();
       },
       (error: unknown) => {
         if (!mounted.current) return;
@@ -87,13 +88,18 @@ function useReachabilityCheck(): {
         setPending(false);
       },
     );
-  }, []);
+  }, [onReachable]);
   return { pending, outcome, check };
 }
 
 /** The control and, once pressed, what it found. */
-export function ManagedVaultReachability(): React.JSX.Element {
-  const { pending, outcome, check } = useReachabilityCheck();
+export function ManagedVaultReachability({
+  onReachable,
+}: {
+  /** Called once a check finds the vault answering, so a screen that read it as out can read again. */
+  onReachable?: () => void;
+} = {}): React.JSX.Element {
+  const { pending, outcome, check } = useReachabilityCheck(onReachable);
   return (
     <View style={styles.container}>
       <Button

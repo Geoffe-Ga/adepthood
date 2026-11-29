@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 
 import { decorativeHidden } from '@/components/a11yHidden';
-import { glyphProps } from '@/components/glyph';
+import { glyphProps } from '@/components/glyphSize';
 
 /** Style keys that describe type, not a box: they have no meaning on a View. */
 const TYPE_KEYS: ReadonlySet<string> = new Set([

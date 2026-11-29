@@ -2065,9 +2065,25 @@ export const vaultPipelineSchema = z.object({
   vault: vaultSnapshotSchema.nullable(),
   vault_status: z.enum(VAULT_STATUS_REACHES),
   vault_unreachable: z.boolean(),
+  /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
+  vault_waking: z.boolean(),
 });
 
 export type VaultPipelineT = z.infer<typeof vaultPipelineSchema>;
+
+/** What "Try to fix now" did with a press (``VaultPipelineRunState``): one pass was queued. */
+export const VAULT_PIPELINE_RUN_STATES = ['started'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/run`` (``VaultPipelineRunResponse``). A
+ * refusal is never a 202 with another state: it is a 409 or 503 carrying one
+ * closed ``detail`` token, so the only accepted answer is that a pass started.
+ */
+export const vaultPipelineRunResponseSchema = z.object({
+  state: z.enum(VAULT_PIPELINE_RUN_STATES),
+});
+
+export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
 
 /** Durable, secret-free progress for an explicitly requested Creek allocation. */
 export const vaultActivationResponseSchema = z

@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 
 import { decorativeHidden } from '@/components/a11yHidden';
-import { glyphProps } from '@/components/glyph';
+import { glyphProps } from '@/components/glyphSize';
 
 /** The space between the icon and its label, in ems of the label: a word space. */
 const ICON_GAP_EM = 0.3;

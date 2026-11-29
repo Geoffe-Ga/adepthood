@@ -63,6 +63,7 @@ import {
   vaultConnectionResponseSchema,
   vaultReachabilityResponseSchema,
   vaultPipelineSchema,
+  vaultPipelineRunResponseSchema,
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
@@ -136,6 +137,7 @@ import {
   type VaultConnectionT,
   type VaultReachabilityT,
   type VaultPipelineT,
+  type VaultPipelineRunT,
   type UploadReceiptT,
   type StageRunT,
   type VaultFolderT,
@@ -4773,6 +4775,12 @@ export interface VaultPipelineQuery {
 
 const vaultPipelineResponseSchema = vaultPipelineSchema as unknown as z.ZodType<VaultPipeline>;
 
+/** What "Try to fix now" did (``POST /vault/pipeline/run``): one pass was queued. */
+export type VaultPipelineRun = VaultPipelineRunT;
+
+const vaultPipelineRunSchema =
+  vaultPipelineRunResponseSchema as unknown as z.ZodType<VaultPipelineRun>;
+
 const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodType<
   ConnectedAgentT[]
 >;
@@ -4852,6 +4860,22 @@ export const vault = {
     return request<VaultPipeline>(`/vault/pipeline${qs ? `?${qs}` : ''}`, {
       token,
       schema: vaultPipelineResponseSchema,
+    });
+  },
+  /**
+   * "Try to fix now": queue one pass over the whole ladder for this account's
+   * own vault, past every stage window. A 202 once queued; the pass runs on
+   * the server, and :meth:`pipeline` shows it going. A pass already going is a
+   * 409 ``pipeline_already_running``; a vault that cannot take one is a 409 or
+   * 503 with its own ``detail``. Deliberately not retried: each press may cost
+   * a whole clustering pass, and the server budgets presses per account.
+   */
+  runPipeline(token?: string): Promise<VaultPipelineRun> {
+    return request<VaultPipelineRun>('/vault/pipeline/run', {
+      method: 'POST',
+      token,
+      schema: vaultPipelineRunSchema,
+      retry: false,
     });
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */
