@@ -96,9 +96,12 @@ describe('OnboardingModal reorder step icon editing', () => {
     jest.useRealTimers();
   });
 
+  /** Every row's pencil names the habit whose icon it changes. */
+  const CHANGE_ICON_LABEL = /^Change icon for /u;
+
   it('opens the emoji picker for a habit and applies the selected icon', () => {
-    const { getAllByText, getByText, getByTestId, queryByTestId } = setupToReorder();
-    fireEvent.press(getAllByText('📝')[0]!);
+    const { getAllByLabelText, getByText, getByTestId, queryByTestId } = setupToReorder();
+    fireEvent.press(getAllByLabelText(CHANGE_ICON_LABEL)[0]!);
 
     getByTestId('emoji-picker');
     fireEvent.press(getByTestId('emoji-picker-select'));
@@ -108,8 +111,9 @@ describe('OnboardingModal reorder step icon editing', () => {
   });
 
   it('closes the emoji picker without changing the icon when dismissed via the close button', () => {
-    const { getAllByText, getByText, queryByText, getByTestId, queryByTestId } = setupToReorder();
-    fireEvent.press(getAllByText('📝')[0]!);
+    const { getAllByLabelText, getByText, queryByText, getByTestId, queryByTestId } =
+      setupToReorder();
+    fireEvent.press(getAllByLabelText(CHANGE_ICON_LABEL)[0]!);
     getByTestId('emoji-picker');
 
     fireEvent.press(getByTestId('emoji-picker-close'));

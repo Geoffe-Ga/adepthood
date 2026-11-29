@@ -1,6 +1,7 @@
 /** Journal home: headline progress, writing controls, search and saved pages. */
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { NotebookPen } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, SectionList, Text, TouchableOpacity, View } from 'react-native';
 import type { SectionListData, SectionListRenderItemInfo } from 'react-native';
@@ -261,7 +262,7 @@ function ShelfEmpty({
   }
   return (
     <EmptyState
-      glyph="📖"
+      icon={NotebookPen}
       title="Your journal is empty"
       body="Start your first page. With Corpus sorting enabled, every eligible page not marked Intimate joins your private Corpus, whether new or already written. Your Simulated Higher Self Voice may draw a few passages from it for a reflection."
       cta={

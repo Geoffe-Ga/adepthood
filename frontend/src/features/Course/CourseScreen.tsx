@@ -1,7 +1,7 @@
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Hourglass, TriangleAlert } from 'lucide-react-native';
+import { BookOpen, Hourglass, TriangleAlert } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -321,7 +321,7 @@ const CourseProgressBar = ({
 
 const CourseEmptyState = (): React.JSX.Element => (
   <EmptyState
-    glyph="📚"
+    icon={BookOpen}
     title="No Content Yet"
     body="Content for this stage has not been added yet. Check back soon."
   />

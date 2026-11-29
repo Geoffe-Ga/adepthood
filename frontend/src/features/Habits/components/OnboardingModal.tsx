@@ -1,4 +1,5 @@
 import Slider from '@react-native-community/slider';
+import { Pencil } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutAnimation,
@@ -20,6 +21,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
 import { goalGroups as goalGroupsApi, type ApiGoalGroup } from '../../../api';
+import { decorativeHidden } from '../../../components/a11yHidden';
 import DatePicker, { parseISODate, toISODate } from '../../../components/DatePicker';
 import { colors, STAGE_COLORS } from '../../../design/tokens';
 import { selectProgramStartDate, useProgramStore } from '../../../store/useProgramStore';
@@ -60,6 +62,9 @@ import { HABIT_NAME_MAX_LENGTH, validateAndAddHabit } from './onboardingValidati
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+
+/** Side of the change-icon pencil on a habit row, in dp. */
+const EDIT_ICON_SIZE = 18;
 
 const REVEAL_STAGGER_MS = 150;
 const REVEAL_SORT_PAUSE_MS = 500;
@@ -183,8 +188,13 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
               {item.icon} {item.name}
             </Text>
           </View>
-          <TouchableOpacity style={styles.iconEditButton} onPress={() => onEditIcon(index)}>
-            <Text style={styles.iconEditButtonText}>📝</Text>
+          <TouchableOpacity
+            style={styles.iconEditButton}
+            onPress={() => onEditIcon(index)}
+            accessibilityRole="button"
+            accessibilityLabel={`Change icon for ${item.name}`}
+          >
+            <Pencil {...decorativeHidden()} color={colors.text.secondary} size={EDIT_ICON_SIZE} />
           </TouchableOpacity>
         </View>
         <View style={styles.habitEnergyInfo}>

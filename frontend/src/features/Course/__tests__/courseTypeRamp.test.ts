@@ -71,7 +71,6 @@ const REGION: Readonly<Record<string, Region>> = {
   'styles.stageCoverProgressLabel': 'landingCover',
   // The stage pills: a numeral, or a check once the stage is complete.
   'styles.stagePillText': 'stageSelector',
-  'styles.stagePillCheck': 'stageSelector',
   // Spiral Dynamics / Growing Up rows and the stage progress bar's label.
   'styles.stageDetailLabel': 'stageMetadata',
   'styles.stageDetailValue': 'stageMetadata',
@@ -82,10 +81,8 @@ const REGION: Readonly<Record<string, Region>> = {
   'styles.introCardSummary': 'introCard',
   // The "Chapters" spine and each chapter card beneath it.
   'styles.sectionBandLabel': 'chapterList',
-  'styles.contentCardIconText': 'chapterList',
   'styles.contentCardTitle': 'chapterList',
   'styles.contentCardSubtitle': 'chapterList',
-  'styles.contentCardStatusText': 'chapterList',
   // The reader's header row, its footer buttons and the read toast.
   'styles.viewerBackText': 'readerChrome',
   'styles.viewerTitle': 'readerChrome',
@@ -111,7 +108,6 @@ const REGION: Readonly<Record<string, Region>> = {
 /** Text the reader taps: held to the interactive floor, never a caption. */
 const TAPPABLE = [
   'styles.stagePillText',
-  'styles.stagePillCheck',
   'styles.introCardTitle',
   'styles.contentCardTitle',
   'styles.buttonLabelOnAccent',

@@ -66,7 +66,8 @@ async function measure(row: Locator): Promise<RowGeometry> {
     const texts = Array.from(node.querySelectorAll('div[dir="auto"]'));
     const nameNode = texts.find((el) => el.textContent?.includes(name))!;
     const dateNode = texts.find((el) => /^[A-Z][a-z]{2} \d{1,2}$/u.test(el.textContent ?? ''))!;
-    const editNode = texts.find((el) => el.textContent === '📝')!.parentElement!;
+    // The change-icon control is a drawn pencil, found by the name it announces.
+    const editNode = node.querySelector('[aria-label^="Change icon for"]')!;
     const energyNode = texts.find((el) => el.textContent?.startsWith('Cost:'))!;
     const range = document.createRange();
     range.selectNodeContents(nameNode);

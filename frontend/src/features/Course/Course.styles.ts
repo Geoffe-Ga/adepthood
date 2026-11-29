@@ -31,12 +31,14 @@ const GLASS_HAIRLINE_WIDTH = 1;
 // The chapter title shares the reader header row with the Back link, so it
 // takes that button face's size and the row reads as one line of chrome.
 const READER_HEADER_ROW_SIZE = uiType.button.fontSize;
-// A pill's numeral and its completed check are the pill's tappable label.
+// A pill's numeral is the pill's tappable label.
 const STAGE_PILL_LABEL_SIZE = INTERACTIVE_TEXT_MIN;
-// A chapter card's type glyph and its status marker are drawn with text glyphs;
-// the type glyph sits at the reading size, the status marker at the interactive floor.
-const CARD_TYPE_GLYPH_SIZE = editorialType.body.fontSize;
-const CARD_STATUS_GLYPH_SIZE = INTERACTIVE_TEXT_MIN;
+// A chapter card's type icon and its status marker are lucide icons: the type
+// icon sits at the reading size, the status marker at the interactive floor.
+export const CARD_TYPE_ICON_SIZE = editorialType.body.fontSize;
+export const CARD_STATUS_ICON = { size: INTERACTIVE_TEXT_MIN, color: ink.muted } as const;
+/** A type icon sits on a coloured tile, so it wears the darkest ink. */
+export const CARD_TYPE_ICON_COLOR = ink.primary;
 // Both error titles (landing and reader) share one role and one size.
 const STATE_TITLE_SIZE = editorialType.body.fontSize;
 
@@ -106,9 +108,6 @@ const styles = StyleSheet.create({
   stagePillText: {
     fontSize: STAGE_PILL_LABEL_SIZE,
     fontWeight: '700',
-  },
-  stagePillCheck: {
-    fontSize: STAGE_PILL_LABEL_SIZE,
   },
 
   // Stage cover — the showcase "book cover" for the selected stage.
@@ -270,9 +269,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: SPACING.md,
   },
-  contentCardIconText: {
-    fontSize: CARD_TYPE_GLYPH_SIZE,
-  },
   contentCardBody: {
     flex: 1,
   },
@@ -288,10 +284,6 @@ const styles = StyleSheet.create({
   },
   contentCardStatus: {
     marginLeft: SPACING.sm,
-  },
-  contentCardStatusText: {
-    fontSize: CARD_STATUS_GLYPH_SIZE,
-    color: ink.muted,
   },
 
   // Content viewer — the reader floats a paper sheet on the deeper desk ground.

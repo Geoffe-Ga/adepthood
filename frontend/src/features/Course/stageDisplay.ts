@@ -4,6 +4,8 @@
  * stage grouping apply identical color/lock/completion rules without either
  * side redefining them.
  */
+import { Check, Lock, type LucideIcon } from 'lucide-react-native';
+
 import type { Stage } from '../../api';
 import { mixColors, resolveStageColor, surface } from '../../design/tokens';
 import { stageColorName } from '../../store/stageColorName';
@@ -69,10 +71,10 @@ export function isCompleted(stageNumber: number, stageById: Map<number, Stage>):
   return stage != null && stage.progress >= COMPLETE_PROGRESS;
 }
 
-/** Glyph marking a completed stage. */
-export const STAGE_COMPLETED_GLYPH = '✓';
-/** Glyph marking a locked stage. */
-export const STAGE_LOCKED_GLYPH = '🔒';
+/** Icon marking a completed stage. */
+export const STAGE_COMPLETED_ICON: LucideIcon = Check;
+/** Icon marking a locked stage. */
+export const STAGE_LOCKED_ICON: LucideIcon = Lock;
 
 /** Discriminated marker states for a stage, absent an open (uncompleted, unlocked) stage. */
 export const STAGE_STATUS = { Completed: 'completed', Locked: 'locked' } as const;
@@ -91,12 +93,12 @@ export function stageStatus(unlocked: boolean, completed: boolean): StageStatus 
 }
 
 /**
- * Thin wrapper mapping the resolved stage status onto its glyph, so glyph
+ * Thin wrapper mapping the resolved stage status onto its icon, so icon
  * consumers share the precedence in stageStatus. Returns null for an open stage.
  */
-export function stageStatusGlyph(unlocked: boolean, completed: boolean): string | null {
+export function stageStatusIcon(unlocked: boolean, completed: boolean): LucideIcon | null {
   const status = stageStatus(unlocked, completed);
-  if (status === STAGE_STATUS.Completed) return STAGE_COMPLETED_GLYPH;
-  if (status === STAGE_STATUS.Locked) return STAGE_LOCKED_GLYPH;
+  if (status === STAGE_STATUS.Completed) return STAGE_COMPLETED_ICON;
+  if (status === STAGE_STATUS.Locked) return STAGE_LOCKED_ICON;
   return null;
 }

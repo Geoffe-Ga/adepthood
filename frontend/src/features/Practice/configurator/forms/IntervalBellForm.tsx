@@ -1,3 +1,4 @@
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -6,6 +7,7 @@ import { DEFAULT_INTERVAL_BELL_INTERVAL } from '../defaults';
 
 import { BellToneRow, Chip, DurationRow, LabeledRow, NumericField } from './shared';
 
+import { decorativeHidden } from '@/components/a11yHidden';
 import { BORDER_RADIUS, SPACING, accent, editorialType, ink, surface } from '@/design/tokens';
 
 interface Props {
@@ -110,7 +112,8 @@ const CustomOffsetControls = ({ value, onChange }: Props): React.JSX.Element => 
             style={localStyles.offsetChip}
             testID={`interval-bell-offset-${index}`}
           >
-            <Text style={localStyles.offsetChipText}>{offset} ✕</Text>
+            <Text style={localStyles.offsetChipText}>{offset}</Text>
+            <X {...decorativeHidden()} color={ink.primary} size={editorialType.action.fontSize} />
           </TouchableOpacity>
         ))}
       </View>
@@ -151,6 +154,9 @@ const localStyles = StyleSheet.create({
   subLabel: { ...editorialType.caption, color: ink.soft, marginTop: SPACING.sm },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs, marginVertical: SPACING.sm },
   offsetChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
     paddingVertical: SPACING.xs,
     paddingHorizontal: SPACING.sm,
     borderRadius: BORDER_RADIUS.lg,

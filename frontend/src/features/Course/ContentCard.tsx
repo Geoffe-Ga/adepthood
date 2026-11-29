@@ -1,13 +1,29 @@
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  FileText,
+  Library,
+  Lock,
+  MessageCircle,
+  Play,
+  type LucideIcon,
+} from 'lucide-react-native';
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
 import type { ContentItem } from '../../api';
+import { decorativeHidden } from '../../components/a11yHidden';
 import { colors, surface } from '../../design/tokens';
 
-import styles from './Course.styles';
+import styles, {
+  CARD_STATUS_ICON,
+  CARD_TYPE_ICON_COLOR,
+  CARD_TYPE_ICON_SIZE,
+} from './Course.styles';
 
 interface ContentTypeStyle {
-  icon: string;
+  icon: LucideIcon;
   color: string;
 }
 
@@ -18,13 +34,13 @@ interface ContentTypeStyle {
  * `essay`/`prompt`/`video` are creatable via the course authoring endpoint).
  */
 const CONTENT_TYPE_STYLES: Record<string, ContentTypeStyle> = {
-  chapter: { icon: '📚', color: colors.tier.stretch },
-  essay: { icon: '📖', color: colors.mystical.glowPurple },
-  prompt: { icon: '💬', color: colors.tier.clear },
-  video: { icon: '▶', color: colors.tier.low },
+  chapter: { icon: Library, color: colors.tier.stretch },
+  essay: { icon: BookOpen, color: colors.mystical.glowPurple },
+  prompt: { icon: MessageCircle, color: colors.tier.clear },
+  video: { icon: Play, color: colors.tier.low },
 };
 
-const DEFAULT_STYLE: ContentTypeStyle = { icon: '📄', color: surface.sunken };
+const DEFAULT_STYLE: ContentTypeStyle = { icon: FileText, color: surface.sunken };
 
 const getSubtitle = (item: ContentItem): string => {
   if (item.is_locked) {
@@ -36,10 +52,11 @@ const getSubtitle = (item: ContentItem): string => {
   return item.content_type.charAt(0).toUpperCase() + item.content_type.slice(1);
 };
 
-const getStatusIndicator = (item: ContentItem): string => {
-  if (item.is_locked) return '🔒';
-  if (item.is_read) return '✓';
-  return '›';
+/** The card's trailing marker: locked, read, or -- for an open card -- a way in. */
+const getStatusIcon = (item: ContentItem): LucideIcon => {
+  if (item.is_locked) return Lock;
+  if (item.is_read) return Check;
+  return ChevronRight;
 };
 
 interface ContentCardProps {
@@ -48,7 +65,8 @@ interface ContentCardProps {
 }
 
 const ContentCard = ({ item, onPress }: ContentCardProps): React.JSX.Element => {
-  const { icon, color: iconBg } = CONTENT_TYPE_STYLES[item.content_type] ?? DEFAULT_STYLE;
+  const { icon: TypeIcon, color: iconBg } = CONTENT_TYPE_STYLES[item.content_type] ?? DEFAULT_STYLE;
+  const StatusIcon = getStatusIcon(item);
 
   return (
     <TouchableOpacity
@@ -71,7 +89,7 @@ const ContentCard = ({ item, onPress }: ContentCardProps): React.JSX.Element => 
         testID={`content-card-icon-${item.id}`}
         style={[styles.contentCardIcon, { backgroundColor: iconBg }]}
       >
-        <Text style={styles.contentCardIconText}>{icon}</Text>
+        <TypeIcon {...decorativeHidden()} color={CARD_TYPE_ICON_COLOR} size={CARD_TYPE_ICON_SIZE} />
       </View>
       <View style={styles.contentCardBody}>
         <Text style={styles.contentCardTitle} numberOfLines={1}>
@@ -80,7 +98,7 @@ const ContentCard = ({ item, onPress }: ContentCardProps): React.JSX.Element => 
         <Text style={styles.contentCardSubtitle}>{getSubtitle(item)}</Text>
       </View>
       <View style={styles.contentCardStatus}>
-        <Text style={styles.contentCardStatusText}>{getStatusIndicator(item)}</Text>
+        <StatusIcon {...decorativeHidden()} {...CARD_STATUS_ICON} />
       </View>
     </TouchableOpacity>
   );

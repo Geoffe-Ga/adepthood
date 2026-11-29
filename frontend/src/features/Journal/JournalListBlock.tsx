@@ -10,6 +10,12 @@
  * addressing the same code points and an anchored run is still a nested
  * ``<Text>`` inside the line's text cell.
  *
+ * A task's marker is a drawn checkbox, not a character: an open and a ticked
+ * box are the same lucide square at the same size and stroke, so ticking one
+ * changes what is inside the box and nothing about the box. (The font's own
+ * ballot-box characters came from whichever fallback face had them, at
+ * whatever size and weight that face drew each one.)
+ *
  * The marker column has one width for every item of a block, so ``9.`` and
  * ``10.`` share a text column and a nested item's text always sits its indent
  * to the right of its parent's. Nothing is measured in script: each row's
@@ -28,9 +34,10 @@
  * ``markdown*``: ``journalMarkdownPurity.test.ts`` reserves that prefix for
  * modules that import no React Native.
  */
+import { Square, SquareCheck } from 'lucide-react-native';
 import React from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
-import type { StyleProp, TextProps, TextStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { PressableProps, StyleProp, TextStyle, ViewStyle } from 'react-native';
 
 import {
   markdownRuns,
@@ -50,14 +57,32 @@ import { colors } from '@/design/tokens';
  * backend stores keeps addressing the same code points.
  */
 const JOURNAL_BULLET_GLYPH = '• ';
+/** Rows and their marker cells hang from the top-left, never centred or stretched. */
+const FLEX_START = 'flex-start';
 /** One column of rendered list indent, matching the measured indent width. */
 const JOURNAL_INDENT_COLUMN = ' ';
 
 /**
- * The checkbox a task line draws in place of the writer's hidden ``- [ ] ``.
- * Decoration like the bullet glyph: never a character in the source stream.
+ * The checkbox a task line draws in place of the writer's hidden ``- [ ] ``:
+ * one square, empty or ticked. Decoration like the bullet glyph, never a
+ * character in the source stream.
  */
-export const JOURNAL_TASK_GLYPHS = Object.freeze({ open: '☐', done: '☑' });
+export const JOURNAL_TASK_ICONS = Object.freeze({ open: Square, done: SquareCheck });
+
+/** The body size a checkbox scales from when the caller's type names none. */
+const DEFAULT_BODY_FONT_SIZE = 14;
+/** The line box a body face gets when the caller's type names no line height. */
+const DEFAULT_LINE_HEIGHT_RATIO = 1.4;
+/**
+ * A checkbox's side, in ems of the body it sits in. A lucide square inks the
+ * middle three quarters of its frame, so this draws a box about as tall as a
+ * capital letter beside it.
+ */
+const TASK_BOX_EM = 1.1;
+/** The space between a checkbox and its text, in ems: a word space, as the bullet's is. */
+const TASK_GAP_EM = 0.3;
+/** Stroke of the box and its tick: the weight of the body face's own stems. */
+const TASK_BOX_STROKE = 1.75;
 
 /** A native task glyph's transparent reach: at least 44dp without changing its ink. */
 const TASK_HIT_SLOP = Object.freeze({ top: 12, right: 14, bottom: 12, left: 14 });
@@ -74,7 +99,6 @@ export function isListBlock(block: JournalMarkdownBlock): boolean {
   return LIST_BLOCK_KINDS.has(block.kind);
 }
 
-// Native Text forwards hitSlop even though the public TextProps declaration omits it.
 interface TaskKeyEvent {
   key?: string;
   nativeEvent?: { key?: string };
@@ -82,56 +106,75 @@ interface TaskKeyEvent {
   stopPropagation: () => void;
 }
 
-type TaskGlyphProps = TextProps & {
-  hitSlop?: typeof TASK_HIT_SLOP;
+// Pressable forwards onKeyDown to its host even though PressableProps omits it.
+type TaskBoxProps = PressableProps & {
   onKeyDown?: (_event: TaskKeyEvent) => void;
 };
-const TaskGlyph = Text as React.ComponentType<TaskGlyphProps>;
+const TaskBox = Pressable as React.ComponentType<TaskBoxProps>;
 
 /** A read-mode task press, addressed by the source line's code-point start. */
 export type TaskPress = (_lineStart: number) => void;
 
-/** Keep feed/source task glyphs truly inert when there is no finished-page handler. */
-function taskOnPress(onTaskPress: TaskPress | undefined, lineStart: number): TextProps['onPress'] {
-  if (onTaskPress == null) return undefined;
+/** A press on the box ticks the task and goes no further (the row may sit in an anchor). */
+function taskOnPress(onTaskPress: TaskPress, lineStart: number): PressableProps['onPress'] {
   return (event) => {
     event?.stopPropagation();
     onTaskPress(lineStart);
   };
 }
 
-/** A span with checkbox semantics needs the native checkbox keyboard contract too. */
-function taskOnKeyDown(
-  onTaskPress: TaskPress | undefined,
-  lineStart: number,
-): TaskGlyphProps['onKeyDown'] {
-  if (onTaskPress == null) return undefined;
+/**
+ * The Space half of the checkbox keyboard contract. A pressable already answers
+ * Enter on every platform; on the web it answers Space only for a button role,
+ * so a checkbox has to take Space itself. Enter is left alone here, or it would
+ * tick the box twice.
+ */
+function taskOnKeyDown(onTaskPress: TaskPress, lineStart: number): TaskBoxProps['onKeyDown'] {
   return (event) => {
     const key = event.key ?? event.nativeEvent?.key;
-    if (key !== ' ' && key !== 'Enter') return;
+    if (key !== ' ') return;
     event.preventDefault();
     event.stopPropagation();
     onTaskPress(lineStart);
   };
 }
 
-/** RN Web drops Text's checkbox state unless its ARIA spelling is explicit. */
-function taskStateProps(interactive: boolean, checked: boolean): TextProps {
-  if (!interactive) return {};
+/** RN Web drops a checkbox's state unless its ARIA spelling is explicit. */
+function taskStateProps(checked: boolean): PressableProps {
   const native = { accessibilityState: { checked } };
   if (Platform.OS !== 'web') return native;
-  return { ...native, 'aria-checked': checked } as TextProps;
+  return { ...native, 'aria-checked': checked } as PressableProps;
 }
 
-/** What a list line draws in its marker column, gap included. */
+/** The checkbox box of a block: its side, and the cell it is centred in. */
+interface TaskBoxMetrics {
+  size: number;
+  /** One line of the body tall, so the box sits on the item's first line. */
+  cell: ViewStyle;
+}
+
+/** Size a checkbox from the body type beside it, so it grows with the text. */
+function taskBoxMetrics(textStyle: StyleProp<TextStyle>): TaskBoxMetrics {
+  const flat = StyleSheet.flatten(textStyle) ?? {};
+  const fontSize = flat.fontSize ?? DEFAULT_BODY_FONT_SIZE;
+  const size = Math.round(fontSize * TASK_BOX_EM);
+  return {
+    size,
+    cell: {
+      width: size + Math.round(fontSize * TASK_GAP_EM),
+      height: flat.lineHeight ?? Math.round(fontSize * DEFAULT_LINE_HEIGHT_RATIO),
+    },
+  };
+}
+
+/** What a bullet or numbered line draws in its marker column, gap included. */
 function listMarkerText(document: JournalMarkdownDocument, line: JournalMarkdownLine): string {
   if (line.kind === 'ordered') {
     // As typed (``3.`` / ``3)``). The separator after the delimiter may be a
     // tab; a space is drawn instead.
     return `${document.chars.slice(line.indentEnd, line.contentStart - 1).join('')} `;
   }
-  if (line.kind !== 'task') return JOURNAL_BULLET_GLYPH;
-  return `${line.taskChecked === true ? JOURNAL_TASK_GLYPHS.done : JOURNAL_TASK_GLYPHS.open} `;
+  return JOURNAL_BULLET_GLYPH;
 }
 
 /**
@@ -145,9 +188,13 @@ function markerShape(marker: string): string {
   return marker.replaceAll(/\d/gu, '0');
 }
 
-/** The block's distinct marker shapes, in the order they first appear. */
+/**
+ * The block's distinct marker shapes, in the order they first appear. A task
+ * block has none: every checkbox is the same box, so its column needs no sizer.
+ */
 function markerShapes(document: JournalMarkdownDocument, block: JournalMarkdownBlock): string[] {
   const shapes: string[] = [];
+  if (block.kind === 'task') return shapes;
   for (const line of block.lines) {
     // A continuation line has no marker; it borrows the column its item sized.
     if (line.owner != null) continue;
@@ -175,47 +222,60 @@ interface MarkerProps {
   placed: boolean;
 }
 
-/** A task line's glyph, plain in feeds and a checkbox on the finished page. */
-function TaskMarker({ layout, line, text, placed }: MarkerProps): React.JSX.Element {
+interface TaskMarkerProps {
+  layout: ListBlockLayout;
+  line: JournalMarkdownLine;
+}
+
+/**
+ * A task line's checkbox: a plain picture in feeds, a control on the finished
+ * page. Open or ticked it is the same square in the same cell, so a block of
+ * mixed tasks keeps one column and ticking one moves nothing.
+ */
+function TaskMarker({ layout, line }: TaskMarkerProps): React.JSX.Element {
   const { document, textStyle, onTaskPress } = layout;
   const checked = line.taskChecked === true;
-  const interactive = onTaskPress != null;
+  const { size, cell } = taskBoxMetrics(textStyle);
+  const Icon = checked ? JOURNAL_TASK_ICONS.done : JOURNAL_TASK_ICONS.open;
+  const testID = `journal-markdown-checkbox-${line.start}`;
+  const box = (
+    <View style={[styles.taskCell, cell]}>
+      <Icon
+        {...decorativeHidden()}
+        color={colors.paper.inkSoft}
+        size={size}
+        strokeWidth={TASK_BOX_STROKE}
+      />
+    </View>
+  );
+  if (onTaskPress == null) return <View testID={testID}>{box}</View>;
   const label = markdownRuns(document, line.contentStart, line.end)
     .map((run) => run.text)
     .join('')
     .trim();
   return (
-    <TaskGlyph
-      selectable={false}
-      style={[
-        textStyle,
-        styles.taskGlyph,
-        interactive && styles.taskTarget,
-        placed && styles.placedStart,
-      ]}
+    <TaskBox
+      style={styles.taskTarget}
       onPress={taskOnPress(onTaskPress, line.start)}
       onKeyDown={taskOnKeyDown(onTaskPress, line.start)}
-      accessibilityRole={interactive ? 'checkbox' : undefined}
-      {...taskStateProps(interactive, checked)}
-      accessibilityLabel={interactive ? label || 'Task item' : undefined}
-      hitSlop={!interactive || Platform.OS === 'web' ? undefined : TASK_HIT_SLOP}
-      testID={`journal-markdown-checkbox-${line.start}`}
+      accessibilityRole="checkbox"
+      {...taskStateProps(checked)}
+      accessibilityLabel={label || 'Task item'}
+      hitSlop={Platform.OS === 'web' ? undefined : TASK_HIT_SLOP}
+      testID={testID}
     >
-      {text}
-    </TaskGlyph>
+      {box}
+    </TaskBox>
   );
 }
 
 /** The style a marker of this kind adds to the body type (its sizers wear it too). */
 function markerStyle(kind: JournalMarkdownLine['kind']): TextStyle | null {
-  if (kind === 'ordered') return styles.ordinal;
-  return kind === 'task' ? styles.taskGlyph : null;
+  return kind === 'ordered' ? styles.ordinal : null;
 }
 
-/** The visible marker of one row: a checkbox, the writer's number, or a bullet. */
-function Marker(props: MarkerProps): React.JSX.Element {
-  const { layout, line, text, placed } = props;
-  if (line.kind === 'task') return <TaskMarker {...props} />;
+/** The visible text marker of one row: the writer's number, or a bullet. */
+function Marker({ layout, line, text, placed }: MarkerProps): React.JSX.Element {
   const ordered = line.kind === 'ordered';
   return (
     <Text
@@ -270,6 +330,26 @@ function Sizers({
 }
 
 /**
+ * The marker column of a task row: the checkbox, or -- on a continuation line
+ * (#3800) -- an empty cell of the same width, so its text starts under the
+ * item's.
+ */
+function TaskColumn({ layout, line }: TaskMarkerProps): React.JSX.Element {
+  return (
+    <View
+      style={[styles.markerColumn, layout.onTaskPress != null && styles.markerColumnRaised]}
+      testID={`journal-markdown-item-marker-${line.start}`}
+    >
+      {line.owner == null ? (
+        <TaskMarker layout={layout} line={line} />
+      ) : (
+        <View style={taskBoxMetrics(layout.textStyle).cell} />
+      )}
+    </View>
+  );
+}
+
+/**
  * The marker column of one row: as wide as the widest marker shape in the
  * block, with the row's own marker on it.
  *
@@ -279,6 +359,7 @@ function Sizers({
  */
 function MarkerColumn({ layout, line, shapes }: MarkerColumnProps): React.JSX.Element {
   const item = line.owner ?? line;
+  if (item.kind === 'task') return <TaskColumn layout={layout} line={line} />;
   const text = line.owner == null ? listMarkerText(layout.document, line) : null;
   // The block's only shape, and exactly this marker: it sizes itself.
   const sizesItself = shapes.length === 1 && shapes[0] === text;
@@ -349,12 +430,12 @@ export function renderListRows(
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: FLEX_START,
   },
   /** Never squeezed by a long item; its width is its widest child's. */
   markerColumn: {
     flexShrink: 0,
-    alignItems: 'flex-start',
+    alignItems: FLEX_START,
   },
   /** Keeps a pressable glyph's padded reach above the text cell beside it. */
   markerColumnRaised: {
@@ -387,9 +468,10 @@ const styles = StyleSheet.create({
     top: 0,
     right: 0,
   },
-  /** A task's checkbox glyph: soft ink, like the writer's own marker would be. */
-  taskGlyph: {
-    color: colors.paper.inkSoft,
+  /** The checkbox sits at the column's leading edge, centred on the first line. */
+  taskCell: {
+    alignItems: FLEX_START,
+    justifyContent: 'center',
   },
   /** Padding plus cancelling margins expands the web DOM box without moving its ink. */
   taskTarget: {
