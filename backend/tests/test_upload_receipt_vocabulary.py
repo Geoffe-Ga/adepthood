@@ -58,9 +58,15 @@ def _model_check_text() -> str:
     return str(check.sqltext)
 
 
-def test_only_a_busy_vault_is_unsettled() -> None:
-    """A wait is not an answer; every other outcome, ``unsupported_source`` included, is."""
-    assert frozenset({VaultUploadStatus.VAULT_BUSY}) == UNSETTLED_VAULT_STATUSES
+def test_only_the_two_waits_are_unsettled() -> None:
+    """A wait is not an answer; every other outcome, ``unsupported_source`` included, is.
+
+    The two waits are a busy vault (#3770) and an unresponsive one (#3852).
+    """
+    assert (
+        frozenset({VaultUploadStatus.VAULT_BUSY, VaultUploadStatus.VAULT_UNRESPONSIVE})
+        == UNSETTLED_VAULT_STATUSES
+    )
 
 
 def test_the_recordable_statuses_are_every_settled_outcome() -> None:

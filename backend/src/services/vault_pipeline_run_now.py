@@ -36,6 +36,7 @@ from services.creek_vault_pipeline import (
     drive_vault_pipeline,
     pipeline_pass_in_flight,
 )
+from services.seed_run_activity import seed_run_sending
 
 
 class RunNowRefusal(enum.StrEnum):
@@ -47,20 +48,40 @@ class RunNowRefusal(enum.StrEnum):
         PIPELINE_UNSUPPORTED: The vault answers but does not advertise the
             batch pipeline, so there is no pass to run.
         ALREADY_RUNNING: A pass is already going for this account.
+        SEED_RUN_ACTIVE: This account's Seed run is still sending documents
+            (#3855). A whole-corpus pass beside it would fight it for the same
+            small vault, so the press waits until the run settles.
     """
 
     NOT_CONNECTED = "vault_not_connected"
     VAULT_UNAVAILABLE = "vault_unavailable"
     PIPELINE_UNSUPPORTED = "pipeline_unsupported"
     ALREADY_RUNNING = "pipeline_already_running"
+    SEED_RUN_ACTIVE = "seed_run_active"
+
+
+async def _refusal_before_dialling(
+    session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
+) -> RunNowRefusal | None:
+    """The refusals this side can decide without asking the vault anything.
+
+    The Seed-run check is here, before the handshake, so a vault a Seed run is
+    easing off is not woken for a press that would be refused anyway (#3855).
+    """
+    if not reaches_a_vault(client):
+        return RunNowRefusal.NOT_CONNECTED
+    if await seed_run_sending(session, user_id):
+        return RunNowRefusal.SEED_RUN_ACTIVE
+    return None
 
 
 async def _refusal(
     session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
 ) -> RunNowRefusal | None:
     """Why this account's vault cannot take a pass now, or ``None`` when it can."""
-    if not reaches_a_vault(client):
-        return RunNowRefusal.NOT_CONNECTED
+    local = await _refusal_before_dialling(session, client, user_id)
+    if local is not None:
+        return local
     handshake = await client.handshake()
     if not handshake.available:
         return RunNowRefusal.VAULT_UNAVAILABLE

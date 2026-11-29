@@ -124,6 +124,7 @@ from services.creek_vault_pipeline import (
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
+from services.journal_vault_write import close_deferred_journal_writes
 from services.journal_withdrawal_note import resume_detached_withdrawal_notes
 from services.managed_vault_rollout import (
     ManagedVaultRolloutState,
@@ -1219,6 +1220,9 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # running and the next lifespan's recovery loop resumes them.
     await close_corpus_sort_tasks()
     await close_bulk_import_tasks()
+    # A journal save's off-request replication (#3856): cancelled, and the entry
+    # stays saved exactly as a degraded write leaves it.
+    await close_deferred_journal_writes()
 
     # The pooled Creek Vault connection must not outlive the app: closing it on
     # shutdown releases its sockets deterministically instead of leaving an open

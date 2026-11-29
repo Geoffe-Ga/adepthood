@@ -860,6 +860,7 @@ async def machine(
     # Every crash cell signs up a fresh account per boundary.
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
     monkeypatch.delenv(RESTORE_SUPPRESSION_REQUIRED_ENV_VAR, raising=False)
     monkeypatch.delenv(RESTORE_ID_ENV_VAR, raising=False)
     ledger = Ledger()

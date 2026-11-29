@@ -104,6 +104,8 @@ export interface SeedRunController {
   isPaused: boolean;
   /** Whether the next document is waiting out a busy vault (#3770). */
   isWaitingOnVault: boolean;
+  /** Whether the run is giving a slow vault room: backing off, or paused (#3853). */
+  isCatchingUp: boolean;
   /**
    * Whether anything in this run was held back for want of the upload consent.
    *
@@ -238,6 +240,7 @@ export function useSeedRun(): SeedRunController {
     isSending,
     isPaused: items.some((item) => item.status === 'waiting'),
     isWaitingOnVault: items.some((item) => item.status === 'vault_waiting'),
+    isCatchingUp: items.some((item) => item.status === 'vault_catching_up'),
     needsConsent: items.some((item) => item.status === 'consent_required'),
   };
 }

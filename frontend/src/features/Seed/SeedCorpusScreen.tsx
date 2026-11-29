@@ -364,7 +364,9 @@ const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): Re
       </Text>
       <ChooseButton onPress={() => void run.choose()} disabled={false} />
       <SeedFolderSection folder={folder} />
-      <SeedProgress line={seedProgressLine(run.tally, run.isPaused, run.isWaitingOnVault)} />
+      <SeedProgress
+        line={seedProgressLine(run.tally, run.isPaused, run.isWaitingOnVault, run.isCatchingUp)}
+      />
       <SeedQueueControls run={run} />
       {run.notice ? (
         <Text style={styles.notice} testID="seed-notice">

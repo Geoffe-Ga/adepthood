@@ -68,8 +68,9 @@ class VaultImportResult:
     vault's own vocabulary reaches the caller as the vault said it, because a
     second set of words for one outcome is a second thing to keep true.
 
-    ``retry_after_seconds`` is the wait a ``vault_busy`` answer names (#3770),
-    and ``None`` for every other status.
+    ``retry_after_seconds`` is the wait a ``vault_busy`` (#3770) or
+    ``vault_unresponsive`` (#3852) answer names, and ``None`` for every other
+    status.
     """
 
     status: VaultUploadStatus

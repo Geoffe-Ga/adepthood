@@ -27,6 +27,11 @@
  *
  * `unsupported_source` is the vault refusing the file's type with a 415
  * (#3771): nothing was kept, and the same file is refused the same way.
+ *
+ * `vault_unresponsive` is settled only once the run has backed off from a
+ * vault that never answered as many times as it will (#3852), or has stopped
+ * for now because the vault did not catch up. Nobody can say whether it
+ * arrived, and it can go again: the same file updates in place.
  */
 export type VaultSeedStatus =
   | 'ingested'
@@ -34,7 +39,8 @@ export type VaultSeedStatus =
   | 'capability_unsupported'
   | 'degraded'
   | 'vault_busy'
-  | 'unsupported_source';
+  | 'unsupported_source'
+  | 'vault_unresponsive';
 
 /**
  * The outcomes answered when no vault took the document.
@@ -139,12 +145,21 @@ export type SettledSeedStatus = VaultSeedStatus | CorpusSeedStatus | LocalSeedSt
  * answered that it was busy, so the document waits out the time it named and
  * goes again. Its own status, because "pausing for the pace" and "waiting for
  * your vault" are different things to be told.
+ *
+ * `vault_catching_up` is the third hold (#3852, #3853): the vault has been
+ * slow to answer, so the run is backing off. It is either waiting out a
+ * lengthening pause before sending the same document again, or the whole run
+ * has paused until a cheap check finds the vault answering again. Nothing of
+ * it is in flight, and nothing about it has failed.
  */
 export type SeedItemStatus =
-  'queued' | 'waiting' | 'vault_waiting' | 'uploading' | SettledSeedStatus;
+  'queued' | 'waiting' | 'vault_waiting' | 'vault_catching_up' | 'uploading' | SettledSeedStatus;
 
-/** What a held document is waiting on: the upload pace, or a busy vault (#3770). */
-export type SeedWaitCause = 'pace' | 'vault';
+/**
+ * What a held document is waiting on: the upload pace, a busy vault (#3770), or
+ * a vault that is catching up (#3852).
+ */
+export type SeedWaitCause = 'pace' | 'vault' | 'catching_up';
 
 /** The per-document working record. */
 export interface SeedItem {
@@ -203,7 +218,11 @@ const LANDED_STATUSES: readonly SeedItemStatus[] = ['ingested', 'in_corpus'];
  * request whose own answer was lost. Counted apart from the refusals because
  * "didn't go over" would be a claim about these that nothing can check.
  */
-const UNCONFIRMED_STATUSES: readonly SeedItemStatus[] = ['degraded', 'unconfirmed'];
+const UNCONFIRMED_STATUSES: readonly SeedItemStatus[] = [
+  'degraded',
+  'unconfirmed',
+  'vault_unresponsive',
+];
 
 /**
  * Every outcome counted as skipped rather than failed (#3771): the files a
@@ -244,6 +263,7 @@ const RETRYABLE_STATUSES: readonly SeedItemStatus[] = [
   'unconfirmed',
   'degraded',
   'vault_unavailable',
+  'vault_unresponsive',
 ];
 
 /** Whether a document that settled this way may be sent again by a retry. */
@@ -261,7 +281,8 @@ export const EMPTY_SEED_RUN: SeedRunState = { order: [], items: {} };
  *  - `start`  — mark a `queued` document in flight.
  *  - `settle` — record a document's terminal outcome.
  *  - `wait`   — hold a queued or in-flight document for a moment (#3556), for
- *               the pace or, with `cause: 'vault'`, for a busy vault (#3770).
+ *               the pace or, with `cause: 'vault'`, for a busy vault (#3770),
+ *               or with `cause: 'catching_up'`, for a slow one (#3852).
  *  - `cancel` — stop the run: everything still queued or waiting settles as never
  *               sent; with `ids`, only those documents (one batch, #3772).
  *  - `requeue` — queue settled documents again, only those a retry may send.
@@ -281,13 +302,24 @@ const UNSETTLED_STATUSES: readonly SeedItemStatus[] = [
   'queued',
   'waiting',
   'vault_waiting',
+  'vault_catching_up',
   'uploading',
 ];
 
-/** The two holds: a document between attempts, waiting on the pace or the vault. */
+/** The holds a document can sit in between attempts. */
+const HELD_STATUSES: readonly SeedItemStatus[] = ['waiting', 'vault_waiting', 'vault_catching_up'];
+
+/** Whether a document is held between attempts: on the pace, a busy vault, or one catching up. */
 function isHeld(status: SeedItemStatus | undefined): boolean {
-  return status === 'waiting' || status === 'vault_waiting';
+  return status !== undefined && HELD_STATUSES.includes(status);
 }
+
+/** The status each wait cause holds a document in. */
+const HELD_STATUS_BY_CAUSE: Readonly<Record<SeedWaitCause, SeedItemStatus>> = {
+  pace: 'waiting',
+  vault: 'vault_waiting',
+  catching_up: 'vault_catching_up',
+};
 
 /** Whether a status is terminal — nothing further will happen to the document. */
 function isSettled(status: SeedItemStatus): boolean {
@@ -331,7 +363,7 @@ function applyStart(state: SeedRunState, id: string): SeedRunState {
 function applyWait(state: SeedRunState, id: string, cause: SeedWaitCause): SeedRunState {
   const item = state.items[id];
   if (!item || isSettled(item.status)) return state;
-  return withItem(state, { ...item, status: cause === 'vault' ? 'vault_waiting' : 'waiting' });
+  return withItem(state, { ...item, status: HELD_STATUS_BY_CAUSE[cause] });
 }
 
 /** `requeue`: settled documents a retry may send go back in line; nothing else moves. */

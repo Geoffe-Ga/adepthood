@@ -2073,7 +2073,7 @@
                 "type": "null"
               }
             ],
-            "description": "For vault_status vault_busy only: whole seconds to wait before sending the same document again. The vault was busy and kept nothing; the wait is the one its Retry-After named, or 30 when it named none.",
+            "description": "For the two waits only, vault_busy and vault_unresponsive: whole seconds to wait before sending the same document again. A busy vault kept nothing, and the wait is the one its Retry-After named, or 30 when it named none. An unresponsive vault never answered (a timeout or a dropped connection), so the document may or may not have arrived; resending is safe because the upload is idempotent, and the wait is 15.",
             "title": "Retry After Seconds"
           },
           "stored": {
@@ -2088,6 +2088,12 @@
             },
             "title": "Tags",
             "type": "array"
+          },
+          "vault_pass_running": {
+            "default": false,
+            "description": "For a vault destination: whether a pipeline pass (classification or linking) is queued or running over this account's vault right now. A client sending many documents slows its pace while it is, so the two do not fight over one vault. Always false for a corpus destination.",
+            "title": "Vault Pass Running",
+            "type": "boolean"
           },
           "vault_ref": {
             "anyOf": [
@@ -12909,14 +12915,15 @@
         "type": "string"
       },
       "VaultUploadStatus": {
-        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.",
+        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.\n\n``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and\nno answer came back: the upload timed out or its connection dropped, or the\ncapability probe before it timed out. It is ambiguous where ``VAULT_BUSY``\nis not, because the vault may have kept the document and lost only its\nreply. But the upload is idempotent by ``external_id``, so it is answered\nas a wait, with ``retry_after_seconds``, and the caller sends the same\ndocument again. It is apart from ``DEGRADED`` because that one settles\nthe document. A starved vault answers nothing at all, and settling each\ndocument while sending the next at full pace is how the 2026-11-29\nincident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.",
         "enum": [
           "accepted",
           "vault_unavailable",
           "capability_unsupported",
           "degraded",
           "vault_busy",
-          "unsupported_source"
+          "unsupported_source",
+          "vault_unresponsive"
         ],
         "title": "VaultUploadStatus",
         "type": "string"

@@ -223,6 +223,7 @@ async def _owner_and_an_empty_registry(db_session: AsyncSession) -> AsyncGenerat
 def _short_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every backoff and poll in these scenarios is milliseconds, not seconds."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(hold, "FOREIGN_PASS_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(hold, "FOREIGN_PASS_POLL_MAX_SECONDS", _FAST)

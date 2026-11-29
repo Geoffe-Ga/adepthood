@@ -15,6 +15,14 @@
  * goes again, and none of it is charged against the pace. Those waits have
  * their own bound, {@link MAX_SEED_VAULT_BUSY_WAITS}.
  *
+ * **Patient with a vault that never answered (#3852), and easy on one that is
+ * struggling (#3853).** A `vault_unresponsive` answer is backed off from, with
+ * the wait doubling each time, and the same document goes again, on its own
+ * bound, {@link MAX_SEED_VAULT_UNRESPONSIVE_WAITS}. Every answer is also read
+ * by the queue's {@link VaultBackpressure}. Slow or strained answers widen the
+ * gap between sends, a run of strained ones pauses everything until a cheap
+ * check finds the vault answering again, and the pace then recovers gradually.
+ *
  * Two signals, because stopping and taking back are different acts. `signal`
  * stops the waits: a person stopping a batch never un-sends the document
  * already with the server. `requestSignal` reaches the request itself, and only
@@ -23,20 +31,29 @@
  * PRIVACY: a document's bytes live in {@link attemptSeedDocument}'s local scope
  * for the length of its own request. Nothing about them enters the run state.
  */
-import { attemptSeedDocument, type SeedAttempt } from './importSeedDocument';
+import { attemptSeedDocument, decidedOnDevice, type SeedAttempt } from './importSeedDocument';
 import type { PickedDocument } from './pickSeedDocuments';
 import { MAX_SEED_DOCUMENT_BYTES } from './readSeedDocument';
+import {
+  HEALTHY_PROBE_MS,
+  MAX_VAULT_PAUSE_MS,
+  VAULT_RECOVERY_PROBE_INTERVAL_MS,
+  vaultSignalFor,
+  type VaultBackpressure,
+} from './seedBackpressure';
 import type { SeedEntry, SeedRunAction, SeedWaitCause, SettledSeedStatus } from './seedRun';
 import {
   MAX_SEED_RATE_LIMIT_WAITS,
   MAX_SEED_VAULT_BUSY_WAITS,
+  MAX_SEED_VAULT_UNRESPONSIVE_WAITS,
   rateLimitWaitMs,
   vaultBusyWaitMs,
+  vaultUnresponsiveWaitMs,
   waitOrStop,
   type SeedUploadPacer,
 } from './seedUploadPacing';
 
-import type { JournalClassification } from '@/api';
+import { vault, type JournalClassification } from '@/api';
 
 /**
  * One document the queue is sending: its run entry, its picked handle, and the
@@ -60,8 +77,28 @@ export interface SendContext {
   /** Aborts the request itself; signing out only (#3772). */
   requestSignal: AbortSignal;
   pacer: SeedUploadPacer;
+  /** The queue's reading of its vault's health, and the spacing it asks for (#3853). */
+  backpressure: VaultBackpressure;
+  /** A cheap check of the vault, true once it answers healthily again (#3853). */
+  probe: () => Promise<boolean>;
   /** The id every document of this queue run is sent with (#3770). */
   runId: string;
+}
+
+/**
+ * The one cheap check a paused run makes: a single vault handshake through
+ * `POST /vault/connection/check`. Healthy means reachable, and answered
+ * quickly. A refusal, a 429 from the check's own budget, or a slow answer
+ * all mean "not yet".
+ */
+export async function probeVaultRecovered(clock: () => number = Date.now): Promise<boolean> {
+  const startedAt = clock();
+  try {
+    const answer = await vault.checkReachability();
+    return answer.state === 'reachable' && clock() - startedAt <= HEALTHY_PROBE_MS;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -105,18 +142,62 @@ async function holdFor(
   return waitOrStop(ms, context.signal);
 }
 
+/** Whether a paused run may send: the vault caught up, it did not, or the send stopped. */
+type VaultReadiness = 'go' | 'stopped' | 'cancelled';
+
 /**
- * Wait for the pace to allow a send, then make one attempt. Null when the send
- * stopped during the wait, so the document never went.
+ * Hold a document while the run is paused for its vault (#3853), checking on
+ * the vault every {@link VAULT_RECOVERY_PROBE_INTERVAL_MS} until it answers
+ * healthily, or until {@link MAX_VAULT_PAUSE_MS} have passed and the run stops
+ * for now. A run that is not paused goes at once.
+ */
+async function vaultReady(id: string, context: SendContext): Promise<VaultReadiness> {
+  const { backpressure } = context;
+  if (backpressure.phase() === 'stopped') return 'stopped';
+  if (backpressure.phase() === 'flowing') return 'go';
+  context.dispatch({ type: 'wait', id, cause: 'catching_up' });
+  const pausedAt = Date.now();
+  for (;;) {
+    if (!(await waitOrStop(VAULT_RECOVERY_PROBE_INTERVAL_MS, context.signal))) return 'cancelled';
+    if (await context.probe()) {
+      backpressure.resume();
+      return 'go';
+    }
+    if (Date.now() - pausedAt >= MAX_VAULT_PAUSE_MS) {
+      backpressure.stop();
+      return 'stopped';
+    }
+  }
+}
+
+/**
+ * The longer of the two spacings: the upload limit's, and the vault's own. The
+ * vault's is shown as catching up, the limit's as pacing.
+ */
+function spacing(context: SendContext): NextWait {
+  const paceMs = context.pacer.delayMs();
+  const vaultMs = context.backpressure.delayMs();
+  return vaultMs > paceMs ? { ms: vaultMs, cause: 'catching_up' } : { ms: paceMs, cause: 'pace' };
+}
+
+/**
+ * Wait for the vault and the pace to allow a send, then make one attempt and
+ * read what its answer says about the vault. Null when the send stopped during
+ * a wait, so the document never went. A run stopped for now settles the
+ * document as `vault_unresponsive` without sending it.
  */
 async function pacedAttempt(
   id: string,
   queued: SendableDocument,
   context: SendContext,
 ): Promise<SeedAttempt | null> {
-  const paceMs = context.pacer.delayMs();
-  if (paceMs > 0 && !(await holdFor(id, paceMs, context))) return null;
+  const readiness = await vaultReady(id, context);
+  if (readiness === 'cancelled') return null;
+  if (readiness === 'stopped') return decidedOnDevice('vault_unresponsive');
+  const wait = spacing(context);
+  if (wait.ms > 0 && !(await holdFor(id, wait.ms, context, wait.cause))) return null;
   context.dispatch({ type: 'start', id });
+  const sentAt = Date.now();
   const attempt = await attemptSeedDocument(
     queued.document,
     queued.tier,
@@ -124,6 +205,8 @@ async function pacedAttempt(
     context.requestSignal,
   );
   if (attempt.answered) context.pacer.record();
+  const signal = attempt.sent ? vaultSignalFor(attempt.status, Date.now() - sentAt) : null;
+  if (signal !== null) context.backpressure.observe(signal, attempt.passRunning);
   return attempt;
 }
 
@@ -131,6 +214,7 @@ async function pacedAttempt(
 interface WaitsTaken {
   rateLimit: number;
   vaultBusy: number;
+  vaultUnresponsive: number;
 }
 
 /** One wait a document will take before its next attempt. */
@@ -145,6 +229,13 @@ interface NextWait {
  * asking for longer than the run will sit through.
  */
 function nextWait(attempt: SeedAttempt, taken: WaitsTaken): NextWait | null {
+  if (attempt.status === 'vault_unresponsive') {
+    // A document the run settled without sending (stopped for now) is not waited on.
+    if (!attempt.sent || taken.vaultUnresponsive >= MAX_SEED_VAULT_UNRESPONSIVE_WAITS) return null;
+    const ms = vaultUnresponsiveWaitMs(attempt.retryAfterSeconds, taken.vaultUnresponsive);
+    taken.vaultUnresponsive += 1;
+    return { ms, cause: 'catching_up' };
+  }
   if (attempt.status === 'vault_busy') {
     if (taken.vaultBusy >= MAX_SEED_VAULT_BUSY_WAITS) return null;
     taken.vaultBusy += 1;
@@ -160,8 +251,8 @@ function nextWait(attempt: SeedAttempt, taken: WaitsTaken): NextWait | null {
 }
 
 /**
- * Send one document, waiting out a 429 or a busy vault a bounded number of
- * times each, and answer the status it settles on. A wait cut short by the send
+ * Send one document, waiting out a 429, a busy vault or an unresponsive one a
+ * bounded number of times each, and answer the status it settles on. A wait cut short by the send
  * stopping settles as `cancelled`: the refused attempt kept nothing, and no
  * other was made.
  */
@@ -170,7 +261,7 @@ export async function sendOne(
   queued: SendableDocument,
   context: SendContext,
 ): Promise<SettledSeedStatus> {
-  const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0 };
+  const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0, vaultUnresponsive: 0 };
   let attempt = await pacedAttempt(id, queued, context);
   while (attempt !== null) {
     const wait = nextWait(attempt, taken);

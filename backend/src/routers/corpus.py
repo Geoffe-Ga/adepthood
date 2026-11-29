@@ -149,7 +149,11 @@ from services.corpus_import import (
 )
 from services.corpus_invitation import InvitationOffer, dismiss_invitation, load_invitation
 from services.corpus_sort_run import count_unsorted, latest_run, start_or_join
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+    drive_vault_pipeline,
+    pipeline_pass_in_flight,
+)
 from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
@@ -445,7 +449,9 @@ async def put_corpus_invitation(
     return _invitation_response(offer)
 
 
-def _vault_response(result: VaultImportResult) -> DocumentImportResponse:
+def _vault_response(
+    result: VaultImportResult, *, pass_running: bool = False
+) -> DocumentImportResponse:
     """Render a vault answer, in the vault path's own shipped copy.
 
     The sentence is not rewritten for this surface: it is the vault's own
@@ -459,6 +465,7 @@ def _vault_response(result: VaultImportResult) -> DocumentImportResponse:
         vault_ref=result.vault_ref,
         tags=list(result.tags),
         retry_after_seconds=result.retry_after_seconds,
+        vault_pass_running=pass_running,
         message=UPLOAD_MESSAGES[result.status],
     )
 
@@ -479,7 +486,9 @@ def _corpus_response(result: CorpusImportResult) -> DocumentImportResponse:
     )
 
 
-def _to_import_response(result: DocumentImportResult) -> DocumentImportResponse:
+def _to_import_response(
+    result: DocumentImportResult, *, pass_running: bool = False
+) -> DocumentImportResponse:
     """Render whichever of the two answers this import produced.
 
     Dispatched on the result's own type rather than on a nullable field, so the
@@ -487,7 +496,7 @@ def _to_import_response(result: DocumentImportResult) -> DocumentImportResponse:
     unhandled.
     """
     if isinstance(result, VaultImportResult):
-        return _vault_response(result)
+        return _vault_response(result, pass_running=pass_running)
     return _corpus_response(result)
 
 
@@ -583,6 +592,11 @@ async def import_corpus_document(
             raise payload_too_large("managed_document_too_large") from None
         record_upload_receipt(session, document, result)
         await session.commit()
+        # Read after the commit, from this account's own rows: a Seed run that
+        # learns a pass is going slows down rather than fighting it (#3855).
+        pass_running = isinstance(result, VaultImportResult) and await pipeline_pass_in_flight(
+            session, user_id
+        )
         if _drives_inline(payload, result):
             with forwarding_provider_key(vault.relay_key):
                 await drive_vault_pipeline(
@@ -591,7 +605,7 @@ async def import_corpus_document(
                     user_id=user_id,
                     trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
                 )
-    return _to_import_response(result)
+    return _to_import_response(result, pass_running=pass_running)
 
 
 def _bulk_run_response(run: VaultBulkImportRun | None) -> BulkImportRunResponse | None:

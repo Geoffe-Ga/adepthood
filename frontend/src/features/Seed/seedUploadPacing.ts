@@ -27,6 +27,13 @@
  * run waits it out and sends the same document again -- and its waits are
  * counted on their own budget, {@link MAX_SEED_VAULT_BUSY_WAITS}, so a long
  * pass on the vault never spends the allowance meant for this endpoint's limit.
+ *
+ * **An unresponsive vault is a third wait (#3852).** The server answers
+ * `vault_unresponsive` when the vault never answered the upload: a timeout or a
+ * dropped connection. The document may have arrived, and sending it again is
+ * safe because the upload is idempotent. So the run backs off, the wait doubling
+ * each time and capped ({@link vaultUnresponsiveWaitMs}), and sends the same
+ * document again, on its own budget, {@link MAX_SEED_VAULT_UNRESPONSIVE_WAITS}.
  */
 
 /** Uploads the endpoint admits per window: `UPLOAD_RATE_LIMIT = "20/minute"`. */
@@ -143,4 +150,33 @@ export function vaultBusyWaitMs(retryAfterSeconds: number | null): number {
   if (retryAfterSeconds === null) return VAULT_BUSY_FALLBACK_WAIT_MS;
   const waitMs = Math.max(MIN_RATE_LIMIT_WAIT_MS, retryAfterSeconds * MS_PER_SECOND);
   return Math.min(waitMs, MAX_SEED_RATE_LIMIT_WAIT_MS);
+}
+
+/**
+ * How many times one document backs off from a vault that never answered
+ * before it settles as `vault_unresponsive` (#3852). Each wait is longer than
+ * the last ({@link vaultUnresponsiveWaitMs}), so six of them cover about seven
+ * minutes of a vault catching up. That is a separate count from the other two,
+ * so no kind of wait spends another's allowance.
+ */
+export const MAX_SEED_VAULT_UNRESPONSIVE_WAITS = 6;
+
+/** The first back-off from an unresponsive vault: the server's own default. */
+export const VAULT_UNRESPONSIVE_BASE_WAIT_MS = 15 * MS_PER_SECOND;
+
+/** The longest single back-off from an unresponsive vault. */
+export const VAULT_UNRESPONSIVE_MAX_WAIT_MS = 2 * SEED_UPLOAD_WINDOW_MS;
+
+/**
+ * How long to back off from an unresponsive vault before sending the same
+ * document again (#3852): capped exponential on how many waits this document
+ * has already taken, and never shorter than the wait the server named.
+ */
+export function vaultUnresponsiveWaitMs(
+  retryAfterSeconds: number | null,
+  waitsTaken: number,
+): number {
+  const backoffMs = VAULT_UNRESPONSIVE_BASE_WAIT_MS * 2 ** waitsTaken;
+  const namedMs = retryAfterSeconds === null ? 0 : retryAfterSeconds * MS_PER_SECOND;
+  return Math.min(VAULT_UNRESPONSIVE_MAX_WAIT_MS, Math.max(backoffMs, namedMs));
 }

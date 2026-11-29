@@ -26,7 +26,8 @@ different things to tell a user, and flattening them would leave them with
 documents, for the same reason the write path keeps no backlog: durably storing
 user document bytes outside the vault is a privacy decision nobody has made. A
 failed upload is reported honestly to the person who made it, and they can try
-again.
+again. Every wait below is the *client's* to take, with the bytes still on the
+device.
 
 **A busy vault is a wait, not a failure (#3770).** Creek refuses an upload with
 ``503 temporarily_unavailable`` while a classify or link pass holds its
@@ -36,6 +37,16 @@ Neither kept the document and neither says anything about it, so both answer
 ``Retry-After`` (or :data:`DEFAULT_VAULT_BUSY_RETRY_AFTER_SECONDS`). The bytes
 still stay with the caller: it is the client that holds the document and sends
 it again once the wait is over. Every other failure degrades exactly as before.
+
+**A vault that never answered is a wait too (#3852).** An upload that timed out
+or whose connection dropped, or a capability probe that timed out, says nothing
+about the document. It may even have been kept with only its reply lost. The
+upload is idempotent by its ``external_id`` (Creek's ``UploadRequest`` names it
+"the idempotency key. The same id updates in place"), so resending is safe
+either way. Both answer :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` with
+:data:`DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS`, and the client backs
+off and sends the same document again. A vault that *answered*, even with a
+5xx, is not silence and keeps degrading.
 
 **Intimate documents do not leave this process.** They are withheld here, before
 the vault is contacted at all, and the reason is the wire rather than a policy
@@ -77,7 +88,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 
 from domain.creek_vault import (
     CreekCapability,
@@ -99,6 +110,8 @@ from domain.creek_vault import (
     wire_ceiling_for,
 )
 from domain.upload_source import normalize_source_text
+from services.creek_vault_client import HandshakeDegradeReason
+from services.creek_vault_telemetry import VaultCallDroppedError, VaultCallTimedOutError
 from services.upload_handshake_memo import UPLOAD_HANDSHAKE_MEMO
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,6 +149,12 @@ _FRAME_LENGTH_BYTES = 8
 #: Creek's own figure.
 DEFAULT_VAULT_BUSY_RETRY_AFTER_SECONDS: Final[int] = 30
 
+#: The wait an unanswered upload names (#3852). Shorter than a busy vault's
+#: thirty seconds because nothing told us how long the vault needs. It is the
+#: first step of the client's own capped exponential backoff, which lengthens
+#: every further wait for the same document.
+DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS: Final[int] = 15
+
 #: The shortest wait a busy answer names. ``Retry-After: 0`` reads as "send it
 #: again now", which against a vault that is still busy is a tight loop.
 MIN_VAULT_BUSY_RETRY_AFTER_SECONDS: Final[int] = 1
@@ -169,6 +188,7 @@ class UploadDegradeReason(enum.StrEnum):
     CEILING_UNREPRESENTABLE = "ceiling_unrepresentable"
     NOT_STORED = "not_stored"
     VAULT_BUSY = "vault_busy"
+    VAULT_UNRESPONSIVE = "vault_unresponsive"
 
 
 # Vault error codes that describe a *negotiation* rather than a mishap: the
@@ -260,8 +280,10 @@ class VaultUploadOutcome:
     empty is the correct, expected answer rather than a failure. Frozen so a
     recorded outcome cannot mutate between the service and the router.
 
-    ``retry_after_seconds`` is set only on :attr:`VaultUploadStatus.VAULT_BUSY`:
-    how long to wait before sending the same document again.
+    ``retry_after_seconds`` is set only on the two waits,
+    :attr:`VaultUploadStatus.VAULT_BUSY` and
+    :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE`: how long to wait before
+    sending the same document again.
     """
 
     status: VaultUploadStatus
@@ -281,6 +303,18 @@ _UNSUPPORTED_OUTCOME = VaultUploadOutcome(
 _DEGRADED_OUTCOME = VaultUploadOutcome(status=VaultUploadStatus.DEGRADED, vault_ref=None, tags=())
 _UNSUPPORTED_SOURCE_OUTCOME = VaultUploadOutcome(
     status=VaultUploadStatus.UNSUPPORTED_SOURCE, vault_ref=None, tags=()
+)
+_UNRESPONSIVE_OUTCOME = VaultUploadOutcome(
+    status=VaultUploadStatus.VAULT_UNRESPONSIVE,
+    vault_ref=None,
+    tags=(),
+    retry_after_seconds=DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS,
+)
+
+#: The statuses that keep a Seed run's probe: the vault was reachable, only
+#: occupied or slow, so the resend need not ask it again.
+_PROBE_KEEPING_STATUSES: Final = frozenset(
+    {VaultUploadStatus.VAULT_BUSY, VaultUploadStatus.VAULT_UNRESPONSIVE}
 )
 
 
@@ -349,6 +383,15 @@ def upload_external_id(
     return f"{_EXTERNAL_ID_PREFIX}{digest}"
 
 
+#: The error types whose class alone names the reason, most specific first.
+#: A table rather than a branch per type, so a new type costs a line.
+_REASON_BY_ERROR_TYPE: Final[tuple[tuple[type[CreekVaultError], UploadDegradeReason], ...]] = (
+    (CreekVaultContractError, UploadDegradeReason.CONTRACT),
+    (CreekVaultAuthError, UploadDegradeReason.AUTH),
+    (CreekCapabilityUnsupportedError, UploadDegradeReason.UNSUPPORTED_CAPABILITY),
+)
+
+
 def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     """Attribute one vault error to the reason an operator would act on.
 
@@ -357,15 +400,24 @@ def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     to be an availability fault than a contract one, and guessing "contract"
     would send someone hunting a bug in adepthood that is not there.
     """
-    if isinstance(error, CreekVaultContractError):
-        return UploadDegradeReason.CONTRACT
-    if isinstance(error, CreekVaultAuthError):
-        return UploadDegradeReason.AUTH
-    if isinstance(error, CreekCapabilityUnsupportedError):
-        return UploadDegradeReason.UNSUPPORTED_CAPABILITY
+    for error_type, reason in _REASON_BY_ERROR_TYPE:
+        if isinstance(error, error_type):
+            return reason
     if _busy_wait(error) is not None:
         return UploadDegradeReason.VAULT_BUSY
+    if _is_unanswered(error):
+        return UploadDegradeReason.VAULT_UNRESPONSIVE
     return UploadDegradeReason.UNAVAILABLE
+
+
+#: The two errors that are silence rather than an answer (#3852): the call ran
+#: out of time, or its connection failed before anything came back.
+_UNANSWERED_ERRORS: Final = (VaultCallTimedOutError, VaultCallDroppedError)
+
+
+def _is_unanswered(error: CreekVaultError) -> bool:
+    """Whether the vault never answered ``error``'s call, so a resend is the remedy."""
+    return isinstance(error, _UNANSWERED_ERRORS)
 
 
 def _busy_wait(error: CreekVaultError) -> int | None:
@@ -465,6 +517,10 @@ def _failed_outcome_for(error: CreekVaultError) -> VaultUploadOutcome:
     and is answered :attr:`VaultUploadStatus.VAULT_BUSY` with the wait it named.
     See :func:`_busy_wait`.
 
+    A fourth is silence (#3852). A call that timed out or dropped got no answer
+    at all, and is answered :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` with a
+    wait, because the idempotent upload is safe to send again.
+
     And one more that is the file rather than the moment (#3771): a ``415
     unsupported_source`` is the vault saying it does not ingest this file as a
     document, answered :attr:`VaultUploadStatus.UNSUPPORTED_SOURCE` -- nothing
@@ -479,6 +535,8 @@ def _failed_outcome_for(error: CreekVaultError) -> VaultUploadOutcome:
         return VaultUploadOutcome(
             status=VaultUploadStatus.VAULT_BUSY, vault_ref=None, tags=(), retry_after_seconds=wait
         )
+    if _is_unanswered(error):
+        return _UNRESPONSIVE_OUTCOME
     return _DEGRADED_OUTCOME
 
 
@@ -587,6 +645,23 @@ def _expressible_on_the_wire(tier_ceiling: VaultTierCeiling) -> bool:
     return True
 
 
+@runtime_checkable
+class _ReportsDegradeReason(Protocol):
+    """A client that remembers why its last handshake degraded (the HTTP adapter)."""
+
+    @property
+    def last_degrade_reason(self) -> HandshakeDegradeReason | None:
+        """Why the last handshake degraded, or ``None``."""
+
+
+def _probe_timed_out(client: CreekVaultClient) -> bool:
+    """Whether ``client``'s last probe degraded because the vault was too slow."""
+    return (
+        isinstance(client, _ReportsDegradeReason)
+        and client.last_degrade_reason is HandshakeDegradeReason.TIMED_OUT
+    )
+
+
 async def _vault_refusal(
     client: CreekVaultClient, document: UploadedDocument
 ) -> VaultUploadOutcome | None:
@@ -603,11 +678,18 @@ async def _vault_refusal(
 
     A document sent as part of a Seed run reuses the run's handshake while it is
     fresh rather than probing again (#3770, :mod:`services.upload_handshake_memo`).
+
+    A probe that *timed out* is a vault that is there and too slow, not one that
+    is absent (#3852), so it answers the wait rather than "connect or fix your
+    vault". A refused connection, a 5xx, or a vault reporting itself down stays
+    unavailable.
     """
     await UPLOAD_HANDSHAKE_MEMO.prepare(
         client, owner_user_id=document.owner_user_id, run_id=document.run_id
     )
     if not client.is_available():
+        if _probe_timed_out(client):
+            return _UNRESPONSIVE_OUTCOME
         return _UNAVAILABLE_OUTCOME
     if not client.supports(CreekCapability.UPLOAD):
         return _UNSUPPORTED_OUTCOME
@@ -646,7 +728,8 @@ async def store_upload(
        today's weather.
     3. A handshake probes the vault -- see :func:`_vault_refusal`.
     4. The upload runs. A vault busy for now answers
-       :attr:`VaultUploadStatus.VAULT_BUSY` with a wait (#3770). A mishap during it degrades to
+       :attr:`VaultUploadStatus.VAULT_BUSY` with a wait (#3770), and one that never
+       answered :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` (#3852). A mishap during it degrades to
        :attr:`VaultUploadStatus.DEGRADED`; a capability withdrawn under us, or a
        route refused to our version, lands on
        :attr:`VaultUploadStatus.CAPABILITY_UNSUPPORTED` alongside step 3. See
@@ -667,7 +750,7 @@ async def store_upload(
         return refusal
     attempt = await _try_upload(client, request)
     if isinstance(attempt, VaultUploadOutcome):
-        if attempt.status is not VaultUploadStatus.VAULT_BUSY:
+        if attempt.status not in _PROBE_KEEPING_STATUSES:
             UPLOAD_HANDSHAKE_MEMO.forget(
                 client, owner_user_id=document.owner_user_id, run_id=document.run_id
             )

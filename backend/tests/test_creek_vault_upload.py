@@ -1118,7 +1118,7 @@ class TestStoreUploadAgainstAnAdvertisingVault:
         assert routes.uploads != []
 
     @pytest.mark.asyncio
-    async def test_a_transport_failure_mid_call_now_genuinely_degrades(
+    async def test_a_transport_failure_mid_call_is_a_wait_for_a_resend(
         self, vault_http_clients: _VaultClientFactory
     ) -> None:
         """A working upload that broke is the one failure a retry *can* clear.
@@ -1126,13 +1126,15 @@ class TestStoreUploadAgainstAnAdvertisingVault:
         This branch was unreachable while the adapter refused before sending:
         every failure a real deployment saw arrived as a refused capability. Now
         that the call is made, "the vault dropped it" and "the vault will not take
-        files" are two different sentences again, and only the first ends at
-        ``DEGRADED``.
+        files" are two different sentences again. Since #3852 the first is a wait
+        (``VAULT_UNRESPONSIVE``) rather than a settled ``DEGRADED``: the vault
+        never answered, and the idempotent upload is the client's to resend.
         """
         routes = self._routes(upload_error=httpx.ConnectError(_SENTINEL_ERROR_TEXT))
         outcome = await _store(self._client(vault_http_clients, routes))
 
-        assert outcome.status is VaultUploadStatus.DEGRADED
+        assert outcome.status is VaultUploadStatus.VAULT_UNRESPONSIVE
+        assert outcome.retry_after_seconds is not None
         assert routes.uploads != []
 
     @pytest.mark.asyncio

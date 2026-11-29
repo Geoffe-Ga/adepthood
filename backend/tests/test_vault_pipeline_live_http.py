@@ -437,6 +437,7 @@ async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.005)
     monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 0.02)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     classification_release = asyncio.Event()
     peer = _SlowCreekPeer(classification_release=classification_release)
 

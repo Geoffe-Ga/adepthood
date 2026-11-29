@@ -527,6 +527,7 @@ async def test_a_durable_rules_fallback_keeps_counts_without_retrying_as_a_failu
     """Creek's managed fallback lands labels but has not completed semantic classification."""
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(classification_method="rules")
     async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -654,6 +655,7 @@ async def test_failed_admission_retries_without_waiting_for_another_write(
 ) -> None:
     """A transient admission failure schedules bounded retry and then continues."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001, raising=False)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001, raising=False)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder(reject_first_classification=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -683,6 +685,7 @@ async def test_a_terminal_failed_job_is_readmitted_with_bounded_backoff(
 ) -> None:
     """A job-level failure retries the logical run instead of falsifying its counts."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -721,6 +724,7 @@ async def test_a_suspension_arriving_before_a_retry_ends_the_run_failed(
     attempt and no further wire request.
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.delenv(VAULT_SEND_SUSPEND_ENV_VAR, raising=False)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
@@ -761,6 +765,7 @@ async def test_a_resumed_unanswered_run_under_suspension_stays_ambiguous(
     that uncertainty: AMBIGUOUS, never FAILED, which would understate exposure.
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setenv(VAULT_SEND_SUSPEND_ENV_VAR, "true")
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -802,6 +807,7 @@ async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
 ) -> None:
     """A terminal status refusal consumes one bounded attempt, then converges."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(lose_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -1098,6 +1104,7 @@ async def test_a_submit_the_vault_accepted_is_not_abandoned_when_the_budget_expi
     monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     accepted = asyncio.Event()
     terminal_release = asyncio.Event()
@@ -1205,6 +1212,7 @@ async def test_an_accepted_embedding_job_is_not_abandoned_when_the_budget_expire
     """
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     clock = _SteppableClock()
     monkeypatch.setattr(pipeline, "time", SimpleNamespace(monotonic=clock.monotonic))
     embeddings_index = pipeline.LADDER.index(VaultPipelineStage.EMBEDDINGS)
@@ -1800,6 +1808,7 @@ async def test_a_write_after_the_active_snapshot_gets_one_serial_follow_up(
 ) -> None:
     """A joined write is classified after the pass whose snapshot missed it."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     first_snapshot_taken = asyncio.Event()
     release_first_snapshot = asyncio.Event()
     recorder = _Recorder()
@@ -1875,6 +1884,7 @@ async def test_a_joined_write_follow_up_survives_process_restart(
 ) -> None:
     """Startup completes the old job, its promised pass, then the deeper ladder."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -1933,6 +1943,7 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
 ) -> None:
     """Recovery derives the ladder from the strongest scope in the chain."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -1995,6 +2006,7 @@ async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
 ) -> None:
     """A crash between intent persistence and run joining loses no write."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _Recorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -2039,6 +2051,7 @@ async def test_a_joined_follow_up_survives_lost_status_and_background_cancellati
     monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     background_status_waiting = asyncio.Event()
     release_status = asyncio.Event()
@@ -2111,6 +2124,7 @@ async def test_a_write_joins_a_queued_follow_up_before_it_opens_a_socket(
 ) -> None:
     """Pre-admission writes coalesce into the queued pass rather than chaining."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _Recorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -2501,6 +2515,7 @@ async def test_a_link_stage_never_runs_before_a_classification_landed(
 ) -> None:
     """A failed classification leaves the link stages unrun: threads reads its labels."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     refusal = httpx.Response(503, json=_example("pipeline", "unavailable-service"))
     recorder = _Recorder(classification=refusal)
     client = await handshaken(recorder, http_clients(recorder))
@@ -2526,6 +2541,7 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
 ) -> None:
     """A failed linker exhausts bounded retries without starving later stages."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:
@@ -2573,6 +2589,7 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
     arrives afterwards. The stages whose windows have reopened still run.
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:
@@ -3054,6 +3071,7 @@ async def test_an_import_cuts_a_trickling_clustering_rung_at_its_own_budget(
     monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     slow = _SlowRecorder(delay=_TRICKLE_SECONDS, slow_link=VaultLinkStage.EDDIES.value)
     http = httpx.AsyncClient(transport=httpx.MockTransport(slow))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -3123,6 +3141,7 @@ async def test_a_failing_cheap_rung_does_not_starve_the_clustering_stages(
     stages are independent of each other.
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_temporal(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.TEMPORAL.value:
