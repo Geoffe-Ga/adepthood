@@ -29,8 +29,19 @@ jest.mock('@react-navigation/native', () => {
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
-import { VAULT_UNREACHABLE } from '../vaultCopy';
-import { VAULT_DASHBOARD_READING_AGAIN, VAULT_DASHBOARD_WAKING } from '../vaultDashboardCopy';
+import {
+  VAULT_CHECK_NOW_BUTTON,
+  VAULT_REACHABLE,
+  VAULT_STILL_UNREACHABLE,
+  VAULT_TRY_AGAIN_BUTTON,
+  VAULT_UNREACHABLE,
+} from '../vaultCopy';
+import {
+  VAULT_DASHBOARD_READING_AGAIN,
+  VAULT_DASHBOARD_TRY_AGAIN_HINT,
+  VAULT_DASHBOARD_UNREACHABLE,
+  VAULT_DASHBOARD_WAKING,
+} from '../vaultDashboardCopy';
 import VaultDashboardScreen, { VAULT_WAKING_RETRY_DELAYS_MS } from '../VaultDashboardScreen';
 
 import type { VaultPipeline, VaultReachabilityAnswer } from '@/api';
@@ -76,7 +87,7 @@ describe('a Corpus waking up', () => {
     const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
 
     expect(await screen.findByText(VAULT_DASHBOARD_WAKING)).toBeTruthy();
-    expect(screen.queryByText(VAULT_UNREACHABLE)).toBeNull();
+    expect(screen.queryByText(VAULT_DASHBOARD_UNREACHABLE)).toBeNull();
 
     await nextRetry(0);
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
@@ -99,7 +110,7 @@ describe('a Corpus waking up', () => {
       await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(index + 2));
     }
 
-    expect(await screen.findByText(VAULT_UNREACHABLE)).toBeTruthy();
+    expect(await screen.findByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy();
     expect(screen.queryByText(VAULT_DASHBOARD_WAKING)).toBeNull();
     const reads = mockPipeline.mock.calls.length;
     await act(async () => {
@@ -114,7 +125,7 @@ describe('a Corpus waking up', () => {
     mockPipeline.mockResolvedValue(OUT);
     const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
 
-    expect(await screen.findByText(VAULT_UNREACHABLE)).toBeTruthy();
+    expect(await screen.findByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy();
     await act(async () => {
       jest.advanceTimersByTime(VAULT_WAKING_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0));
       await Promise.resolve();
@@ -123,7 +134,19 @@ describe('a Corpus waking up', () => {
   });
 });
 
-describe('Check now on the dashboard', () => {
+describe('Try again on the dashboard', () => {
+  test('the outage notice says each thing once and names its one action for what it does', async () => {
+    mockPipeline.mockResolvedValue(OUT);
+    const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
+
+    expect(await screen.findAllByText(VAULT_DASHBOARD_UNREACHABLE)).toHaveLength(1);
+    expect(screen.getAllByText(VAULT_DASHBOARD_TRY_AGAIN_HINT)).toHaveLength(1);
+    expect(screen.getByText(VAULT_TRY_AGAIN_BUTTON)).toBeTruthy();
+    expect(screen.queryByText(VAULT_CHECK_NOW_BUTTON)).toBeNull();
+    expect(screen.queryByTestId('vault-reachability-result')).toBeNull();
+    expect(mockCheck).not.toHaveBeenCalled();
+  });
+
   test('finding the Corpus answering reads the page again, never "reachable" under "not reachable"', async () => {
     let releaseReRead: (answer: VaultPipeline) => void = () => undefined;
     mockPipeline.mockResolvedValueOnce(OUT).mockReturnValueOnce(
@@ -133,7 +156,7 @@ describe('Check now on the dashboard', () => {
     );
     mockCheck.mockResolvedValue({ state: 'reachable', checked_at: '2026-11-28T09:00:00Z' });
     const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
-    await screen.findByText(VAULT_UNREACHABLE);
+    await screen.findByText(VAULT_DASHBOARD_UNREACHABLE);
 
     fireEvent.press(screen.getByTestId('vault-check-now'));
 
@@ -141,7 +164,12 @@ describe('Check now on the dashboard', () => {
     expect(screen.getByTestId('vault-dashboard-unreachable-line')).toHaveTextContent(
       VAULT_DASHBOARD_READING_AGAIN,
     );
-    expect(screen.queryByText(VAULT_UNREACHABLE)).toBeNull();
+    expect(screen.queryByText(VAULT_DASHBOARD_UNREACHABLE)).toBeNull();
+    expect(screen.queryByText(VAULT_REACHABLE)).toBeNull();
+    expect(screen.queryByTestId('vault-check-now')).toBeNull();
+    expect(
+      screen.getByTestId('vault-dashboard-unreachable-line').props.accessibilityLiveRegion,
+    ).toBe('polite');
 
     await act(async () => {
       releaseReRead(UP);
@@ -155,15 +183,18 @@ describe('Check now on the dashboard', () => {
     mockPipeline.mockResolvedValue(OUT);
     mockCheck.mockResolvedValue({ state: 'unreachable', checked_at: '2026-11-28T09:00:00Z' });
     const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
-    await screen.findByText(VAULT_UNREACHABLE);
+    await screen.findByText(VAULT_DASHBOARD_UNREACHABLE);
 
     fireEvent.press(screen.getByTestId('vault-check-now'));
 
     await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(1));
     await screen.findByTestId('vault-reachability-result');
     expect(mockPipeline).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('vault-dashboard-unreachable-line')).toHaveTextContent(
-      VAULT_UNREACHABLE,
+    expect(screen.getAllByText(VAULT_DASHBOARD_UNREACHABLE)).toHaveLength(1);
+    expect(screen.queryByText(VAULT_UNREACHABLE)).toBeNull();
+    expect(screen.getByTestId('vault-reachability-result')).toHaveTextContent(
+      new RegExp(`^${VAULT_STILL_UNREACHABLE} · checked `, 'u'),
     );
+    expect(screen.getByText(VAULT_TRY_AGAIN_BUTTON)).toBeTruthy();
   });
 });
