@@ -135,6 +135,7 @@ from services.creek_vault_pipeline_results import (
 )
 from services.creek_vault_pipeline_scope import (
     LADDER,
+    LONG_JOB_POLL_CEILING_SECONDS,
     WINDOW_FREE_TRIGGERS,
     VaultPipelineTrigger,
     due_stages,
@@ -299,9 +300,12 @@ _JOB_POLL_MAX_SECONDS = 5.0
 
 # A durable job may legitimately outlive either originating HTTP request, but
 # one that reports queued/running forever must not own the user's in-process
-# continuation slot forever. Thirty minutes accommodates cold local model and
-# embedding passes; reaching it records ambiguity without admitting a duplicate.
-_JOB_RECONCILIATION_BUDGET_SECONDS = 30 * 60
+# continuation slot forever. The ceiling is the shared multi-hour one
+# (:data:`~services.creek_vault_pipeline_scope.LONG_JOB_POLL_CEILING_SECONDS`,
+# which says why); the cadence above stays at most five seconds throughout,
+# because those polls are the proxied traffic that keeps a managed vault up.
+# Reaching it records ambiguity without admitting a duplicate.
+_JOB_RECONCILIATION_BUDGET_SECONDS = LONG_JOB_POLL_CEILING_SECONDS
 
 # A startup worker atomically leases each persisted run before it builds a
 # client or touches Creek. The heartbeat keeps long cold-model jobs owned while
