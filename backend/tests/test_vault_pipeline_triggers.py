@@ -27,6 +27,7 @@ from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import (
     CONTRACT_VERSION,
     CreekCapability,
+    CreekCapabilityUnsupportedError,
     CreekVaultUnavailableError,
     HandshakeResult,
     VaultClassification,
@@ -44,6 +45,7 @@ from domain.creek_vault import (
     VaultUploadResult,
     VaultWheelBalance,
 )
+from domain.vault_pipeline_status import VaultPipelineStatus
 from main import app
 from models.journal_entry import JournalEntry
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -141,6 +143,10 @@ class _PipelineVaultDouble:
             tags_extracted=0,
             complete=True,
         )
+
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Refuse, as a vault predating contract 0.34's status read does."""
+        raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record the stage, then fail or report a clean pass."""
