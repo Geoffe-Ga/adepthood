@@ -223,7 +223,8 @@ class TestTheImportSaysWhenAPassIsGoing:
         self, async_client: AsyncClient, headers: dict[str, str]
     ) -> dict[str, object]:
         """Send one document of a run through the real route."""
-        app.dependency_overrides[get_creek_vault_client] = ScriptedUploadClient
+        vault = ScriptedUploadClient()
+        app.dependency_overrides[get_creek_vault_client] = lambda: vault
         resp = await async_client.post(
             _IMPORT_PATH,
             json={

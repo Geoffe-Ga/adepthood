@@ -1175,6 +1175,18 @@ async def _reconcile_existing_job(
     if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
+    return _after_failed_poll(polled, state)
+
+
+def _after_failed_poll(
+    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob, state: _Reconciliation
+) -> _Reconciliation:
+    """What the retry carries forward from a job that came back failed.
+
+    ``busy`` when the vault named lock contention. ``lost`` when it named
+    nothing, which is how a job lost to a dead worker reads, and that earns the
+    long cooldown before the same pass is resubmitted (#3854).
+    """
     failed_job = polled if isinstance(polled, VaultPipelineJob) else None
     busy = failed_job is not None and failed_job.failure_code is VaultJobFailureCode.BUSY
     lost = failed_job is not None and failed_job.failure_code is None

@@ -383,6 +383,15 @@ def upload_external_id(
     return f"{_EXTERNAL_ID_PREFIX}{digest}"
 
 
+#: The error types whose class alone names the reason, most specific first.
+#: A table rather than a branch per type, so a new type costs a line.
+_REASON_BY_ERROR_TYPE: Final[tuple[tuple[type[CreekVaultError], UploadDegradeReason], ...]] = (
+    (CreekVaultContractError, UploadDegradeReason.CONTRACT),
+    (CreekVaultAuthError, UploadDegradeReason.AUTH),
+    (CreekCapabilityUnsupportedError, UploadDegradeReason.UNSUPPORTED_CAPABILITY),
+)
+
+
 def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     """Attribute one vault error to the reason an operator would act on.
 
@@ -391,12 +400,9 @@ def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     to be an availability fault than a contract one, and guessing "contract"
     would send someone hunting a bug in adepthood that is not there.
     """
-    if isinstance(error, CreekVaultContractError):
-        return UploadDegradeReason.CONTRACT
-    if isinstance(error, CreekVaultAuthError):
-        return UploadDegradeReason.AUTH
-    if isinstance(error, CreekCapabilityUnsupportedError):
-        return UploadDegradeReason.UNSUPPORTED_CAPABILITY
+    for error_type, reason in _REASON_BY_ERROR_TYPE:
+        if isinstance(error, error_type):
+            return reason
     if _busy_wait(error) is not None:
         return UploadDegradeReason.VAULT_BUSY
     if _is_unanswered(error):

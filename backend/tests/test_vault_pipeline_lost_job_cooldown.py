@@ -120,9 +120,12 @@ class _RestartingVault:
         return httpx.Response(HTTPStatus.OK, json={**failed, "failure_code": self._failure_code})
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _clocks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fast polls and transient retries, and a cooldown a test can tell apart from them."""
+    """Fast polls and transient retries, and a cooldown a test can tell apart from them.
+
+    Not autouse: the schedule tests read the real constants.
+    """
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _TEST_COOLDOWN)
@@ -193,7 +196,7 @@ def delays_asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
     return asked
 
 
-@pytest.mark.usefixtures("_owner")
+@pytest.mark.usefixtures("_clocks", "_owner")
 class TestALostJobIsNotReadmittedAtOnce:
     """Driven through the real adapter and the real continuation."""
 

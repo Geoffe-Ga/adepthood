@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+from collections.abc import Coroutine
 from typing import Final
 
 from fastapi import HTTPException
@@ -148,25 +149,22 @@ async def record_vault_outcome(
     # vault inside this entry (#3059, owner decision R5-2).
     body = await egress_body(session, entry, entry.message)
     await session.commit()
-    sending = store_and_classify(
-        vault_client,
-        entry_id=entry.id,
-        body=body,
-        classification=entry.classification,
-        created_at=entry.timestamp,
+    outcome = await _send_within(
+        store_and_classify(
+            vault_client,
+            entry_id=entry.id,
+            body=body,
+            classification=entry.classification,
+            created_at=entry.timestamp,
+        ),
+        foreground_budget,
     )
-    if foreground_budget is None:
-        outcome = await sending
-    else:
-        try:
-            async with asyncio.timeout(foreground_budget):
-                outcome = await sending
-        except TimeoutError:
-            # Nothing is reconciled here: a destination this write staged stays
-            # staged, because the cut-short ingest may already have landed, and
-            # the continuation owns the outcome.
-            _defer_replication(session, entry, vault_client)
-            return None
+    if outcome is None:
+        # Nothing is reconciled here: a destination this write staged stays
+        # staged, because the cut-short ingest may already have landed, and the
+        # continuation owns the outcome.
+        _defer_replication(session, entry, vault_client)
+        return None
     # Bitwise ``|``, not ``or``: both helpers mutate ``entry`` and must both run.
     if _apply_vault_outcome(entry, outcome) | _unbind_if_nothing_sent(entry, binding, outcome):
         session.add(entry)
@@ -293,6 +291,19 @@ def _unbind_if_nothing_sent(
         return False
     entry.vault_destination = None
     return True
+
+
+async def _send_within(
+    sending: Coroutine[object, object, VaultWriteOutcome], budget: float | None
+) -> VaultWriteOutcome | None:
+    """Await one send, or ``None`` once ``budget`` seconds pass first (``None``: no bound)."""
+    if budget is None:
+        return await sending
+    try:
+        async with asyncio.timeout(budget):
+            return await sending
+    except TimeoutError:
+        return None
 
 
 def _defer_replication(

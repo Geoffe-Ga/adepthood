@@ -60,16 +60,28 @@ class RunNowRefusal(enum.StrEnum):
     SEED_RUN_ACTIVE = "seed_run_active"
 
 
+async def _refusal_before_dialling(
+    session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
+) -> RunNowRefusal | None:
+    """The refusals this side can decide without asking the vault anything.
+
+    The Seed-run check is here, before the handshake, so a vault a Seed run is
+    easing off is not woken for a press that would be refused anyway (#3855).
+    """
+    if not reaches_a_vault(client):
+        return RunNowRefusal.NOT_CONNECTED
+    if await seed_run_sending(session, user_id):
+        return RunNowRefusal.SEED_RUN_ACTIVE
+    return None
+
+
 async def _refusal(
     session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
 ) -> RunNowRefusal | None:
     """Why this account's vault cannot take a pass now, or ``None`` when it can."""
-    if not reaches_a_vault(client):
-        return RunNowRefusal.NOT_CONNECTED
-    # Before the handshake: a vault a Seed run is easing off is not woken for a
-    # press that would be refused anyway.
-    if await seed_run_sending(session, user_id):
-        return RunNowRefusal.SEED_RUN_ACTIVE
+    local = await _refusal_before_dialling(session, client, user_id)
+    if local is not None:
+        return local
     handshake = await client.handshake()
     if not handshake.available:
         return RunNowRefusal.VAULT_UNAVAILABLE
