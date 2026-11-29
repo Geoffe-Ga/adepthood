@@ -35,7 +35,11 @@ from main import app
 from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services.creek_vault_pipeline import VaultPipelineTrigger, close_vault_pipeline_tasks
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+    close_vault_pipeline_tasks,
+    wait_for_vault_pipeline_tasks,
+)
 from services.creek_vault_upload import upload_external_id
 from services.seed_run_activity import SEED_RUN_QUIET_WINDOW, seed_run_sending
 from services.vault_pipeline_run_now import RunNowRefusal
@@ -213,7 +217,8 @@ class TestTryToFixNowWaitsForTheRun:
         resp = await async_client.post(_RUN_PATH, headers=headers)
 
         assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-        assert pipeline_vault is not None
+        await wait_for_vault_pipeline_tasks()
+        assert pipeline_vault.classification_calls == 1
 
 
 class TestTheImportSaysWhenAPassIsGoing:
