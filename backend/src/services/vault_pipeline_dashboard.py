@@ -76,6 +76,7 @@ from schemas.vault_pipeline import (
     VaultStatusReach,
 )
 from services.corpus_import import reaches_a_vault
+from services.creek_vault_client import HandshakeDegradeReason, HttpCreekVaultClient
 from services.creek_vault_pipeline_status_wire import pipeline_status_offered
 from services.creek_vault_read import log_read_degraded
 
@@ -115,6 +116,7 @@ class _VaultHalf:
 
     reach: VaultStatusReach
     status: VaultPipelineStatus | None = None
+    waking: bool = False
 
 
 async def _receipts(session: AsyncSession, user_id: int, page: ReceiptPage) -> list[UploadReceipt]:
@@ -163,6 +165,18 @@ def _degraded_reach(error: CreekVaultError) -> VaultStatusReach:
     return VaultStatusReach.UNREACHABLE
 
 
+def _handshake_timed_out(client: CreekVaultPipelineStatusClient) -> bool:
+    """Whether the failed handshake ran out of time -- a vault still booting -- not refused.
+
+    Only the HTTP adapter records why a handshake degraded; anything else has
+    no boot to wait for.
+    """
+    return (
+        isinstance(client, HttpCreekVaultClient)
+        and client.last_degrade_reason is HandshakeDegradeReason.TIMED_OUT
+    )
+
+
 async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
     """Ask the caller's own vault, gated as every vault read is: a handshake first.
 
@@ -174,7 +188,7 @@ async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
         return _VaultHalf(VaultStatusReach.NOT_CONNECTED)
     handshake = await client.handshake()
     if not client.is_available():
-        return _VaultHalf(VaultStatusReach.UNREACHABLE)
+        return _VaultHalf(VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client))
     if not pipeline_status_offered(handshake):
         return _VaultHalf(VaultStatusReach.UPDATE_NEEDED)
     try:
@@ -329,4 +343,5 @@ async def read_vault_pipeline(
         vault=_snapshot(vault.status),
         vault_status=vault.reach,
         vault_unreachable=vault.reach is VaultStatusReach.UNREACHABLE,
+        vault_waking=vault.waking,
     )

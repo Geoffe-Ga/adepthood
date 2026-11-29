@@ -868,6 +868,7 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     # Every on-demand reachability check is a handshake that can wake a
     # scale-to-zero vault, so it is budgeted per account (#3406).
     "routers.vault_config.check_vault_connection": ("5 per 1 minute",),
+    "routers.vault_pipeline.run_vault_pipeline": ("5 per 1 minute",),
     # Creek's per-call agent-token status lookup (R3-2, #3585), per caller
     # address, at the ambient floor that would cap it anyway.
     "routers.vault_provisioning_internal.agent_token_status": ("60 per 1 minute",),
