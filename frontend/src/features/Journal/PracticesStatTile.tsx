@@ -16,7 +16,7 @@ import type { RootTabParamList } from '@/navigation/BottomTabs';
 type PracticesTileNav = BottomTabNavigationProp<RootTabParamList>;
 
 const TITLE = 'Practices';
-const CUE = 'Open practice →';
+const CUE = 'Open practice';
 
 interface PracticesDescriptor {
   loading: boolean;

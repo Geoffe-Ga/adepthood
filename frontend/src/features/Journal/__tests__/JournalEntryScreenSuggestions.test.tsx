@@ -504,19 +504,19 @@ describe('JournalEntryScreen — a settled offer names the day the accept logged
   it('names the day the accept logged on a settled card reopened the next day', async () => {
     const text = await settledTextOnReopen([acceptedRow()], DAY_AFTER_LOGGED);
 
-    expect(text).toBe('✓ Checked off · 64 oz · yesterday');
+    expect(text).toBe('Checked off · 64 oz · yesterday');
     expect(text).not.toMatch(/today/u);
   });
 
   it('names the logged day on the day itself', async () => {
     expect(await settledTextOnReopen([acceptedRow()], LOGGED_DAY)).toBe(
-      '✓ Checked off · 64 oz · today',
+      'Checked off · 64 oz · today',
     );
   });
 
   it('still names the logged day forty days on, past the backfill window', async () => {
     expect(await settledTextOnReopen([acceptedRow()], FORTY_DAYS_AFTER_LOGGED)).toBe(
-      `✓ Checked off · 64 oz · ${LOGGED_DAY_AS_A_DATE}`,
+      `Checked off · 64 oz · ${LOGGED_DAY_AS_A_DATE}`,
     );
   });
 
@@ -525,7 +525,7 @@ describe('JournalEntryScreen — a settled offer names the day the accept logged
     // that fell back to it would print "today" -- a guess, not a record.
     const legacy = acceptedRow({ logged_on: null, completed_on: DAY_AFTER_LOGGED });
 
-    expect(await settledTextOnReopen([legacy], DAY_AFTER_LOGGED)).toBe('✓ Checked off · 64 oz');
+    expect(await settledTextOnReopen([legacy], DAY_AFTER_LOGGED)).toBe('Checked off · 64 oz');
   });
 
   it('names the logged day straight after OK, from the accept response', async () => {
@@ -551,7 +551,7 @@ describe('JournalEntryScreen — a settled offer names the day the accept logged
       fireEvent.press(await view.findByTestId('suggestion-90-accept'));
       const text = flattenText(await view.findByTestId('suggestion-90-checked'));
 
-      expect(text).toMatch(/^✓ Checked off · 64 oz · yesterday/u);
+      expect(text).toMatch(/^Checked off · 64 oz · yesterday/u);
       expect(text).not.toMatch(/today/u);
     } finally {
       jest.useRealTimers();

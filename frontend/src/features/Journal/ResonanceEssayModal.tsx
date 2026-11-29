@@ -23,6 +23,7 @@
  * refuses it with ``409 essay_price_unacknowledged`` before anything is
  * charged, and the card returns to the offer with the price that applies now.
  */
+import { X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -64,6 +65,7 @@ import {
 import { resonance } from '@/api';
 import type { CareResponse, EssayResponse, Marginalia, ResonanceRoute } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { Glyph } from '@/components/Glyph';
 import { useAuth } from '@/context/AuthContext';
 import { colors, editorialType, spacing, touchTarget } from '@/design/tokens';
 
@@ -638,7 +640,7 @@ function EssayHeader({ note, onClose }: { note: Marginalia | null; onClose: () =
         accessibilityLabel="Close"
         testID="essay-close"
       >
-        <Text style={styles.close}>×</Text>
+        <Glyph icon={X} textStyle={styles.close} />
       </TouchableOpacity>
     </View>
   );

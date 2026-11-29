@@ -28,6 +28,9 @@ export const journalHeroStyles = StyleSheet.create({
   positionCue: {
     ...editorialType.action,
     color: onShowcase.muted,
+  },
+  /** The cue's own line: its words and the arrow that follows them. */
+  positionCueRow: {
     marginTop: SPACING.xs,
   },
 });

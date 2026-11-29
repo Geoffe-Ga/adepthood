@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, type LucideIcon } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -26,6 +27,7 @@ import type {
 } from '@/api';
 import { practiceRecipes, practiceTags } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { Glyph } from '@/components/Glyph';
 import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { NumberStepper } from '@/features/Practice/configurator/forms/shared';
 import {
@@ -713,13 +715,15 @@ interface StepActionsRowProps {
 const StepActionsRow = (props: StepActionsRowProps): React.JSX.Element => (
   <View style={styles.actionsRow}>
     <SmallButton
-      label="↑"
+      label="Move up"
+      icon={ArrowUp}
       disabled={props.isFirst}
       onPress={() => props.onMove(-1)}
       testID={`recipe-editor-step-${props.index}-up`}
     />
     <SmallButton
-      label="↓"
+      label="Move down"
+      icon={ArrowDown}
       disabled={props.isLast}
       onPress={() => props.onMove(1)}
       testID={`recipe-editor-step-${props.index}-down`}
@@ -734,13 +738,22 @@ const StepActionsRow = (props: StepActionsRowProps): React.JSX.Element => (
 );
 
 interface SmallButtonProps {
+  /** The button's name: its words, or what assistive tech reads when an icon stands for them. */
   label: string;
+  /** Drawn in place of the words (a move arrow); the label still names the button. */
+  icon?: LucideIcon;
   disabled: boolean;
   onPress: () => void;
   testID: string;
 }
 
-const SmallButton = ({ label, disabled, onPress, testID }: SmallButtonProps): React.JSX.Element => (
+const SmallButton = ({
+  label,
+  icon,
+  disabled,
+  onPress,
+  testID,
+}: SmallButtonProps): React.JSX.Element => (
   <TouchableOpacity
     accessibilityRole="button"
     accessibilityLabel={label}
@@ -749,7 +762,11 @@ const SmallButton = ({ label, disabled, onPress, testID }: SmallButtonProps): Re
     style={[styles.smallButton, disabled && styles.disabled]}
     testID={testID}
   >
-    <Text style={styles.smallButtonText}>{label}</Text>
+    {icon === undefined ? (
+      <Text style={styles.smallButtonText}>{label}</Text>
+    ) : (
+      <Glyph icon={icon} textStyle={styles.smallButtonText} />
+    )}
   </TouchableOpacity>
 );
 

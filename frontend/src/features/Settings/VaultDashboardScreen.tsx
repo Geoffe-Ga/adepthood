@@ -18,7 +18,7 @@
  * here starts or changes anything.
  */
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import { ChevronDown, ChevronRight } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -86,6 +86,7 @@ import type { VaultDocument, VaultFolder, VaultPipeline } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
 import { Button } from '@/components/Button';
 import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
+import { Glyph } from '@/components/Glyph';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
@@ -268,9 +269,11 @@ const StageTotalRow = ({
         </Text>
         <View style={styles.tickRoom}>
           {stageFinished(row.covered, documents) ? (
-            <Text style={[t.body, styles.tick]} testID={`corpus-stage-done-${at}`}>
-              {documentStageMark('ok')}
-            </Text>
+            <Glyph
+              icon={Check}
+              textStyle={[t.body, styles.tick]}
+              testID={`corpus-stage-done-${at}`}
+            />
           ) : null}
         </View>
       </View>

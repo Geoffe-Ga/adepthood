@@ -1,7 +1,7 @@
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { BookOpen, Hourglass, TriangleAlert } from 'lucide-react-native';
+import { BookOpen, Check, Hourglass, TriangleAlert } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +23,7 @@ import {
 } from '../../components/drawer';
 import { Celebration } from '../../components/feedback/Celebration';
 import { EmptyState } from '../../components/feedback/EmptyState';
+import { IconLabel } from '../../components/IconLabel';
 import { BottomFade } from '../../components/layout/BottomFade';
 import { ContentContainer } from '../../components/layout/ContentContainer';
 import { EditorialSection } from '../../components/layout/EditorialSection';
@@ -259,13 +260,19 @@ const StageCover = ({ stage, progress, spiralColor }: StageCoverProps): React.JS
         />
       </View>
       <Celebration active={complete} testID="stage-cover-celebration">
-        <Text style={styles.stageCoverProgressLabel}>
-          {complete
-            ? '✓ Stage complete'
-            : progress
-              ? `${progress.read_items} of ${progress.total_items} read`
-              : ' '}
-        </Text>
+        {complete ? (
+          <IconLabel
+            icon={Check}
+            textStyle={styles.stageCoverProgressLabel}
+            style={styles.stageCoverProgressRow}
+          >
+            Stage complete
+          </IconLabel>
+        ) : (
+          <Text style={[styles.stageCoverProgressLabel, styles.stageCoverProgressRow]}>
+            {progress ? `${progress.read_items} of ${progress.total_items} read` : ' '}
+          </Text>
+        )}
       </Celebration>
     </ShowcaseCard>
   );

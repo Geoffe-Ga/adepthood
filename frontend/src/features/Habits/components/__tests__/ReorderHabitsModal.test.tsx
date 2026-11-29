@@ -2,6 +2,7 @@
 // Regression tests for the three reorder-modal bugs: drag freeze, picker dismissal, and the iOS sibling-mount.
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import { fireEvent, render, act, within } from '@testing-library/react-native';
+import { GripVertical } from 'lucide-react-native';
 import React from 'react';
 import { Modal, StyleSheet } from 'react-native';
 
@@ -192,12 +193,12 @@ describe('ReorderHabitsModal — the drag handle glyph (#3009)', () => {
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
-    const handles = result.getAllByText('⠿', { includeHiddenElements: true });
+    const handles = result.UNSAFE_getAllByType(GripVertical);
     expect(handles).toHaveLength(HABITS.length);
     for (const handle of handles) {
       expect(handle.props['aria-hidden']).toBe(true);
       expect(handle.props.accessibilityElementsHidden).toBe(true);
-      // Android TalkBack used to read the braille glyph: this prop was missing.
+      // Android TalkBack used to read the handle's glyph: this prop was missing.
       expect(handle.props.importantForAccessibility).toBe('no-hide-descendants');
     }
     expect(result.queryAllByText('⠿')).toHaveLength(0);

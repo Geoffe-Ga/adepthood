@@ -57,6 +57,9 @@ const styles = StyleSheet.create({
   cue: {
     ...editorialType.action,
     color: accent.primary,
+  },
+  /** The cue's own line: its words and the arrow that follows them. */
+  cueRow: {
     marginTop: SPACING.xs,
   },
 });

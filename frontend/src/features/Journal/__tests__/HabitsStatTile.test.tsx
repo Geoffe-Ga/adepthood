@@ -68,7 +68,7 @@ describe('HabitsStatTile', () => {
     useHabitStore.setState({ loading: false, habits: [] });
     const { getByText, getByTestId } = render(<HabitsStatTile />);
     expect(getByText('No habits yet')).toBeTruthy();
-    expect(getByText('Add a habit →')).toBeTruthy();
+    expect(getByText('Add a habit')).toBeTruthy();
     const label = getByTestId('journal-habits-tile').props.accessibilityLabel as string;
     expect(label).toBe("Today's habits, no habits yet. Add a habit");
   });
@@ -148,7 +148,7 @@ describe('describeHabits', () => {
   it('returns the manual-unlock invitation stat and cue when there are habits but none unlocked yet', () => {
     const result = describeHabits(false, 2, 0, 0);
     expect(result.stat).toBe('Unlock a habit to begin');
-    expect(result.cue).toBe('Open habits →');
+    expect(result.cue).toBe('Open habits');
     expect(result.accessibilityLabel).toBe("Today's habits, unlock a habit to begin. Open habits");
   });
 });

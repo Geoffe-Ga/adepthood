@@ -1,12 +1,13 @@
+import { GripVertical } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { Modal, Platform, Text, TouchableOpacity, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import DraggableFlatList from 'react-native-draggable-flatlist';
 
-import { decorativeHidden } from '../../../components/a11yHidden';
 import { Button } from '../../../components/Button';
 import { parseISODate, toISODate } from '../../../components/DatePicker';
+import { Glyph } from '../../../components/Glyph';
 import { useTheme } from '../../../design/ThemeContext';
 import { SPACING } from '../../../design/tokens';
 import { useProgramStore } from '../../../store/useProgramStore';
@@ -105,9 +106,7 @@ const ReorderHabitItem = ({
   const content = (
     <View style={styles.reorderItemContent}>
       <View style={styles.reorderItemIdentity}>
-        <Text style={styles.reorderDragHandle} {...decorativeHidden()}>
-          ⠿
-        </Text>
+        <Glyph icon={GripVertical} textStyle={styles.reorderDragHandle} />
         <Text style={styles.reorderPosition}>{displayedPosition}</Text>
         <Text style={styles.reorderItemText}>
           {item.icon} {item.name} ({stageAtIndex(slot)})

@@ -1,9 +1,11 @@
+import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import React, { useState } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import type { IntervalBellTone } from '../../engine/types';
 
+import { IconLabel } from '@/components/IconLabel';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -269,7 +271,12 @@ export const CollapsibleSection = ({
         style={formStyles.advancedToggle}
         testID={`${testIDBase}-toggle`}
       >
-        <Text style={formStyles.advancedToggleText}>{`${open ? '▾' : '▸'} ${label}`}</Text>
+        <IconLabel
+          icon={open ? ChevronDown : ChevronRight}
+          textStyle={formStyles.advancedToggleText}
+        >
+          {label}
+        </IconLabel>
       </TouchableOpacity>
       {open && children}
     </View>

@@ -151,6 +151,9 @@ const styles = StyleSheet.create({
   stageCoverProgressLabel: {
     ...editorialType.caption,
     color: onShowcase.muted,
+  },
+  /** The label's own line under the track, whether it is words alone or a tick and words. */
+  stageCoverProgressRow: {
     marginTop: SPACING.xs,
   },
 

@@ -26,6 +26,7 @@
  */
 
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { ChevronLeft } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -46,6 +47,7 @@ import { validateModeConfig } from '../engine/validation';
 
 import { practices, userPractices } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { IconLabel } from '@/components/IconLabel';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -593,7 +595,9 @@ const BackButton = ({ onPress }: BackButtonProps): React.JSX.Element => (
     style={styles.backButton}
     testID="create-practice-back"
   >
-    <Text style={styles.backButtonText}>← Back</Text>
+    <IconLabel icon={ChevronLeft} textStyle={styles.backButtonText}>
+      Back
+    </IconLabel>
   </TouchableOpacity>
 );
 

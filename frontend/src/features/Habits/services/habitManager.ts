@@ -32,7 +32,7 @@ import {
   isAuthScopeCurrent,
   type AuthScope,
 } from '../../../api/sessionToken';
-import type { ToastConfig } from '../../../components/Toast';
+import type { ToastConfig, ToastIcon } from '../../../components/Toast';
 import { HABIT_DEMO_MODE } from '../../../config';
 import { colors } from '../../../design/tokens';
 import {
@@ -178,14 +178,14 @@ const INSTRUCTIONAL_TOAST_DURATION_MS = 5000;
 const SYNC_FAILURE_TITLE = "Couldn't sync";
 
 /** Milestone icon per goal tier. */
-const MILESTONE_ICONS: Record<string, string> = {
-  low: '\u{1F3C5}',
-  clear: '\u{1F3AF}',
-  stretch: '\u{1F31F}',
-};
+const MILESTONE_ICONS = {
+  low: 'goal-low',
+  clear: 'goal-clear',
+  stretch: 'goal-stretch',
+} as const satisfies Record<string, ToastIcon>;
 
 /** Generic check-mark used for the "logged, no milestone yet" confirmation. */
-const LOG_CONFIRMATION_ICON = '\u{2705}';
+const LOG_CONFIRMATION_ICON: ToastIcon = 'logged';
 
 // ---------------------------------------------------------------------------
 // Pure helpers — safe to unit-test without React or the store.
@@ -2780,7 +2780,7 @@ export const habitManager = {
     setHabits(ops.nextStore);
     showToast?.({
       message: 'Tap a habit tile to edit its goals.',
-      icon: '\u{1F449}',
+      icon: 'hint',
       duration: INSTRUCTIONAL_TOAST_DURATION_MS,
     });
     // The picked day reaches the server before any row is created (#3097). A

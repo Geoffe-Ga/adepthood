@@ -1,8 +1,10 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { X } from 'lucide-react-native';
 import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, Modal, Platform, ScrollView, Switch } from 'react-native';
 
 import { Button } from '../../../components/Button';
+import { Glyph } from '../../../components/Glyph';
 import { TextField } from '../../../components/TextField';
 import { STAGE_COLORS } from '../../../design/tokens';
 import { DAYS_OF_WEEK } from '../constants';
@@ -140,7 +142,7 @@ const TimesList = ({
           style={styles.removeTimeButton}
           onPress={() => onRemoveTime(time)}
         >
-          <Text style={styles.removeTimeButtonText}>×</Text>
+          <Glyph icon={X} textStyle={styles.removeTimeButtonText} />
         </TouchableOpacity>
       </View>
     ))}
