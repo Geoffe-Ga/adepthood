@@ -52,11 +52,16 @@ class VaultPipelineTrigger(enum.StrEnum):
         BULK_IMPORT: Once, after a bulk upload drained (#3773). The whole ladder,
             every stage due whatever its window, handed straight to the durable
             background continuation rather than climbed inside any request.
+        ON_DEMAND: The owner pressed "Try to fix now" on the Corpus dashboard
+            (``POST /vault/pipeline/run``). The same window-free whole ladder
+            as ``BULK_IMPORT``, recorded under its own name so a pass a person
+            asked for is never mistaken for one an upload occasioned.
     """
 
     JOURNAL_WRITE = "journal_write"
     DOCUMENT_IMPORT = "document_import"
     BULK_IMPORT = "bulk_import"
+    ON_DEMAND = "on_demand"
 
 
 #: How deep each scope is, shallowest first. A joined or merged scope is the
@@ -66,6 +71,7 @@ TRIGGER_DEPTH: tuple[VaultPipelineTrigger, ...] = (
     VaultPipelineTrigger.JOURNAL_WRITE,
     VaultPipelineTrigger.DOCUMENT_IMPORT,
     VaultPipelineTrigger.BULK_IMPORT,
+    VaultPipelineTrigger.ON_DEMAND,
 )
 
 
@@ -93,14 +99,17 @@ STAGES_BY_TRIGGER: Mapping[VaultPipelineTrigger, frozenset[VaultPipelineStage]] 
     ),
     VaultPipelineTrigger.DOCUMENT_IMPORT: frozenset(LADDER),
     VaultPipelineTrigger.BULK_IMPORT: frozenset(LADDER),
+    VaultPipelineTrigger.ON_DEMAND: frozenset(LADDER),
 }
 
 #: The scopes no stage window stands down. A bulk upload's pass is pressed once
 #: per drained upload run, rate-limited per account, and exists precisely so a
 #: morning's import is clustered that morning rather than six hours after its
-#: first document closed the window (#3773).
+#: first document closed the window (#3773). An on-demand pass is a person
+#: asking for the unfinished stages to be tried again now; a window that held
+#: it back would answer their press with nothing.
 WINDOW_FREE_TRIGGERS: frozenset[VaultPipelineTrigger] = frozenset(
-    {VaultPipelineTrigger.BULK_IMPORT}
+    {VaultPipelineTrigger.BULK_IMPORT, VaultPipelineTrigger.ON_DEMAND}
 )
 
 
