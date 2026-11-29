@@ -12552,6 +12552,10 @@
           "vault_unreachable": {
             "title": "Vault Unreachable",
             "type": "boolean"
+          },
+          "vault_waking": {
+            "title": "Vault Waking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12561,10 +12565,33 @@
           "totals",
           "vault",
           "vault_status",
-          "vault_unreachable"
+          "vault_unreachable",
+          "vault_waking"
         ],
         "title": "VaultPipelineResponse",
         "type": "object"
+      },
+      "VaultPipelineRunResponse": {
+        "additionalProperties": false,
+        "description": "The answer to \"Try to fix now\" on the Corpus dashboard: the pass was queued.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/VaultPipelineRunState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "VaultPipelineRunResponse",
+        "type": "object"
+      },
+      "VaultPipelineRunState": {
+        "description": "What ``POST /vault/pipeline/run`` did with a press.\n\nOne member: a refusal is never a ``202`` with a different state, it is a\n``409``/``503`` carrying one closed token (see the route), so the only\naccepted answer is that a pass was queued.\n\nAttributes:\n    STARTED: One ``on_demand`` pass over the whole ladder was queued on the\n        durable pipeline; ``GET /vault/pipeline`` follows it.",
+        "enum": [
+          "started"
+        ],
+        "title": "VaultPipelineRunState",
+        "type": "string"
       },
       "VaultPipelineTotalsResponse": {
         "additionalProperties": false,
@@ -37041,6 +37068,16 @@
             },
             "description": "No such resource -- or none this caller is allowed to see."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -37060,9 +37097,139 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Read Vault Pipeline Status",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/pipeline/run": {
+      "post": {
+        "description": "Queue one whole-ladder pass over this account's own vault, now (\"Try to fix now\").\n\nReturns once the pass is handed to the durable pipeline; the climb itself\nruns off-request, and ``GET /vault/pipeline`` shows it going.",
+        "operationId": "run_vault_pipeline_vault_pipeline_run_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPipelineRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Run Vault Pipeline",
         "tags": [
           "vault"
         ]

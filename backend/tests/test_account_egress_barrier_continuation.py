@@ -31,6 +31,7 @@ from sqlmodel import col, select
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import (
     CreekCapability,
+    CreekCapabilityUnsupportedError,
     CreekVaultPipelineClient,
     VaultClassificationPass,
     VaultLinkPass,
@@ -39,6 +40,7 @@ from domain.creek_vault import (
     VaultPipelineJobState,
     VaultPipelineStage,
 )
+from domain.vault_pipeline_status import VaultPipelineStatus
 from main import app
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome
@@ -159,6 +161,10 @@ class PausedContinuationVaultClient(SequencedVaultClient):
         self.order.append(CONTINUATION_POLL)
         return _EMPTY_PASS
 
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Refuse, as a vault predating contract 0.34's status read does."""
+        raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
+
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record the linker rung this continuation climbed."""
         self.order.append(f"link-corpus-{stage.value}")
@@ -253,6 +259,10 @@ class _CountingPipelineClient(SequencedVaultClient):
         """Record a classification pass that found nothing to classify."""
         self.dials.append(CLASSIFY_SUBMISSION)
         return _EMPTY_PASS
+
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Refuse, as a vault predating contract 0.34's status read does."""
+        raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record a linker rung that found nothing to link."""

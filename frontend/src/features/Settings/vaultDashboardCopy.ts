@@ -39,6 +39,17 @@ export const VAULT_DASHBOARD_READ_FAILURE =
   "The page for your Corpus didn't load just now. Your writing is safe; try again in a moment.";
 export const VAULT_DASHBOARD_RETRY = 'Try again';
 
+/**
+ * A managed Corpus stops when it isn't in use and takes a little while to
+ * start again; a read that ran out of time while it booted says so, and the
+ * page reads again on its own before it falls back to "not reachable".
+ */
+export const VAULT_DASHBOARD_WAKING =
+  "Your Corpus is waking up. It rests when it isn't in use and takes a moment to start; this page will look again on its own.";
+
+/** Said in place of "not reachable" once a check found the Corpus answering, while the page reads again. */
+export const VAULT_DASHBOARD_READING_AGAIN = 'Your Corpus answered. Reading what it holds again…';
+
 /** The entry point on Settings → Where your writing lives, and on a finished Seed run. */
 export const VAULT_DASHBOARD_OPEN_LABEL = 'See what is in your Corpus';
 export const SEED_SEE_WHERE_LABEL = 'See where everything went';
@@ -185,8 +196,12 @@ export function documentStageMark(outcome: DocumentOutcome): string {
   return DOCUMENT_OUTCOME_MARKS[outcome];
 }
 
-/** Where one stage's newest pass stands, as the screen reads it. */
-export type PassState = 'done' | 'partly' | 'running' | 'unfinished' | 'unconfirmed';
+/**
+ * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
+ * a stage the server held back rather than send: another pass held the Corpus,
+ * or the step it reads from had not finished.
+ */
+export type PassState = 'done' | 'partly' | 'running' | 'unfinished' | 'unconfirmed' | 'deferred';
 
 /** One stage's newest pass, worded by :func:`passLine`. */
 export interface PassSummary {
@@ -211,6 +226,11 @@ const FAILURE_REASONS: Readonly<Record<string, string>> = {
 };
 const FAILURE_REASON_FALLBACK = 'your Corpus will try again on its next pass';
 
+/** Why a pass didn't finish, by its published code, or the plain fallback. */
+function failureReason(failureCode: string | null): string {
+  return (failureCode ? FAILURE_REASONS[failureCode] : undefined) ?? FAILURE_REASON_FALLBACK;
+}
+
 /** "Eddies ✓ (9)", "Linked in time — running", "Classified — didn't finish: …". */
 export function passLine(pass: PassSummary): string {
   const label = PASS_STAGE_LABELS[pass.stage] ?? PASS_STAGE_FALLBACK;
@@ -221,15 +241,59 @@ export function passLine(pass: PassSummary): string {
       return `${label} — running`;
     case 'partly':
       return `${label} — partly done; some writing is still to be sorted`;
-    case 'unfinished': {
-      const reason = pass.failureCode
-        ? (FAILURE_REASONS[pass.failureCode] ?? FAILURE_REASON_FALLBACK)
-        : FAILURE_REASON_FALLBACK;
-      return `${label} — didn't finish: ${reason}.`;
-    }
+    case 'unfinished':
+      return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
     case 'unconfirmed':
       return `${label} — may have finished; your Corpus didn't say`;
+    case 'deferred':
+      return `${label} — waiting on the steps before it to finish`;
   }
+}
+
+/**
+ * "Try to fix now" (``POST /vault/pipeline/run``): one more pass over
+ * everything, now, offered wherever a pass is partly done, didn't finish,
+ * didn't say, or is waiting. One press, one sentence back.
+ */
+export const FIX_NOW_LABEL = 'Try to fix now';
+export const FIX_NOW_LEAD = 'Some of this did not finish. Your Corpus can go over it again now.';
+export const FIX_NOW_STARTED =
+  'Your Corpus is going over everything again. This page will follow along.';
+export const FIX_NOW_ALREADY_GOING =
+  'Your Corpus is already working through a pass. This page will follow along.';
+export const FIX_NOW_TOO_SOON = 'Your Corpus was asked a moment ago. Try again in a minute.';
+export const FIX_NOW_UNREACHABLE =
+  "Where your Corpus is kept didn't answer just now. Your writing is safe; try again in a moment.";
+export const FIX_NOW_CANNOT = "Your Corpus can't go over its passes from here yet.";
+export const FIX_NOW_FAILED =
+  "That didn't go through just now. Your writing is safe; try again in a moment.";
+
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+const ALREADY_GOING_DETAIL = 'pipeline_already_running';
+const CANNOT_DETAILS: ReadonlySet<string> = new Set([
+  'vault_not_connected',
+  'pipeline_unsupported',
+]);
+
+/** The sentence for a press the server refused, by its status and closed ``detail``. */
+export function fixNowRefusalLine(status: number, detail: string): string {
+  if (status === HTTP_TOO_MANY_REQUESTS) return FIX_NOW_TOO_SOON;
+  if (detail === ALREADY_GOING_DETAIL) return FIX_NOW_ALREADY_GOING;
+  if (status === HTTP_SERVICE_UNAVAILABLE) return FIX_NOW_UNREACHABLE;
+  if (CANNOT_DETAILS.has(detail)) return FIX_NOW_CANNOT;
+  return FIX_NOW_FAILED;
+}
+
+/**
+ * Files whose answer never came back. The server keeps no copy to send again,
+ * so the fix is to send them again from Seed -- which is safe: a file sent
+ * twice is one file in the Corpus, kept in place.
+ */
+export function resendUnconfirmedLine(count: number): string {
+  const files = count === 1 ? '1 file' : `${grouped(count)} files`;
+  const them = count === 1 ? 'it' : 'them';
+  return `${files} couldn't be confirmed. Sending ${them} again is safe: a file sent twice is kept once.`;
 }
 
 /** The last pass's time, in the device's own clock. */

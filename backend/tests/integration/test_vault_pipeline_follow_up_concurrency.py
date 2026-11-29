@@ -12,6 +12,7 @@ from sqlmodel import col, select
 
 from domain.creek_vault import (
     CreekCapability,
+    CreekCapabilityUnsupportedError,
     CreekVaultClient,
     VaultClassificationPass,
     VaultLinkPass,
@@ -19,20 +20,20 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineStage,
 )
+from domain.vault_pipeline_status import VaultPipelineStatus
 from models.user import User
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
+from services import creek_vault_pipeline_join as join
 from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
 from services.creek_vault_pipeline import _commit_finished_run as commit_finished_run
-from services.creek_vault_pipeline import (
-    _lock_classification_scheduler as lock_classification_scheduler,
-)
-from services.creek_vault_pipeline import _pending_follow_up as pending_follow_up
-from services.creek_vault_pipeline import (
-    _persist_follow_up_intent as persist_follow_up_intent,
-)
 from services.creek_vault_pipeline import _StageCounts as StageCounts
+from services.creek_vault_pipeline_join import (
+    lock_classification_scheduler,
+    pending_follow_up,
+    persist_follow_up_intent,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -71,6 +72,10 @@ class _SynchronousPipeline:
             )
         finally:
             self.active_classifications -= 1
+
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Refuse, as a vault predating contract 0.34's status read does."""
+        raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record each linker in its production order."""
@@ -187,7 +192,8 @@ async def test_terminal_row_lock_cannot_erase_a_joining_write(
         await original_persist(session, user_id, trigger)
         marker_persisted.set()
 
-    monkeypatch.setattr(pipeline, "_persist_follow_up_intent", _observe_persisted_marker)
+    # The join that persists the marker lives in the scheduler-row module.
+    monkeypatch.setattr(join, "persist_follow_up_intent", _observe_persisted_marker)
 
     async def _hold_a_terminalizer_that_read_no_marker(
         session: AsyncSession,
@@ -205,7 +211,9 @@ async def test_terminal_row_lock_cannot_erase_a_joining_write(
             await marker_persisted.wait()
         return pending
 
+    # The terminalizer reads the marker through the driver's alias, the join through its own.
     monkeypatch.setattr(pipeline, "_pending_follow_up", _hold_a_terminalizer_that_read_no_marker)
+    monkeypatch.setattr(join, "pending_follow_up", _hold_a_terminalizer_that_read_no_marker)
 
     user_id, run_id = await _seed_active_import(pg_engine)
 

@@ -553,6 +553,16 @@ async def _act_bulk_complete(h: Harness, _entry_id: int) -> None:
     await pipeline.wait_for_vault_pipeline_tasks()
 
 
+async def _act_run_now(h: Harness, _entry_id: int) -> None:
+    """Press "Try to fix now": one on-demand vault pass, and let its continuation finish.
+
+    Like the bulk press, the pass hands the vault a content-free classify and
+    link ladder; nothing of the account's writing rides on it.
+    """
+    _ok(await h.client.post("/vault/pipeline/run", headers=h.headers))
+    await pipeline.wait_for_vault_pipeline_tasks()
+
+
 async def _act_bulk_resume(h: Harness, _entry_id: int) -> None:
     """Recover a bulk upload pass whose driver died, as the recovery loop does."""
     async with h.factory() as session:
@@ -711,6 +721,12 @@ ROWS: Final[tuple[Row, ...]] = (
         ("POST", "/corpus/import/complete"),
         "",
         _act_bulk_complete,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        ("POST", "/vault/pipeline/run"),
+        "",
+        _act_run_now,
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
