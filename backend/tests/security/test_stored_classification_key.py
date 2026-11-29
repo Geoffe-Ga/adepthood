@@ -192,6 +192,7 @@ def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so background work finishes inside the test."""
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture

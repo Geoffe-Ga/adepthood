@@ -46,10 +46,13 @@ _VOCABULARY_WIDTH = 32
 
 
 #: Outcomes that are a wait rather than an answer, so no receipt is kept for them.
-#: A busy vault (#3770) kept nothing and the client sends the same document
-#: again after the wait it named; a receipt per refusal would list one file
-#: several times, and the resend that lands is the one worth keeping.
-UNSETTLED_VAULT_STATUSES: Final = frozenset({VaultUploadStatus.VAULT_BUSY})
+#: A busy vault (#3770) kept nothing, and an unresponsive one (#3852) never
+#: answered. In both cases the client sends the same document again after the
+#: wait named. A receipt per wait would list one file several times, and the
+#: resend that lands is the one worth keeping.
+UNSETTLED_VAULT_STATUSES: Final = frozenset(
+    {VaultUploadStatus.VAULT_BUSY, VaultUploadStatus.VAULT_UNRESPONSIVE}
+)
 
 #: Every status a receipt may carry, in the enum's order: each settled outcome,
 #: ``unsupported_source`` (#3771) included -- resending is refused the same way,

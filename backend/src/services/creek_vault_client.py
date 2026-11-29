@@ -202,6 +202,7 @@ from services.creek_vault_readings import recommend_from_vault
 from services.creek_vault_relay import relay_headers
 from services.creek_vault_retry_after import read_retry_after_seconds
 from services.creek_vault_telemetry import (
+    VaultCallDroppedError,
     VaultCallTimedOutError,
     VaultTelemetryOutcome,
     code_for_error,
@@ -1975,14 +1976,16 @@ class HttpCreekVaultClient:
         path, and a single call would quietly make that an assumption.
 
         Every transport failure (connection refused, a socket error, a URL httpx
-        will not build a request for) becomes
-        :class:`CreekVaultUnavailableError` with ``from None``: the original
-        exception's text can carry the URL or the document itself, and neither its
-        message nor its traceback context may ride along. A call that ran out of
-        time raises the :class:`VaultCallTimedOutError` subclass carrying the same
-        static message, so every caller degrades identically while telemetry can
-        still tell a slow vault from an absent one. Its clause is ordered first
-        for the reason :meth:`_put_journal_entry` gives.
+        will not build a request for) becomes the :class:`VaultCallDroppedError`
+        subclass of :class:`CreekVaultUnavailableError`, with ``from None``: the
+        original exception's text can carry the URL or the document itself, and
+        neither its message nor its traceback context may ride along. A call that
+        ran out of time raises the :class:`VaultCallTimedOutError` subclass,
+        carrying the same static message. Every caller still catches both as the
+        wide type, and telemetry can still tell a slow vault from an absent one.
+        The upload service reads the two subclasses as silence rather than an
+        answer, so it answers a wait instead of a degrade (#3852). The timeout
+        clause is ordered first for the reason :meth:`_put_journal_entry` gives.
         """
         ceiling = wire_ceiling_for(request.tier_ceiling)
         body = _upload_document_body(request, wire_ceiling_for(request.tier))
@@ -1994,7 +1997,7 @@ class HttpCreekVaultClient:
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
-            raise CreekVaultUnavailableError(_UPLOAD_FAILED_MESSAGE) from None
+            raise VaultCallDroppedError(_UPLOAD_FAILED_MESSAGE) from None
 
     async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
         """Hand ``request`` to the vault, requiring the UPLOAD capability.

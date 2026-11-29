@@ -201,6 +201,7 @@ from services.inference_provenance import (
     stamp_note,
 )
 from services.journal_vault_withdrawal import begin_deletion, withdraw_owed_copies
+from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from services.journal_vault_write import record_vault_outcome as _record_vault_outcome
 from services.journal_withdrawal_obligation import (
     complete_confirmed_delete,
@@ -631,7 +632,12 @@ async def create_journal_entry(
         if current is not None:
             entry = current
             with forwarding_provider_key(vault.relay_key):
-                await _record_vault_outcome(session, entry, vault.client)
+                await _record_vault_outcome(
+                    session,
+                    entry,
+                    vault.client,
+                    foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+                )
             await _record_corpus_fragment(session, entry)
     logger.info("journal_entry_created", extra={"user_id": current_user, "entry_id": entry.id})
     return entry
@@ -1044,7 +1050,12 @@ async def update_journal_entry(
                 )
             else:
                 with forwarding_provider_key(vault.relay_key):
-                    await _record_vault_outcome(session, entry, vault.client)
+                    await _record_vault_outcome(
+                        session,
+                        entry,
+                        vault.client,
+                        foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+                    )
                 await _record_corpus_fragment(session, entry)
     logger.info("journal_entry_updated", extra={"user_id": current_user, "entry_id": entry_id})
     return entry

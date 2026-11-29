@@ -347,6 +347,16 @@ UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
             "Your Corpus doesn't take this kind of file as a document, so nothing was "
             "stored. The file is still with you."
         ),
+        # The call went out and no answer came back (#3852): a timeout or a
+        # dropped connection, so it cannot say whether the document arrived.
+        # It is a wait like ``vault_busy``, not a settled answer. The client
+        # sends the same file again after ``retry_after_seconds``, and that is
+        # safe because the upload's external id is stable.
+        VaultUploadStatus.VAULT_UNRESPONSIVE: (
+            "Your Corpus is slow to answer right now, so we couldn't tell yet whether "
+            "this document arrived. Give it a little while, then send the same file "
+            "again — it updates in place rather than adding a second copy."
+        ),
     }
 )
 

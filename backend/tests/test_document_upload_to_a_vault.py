@@ -705,10 +705,18 @@ class _CommitThenLoseVault:
 
 def _lost_reply_vaults() -> list[object]:
     """Build one fresh committing vault per way a reply can be lost."""
+    unresponsive = VaultUploadStatus.VAULT_UNRESPONSIVE
     return [
-        pytest.param(ReadTimeout("synthetic lost response"), "", id="timeout"),
-        pytest.param(RemoteProtocolError("synthetic dropped connection"), "", id="dropped"),
-        pytest.param(None, "<html>proxy error page</html>", id="unreadable-2xx"),
+        pytest.param(ReadTimeout("synthetic lost response"), "", unresponsive, id="timeout"),
+        pytest.param(
+            RemoteProtocolError("synthetic dropped connection"), "", unresponsive, id="dropped"
+        ),
+        pytest.param(
+            None,
+            "<html>proxy error page</html>",
+            VaultUploadStatus.DEGRADED,
+            id="unreadable-2xx",
+        ),
     ]
 
 
@@ -720,17 +728,22 @@ _UNCHANGED_CLAIMS = re.compile(
 )
 
 
-@pytest.mark.parametrize(("lose_with", "unreadable_body"), _lost_reply_vaults())
+@pytest.mark.parametrize(("lose_with", "unreadable_body", "expected"), _lost_reply_vaults())
 @pytest.mark.asyncio
 async def test_an_upload_whose_reply_was_lost_never_claims_nothing_was_stored(
-    async_client: AsyncClient, lose_with: Exception | None, unreadable_body: str
+    async_client: AsyncClient,
+    lose_with: Exception | None,
+    unreadable_body: str,
+    expected: VaultUploadStatus,
 ) -> None:
     """The vault may have the document, so the answer may only say it is unconfirmed.
 
     Driven through the real HTTP adapter rather than a scripted client, because
     the ambiguity lives in the adapter: a transport error or an undecodable 2xx
-    is normalised there into the same failure a refused connection is, and the
-    copy chosen for it has to be true of the worst case it covers.
+    is normalised there, and the copy chosen for it has to be true of the worst
+    case it covers. Since #3852 a reply that never came (timeout, dropped
+    connection) is the resendable wait ``vault_unresponsive``, while an answer
+    nobody could read still degrades. Neither may claim nothing was stored.
     """
     vault_script = _CommitThenLoseVault(lose_with=lose_with, unreadable_body=unreadable_body)
     headers = await _signup(async_client, "uploader-lost-reply")
@@ -746,10 +759,10 @@ async def test_an_upload_whose_reply_was_lost_never_claims_nothing_was_stored(
     body = response.json()
     assert vault_script.committed, "the synthetic vault must have committed the document"
     assert response.status_code == HTTPStatus.ACCEPTED
-    assert body["vault_status"] == VaultUploadStatus.DEGRADED.value
+    assert body["vault_status"] == expected.value
     assert body["vault_ref"] is None
-    assert body["message"] == UPLOAD_MESSAGES[VaultUploadStatus.DEGRADED]
-    assert "confirm" in body["message"].lower()
+    assert body["message"] == UPLOAD_MESSAGES[expected]
+    assert re.search(r"confirm|couldn't tell", body["message"], re.IGNORECASE)
     assert not _UNCHANGED_CLAIMS.search(body["message"])
     assert _FILENAME not in response.text
 
@@ -763,3 +776,4 @@ def test_only_a_pre_send_refusal_says_the_document_was_not_sent() -> None:
     """
     assert "wasn't sent" in UPLOAD_MESSAGES[VaultUploadStatus.VAULT_UNAVAILABLE]
     assert not _UNCHANGED_CLAIMS.search(UPLOAD_MESSAGES[VaultUploadStatus.DEGRADED])
+    assert not _UNCHANGED_CLAIMS.search(UPLOAD_MESSAGES[VaultUploadStatus.VAULT_UNRESPONSIVE])

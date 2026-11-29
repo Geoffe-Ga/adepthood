@@ -320,6 +320,20 @@ _RESUME_CLAIM_HEARTBEAT_SECONDS = 30.0
 _MAX_STAGE_ATTEMPTS = 3
 _RETRY_INITIAL_SECONDS = 1.0
 _RETRY_MAX_SECONDS = 30.0
+
+# A job the vault admitted and later reported ``failed`` with no reason is,
+# among other things, the wire shape of a job lost to a dead worker. Creek
+# rewrites a queued or running record that no live worker owns as ``failed``,
+# ``failure_reason: worker_lost``, ``failure_code: null``. On 2026-11-29 that
+# worker died because a whole-corpus classification ran a 1 GB vault out of
+# memory, and the one-second transient retry above resubmitted the same pass
+# onto the restarted, still-starved vault 53 seconds later: OOM, restart,
+# re-admit, OOM (#3854). So such a resubmit waits out a cooldown measured in
+# minutes rather than seconds, doubling and capped, before the same
+# whole-corpus pass is admitted again. A ``busy`` failure is an answer that
+# names its cause and keeps the short retry.
+_LOST_JOB_COOLDOWN_INITIAL_SECONDS = 5 * 60.0
+_LOST_JOB_COOLDOWN_MAX_SECONDS = 30 * 60.0
 _BACKGROUND_STAGE_BUDGET_SECONDS = 60.0
 
 _TaskKey = tuple[int, VaultPipelineStage]
@@ -983,14 +997,31 @@ async def _poll_until_terminal(
         return None
 
 
-async def _back_off(run: VaultPipelineRun) -> None:
-    """Leave the account available during retry delay, skipping exhausted work."""
-    delay = min(
-        _RETRY_INITIAL_SECONDS * (2 ** (run.attempt_count - 1)),
-        _RETRY_MAX_SECONDS,
-    )
+def _retry_delay_seconds(attempt_count: int, *, lost: bool) -> float:
+    """How long to wait before admission ``attempt_count + 1`` of one stage run.
+
+    Exponential and capped in both regimes. A transient refusal waits seconds.
+    A job that came back failed with no reason (``lost``, possibly a dead
+    worker) waits minutes, so a vault that just restarted out of memory is not
+    handed the same pass at once (#3854).
+    """
+    exponent = 2.0 ** (attempt_count - 1)
+    if lost:
+        return min(_LOST_JOB_COOLDOWN_INITIAL_SECONDS * exponent, _LOST_JOB_COOLDOWN_MAX_SECONDS)
+    return min(_RETRY_INITIAL_SECONDS * exponent, _RETRY_MAX_SECONDS)
+
+
+async def _back_off(run: VaultPipelineRun, *, lost: bool = False) -> None:
+    """Leave the account available during retry delay, skipping exhausted work.
+
+    Runs only off-request, inside a continuation whose resume claim is kept
+    alive by its own heartbeat, and with no pooled connection held, so a
+    cooldown of minutes costs the account nothing but the wait. Its row stays
+    ``attempted`` throughout, which is what makes every other trigger join it
+    rather than admit a second pass meanwhile.
+    """
     if run.attempt_count < _MAX_STAGE_ATTEMPTS:
-        await asyncio.sleep(delay)
+        await asyncio.sleep(_retry_delay_seconds(run.attempt_count, lost=lost))
 
 
 async def _retry_once(
@@ -1009,7 +1040,7 @@ async def _retry_once(
     A resubmit the vault refuses ``busy`` answers :data:`_REFUSED_BUSY` rather
     than ``None``: it was answered, so it adds no doubt about what landed.
     """
-    await _back_off(run)
+    await _back_off(run, lost=state.lost)
     async with _ordered_dial():
         await _refresh_owned_run(session, run)
         if run.outcome != VaultPipelineOutcome.ATTEMPTED.value:
@@ -1059,6 +1090,9 @@ class _Reconciliation:
     ambiguous: bool
     #: The latest answer -- a failed job or a refused resubmit -- said ``busy``.
     busy: bool = False
+    #: The latest answer was an admitted job that came back failed with no
+    #: reason -- how a job lost to a dead worker reads (#3854).
+    lost: bool = False
 
 
 class _RefusedBusy:
@@ -1141,8 +1175,10 @@ async def _reconcile_existing_job(
     if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
-    busy = isinstance(polled, VaultPipelineJob) and polled.failure_code is VaultJobFailureCode.BUSY
-    return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=busy)
+    failed_job = polled if isinstance(polled, VaultPipelineJob) else None
+    busy = failed_job is not None and failed_job.failure_code is VaultJobFailureCode.BUSY
+    lost = failed_job is not None and failed_job.failure_code is None
+    return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=busy, lost=lost)
 
 
 async def _reconciliation_step(

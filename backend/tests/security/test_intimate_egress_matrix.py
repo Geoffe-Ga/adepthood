@@ -793,6 +793,7 @@ async def harness(
     # A resumed run with no job handle retries its rung after this backoff; the
     # order of what is sent is the property, not the production clock.
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
     ledger = Ledger()
     vault = ReadingRecordingVault(ledger)
     app.dependency_overrides[get_creek_vault_client] = lambda: vault
