@@ -187,6 +187,43 @@ describe('splitSeedExport on a Discord export', () => {
     });
   });
 
+  test("reads a current package's capitalised Messages folder", async () => {
+    // Discord's data package has named its top-level folders Account/,
+    // Activity/, Messages/ and Servers/ since 2024; a real one carries no
+    // lowercase messages/ at all.
+    const general = discordMessages(30, 60_000, 6);
+    const zip = storedZip([
+      { path: 'Account/user.json', bytes: bytesOf('{"email":"someone@example.com"}') },
+      { path: 'Activity/analytics/events.json', bytes: bytesOf(noise(900_000, 10)) },
+      { path: 'Messages/index.json', bytes: bytesOf('{"c1180597047787802686":"general"}') },
+      {
+        path: 'Messages/c1180597047787802686/channel.json',
+        bytes: bytesOf('{"id":"1180597047787802686","name":"general"}'),
+      },
+      {
+        path: 'Messages/c1180597047787802686/messages.json',
+        bytes: bytesOf(JSON.stringify(general)),
+      },
+    ]);
+
+    const parts = await splitSeedExport(picked(zip, 'discord-geoffe-download.zip'));
+
+    expect(parts).not.toBeNull();
+    expect(parts!.length).toBeGreaterThan(1);
+    const seen: DiscordMessage[] = [];
+    for (const part of parts!) {
+      expect(part.size).toBeLessThanOrEqual(EXPORT_PART_MAX_BYTES);
+      const files = await filesIn(part);
+      for (const path of Object.keys(files)) {
+        expect(path).toMatch(/^messages\/c1180597047787802686\/(messages|channel)\.json$/);
+      }
+      seen.push(
+        ...(JSON.parse(files['messages/c1180597047787802686/messages.json']!) as DiscordMessage[]),
+      );
+    }
+    expect(seen).toEqual(general);
+  });
+
   test('carries on without a channel.json it cannot use', async () => {
     const messages = discordMessages(14, 60_000, 3);
     const zip = storedZip([

@@ -86,7 +86,14 @@ const DISCORD_MESSAGE_SIGNATURES: readonly (readonly string[])[] = [
   ['id', 'timestamp', 'content'],
 ];
 
-const DISCORD_ENTRY = /^(.*\/)?messages\/([^/]+)\/(messages|channel)\.json$/;
+/**
+ * A channel's file in a Discord package. The package has named its top-level
+ * folders `Account/`, `Activity/`, `Messages/` since 2024 and `messages/`
+ * before that, so the folder matches either way; the file names inside are
+ * lowercase in both. Parts are always written under lowercase `messages/`,
+ * which is the layout the vault's Discord ingestor reads.
+ */
+const DISCORD_ENTRY = /^(.*\/)?[Mm]essages\/([^/]+)\/(messages|channel)\.json$/;
 const CONVERSATIONS_ENTRY = /^(.*\/)?conversations(-\d+)?\.json$/;
 const PART_NUMBER_DIGITS = 4;
 const OPEN_BRACKET = 0x5b;
