@@ -99,6 +99,9 @@ from services.creek_vault_pipeline_join import StageContext as _StageContext
 from services.creek_vault_pipeline_join import active_classification as _active_classification
 from services.creek_vault_pipeline_join import consume_follow_up as _consume_follow_up
 from services.creek_vault_pipeline_join import (
+    intent_for_queued_stage as _intent_for_queued_stage,
+)
+from services.creek_vault_pipeline_join import (
     join_active_classification as _join_active_classification,
 )
 from services.creek_vault_pipeline_join import (
@@ -912,7 +915,7 @@ async def _start_queued_run(
     if run.id is None:
         raise RuntimeError("persisted vault pipeline run has no id")
     await _lock_classification_scheduler(session, run.user_id)
-    pending = await _pending_follow_up(session, run.user_id, for_update=True)
+    pending = await _intent_for_queued_stage(session, run.user_id, stage)
     trigger = _strongest_trigger(
         run.trigger,
         None if pending is None else pending.trigger,
@@ -2229,7 +2232,9 @@ async def _bulk_pipeline_plan(
     under the same scheduler lock, carrying any intent another write left.
 
     ``trigger`` is one of :data:`WINDOW_FREE_TRIGGERS`: a drained upload's
-    ``bulk_import``, or the ``on_demand`` pass an owner pressed.
+    ``bulk_import``, the ``on_demand`` pass an owner pressed, or the
+    ``on_demand_stage`` classification pressed from its own row, which queues
+    the same way and climbs nothing after it.
     """
     joined = await _join_active_classification(session, user_id, trigger)
     if joined.joined:

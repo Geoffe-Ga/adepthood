@@ -1,0 +1,143 @@
+"""One owner-pressed stage: what ``POST /vault/pipeline/stages/{stage}/run`` does.
+
+The Corpus dashboard lists each stage's newest pass in a table, and a row that
+is short of done carries its own "Retry" or "Complete". The press asks for
+*that stage alone*, at once, for the caller's own vault -- where "Try to fix
+now" (:mod:`services.vault_pipeline_run_now`) asks for the whole ladder.
+
+**Just that stage.** The rung is queued on the durable pipeline under
+:attr:`~services.creek_vault_pipeline_scope.VaultPipelineTrigger.ON_DEMAND_STAGE`,
+a window-free scope with nothing to climb after it. Classification goes
+through the same queue a whole pass does; a linker is queued on its own row
+(:func:`services.creek_vault_pipeline_single.queue_linker_alone`). Either way the row
+is committed before the request answers, so the dashboard's next read shows
+the stage going, and the keyless continuation finishes it off-request.
+
+**Idempotent for the row pressed.** A stage already queued or awaiting its
+answer answers ``already_running`` and queues nothing: pressing a row twice
+is one run.
+
+**No ordering invented here.** A press is refused for exactly what the ladder
+already holds a rung back for, and says which:
+
+* another rung of this account going, or a pass the vault itself reports
+  going -- a linker sent beside one is answered ``busy`` -- is
+  ``pipeline_already_running``, single-flight as for the whole-ladder press;
+* a linker before any classification landed, or eddies and threads before a
+  finished embeddings pass, is ``stage_waiting_on_earlier``.
+
+Every read is of the caller's own rows. The request names a stage from a
+closed vocabulary and no id.
+"""
+
+from __future__ import annotations
+
+import enum
+from contextlib import nullcontext
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
+from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from services.account_egress_barrier import ensure_account_live, hold_account
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+    drive_vault_pipeline,
+    pipeline_pass_in_flight,
+)
+from services.creek_vault_pipeline_hold import vault_clears
+from services.creek_vault_pipeline_single import linker_prerequisites_met, queue_linker_alone
+from services.vault_pipeline_run_now import RunNowRefusal, vault_cannot_take_a_pass
+
+
+class StageNowState(enum.StrEnum):
+    """What a press did. Values are the route's ``state`` tokens.
+
+    Attributes:
+        STARTED: The stage was queued on the durable pipeline.
+        ALREADY_RUNNING: The stage was already queued or awaiting its answer;
+            nothing more was queued.
+    """
+
+    STARTED = "started"
+    ALREADY_RUNNING = "already_running"
+
+
+async def _stage_going(session: AsyncSession, user_id: int, stage: VaultPipelineStage) -> bool:
+    """Whether this account's own ``stage`` is queued or awaiting its answer."""
+    result = await session.execute(
+        select(col(VaultPipelineRun.id))
+        .where(col(VaultPipelineRun.user_id) == user_id)
+        .where(col(VaultPipelineRun.stage) == stage.value)
+        .where(
+            col(VaultPipelineRun.outcome).in_(
+                (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
+            )
+        )
+        .limit(1)
+    )
+    found = result.first() is not None
+    await session.commit()
+    return found
+
+
+async def _start_linker(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    user_id: int,
+    stage: VaultPipelineStage,
+) -> RunNowRefusal | StageNowState:
+    """Queue one linker alone, or say what it is waiting on."""
+    if not await linker_prerequisites_met(session, user_id, stage):
+        return RunNowRefusal.WAITING_ON_EARLIER
+    if not await vault_clears(client, wait=False, dial=nullcontext):
+        return RunNowRefusal.ALREADY_RUNNING
+    try:
+        await queue_linker_alone(session, client, user_id=user_id, stage=stage)
+    except IntegrityError:
+        # Another worker queued this same rung between the read and the write;
+        # the partial unique index admitted one of the two, and it is going.
+        await session.rollback()
+        return StageNowState.ALREADY_RUNNING
+    return StageNowState.STARTED
+
+
+async def _start_stage(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    user_id: int,
+    stage: VaultPipelineStage,
+) -> RunNowRefusal | StageNowState:
+    """Queue ``stage`` for a vault that can take a pass, or say why not."""
+    if await _stage_going(session, user_id, stage):
+        return StageNowState.ALREADY_RUNNING
+    if await pipeline_pass_in_flight(session, user_id):
+        return RunNowRefusal.ALREADY_RUNNING
+    if stage is not VaultPipelineStage.CLASSIFY:
+        return await _start_linker(session, client, user_id, stage)
+    await drive_vault_pipeline(
+        session, client, user_id=user_id, trigger=VaultPipelineTrigger.ON_DEMAND_STAGE
+    )
+    return StageNowState.STARTED
+
+
+async def run_vault_stage_now(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    user_id: int,
+    stage: VaultPipelineStage,
+) -> RunNowRefusal | StageNowState:
+    """Queue ``stage`` alone for ``user_id``'s own vault, or say why not.
+
+    A :class:`StageNowState` means the stage is going -- queued by this press
+    or already. Keyless: no relayed provider key is read here, so none rides
+    into the background.
+    """
+    async with hold_account(session, user_id):
+        await ensure_account_live(session, user_id)
+        cannot = await vault_cannot_take_a_pass(session, client, user_id)
+        if cannot is not None:
+            return cannot
+        return await _start_stage(session, client, user_id, stage)

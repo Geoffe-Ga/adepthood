@@ -32,6 +32,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from domain.creek_vault import VaultPipelineStage
 from domain.vault_pipeline_status import (
     VaultDocumentStage,
     VaultFolderWriterlessReason,
@@ -253,3 +254,29 @@ class VaultPipelineRunResponse(BaseModel):
     model_config = _CLOSED
 
     state: VaultPipelineRunState
+
+
+class VaultPipelineStageRunState(enum.StrEnum):
+    """What ``POST /vault/pipeline/stages/{stage}/run`` did with a press.
+
+    Both members are a ``202``: either way the stage is going, and ``GET
+    /vault/pipeline`` follows it. A refusal is a ``409``/``503`` carrying one
+    closed token (see the route), never a third state.
+
+    Attributes:
+        STARTED: The stage alone was queued on the durable pipeline.
+        ALREADY_RUNNING: The stage was already queued or awaiting its answer,
+            so the press queued nothing more.
+    """
+
+    STARTED = "started"
+    ALREADY_RUNNING = "already_running"
+
+
+class VaultPipelineStageRunResponse(BaseModel):
+    """The answer to one stage row's "Retry" / "Complete": that stage is going."""
+
+    model_config = _CLOSED
+
+    stage: VaultPipelineStage
+    state: VaultPipelineStageRunState
