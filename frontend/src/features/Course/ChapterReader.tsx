@@ -1,3 +1,4 @@
+import { ChevronLeft } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,6 +24,7 @@ import styles, { markdownStyles } from './Course.styles';
 import RetryButton from './RetryButton';
 import { stripLeadingTitleHeading } from './stripLeadingTitleHeading';
 
+import { IconLabel } from '@/components/IconLabel';
 import { useMountedRef } from '@/hooks/useMountedRef';
 
 /** A passage folded out of the reader into the journal, with its scroll anchor. */
@@ -147,7 +149,9 @@ const ReaderHeader = ({ title, onBack }: HeaderProps): React.JSX.Element => (
       accessibilityRole="button"
       accessibilityLabel="Go back"
     >
-      <Text style={styles.viewerBackText}>{'← Back'}</Text>
+      <IconLabel icon={ChevronLeft} textStyle={styles.viewerBackText}>
+        Back
+      </IconLabel>
     </TouchableOpacity>
     <Text style={styles.viewerTitle} numberOfLines={1}>
       {title}

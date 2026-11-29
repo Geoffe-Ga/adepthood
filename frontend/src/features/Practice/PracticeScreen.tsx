@@ -55,6 +55,7 @@
  */
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Flower2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -77,6 +78,7 @@ import {
   useScreenDrawer,
   type ScreenDrawerState,
 } from '@/components/drawer';
+import { Glyph } from '@/components/Glyph';
 import { ContentContainer } from '@/components/layout/ContentContainer';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -140,8 +142,10 @@ type ActivePracticeHook = ReturnType<typeof useActivePractice>;
 type WeeklyProgressHook = ReturnType<typeof useWeeklyProgress>;
 type RitualStatus = RitualState['status'];
 
-/** The glyph fronting the dark empty state. */
-const EMPTY_GLYPH = '🧘';
+/** The icon fronting the dark empty state: the Practice destination's own. */
+const EMPTY_ICON = Flower2;
+/** A large icon wants a lighter line than a row icon, or it reads as heavy. */
+const EMPTY_ICON_STROKE = 1.5;
 
 /**
  * Re-fetch the active practice whenever the screen regains focus. The
@@ -806,9 +810,7 @@ const EmptyStateView = ({ onBrowseCatalog }: EmptyStateViewProps): React.JSX.Ele
           style={[styles.emptyState, { paddingBottom: insets.bottom }]}
           testID="practice-empty-state"
         >
-          <Text style={styles.emptyGlyph} {...decorativeHidden()}>
-            {EMPTY_GLYPH}
-          </Text>
+          <Glyph icon={EMPTY_ICON} textStyle={styles.emptyGlyph} strokeWidth={EMPTY_ICON_STROKE} />
           <Text style={styles.emptyTitle} accessibilityRole="header">
             No practice yet
           </Text>
@@ -1009,7 +1011,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: SPACING.xxl,
   },
-  emptyGlyph: { fontSize: 48, marginBottom: SPACING.lg },
+  emptyGlyph: { fontSize: 48, marginBottom: SPACING.lg, color: onShowcase.soft },
   emptyTitle: { ...editorialType.display, color: onShowcase.primary, marginBottom: SPACING.sm },
   emptyBody: {
     ...editorialType.note,

@@ -64,7 +64,9 @@ async function markResource(page: Page): Promise<void> {
   );
   await mark.click();
   expect((await persisted).status()).toBe(200);
-  await expect(page.getByText('✓ Read', { exact: true })).toBeVisible();
+  // The settled button reads "Read" behind a drawn tick.
+  await expect(mark.getByText('Read', { exact: true })).toBeVisible();
+  await expect(mark.locator('svg')).toHaveCount(1);
 }
 
 async function openNextResource(page: Page, resource: Resource, index: number, textScale: number) {

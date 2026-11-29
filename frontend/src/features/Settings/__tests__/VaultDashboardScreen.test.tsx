@@ -19,7 +19,8 @@ jest.mock('@react-navigation/native', () => {
   };
 });
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { Check } from 'lucide-react-native';
 import React from 'react';
 
 import { VAULT_UNREACHABLE } from '../vaultCopy';
@@ -495,8 +496,8 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     const screen = await renderScreen();
     await screen.findByTestId('corpus-totals-stages');
 
-    expect(screen.getByTestId('corpus-stage-done-0')).toHaveTextContent('✓');
-    expect(screen.getByTestId('corpus-stage-done-2')).toHaveTextContent('✓');
+    expect(within(screen.getByTestId('corpus-stage-done-0')).UNSAFE_getByType(Check)).toBeTruthy();
+    expect(within(screen.getByTestId('corpus-stage-done-2')).UNSAFE_getByType(Check)).toBeTruthy();
     for (const unfinished of [1, 3, 4, 5, 6]) {
       expect(screen.queryByTestId(`corpus-stage-done-${String(unfinished)}`)).toBeNull();
     }
@@ -619,7 +620,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('corpus-stage-count-1')).toHaveTextContent('1,240 of 1,240 files'),
     );
-    expect(screen.getByTestId('corpus-stage-done-1')).toHaveTextContent('✓');
+    expect(within(screen.getByTestId('corpus-stage-done-1')).UNSAFE_getByType(Check)).toBeTruthy();
     expect(screen.queryByTestId('corpus-stage-left-1')).toBeNull();
   });
 });

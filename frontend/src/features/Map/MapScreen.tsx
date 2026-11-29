@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronUp, Flower2, Lock } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Flower2, Lock, X } from 'lucide-react-native';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -92,6 +92,7 @@ import {
   type ScreenDrawerState,
 } from '@/components/drawer';
 import { Celebration } from '@/components/feedback/Celebration';
+import { Glyph } from '@/components/Glyph';
 import { ContentContainer } from '@/components/layout/ContentContainer';
 import { hyphenate } from '@/design/hyphenation';
 import { colors } from '@/design/tokens';
@@ -925,7 +926,7 @@ const ModalBody = ({ stage, onClose, onNavigate }: ModalBodyProps): React.JSX.El
       accessibilityRole="button"
       accessibilityLabel="Close stage details"
     >
-      <Text style={styles.closeText}>×</Text>
+      <Glyph icon={X} textStyle={styles.closeText} />
     </TouchableOpacity>
     <View style={styles.titleRow}>
       <View style={[styles.colorDot, { backgroundColor: stage.color }]} />

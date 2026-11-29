@@ -15,8 +15,8 @@ import type { RootTabParamList } from '@/navigation/BottomTabs';
 type HabitsTileNav = BottomTabNavigationProp<RootTabParamList>;
 
 const TITLE = "Today's habits";
-const OPEN_CUE = 'Open habits →';
-const ADD_CUE = 'Add a habit →';
+const OPEN_CUE = 'Open habits';
+const ADD_CUE = 'Add a habit';
 
 interface HabitsDescriptor {
   loading: boolean;

@@ -1,6 +1,8 @@
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import { Glyph } from '@/components/Glyph';
 import { BORDER_RADIUS, SPACING, colors } from '@/design/tokens';
 
 /** Tallest the open results list grows before it scrolls internally. */
@@ -107,7 +109,7 @@ const Trigger = ({
           {badge.text}
         </Text>
       )}
-      <Text style={styles.caret}>{open ? '▲' : '▼'}</Text>
+      <Glyph icon={open ? ChevronUp : ChevronDown} textStyle={styles.caret} />
     </View>
   </TouchableOpacity>
 );
@@ -192,7 +194,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xs,
     paddingVertical: 2,
   },
-  caret: { color: colors.text.secondaryAccessible, fontSize: 11 },
+  /** The open/closed chevron: drawn a little larger than the triangle it replaced, which filled its em. */
+  caret: { color: colors.text.secondaryAccessible, fontSize: 16 },
   panel: {
     marginTop: SPACING.xs,
     borderWidth: 1,

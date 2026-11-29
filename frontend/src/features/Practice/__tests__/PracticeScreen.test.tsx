@@ -253,7 +253,6 @@ afterEach(() => {
 });
 
 /** The glyph fronting the dark empty state (PracticeScreen's ``EMPTY_GLYPH``). */
-const EMPTY_GLYPH_TEXT = '🧘';
 
 const subscribeHeaderLeft = (onChange: () => void): (() => void) => {
   headerLeftStore.listeners.add(onChange);
@@ -490,7 +489,8 @@ describe('PracticeScreen', () => {
     expect(emptyFlat.paddingBottom).toBe(34);
     expect(emptyFlat.paddingTop).not.toBe(47);
     // The glyph is decoration: hidden on every platform, the web's aria-hidden included (#3009).
-    const glyph = getByText(EMPTY_GLYPH_TEXT, { includeHiddenElements: true });
+    const { Flower2 } = require('lucide-react-native');
+    const glyph = within(getByTestId('practice-empty-state')).UNSAFE_getByType(Flower2);
     expect(glyph.props['aria-hidden']).toBe(true);
     expect(glyph.props.accessibilityElementsHidden).toBe(true);
     expect(glyph.props.importantForAccessibility).toBe('no-hide-descendants');

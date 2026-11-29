@@ -1,8 +1,8 @@
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
-import { render, act } from '@testing-library/react-native';
+import { render, act, within } from '@testing-library/react-native';
 import React from 'react';
 
-import Toast from '../Toast';
+import Toast, { TOAST_ICONS } from '../Toast';
 import { ToastProvider, useToast } from '../ToastProvider';
 
 // Helper component that exposes showToast for testing
@@ -33,11 +33,14 @@ describe('Toast component', () => {
   it('renders message and icon', () => {
     const onDismiss = jest.fn();
     const { getByTestId } = render(
-      <Toast message="Goal achieved!" icon="🎯" color="#807f66" onDismiss={onDismiss} />,
+      <Toast message="Goal achieved!" icon="goal-clear" color="#807f66" onDismiss={onDismiss} />,
     );
 
     expect(getByTestId('toast-message').props.children).toBe('Goal achieved!');
-    expect(getByTestId('toast-icon').props.children).toBe('🎯');
+    // The named mark is drawn (lucide), in the toast's accent, and hidden from readers.
+    const drawn = within(getByTestId('toast-icon')).UNSAFE_getByType(TOAST_ICONS['goal-clear']);
+    expect(drawn.props.color).toBe('#807f66');
+    expect(drawn.props['aria-hidden']).toBe(true);
     expect(getByTestId('toast-container')).toBeTruthy();
   });
 
@@ -119,11 +122,13 @@ describe('ToastProvider', () => {
     );
 
     act(() => {
-      triggerToast({ message: 'Hello toast', icon: '🏅' });
+      triggerToast({ message: 'Hello toast', icon: 'goal-low' });
     });
 
     expect(getByTestId('toast-message').props.children).toBe('Hello toast');
-    expect(getByTestId('toast-icon').props.children).toBe('🏅');
+    expect(
+      within(getByTestId('toast-icon')).UNSAFE_getByType(TOAST_ICONS['goal-low']),
+    ).toBeTruthy();
   });
 
   it('queues multiple toasts and shows them sequentially', () => {

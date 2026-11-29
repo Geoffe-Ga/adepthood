@@ -1,5 +1,5 @@
 import Slider from '@react-native-community/slider';
-import { Pencil } from 'lucide-react-native';
+import { GripVertical, Pencil, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutAnimation,
@@ -23,6 +23,7 @@ import Animated from 'react-native-reanimated';
 import { goalGroups as goalGroupsApi, type ApiGoalGroup } from '../../../api';
 import { decorativeHidden } from '../../../components/a11yHidden';
 import DatePicker, { parseISODate, toISODate } from '../../../components/DatePicker';
+import { Glyph } from '../../../components/Glyph';
 import { colors, STAGE_COLORS } from '../../../design/tokens';
 import { selectProgramStartDate, useProgramStore } from '../../../store/useProgramStore';
 import { detectDeviceTimezone } from '../../../utils/dateUtils';
@@ -109,8 +110,13 @@ const HabitChip = ({ habit, onRemove }: HabitChipProps) => (
     <Text style={styles.habitChipText}>
       {habit.icon} {habit.name}
     </Text>
-    <TouchableOpacity style={styles.removeHabitChip} onPress={onRemove}>
-      <Text style={styles.removeHabitChipText}>×</Text>
+    <TouchableOpacity
+      style={styles.removeHabitChip}
+      onPress={onRemove}
+      accessibilityRole="button"
+      accessibilityLabel={`Remove ${habit.name}`}
+    >
+      <Glyph icon={X} textStyle={styles.removeHabitChipText} />
     </TouchableOpacity>
   </View>
 );
@@ -175,7 +181,7 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
       >
         <View style={styles.habitDragInfo}>
           <View accessibilityLabel={`Reorder ${item.name}`} style={styles.dragHandle}>
-            <Text style={styles.dragHandleText}>≡</Text>
+            <Glyph icon={GripVertical} textStyle={styles.dragHandleText} />
           </View>
           <View style={styles.habitDragText}>
             <Text style={styles.habitListItemDate}>
@@ -1544,7 +1550,7 @@ export const OnboardingModal = ({
               style={styles.modalClose}
               onPress={s.handleAttemptClose}
             >
-              <Text style={styles.modalCloseText}>×</Text>
+              <Glyph icon={X} textStyle={styles.modalCloseText} />
             </TouchableOpacity>
             {renderOnboardingStep(s)}
           </View>

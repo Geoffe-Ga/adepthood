@@ -70,6 +70,12 @@ jest.mock('../../../storage/habitStorage', () => ({
   clearDroppedCheckIns: jest.fn(() => Promise.resolve(undefined)),
 }));
 
+// The toast these hooks raise draws its leading mark with lucide, which loads
+// react-native-svg and so the real ``react-native``. This suite replaces
+// ``react-native`` wholesale and never renders a toast, so the drawing library
+// is stubbed with it: no icon is ever drawn here.
+jest.mock('lucide-react-native', () => ({}));
+
 jest.mock('react-native', () => ({
   Alert: { alert: jest.fn() },
   // The habit hooks re-read on the way back into the foreground, and the

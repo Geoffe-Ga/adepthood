@@ -179,6 +179,6 @@ test('a failed short-entry reflection still offers and checks off a completed ha
   await page.reload();
   await page.getByTestId(`journal-shelf-open-${entryId}`).click();
   await expect(page.getByTestId(`suggestion-${pending.id}-checked`)).toHaveText(
-    new RegExp(`^✓ Checked off · 3 units · ${writtenDay(yesterday)}`, 'u'),
+    new RegExp(`^Checked off · 3 units · ${writtenDay(yesterday)}`, 'u'),
   );
 });

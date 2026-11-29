@@ -1,7 +1,8 @@
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import { decorativeHidden } from '../../../components/a11yHidden';
+import { Glyph } from '../../../components/Glyph';
 import { editorialType, ink, SPACING, surface, touchTarget } from '../../../design/tokens';
 
 import { MODAL_CLOSE_LABEL } from './modalCloseLabels';
@@ -50,9 +51,7 @@ const ModalHeader = ({
       accessibilityLabel={closeLabel}
       accessibilityState={{ disabled: closeDisabled }}
     >
-      <Text style={styles.closeButtonText} {...decorativeHidden()}>
-        ×
-      </Text>
+      <Glyph icon={X} textStyle={styles.closeButtonText} />
     </TouchableOpacity>
   </View>
 );
