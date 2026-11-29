@@ -2,13 +2,19 @@
 import { fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
 
-import { checkedAtSentence, ManagedVaultReachability } from '../ManagedVaultReachability';
+import {
+  checkedAtSentence,
+  checkedStatusLine,
+  ManagedVaultReachability,
+} from '../ManagedVaultReachability';
 import {
   VAULT_CHECKING_BUTTON,
   VAULT_CHECK_NOW_BUTTON,
   VAULT_CHECK_TOO_SOON,
   VAULT_REACHABILITY_UNKNOWN,
   VAULT_REACHABLE,
+  VAULT_STILL_UNREACHABLE,
+  VAULT_TRY_AGAIN_BUTTON,
   VAULT_UNREACHABLE,
 } from '../vaultCopy';
 
@@ -174,14 +180,120 @@ describe('ManagedVaultReachability', () => {
 
     await pressCheck(view);
 
-    expect(view.getByTestId('vault-reachability-result').props.accessibilityLiveRegion).toBe(
+    expect(view.getByTestId('vault-reachability-live').props.accessibilityLiveRegion).toBe(
       'polite',
     );
+    expect(
+      within(view.getByTestId('vault-reachability-live')).getByText(VAULT_REACHABLE),
+    ).toBeTruthy();
+  });
+
+  test('the live region is there before the first press, so the first answer is announced', () => {
+    const view = render(<ManagedVaultReachability />);
+
+    expect(view.getByTestId('vault-reachability-live').props.accessibilityLiveRegion).toBe(
+      'polite',
+    );
+  });
+});
+
+/**
+ * On a screen that has already said the vault is out (the Corpus dashboard),
+ * the control is the way to try again, and its answer is one short status line:
+ * the outage sentence stands above it and is never said a second time.
+ */
+describe('ManagedVaultReachability beside a notice that already says the vault is out', () => {
+  test('is named for what it does: Try again', async () => {
+    const view = render(<ManagedVaultReachability alreadySaidOut />);
+    await settle();
+
+    expect(mockCheck).not.toHaveBeenCalled();
+    expect(view.getByText(VAULT_TRY_AGAIN_BUTTON)).toBeTruthy();
+    expect(view.queryByText(VAULT_CHECK_NOW_BUTTON)).toBeNull();
+    expect(view.getByTestId('vault-check-now').props.accessibilityLabel).toBe(
+      VAULT_TRY_AGAIN_BUTTON,
+    );
+  });
+
+  test('a vault still out reads as one status line, never the outage sentence again', async () => {
+    mockCheck.mockResolvedValueOnce(answer('unreachable'));
+    const view = render(<ManagedVaultReachability alreadySaidOut />);
+
+    await pressCheck(view);
+
+    expect(
+      within(view.getByTestId('vault-reachability-result')).getByText(
+        `${VAULT_STILL_UNREACHABLE} · checked ${expectedTime}`,
+      ),
+    ).toBeTruthy();
+    expect(view.queryByText(VAULT_UNREACHABLE)).toBeNull();
+    expect(view.queryByText(/^Checked /u)).toBeNull();
+    expect(view.getByText(VAULT_TRY_AGAIN_BUTTON)).toBeTruthy();
+  });
+
+  test('a check that settled nothing says so on the same one line', async () => {
+    mockCheck.mockResolvedValueOnce(answer('unknown'));
+    const view = render(<ManagedVaultReachability alreadySaidOut />);
+
+    await pressCheck(view);
+
+    expect(view.getByText(`Couldn't tell just now · checked ${expectedTime}`)).toBeTruthy();
+  });
+
+  test('a check refused for its budget says to wait, with no time', async () => {
+    mockCheck.mockRejectedValueOnce(new ApiError(HTTP_TOO_MANY_REQUESTS, 'rate_limited'));
+    const view = render(<ManagedVaultReachability alreadySaidOut />);
+
+    await pressCheck(view);
+
+    expect(view.getByText(VAULT_CHECK_TOO_SOON)).toBeTruthy();
+    expect(view.queryByText(/ · checked /u)).toBeNull();
+  });
+
+  test('a vault that answers hands over to the screen and says nothing of its own', async () => {
+    mockCheck.mockResolvedValueOnce(answer('reachable'));
+    const onReachable = jest.fn();
+    const view = render(<ManagedVaultReachability alreadySaidOut onReachable={onReachable} />);
+
+    await pressCheck(view);
+
+    expect(onReachable).toHaveBeenCalledTimes(1);
+    expect(view.queryByTestId('vault-reachability-result')).toBeNull();
+    expect(view.queryByText(VAULT_REACHABLE)).toBeNull();
+  });
+
+  test('says Checking… and takes no second press while the one check is out', async () => {
+    mockCheck.mockReturnValueOnce(new Promise(() => undefined));
+    const view = render(<ManagedVaultReachability alreadySaidOut />);
+
+    fireEvent.press(view.getByTestId('vault-check-now'));
+    await settle();
+
+    expect(view.getByText(VAULT_CHECKING_BUTTON)).toBeTruthy();
+    expect(view.getByTestId('vault-check-now').props.accessibilityState).toMatchObject({
+      busy: true,
+      disabled: true,
+    });
   });
 });
 
 describe('checkedAtSentence', () => {
   test('names the device-local time the vault was checked', () => {
     expect(checkedAtSentence(CHECKED_AT)).toBe(`Checked ${expectedTime}.`);
+  });
+});
+
+describe('checkedStatusLine', () => {
+  test('joins what was found and when on one line, without a full stop between', () => {
+    expect(checkedStatusLine('Still not reachable', CHECKED_AT)).toBe(
+      `Still not reachable · checked ${expectedTime}`,
+    );
+    expect(checkedStatusLine("Couldn't tell just now.", CHECKED_AT)).toBe(
+      `Couldn't tell just now · checked ${expectedTime}`,
+    );
+  });
+
+  test('claims no time when nothing was checked', () => {
+    expect(checkedStatusLine(VAULT_CHECK_TOO_SOON, null)).toBe(VAULT_CHECK_TOO_SOON);
   });
 });

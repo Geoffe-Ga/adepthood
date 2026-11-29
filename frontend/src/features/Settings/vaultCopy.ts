@@ -240,6 +240,20 @@ export const VAULT_CHECK_NOW_BUTTON = 'Check now';
 /** The same control while the one handshake is out. The single ellipsis is deliberate. */
 export const VAULT_CHECKING_BUTTON = 'Checking…';
 
+/**
+ * The same control on a screen that has already said the vault is out (the
+ * Corpus dashboard). There the press is a second attempt, so the button is
+ * named for that instead of for a check nobody has heard the first answer to.
+ */
+export const VAULT_TRY_AGAIN_BUTTON = 'Try again';
+
+/**
+ * What that second attempt found when the vault is still out. A status, not a
+ * sentence: it stands under the outage notice and is finished with the time it
+ * asked, so the notice above is never said twice.
+ */
+export const VAULT_STILL_UNREACHABLE = 'Still not reachable';
+
 /** The vault answered. "Just now" keeps it a moment's fact, not a standing promise. */
 export const VAULT_REACHABLE = 'Reachable just now.';
 
