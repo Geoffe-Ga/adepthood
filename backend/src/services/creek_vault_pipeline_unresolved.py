@@ -24,9 +24,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+if TYPE_CHECKING:
+    from domain.creek_vault import CreekVaultPipelineClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,13 +48,13 @@ class RunClientUnresolvedError(Exception):
         self.error = error
 
 
-async def resolve_run_client[ClientT](
-    resolve: Callable[[AsyncSession, int], Awaitable[ClientT]],
+async def resolve_run_client(
+    resolve: Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]],
     session: AsyncSession,
     *,
     run_id: int,
     user_id: int,
-) -> ClientT:
+) -> CreekVaultPipelineClient:
     """Resolve ``user_id``'s client for ``run_id``; any failure names only the run."""
     try:
         return await resolve(session, user_id)
