@@ -406,18 +406,24 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     claimers = [row.worker for row in evidence if row.event == workers.CLAIMED]
     assert len(claimers) == 1, evidence
     (winner,) = claimers
+    # The winner's resolver fails after holding the claim. Since #3897 a run
+    # whose vault client cannot be resolved is set aside for that run alone:
+    # the scan returns normally and the run keeps its claim until it goes
+    # stale, so a broken account is retried on the stale horizon, not every tick.
     assert _by_worker(evidence, winner) == [
         workers.RESUME_STARTED,
         workers.CLAIMED,
-        workers.STOOD_DOWN,
+        workers.RETURNED,
     ]
-    stood_down = _seq(evidence, winner, workers.STOOD_DOWN)
+    winner_returned = _seq(evidence, winner, workers.RETURNED)
     for loser in (label for label in labels if label != winner):
         assert _by_worker(evidence, loser) == [workers.RESUME_STARTED, workers.RETURNED]
-        assert _seq(evidence, loser, workers.RETURNED) < stood_down, (
+        assert _seq(evidence, loser, workers.RETURNED) < winner_returned, (
             f"{loser} only looked after {winner} let the claim go, so nothing raced"
         )
     async with pair.factory() as session:
         run = await session.get(VaultPipelineRun, run_id)
     assert run is not None
-    assert run.resume_claim_id is None, "the winner's failed resume did not release its claim"
+    assert run.resume_claim_id is not None, (
+        "a run whose client could not be resolved keeps its claim until it goes stale"
+    )
