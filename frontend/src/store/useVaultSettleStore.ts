@@ -16,6 +16,10 @@
  * documents themselves landed, and the vault's own passes will reach them in
  * time. Nothing here is ever an error the person must act on.
  *
+ * **The owner's key rides the press only on their yes (#3815).** A run whose
+ * owner agreed to their own AI key presses with it, and the server spends it
+ * on that run's sorting inside the press; nothing else here ever carries it.
+ *
  * **One run followed at a time.** A newer drain takes over from the one being
  * followed -- its pass is the one still to come -- and signing out stops the
  * following, through the store registry.
@@ -90,7 +94,11 @@ function settle(phase: VaultSettlePhase, mine: number): void {
 async function press(drain: UploadQueueDrain, mine: number): Promise<BulkImportCompletion | null> {
   for (let attempt = 1; attempt <= MAX_PRESS_ATTEMPTS; attempt += 1) {
     try {
-      return await corpus.completeImport({ batchId: drain.runId, landed: drain.landed });
+      return await corpus.completeImport({
+        batchId: drain.runId,
+        landed: drain.landed,
+        useKey: drain.useKey === true,
+      });
     } catch {
       if (attempt === MAX_PRESS_ATTEMPTS) return null;
       if (!(await wait(SETTLE_POLL_INITIAL_MS * attempt, mine))) return null;

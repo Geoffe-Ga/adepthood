@@ -8,6 +8,11 @@
  * document is sent -- paced, patient with a 429 and a busy vault (#3556, #3770)
  * -- is `seedSend.ts`; the queue, its one pacer and its drain are the store's.
  *
+ * Before a pick or a reviewed folder starts a new run, the owner is asked once
+ * whether that run may use their own AI key (#3815, `askKeyConsent`); a pick
+ * that joins the run going keeps that run's answer, and Intimate writing --
+ * never sent to a model -- is never asked about.
+ *
  * PRIVACY: nothing about a document's bytes reaches this hook. The picked
  * handles a send or a retry needs are held by the queue's runtime, never in
  * state, a log, or storage.
@@ -189,8 +194,33 @@ function useQueueView(): {
   return { items, batches: batchViews, retryableIds, run };
 }
 
+/** What the screen hands the run: how to ask about the owner's key (#3815). */
+export interface SeedRunOptions {
+  /**
+   * Ask the owner whether a new run may use their own AI key; resolves to
+   * their answer, or false at once when there is nothing to ask about.
+   */
+  askKeyConsent?: () => Promise<boolean>;
+}
+
+/** The tier never sent to a model, so never asked about a key. */
+const NEVER_SENT_TIER: JournalClassification = 'intimate';
+
+/** The owner's key answer for documents about to be queued at `tier`. */
+async function keyAnswerFor(
+  tier: JournalClassification,
+  count: number,
+  askKeyConsent: SeedRunOptions['askKeyConsent'],
+): Promise<boolean> {
+  // A batch joining the run going keeps that run's own answer.
+  if (count === 0 || tier === NEVER_SENT_TIER || useUploadQueueStore.getState().isSending) {
+    return false;
+  }
+  return (await askKeyConsent?.()) ?? false;
+}
+
 /** The seeding screen's view of the upload queue, plus the actions it offers. */
-export function useSeedRun(): SeedRunController {
+export function useSeedRun({ askKeyConsent }: SeedRunOptions = {}): SeedRunController {
   const { items, batches, retryableIds, run } = useQueueView();
   const isSending = useUploadQueueStore((state) => state.isSending);
   const enqueue = useUploadQueueStore((state) => state.enqueue);
@@ -207,9 +237,10 @@ export function useSeedRun(): SeedRunController {
       // A large conversation export is opened here and queued as its parts;
       // everything else is queued exactly as it was chosen.
       const expanded = await expandSeedExports(documents, setNotice);
-      await enqueue(expanded, classification);
+      const useKey = await keyAnswerFor(classification, expanded.length, askKeyConsent);
+      await enqueue(expanded, classification, useKey);
     },
-    [enqueue, classification],
+    [enqueue, classification, askKeyConsent],
   );
 
   const choose = useCallback(async () => {

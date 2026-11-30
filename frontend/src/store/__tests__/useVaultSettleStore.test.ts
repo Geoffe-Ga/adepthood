@@ -2,6 +2,7 @@
 /* global describe, test, expect, beforeEach, afterEach, jest */
 import * as FileSystem from 'expo-file-system';
 
+import { LLM_API_KEY_HEADER, resetLlmApiKey, setLlmApiKeyGetter } from '@/api';
 import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
 import { resetAllStores } from '@/store/registry';
 import { useUploadQueueStore } from '@/store/useUploadQueueStore';
@@ -197,5 +198,46 @@ describe('following the pass', () => {
     await flush();
 
     expect(useVaultSettleStore.getState().batchId).toBe('cd'.repeat(16));
+  });
+});
+
+describe("the owner's key on the press (#3815)", () => {
+  const KEY = 'sk-ant-api03-settle3815'; // pragma: allowlist secret
+
+  function pressHeaders(): (Record<string, string> | undefined)[] {
+    return mockFetch.mock.calls
+      .filter(([url, init]) => String(url).endsWith(COMPLETE_PATH) && init?.method === 'POST')
+      .map(([, init]) => init.headers as Record<string, string> | undefined);
+  }
+
+  beforeEach(() => {
+    resetLlmApiKey();
+    setLlmApiKeyGetter(() => KEY);
+    serve(['completed']);
+    const served = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation((url: string, init: { method?: string }) =>
+      url.endsWith('/user/vault-key-vendors')
+        ? json(200, { vendors: ['anthropic'] })
+        : served?.(url, init),
+    );
+  });
+
+  afterEach(() => {
+    resetLlmApiKey();
+    setLlmApiKeyGetter(null);
+  });
+
+  test('a run the owner said yes for presses with the key', async () => {
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2, useKey: true });
+    await flush();
+
+    expect(pressHeaders().map((headers) => headers?.[LLM_API_KEY_HEADER])).toEqual([KEY]);
+  });
+
+  test('a run without a yes presses with no key', async () => {
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2 });
+    await flush();
+
+    expect(pressHeaders().map((headers) => headers?.[LLM_API_KEY_HEADER])).toEqual([undefined]);
   });
 });

@@ -3,6 +3,8 @@
 
 const mockPipeline = jest.fn<Promise<VaultPipeline>, []>();
 const mockRunStage = jest.fn<Promise<{ stage: string; state: string }>, [string]>();
+const mockRunStageOptions = jest.fn<void, [unknown]>();
+const mockUploadKeyVendor = jest.fn<Promise<string | null>, []>();
 let mockWidth = 390;
 
 jest.mock('@/api', () => {
@@ -12,8 +14,12 @@ jest.mock('@/api', () => {
     vault: {
       pipeline: () => mockPipeline(),
       runPipeline: jest.fn(),
-      runPipelineStage: (stage: string) => mockRunStage(stage),
+      runPipelineStage: (stage: string, _token?: string, options?: unknown) => {
+        mockRunStageOptions(options);
+        return mockRunStage(stage);
+      },
     },
+    uploadKeyVendor: () => mockUploadKeyVendor(),
   };
 });
 
@@ -107,6 +113,7 @@ function statusOf(screen: ReturnType<typeof render>, stage: string): string {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUploadKeyVendor.mockResolvedValue(null);
   mockWidth = PHONE_WIDTH;
   setActiveUser(1);
   resetAllStores();
@@ -440,5 +447,78 @@ describe('pressing a row’s button', () => {
       second.resolve({ stage: 'embeddings', state: 'started' });
       await second.promise;
     });
+  });
+});
+
+describe("a classification press and the owner's key (#3815)", () => {
+  const WAITING = [
+    stageRun({
+      stage: 'classify',
+      outcome: 'failed',
+      failure_code: 'inference_unavailable',
+      emitted: 0,
+    }),
+  ];
+
+  test('asks first when a key could pay, and sends it only on "Use my key"', async () => {
+    mockUploadKeyVendor.mockResolvedValue('anthropic');
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING }));
+    mockRunStage.mockResolvedValue({ stage: 'classify', state: 'started' });
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-classify'));
+    expect(
+      await screen.findByText('Use your own Anthropic key to sort your writing?'),
+    ).toBeTruthy();
+    expect(mockRunStage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Use my key' }));
+    });
+
+    await waitFor(() => expect(mockRunStage).toHaveBeenCalledWith('classify'));
+    expect(mockRunStageOptions).toHaveBeenLastCalledWith({ useKey: true });
+    expect(screen.queryByTestId('key-consent-dialog')).toBeNull();
+  });
+
+  test('"Not now" sends the press with no key', async () => {
+    mockUploadKeyVendor.mockResolvedValue('anthropic');
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING }));
+    mockRunStage.mockResolvedValue({ stage: 'classify', state: 'started' });
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-classify'));
+    await screen.findByTestId('key-consent-dialog');
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    });
+
+    await waitFor(() => expect(mockRunStage).toHaveBeenCalledWith('classify'));
+    expect(mockRunStageOptions).toHaveBeenLastCalledWith(undefined);
+  });
+
+  test('asks nothing, and sends no key, with no key the storage would spend', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING }));
+    mockRunStage.mockResolvedValue({ stage: 'classify', state: 'started' });
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-classify'));
+
+    await waitFor(() => expect(mockRunStage).toHaveBeenCalledWith('classify'));
+    expect(mockRunStageOptions).toHaveBeenLastCalledWith(undefined);
+    expect(screen.queryByTestId('key-consent-dialog')).toBeNull();
+  });
+
+  test('a linker press never asks', async () => {
+    mockUploadKeyVendor.mockResolvedValue('anthropic');
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    mockRunStage.mockResolvedValue({ stage: 'embeddings', state: 'started' });
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
+
+    expect(mockRunStage).toHaveBeenCalledWith('embeddings');
+    expect(mockRunStageOptions).toHaveBeenLastCalledWith(undefined);
+    expect(mockUploadKeyVendor).not.toHaveBeenCalled();
   });
 });

@@ -65,6 +65,7 @@ import {
   touchTarget,
   type as typeRamp,
 } from '@/design/tokens';
+import { useKeyConsent } from '@/features/Seed/useKeyConsent';
 import { detectDeviceTimezone, formatTimeInTZ } from '@/utils/dateUtils';
 
 /**
@@ -143,12 +144,20 @@ interface StageLaunch {
   launch: (_stage: VaultPipelineStage) => void;
 }
 
+/** The one stage a press may spend the owner's own key on (#3815). */
+const KEYED_STAGE: VaultPipelineStage = 'classify';
+
 /**
  * One press, one request. The row reads as running from the press until the
  * dashboard has been read again, so there is no moment where a stage the
  * server has queued shows its old status; a refused press ends it at once.
+ *
+ * A classification press first asks whether it may use the owner's own key
+ * (#3815) -- the question answers no at once, unseen, when there is no key the
+ * storage would spend -- and sends the key only on a yes. Every other stage is
+ * sent at once and never carries a key.
  */
-function useStageLaunch(): StageLaunch {
+function useStageLaunch(askKeyConsent: () => Promise<boolean>): StageLaunch {
   const [launching, setLaunching] = useState<VaultPipelineStage | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -169,12 +178,19 @@ function useStageLaunch(): StageLaunch {
     (stage: VaultPipelineStage) => {
       setLaunching(stage);
       setNote(null);
-      void vault.runPipelineStage(stage).then(
-        () => settle(null),
-        (error: unknown) => settle(refusalOf(error)),
-      );
+      const send = (useKey: boolean): void => {
+        void vault.runPipelineStage(stage, undefined, useKey ? { useKey } : undefined).then(
+          () => settle(null),
+          (error: unknown) => settle(refusalOf(error)),
+        );
+      };
+      if (stage === KEYED_STAGE) {
+        void askKeyConsent().then(send);
+      } else {
+        send(false);
+      }
     },
-    [settle],
+    [settle, askKeyConsent],
   );
   return { launching, note, launch };
 }
@@ -323,7 +339,8 @@ const WaitingForAiNote = (): React.JSX.Element => {
 export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Element {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  const { launching, note, launch } = useStageLaunch();
+  const keyConsent = useKeyConsent('retry');
+  const { launching, note, launch } = useStageLaunch(keyConsent.ask);
   const rows = passTableRows(passSummary(answer.stage_runs, answer.vault?.jobs ?? [])).map(
     (row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row),
   );
@@ -351,6 +368,7 @@ export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Elem
         <LastPass answer={answer} />
       </View>
       {rows.some((row) => row.state === 'waitingForAi') ? <WaitingForAiNote /> : null}
+      {keyConsent.dialog}
       {note ? (
         <Text
           style={[t.caption, styles.note]}
