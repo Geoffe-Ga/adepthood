@@ -64,6 +64,7 @@ import {
   vaultReachabilityResponseSchema,
   vaultPipelineSchema,
   vaultPipelineRunResponseSchema,
+  vaultPipelineStageRunResponseSchema,
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
@@ -138,6 +139,7 @@ import {
   type VaultReachabilityT,
   type VaultPipelineT,
   type VaultPipelineRunT,
+  type VaultPipelineStageRunT,
   type UploadReceiptT,
   type StageRunT,
   type VaultFolderT,
@@ -4781,6 +4783,14 @@ export type VaultPipelineRun = VaultPipelineRunT;
 const vaultPipelineRunSchema =
   vaultPipelineRunResponseSchema as unknown as z.ZodType<VaultPipelineRun>;
 
+/** A rung of the ladder one stage row's button may launch on its own. */
+export type VaultPipelineStage = VaultPipelineStageRunT['stage'];
+/** What one stage row's "Retry" / "Complete" did: that stage is going. */
+export type VaultPipelineStageRun = VaultPipelineStageRunT;
+
+const vaultPipelineStageRunSchema =
+  vaultPipelineStageRunResponseSchema as unknown as z.ZodType<VaultPipelineStageRun>;
+
 const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodType<
   ConnectedAgentT[]
 >;
@@ -4875,6 +4885,23 @@ export const vault = {
       method: 'POST',
       token,
       schema: vaultPipelineRunSchema,
+      retry: false,
+    });
+  },
+  /**
+   * One stage row's "Retry" / "Complete": queue that stage alone for this
+   * account's own vault. A 202 says it is going -- ``started``, or
+   * ``already_running`` when it already was -- and :meth:`pipeline` shows it.
+   * Another stage going is a 409 ``pipeline_already_running``; a stage that
+   * reads what an earlier one has not finished is a 409
+   * ``stage_waiting_on_earlier``. Not retried, for the reason
+   * :meth:`runPipeline` is not.
+   */
+  runPipelineStage(stage: VaultPipelineStage, token?: string): Promise<VaultPipelineStageRun> {
+    return request<VaultPipelineStageRun>(`/vault/pipeline/stages/${stage}/run`, {
+      method: 'POST',
+      token,
+      schema: vaultPipelineStageRunSchema,
       retry: false,
     });
   },

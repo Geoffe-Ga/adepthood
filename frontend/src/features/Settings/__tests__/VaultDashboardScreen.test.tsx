@@ -129,8 +129,12 @@ describe('VaultDashboardScreen', () => {
     expect(screen.getByText('1 landed')).toBeTruthy();
     expect(screen.getAllByText('Landed in Writing · Substack').length).toBeGreaterThan(0);
 
-    expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent('Classified ✓ (212)');
-    expect(screen.getByTestId('vault-pass-eddies')).toHaveTextContent('Eddies ✓ (9)');
+    expect(screen.getByTestId('vault-pass-name-classify')).toHaveTextContent('Classified');
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212');
+    expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
+      'Classified ✓ (212)',
+    );
+    expect(screen.getByTestId('vault-pass-status-eddies')).toHaveTextContent('Done · 9');
     expect(screen.getByTestId('vault-document-0')).toHaveTextContent(
       /Brought in ✓ · Classified ✓ · Eddies partly/u,
     );
@@ -175,7 +179,10 @@ describe('VaultDashboardScreen', () => {
     expect(await screen.findByText('A folder · 20 Nov')).toBeTruthy();
     expect(screen.getByText("1 landed · 1 didn't")).toBeTruthy();
     expect(screen.getByTestId('vault-receipt-1')).toHaveTextContent(/Couldn't be confirmed/u);
-    expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent(/didn't finish/u);
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent("Didn't finish");
+    expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
+      "Classified — didn't finish: your Corpus was busy, so it will try again.",
+    );
     expect(screen.getByTestId('vault-document-0')).not.toHaveTextContent(/Landed in/u);
     expect(screen.queryByTestId('vault-documents-withheld')).toBeNull();
   });
@@ -360,7 +367,7 @@ describe('VaultDashboardScreen polling', () => {
     });
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent('Classified ✓ (212)'),
+      expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212'),
     );
 
     await act(async () => {

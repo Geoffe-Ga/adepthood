@@ -93,7 +93,7 @@ describe('Try to fix now: passes', () => {
     expect(await screen.findByTestId('vault-fix-now-note')).toHaveTextContent(FIX_NOW_STARTED);
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId('vault-fix-now-button')).toBeNull());
-    expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent('Classified — running');
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Running');
   });
 
   test('is not offered when every pass finished', async () => {
@@ -122,7 +122,9 @@ describe('Try to fix now: passes', () => {
     );
     const screen = await renderScreen();
 
-    expect(await screen.findByTestId('vault-pass-eddies')).toHaveTextContent(
+    const status = await screen.findByTestId('vault-pass-status-eddies');
+    expect(status).toHaveTextContent('Waiting');
+    expect(status.props.accessibilityLabel).toBe(
       'Eddies — waiting on the steps before it to finish',
     );
     expect(screen.getByTestId('vault-fix-now-button')).toBeTruthy();

@@ -2093,6 +2093,33 @@ export const vaultPipelineRunResponseSchema = z.object({
 
 export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
 
+/** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
+export const VAULT_PIPELINE_STAGES = [
+  'classify',
+  'temporal',
+  'embeddings',
+  'eddies',
+  'threads',
+] as const;
+
+/**
+ * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).
+ * Either way the stage is going: queued by this press, or already.
+ */
+export const VAULT_PIPELINE_STAGE_RUN_STATES = ['started', 'already_running'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/stages/{stage}/run``
+ * (``VaultPipelineStageRunResponse``). A refusal is a 409 or 503 carrying one
+ * closed ``detail`` token, never a third state.
+ */
+export const vaultPipelineStageRunResponseSchema = z.object({
+  stage: z.enum(VAULT_PIPELINE_STAGES),
+  state: z.enum(VAULT_PIPELINE_STAGE_RUN_STATES),
+});
+
+export type VaultPipelineStageRunT = z.infer<typeof vaultPipelineStageRunResponseSchema>;
+
 /** Durable, secret-free progress for an explicitly requested Creek allocation. */
 export const vaultActivationResponseSchema = z
   .object({
