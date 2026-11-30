@@ -259,6 +259,7 @@ def _stage_run(run: VaultPipelineRun) -> StageRunResponse:
         fragments_seen=run.fragments_seen,
         emitted=run.fragments_touched,
         fragments_lost=run.fragments_lost,
+        praxis_marked=run.praxis_marked,
         ran_at=run.ran_at,
     )
 

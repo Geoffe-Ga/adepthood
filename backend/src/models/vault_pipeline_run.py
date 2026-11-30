@@ -15,7 +15,7 @@ compared: it is retained for a window, it cannot be read back by the code that
 has to decide, and no surface can query it.
 
 **The row is content-free.** A stage, original trigger and optional follow-up
-trigger, an outcome, attempt count, opaque job and lease UUIDs, three counts and
+trigger, an outcome, attempt count, opaque job and lease UUIDs, four counts and
 two instants. Nothing from any fragment, nothing from any document, and nothing
 a reader could reconstruct one from. Creek's job surface and pipeline responses
 publish counts and opaque correlation only: no fragment id, path, title,
@@ -200,6 +200,15 @@ def _fragments_lost_check() -> CheckConstraint:
     )
 
 
+def _praxis_marked_check() -> CheckConstraint:
+    """CHECK that a praxis count is a count, and is kept on a classification row alone."""
+    return CheckConstraint(
+        f"praxis_marked IS NULL OR (stage = '{VaultPipelineStage.CLASSIFY.value}'"
+        f" AND praxis_marked >= {_MIN_FRAGMENTS})",
+        name="ck_vaultpipelinerun_praxis_marked_range",
+    )
+
+
 def _trigger_check() -> CheckConstraint:
     """CHECK the trigger when a new durable run records one."""
     return CheckConstraint(
@@ -258,7 +267,8 @@ class VaultPipelineRun(SQLModel, table=True):
     The three counts are the two pipeline responses read through one vocabulary,
     because the scheduler that writes them does not care which route answered.
     For a classification pass they are fragments visited, fragments whose
-    frontmatter was rewritten, and zero — that pass loses nothing. For a linker
+    frontmatter was rewritten, and zero — that pass loses nothing — plus
+    ``praxis_marked``, the one count only that pass carries. For a linker
     stage they are fragments loaded, links (or eddies, or threads) emitted, and
     fragments dropped to noise because their cluster stayed oversized after the
     split budget was spent.
@@ -307,6 +317,7 @@ class VaultPipelineRun(SQLModel, table=True):
         _fragments_seen_check(),
         _fragments_touched_check(),
         _fragments_lost_check(),
+        _praxis_marked_check(),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -330,6 +341,12 @@ class VaultPipelineRun(SQLModel, table=True):
     fragments_seen: int = Field(nullable=False)
     fragments_touched: int = Field(nullable=False)
     fragments_lost: int = Field(nullable=False)
+    #: Fragments a classification pass raised to a stronger praxis potential,
+    #: as the model judged it (#3814). ``NULL`` on every linker row, on every
+    #: row recorded before the column, and on a pass from a vault whose count
+    #: may be keyword-made (:data:`~domain.vault_model_only.PRAXIS_BY_MODEL_SINCE_MINOR`).
+    #: Zero is an answer: the model read the writing and marked nothing new.
+    praxis_marked: int | None = Field(default=None, nullable=True)
     ran_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),

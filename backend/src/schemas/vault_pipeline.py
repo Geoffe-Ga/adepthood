@@ -30,7 +30,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from domain.creek_vault import VaultPipelineStage
 from domain.vault_pipeline_status import (
@@ -92,7 +92,10 @@ class StageRunResponse(BaseModel):
     triggers were. ``emitted`` is what the stage produced -- fragments
     classified, or links, eddies or threads -- and ``fragments_lost`` the
     fragments it dropped. ``failure_code`` is a published token on a failed run
-    that named one.
+    that named one. ``praxis_marked`` is how many fragments a classification
+    pass raised to a stronger praxis potential, as the model judged it
+    (#3814): ``null`` on every linker run and on a pass whose vault did not
+    vouch the count as the model's, and ``0`` when the model marked nothing new.
     """
 
     model_config = _CLOSED
@@ -104,6 +107,7 @@ class StageRunResponse(BaseModel):
     fragments_seen: int
     emitted: int
     fragments_lost: int
+    praxis_marked: int | None = Field(ge=0)
     ran_at: datetime
 
 

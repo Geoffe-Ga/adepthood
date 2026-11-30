@@ -22,7 +22,7 @@ from domain.creek_vault import (
     VaultPipelineStage,
 )
 from domain.vault_job_failure import failure_code_is_final
-from domain.vault_model_only import CreekVaultClassifierRefusedError
+from domain.vault_model_only import CreekVaultClassifierRefusedError, model_praxis_count
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ class StageCounts:
         touched: Fragments it rewrote, or links it emitted.
         lost: Fragments it dropped to noise. Only a clustering stage can lose
             any; the classification pass loses nothing.
+        praxis_marked: Fragments a classification pass raised to a stronger
+            praxis potential, when the vault vouched the count as the model's
+            (:func:`~domain.vault_model_only.vouch_praxis_count`, #3814).
+            ``None`` for every linker stage, every failure, and a pass whose
+            count may be keyword-made.
         failure_code: Why a failed stage failed, when the vault published a
             reason (Creek contract 0.26+). A *final* reason (a refused key) is
             landed rather than re-admitted, because retrying cannot change the
@@ -74,6 +79,7 @@ class StageCounts:
     touched: int = 0
     lost: int = 0
     failure_code: VaultJobFailureCode | None = None
+    praxis_marked: int | None = None
 
     @property
     def stored_failure_code(self) -> str | None:
@@ -140,6 +146,7 @@ def counts_from_result(
         return classification_outcome(result), StageCounts(
             seen=result.total,
             touched=result.classified,
+            praxis_marked=model_praxis_count(result),
         )
     note_link_loss(result.stage, result)
     return VaultPipelineOutcome.COMPLETED, StageCounts(
@@ -156,6 +163,7 @@ def persisted_counts(run: VaultPipelineRun) -> tuple[VaultPipelineOutcome, Stage
         touched=run.fragments_touched,
         lost=run.fragments_lost,
         failure_code=stored_failure_code(run.failure_code),
+        praxis_marked=run.praxis_marked,
     )
 
 

@@ -10858,7 +10858,7 @@
       },
       "StageRunResponse": {
         "additionalProperties": false,
-        "description": "One ontologization pass adepthood drove on this account's vault.\n\n``trigger`` is what occasioned it (``journal_write``, ``document_import``,\nor another trigger as they are added), ``null`` on a run recorded before\ntriggers were. ``emitted`` is what the stage produced -- fragments\nclassified, or links, eddies or threads -- and ``fragments_lost`` the\nfragments it dropped. ``failure_code`` is a published token on a failed run\nthat named one.",
+        "description": "One ontologization pass adepthood drove on this account's vault.\n\n``trigger`` is what occasioned it (``journal_write``, ``document_import``,\nor another trigger as they are added), ``null`` on a run recorded before\ntriggers were. ``emitted`` is what the stage produced -- fragments\nclassified, or links, eddies or threads -- and ``fragments_lost`` the\nfragments it dropped. ``failure_code`` is a published token on a failed run\nthat named one. ``praxis_marked`` is how many fragments a classification\npass raised to a stronger praxis potential, as the model judged it\n(#3814): ``null`` on every linker run and on a pass whose vault did not\nvouch the count as the model's, and ``0`` when the model marked nothing new.",
         "properties": {
           "emitted": {
             "title": "Emitted",
@@ -10886,6 +10886,18 @@
           "outcome": {
             "title": "Outcome",
             "type": "string"
+          },
+          "praxis_marked": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Praxis Marked"
           },
           "ran_at": {
             "format": "date-time",
@@ -10916,6 +10928,7 @@
           "fragments_seen",
           "emitted",
           "fragments_lost",
+          "praxis_marked",
           "ran_at"
         ],
         "title": "StageRunResponse",
