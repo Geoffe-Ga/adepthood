@@ -240,6 +240,7 @@ async def test_complete_drives_the_whole_ladder_once_under_the_bulk_trigger(
     assert pressed["landed"] == _LANDED
     assert run["state"] == BulkImportRunState.COMPLETED.value
     assert run["stop_reason"] is None
+    assert run["pass_settled"] is True
     assert run["finished_at"] is not None
     assert vault.classification_calls == 1
     assert vault.link_stages == _EVERY_LINK_STAGE
@@ -306,6 +307,7 @@ async def test_an_unreachable_vault_records_a_stopped_run(
 
     assert run["state"] == BulkImportRunState.STOPPED.value
     assert run["stop_reason"] == BulkImportStopReason.VAULT_UNAVAILABLE.value
+    assert run["pass_settled"] is None
     assert await _stage_runs(db_session) == []
 
 
@@ -344,7 +346,7 @@ async def test_a_vault_without_the_pipeline_records_a_stopped_run(
 async def test_a_refused_stage_is_recorded_and_the_run_still_completes(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """A stage the vault refuses is a recorded outcome, never a raise into anyone."""
+    """A stage the vault refuses is a recorded outcome, and a pass that did not settle (#3867)."""
     _serve(_RefusingVault())
     headers, _ = await _signup(async_client, "bulk-refused")
 
@@ -352,6 +354,7 @@ async def test_a_refused_stage_is_recorded_and_the_run_still_completes(
     run = await _settled(async_client, headers)
 
     assert run["state"] == BulkImportRunState.COMPLETED.value
+    assert run["pass_settled"] is False
     rows = await _stage_runs(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         (VaultPipelineStage.CLASSIFY.value, VaultPipelineOutcome.FAILED.value)

@@ -31,13 +31,21 @@ const COMPLETE_PATH = '/corpus/import/complete';
 
 type RunState = 'queued' | 'running' | 'completed' | 'stopped' | 'failed';
 
-function runBody(state: RunState, stopReason: string | null = null) {
+/** Whether a completed run's pass settled, as the server records it (#3867). */
+type PassSettled = boolean | null;
+
+function runBody(
+  state: RunState,
+  stopReason: string | null = null,
+  passSettled: PassSettled = null,
+) {
   return {
     run: {
       batch_id: BATCH,
       state,
       stop_reason: stopReason,
       landed: 2,
+      pass_settled: state === 'completed' ? passSettled : null,
       started_at: '2026-11-20T09:00:00+00:00',
       finished_at: state === 'queued' || state === 'running' ? null : '2026-11-20T09:05:00+00:00',
     },
@@ -61,8 +69,14 @@ function importReply() {
   });
 }
 
-/** Answer each settle read in turn with `states`, repeating the last. */
-function serve(states: RunState[], { pressStatus = 202 }: { pressStatus?: number } = {}): void {
+/** Answer each settle read in turn with `states`, repeating the last; a completed pass settled unless said otherwise. */
+function serve(
+  states: RunState[],
+  {
+    pressStatus = 202,
+    passSettled = true,
+  }: { pressStatus?: number; passSettled?: PassSettled } = {},
+): void {
   let reads = 0;
   mockFetch.mockImplementation((url: string, init: { method?: string }) => {
     if (url.endsWith('/corpus/import')) return importReply();
@@ -73,7 +87,7 @@ function serve(states: RunState[], { pressStatus = 202 }: { pressStatus?: number
     }
     const state = states[Math.min(reads, states.length - 1)] ?? 'running';
     reads += 1;
-    return json(200, runBody(state, state === 'stopped' ? 'vault_unavailable' : null));
+    return json(200, runBody(state, state === 'stopped' ? 'vault_unavailable' : null, passSettled));
   });
 }
 
@@ -165,6 +179,26 @@ describe('following the pass', () => {
     await flush(SETTLE_POLL_INITIAL_MS);
 
     expect(phase()).toBe('deferred');
+  });
+
+  test('a pass that ended with a stage unfinished is never said as settled (#3867)', async () => {
+    serve(['running', 'completed'], { passSettled: false });
+
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2 });
+    await flush(SETTLE_POLL_INITIAL_MS * 3);
+    expect(phase()).toBe('unfinished');
+
+    await flush(SETTLED_VISIBLE_MS);
+    expect(phase()).toBe('unfinished');
+  });
+
+  test('a completed run that recorded no verdict on its pass is not said as settled', async () => {
+    serve(['completed'], { passSettled: null });
+
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2 });
+    await flush(SETTLE_POLL_INITIAL_MS);
+
+    expect(phase()).toBe('unfinished');
   });
 
   test('a press the server refuses leaves nothing on screen', async () => {

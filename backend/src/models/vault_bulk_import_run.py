@@ -5,8 +5,10 @@ A bulk upload sends many documents under one ``upload_run`` id and, since
 client's upload queue drains it presses ``POST /corpus/import/complete`` once,
 naming that id as ``batch_id``, and this row is the run that press started: a
 background driver hands one full ``bulk_import`` pass to the durable pipeline
-(:mod:`services.creek_vault_pipeline`), waits for it to climb, then starts or
-joins the corpus sweep.
+(:mod:`services.creek_vault_pipeline`), waits until the pipeline's own rows
+show that pass ended on whichever worker drove it, records whether every stage
+of it completed (``pass_settled``, #3867), then starts or joins the corpus
+sweep.
 
 **Idempotent per batch.** ``(user_id, batch_id)`` is unique, so a second press
 of the same batch -- a retried request, two tabs -- finds this row and joins it.
@@ -24,7 +26,8 @@ the next press or the recovery loop claims it and carries on.
 a resumed run never hands the same pass on twice.
 
 **Content-free.** A batch id the client minted at random, a count the client
-reported, a closed vocabulary and instants. Nothing names a document.
+reported, a closed vocabulary, a pipeline row id, a yes-or-no and instants.
+Nothing names a document.
 """
 
 from __future__ import annotations
@@ -90,6 +93,10 @@ LEASE_CONDITION: Final = (
     "OR (state <> 'running' AND owner_id IS NULL AND heartbeat_at IS NULL)"
 )
 LANDED_CONDITION: Final = f"landed >= {_MIN_COUNT}"
+#: Only a completed run has a pass to have settled or not (#3867).
+PASS_SETTLED_CONDITION: Final = (
+    f"pass_settled IS NULL OR state = '{BulkImportRunState.COMPLETED.value}'"
+)
 #: The rows the single-flight index covers.
 RUNNING_CONDITION: Final = "state = 'running'"
 
@@ -115,6 +122,7 @@ class VaultBulkImportRun(SQLModel, table=True):
         CheckConstraint(FINISHED_CONDITION, name="ck_vaultbulkimportrun_finished_at_valid"),
         CheckConstraint(LEASE_CONDITION, name="ck_vaultbulkimportrun_lease_valid"),
         CheckConstraint(LANDED_CONDITION, name="ck_vaultbulkimportrun_landed_valid"),
+        CheckConstraint(PASS_SETTLED_CONDITION, name="ck_vaultbulkimportrun_pass_settled_valid"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -132,6 +140,14 @@ class VaultBulkImportRun(SQLModel, table=True):
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    #: The ``vaultpipelinerun`` id at and below which no row belongs to this
+    #: run's pass (:func:`services.vault_bulk_import_pass.pass_floor`), recorded
+    #: with ``dispatched_at`` so a driver that resumes the run judges the same
+    #: rows. ``NULL`` until the pass is handed on, and on older rows (#3867).
+    pass_floor_id: int | None = Field(default=None, nullable=True)
+    #: Whether every stage of the run's pass completed, on a ``completed`` run
+    #: alone; ``NULL`` on every other state and on older rows (#3867).
+    pass_settled: bool | None = Field(default=None, nullable=True)
     started_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),

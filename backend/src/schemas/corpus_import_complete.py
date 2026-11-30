@@ -53,14 +53,18 @@ class BulkImportRunResponse(BaseModel):
     """One batch's vault pass, as the client follows it (``models.vault_bulk_import_run``).
 
     ``stop_reason`` is set only on a ``stopped`` run, and ``finished_at`` on
-    every run that is neither ``queued`` nor ``running``. Per-stage outcomes
-    live on the pipeline's own rows, which the vault dashboard reads.
+    every run that is neither ``queued`` nor ``running``. ``pass_settled`` is
+    set only on a ``completed`` run: true when every stage of its pass
+    completed, false when any did not (#3867), and null on a run completed
+    before that was recorded. Per-stage outcomes live on the pipeline's own
+    rows, which the vault dashboard reads.
     """
 
     batch_id: str
     state: BulkImportRunState
     stop_reason: BulkImportStopReason | None = None
     landed: int = Field(ge=0)
+    pass_settled: bool | None = None
     started_at: datetime
     finished_at: datetime | None = None
 

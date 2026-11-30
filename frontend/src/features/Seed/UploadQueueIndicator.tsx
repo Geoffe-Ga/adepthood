@@ -12,8 +12,9 @@
  * before a tab close takes the queue with it.
  *
  * Once the queue drains it says, quietly and in the same place, how the one
- * vault pass over what landed is going (#3773): settling, settled, or deferred
- * when the vault was out of reach. That line is not a button -- there is
+ * vault pass over what landed is going (#3773): settling, settled, unfinished
+ * when the pass ended without every stage finishing (#3867), or deferred when
+ * the vault was out of reach. That line is not a button -- there is
  * nothing to open and nothing to do.
  */
 import { useNavigation } from '@react-navigation/native';
@@ -23,6 +24,7 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'rea
 
 import {
   SETTLE_DEFERRED_LINE,
+  SETTLE_UNFINISHED_LINE,
   SETTLED_LINE,
   SETTLING_LINE,
   uploadQueueIndicatorLine,
@@ -46,6 +48,7 @@ const SETTLE_LINES: Record<Exclude<VaultSettlePhase, 'idle'>, string> = {
   settling: SETTLING_LINE,
   settled: SETTLED_LINE,
   deferred: SETTLE_DEFERRED_LINE,
+  unfinished: SETTLE_UNFINISHED_LINE,
 };
 
 /** The quiet line about the vault pass after a drain; nothing while there is none. */

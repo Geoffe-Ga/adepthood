@@ -32,9 +32,14 @@ classification only today; the linkers (``embeddings``, ``eddies``,
    ``vaultpipelinerun``. The pipeline owns, heartbeats and resumes that pass;
    this run records that it was handed on (``dispatched_at``) so a resumed run
    never hands it on twice;
-3. waits for this process's continuation to finish climbing;
+3. waits until the pass has ended on whichever worker drives it, read from
+   the pipeline's own rows rather than this process's continuations
+   (:mod:`services.vault_bulk_import_pass`, #3867), and records whether every
+   stage of it completed (``pass_settled``), judged from the rows above the
+   floor it recorded when it handed the pass on;
 4. starts or joins the corpus sweep (:mod:`services.corpus_sort_run`) when a
-   standing yes covers it and some writing is still unsorted.
+   standing yes covers it and some writing is still unsorted -- only once the
+   pass has ended, so the sweep never dials a vault still busy with it.
 
 **Idempotent and single-flight.** One row per ``(account, batch)``, so a
 second press of a batch joins its run; at most one ``running`` row per account,
@@ -48,8 +53,9 @@ or by :func:`resume_bulk_import_runs` on the recovery loop. A shutdown cancels
 drivers without marking anything, so their rows stay running and resumable.
 
 **Never raises into a request, and content-free.** The route records a row and
-returns; a stage's failure is the pipeline's own row, and any other fault marks
-the run ``failed``. Rows and log lines carry ids, counts and closed words only.
+returns; a stage's failure is the pipeline's own row, and the run that waited
+for it completes with ``pass_settled`` false; any other fault marks the run
+``failed``. Rows and log lines carry ids, counts and closed words only.
 """
 
 from __future__ import annotations
@@ -88,6 +94,7 @@ from services.creek_vault_pipeline import (
 )
 from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import forwarding_provider_key, keyless_context
+from services.vault_bulk_import_pass import pass_floor, pass_settled, wait_for_pass_end
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +144,8 @@ class _Drive:
     run_id: int
     user_id: int
     owner: str
-    dispatched: bool
+    #: The floor recorded with the hand-on; ``None`` until the pass is handed on.
+    floor: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +154,8 @@ class _Ending:
 
     state: BulkImportRunState
     reason: BulkImportStopReason | None = None
-
-
-_COMPLETED: Final = _Ending(BulkImportRunState.COMPLETED)
+    #: Whether every stage of the pass completed; on a completed run alone.
+    settled: bool | None = None
 
 
 def factory_for(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
@@ -387,7 +394,7 @@ async def _start_running(
     if running.id is None:
         return running
     if batch.relay_key is not None:
-        drive = _Drive(running.id, batch.user_id, owner, dispatched=False)
+        drive = _Drive(running.id, batch.user_id, owner, floor=None)
         await _hand_on_keyed(session, drive, client, batch.relay_key)
         await session.refresh(running)
     _spawn(factory_for(session), running.id, owner, client)
@@ -440,6 +447,13 @@ async def start_or_join(
     return await _start(session, press, client)
 
 
+def _recorded_floor(run: VaultBulkImportRun) -> int | None:
+    """The floor a dispatched run recorded; ``0`` for one dispatched before floors were."""
+    if run.dispatched_at is None:
+        return None
+    return 0 if run.pass_floor_id is None else run.pass_floor_id
+
+
 async def _prepare(session: AsyncSession, *, run_id: int, owner: str) -> _Drive | None:
     """Read the run this driver was started for; ``None`` if it no longer holds it."""
     run = await session.get(VaultBulkImportRun, run_id)
@@ -450,7 +464,7 @@ async def _prepare(session: AsyncSession, *, run_id: int, owner: str) -> _Drive 
         run_id=run_id,
         user_id=run.user_id,
         owner=owner,
-        dispatched=run.dispatched_at is not None,
+        floor=_recorded_floor(run),
     )
     await session.commit()
     return drive
@@ -486,15 +500,15 @@ async def _beat(factory: async_sessionmaker[AsyncSession], drive: _Drive) -> Non
                 return
 
 
-async def _hand_on(
-    session: AsyncSession, drive: _Drive, client: CreekVaultClient
-) -> _Ending | None:
-    """Handshake, then hand one bulk pass to the durable pipeline; why not, if it could not.
+async def _hand_on(session: AsyncSession, drive: _Drive, client: CreekVaultClient) -> _Ending | int:
+    """Handshake, then hand one bulk pass to the durable pipeline; its floor, or why not.
 
     Inside the account barrier, as every dial to this account's vault is: the
     handshake is a dial, and the pass is admitted to the queue under it. The
     climb itself is the pipeline's keyless continuation, which orders each of
-    its own dials.
+    its own dials. The floor is read just before the pass is admitted and
+    recorded with ``dispatched_at``, so a driver that resumes the run judges
+    the same rows.
     """
     async with hold_account(session, drive.user_id):
         await ensure_account_live(session, drive.user_id)
@@ -503,11 +517,12 @@ async def _hand_on(
             return _Ending(BulkImportRunState.STOPPED, BulkImportStopReason.VAULT_UNAVAILABLE)
         if not client.supports(CreekCapability.PIPELINE):
             return _Ending(BulkImportRunState.STOPPED, BulkImportStopReason.PIPELINE_UNSUPPORTED)
+        floor = await pass_floor(session, drive.user_id)
         await drive_vault_pipeline(
             session, client, user_id=drive.user_id, trigger=VaultPipelineTrigger.BULK_IMPORT
         )
-    await _touch(session, drive, dispatched_at=datetime.now(UTC))
-    return None
+    await _touch(session, drive, dispatched_at=datetime.now(UTC), pass_floor_id=floor)
+    return floor
 
 
 async def _start_the_sweep(session: AsyncSession, user_id: int, client: CreekVaultClient) -> None:
@@ -527,14 +542,23 @@ async def _start_the_sweep(session: AsyncSession, user_id: int, client: CreekVau
 
 
 async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient) -> _Ending:
-    """Hand the pass on unless a previous driver already did, wait for it, then sweep."""
-    if not drive.dispatched:
-        ending = await _hand_on(session, drive, client)
-        if ending is not None:
-            return ending
+    """Hand the pass on unless a previous driver already did, wait for it to end, then sweep.
+
+    The wait reads the pipeline's rows, so it holds whoever drives the pass --
+    this process, another worker, or recovery (#3867). This process's own
+    continuation is awaited first, which spares the reads when it is the one.
+    """
+    floor = drive.floor
+    if floor is None:
+        handed_on = await _hand_on(session, drive, client)
+        if isinstance(handed_on, _Ending):
+            return handed_on
+        floor = handed_on
     await wait_for_account_pipeline(drive.user_id)
+    await wait_for_pass_end(session, drive.user_id, still_held=partial(_touch, session, drive))
+    settled = await pass_settled(session, drive.user_id, floor)
     await _start_the_sweep(session, drive.user_id, client)
-    return _COMPLETED
+    return _Ending(BulkImportRunState.COMPLETED, settled=settled)
 
 
 async def _finish(session: AsyncSession, drive: _Drive, ending: _Ending) -> None:
@@ -548,6 +572,7 @@ async def _finish(session: AsyncSession, drive: _Drive, ending: _Ending) -> None
         .values(
             state=ending.state.value,
             stop_reason=None if ending.reason is None else ending.reason.value,
+            pass_settled=ending.settled,
             finished_at=datetime.now(UTC),
             owner_id=None,
             heartbeat_at=None,
