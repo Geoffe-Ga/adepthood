@@ -139,7 +139,7 @@ async def test_an_entry_deleted_before_the_continuation_runs_is_never_sent(
     sent_before = len(vault.ingest_calls)
 
     await _replicate_off_request(
-        _factory_for(db_session), vault, user_id=row.user_id, entry_id=entry_id
+        _factory_for(db_session), vault, user_id=row.user_id, entry_id=entry_id, finished=False
     )
 
     assert len(vault.ingest_calls) == sent_before

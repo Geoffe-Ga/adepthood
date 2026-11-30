@@ -2483,7 +2483,14 @@ class HttpCreekVaultClient:
     async def _classify_journal_entries(
         self, entry_ids: Sequence[int]
     ) -> VaultClassificationPass | VaultPipelineJob:
-        """Ask for the scoped pass and read it as :meth:`_classify_corpus` does."""
+        """Ask for the scoped pass and read it as :meth:`_classify_corpus` does.
+
+        A status-only Finish reaches here on a request that never wrote to the
+        vault, so this client may not have handshaken yet; it probes first in
+        that case rather than refusing a vault it has not asked.
+        """
+        if not self._last_handshake.available:
+            await self.handshake()
         self._pipeline_gate()
         if not self._last_handshake.serves_minor(CLASSIFICATION_SCOPE_SINCE_MINOR):
             raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))

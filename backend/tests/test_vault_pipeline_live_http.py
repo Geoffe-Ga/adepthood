@@ -424,15 +424,28 @@ async def _submit_writes_while_jobs_continue(
     return responses
 
 
+def _import_body(filename: str, text: str) -> dict[str, str]:
+    """A ``POST /corpus/import`` body carrying ``text`` as a personal document."""
+    return {
+        "filename": filename,
+        "content_base64": base64.b64encode(text.encode()).decode(),
+        "classification": "personal",
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
+async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A second HTTP write missed by Creek's snapshot is classified by one follow-up."""
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.5)
+    """A second HTTP write missed by Creek's snapshot is classified by one follow-up.
+
+    Driven by two document imports: since #3859 a journal save starts no
+    pipeline stage, so the import is the write that still climbs the ladder.
+    """
+    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.5)
     monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.005)
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.005)
     monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 0.02)
@@ -462,20 +475,18 @@ async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
             app.dependency_overrides[get_creek_vault_client] = _vault_for_user
             try:
                 first = await client.post(
-                    "/journal/",
-                    json={"message": _JOURNAL_TEXT, "classification": "personal"},
-                    headers=headers,
+                    "/corpus/import", json=_import_body("first.md", _JOURNAL_TEXT), headers=headers
                 )
-                assert first.status_code == HTTPStatus.CREATED
+                assert first.status_code == HTTPStatus.ACCEPTED
                 assert len(peer.classification_requests) == 1
                 assert len(peer.fragments) == 1
 
                 second = await client.post(
-                    "/journal/",
-                    json={"message": _DOCUMENT_TEXT, "classification": "personal"},
+                    "/corpus/import",
+                    json=_import_body("second.md", _DOCUMENT_TEXT),
                     headers=headers,
                 )
-                assert second.status_code == HTTPStatus.CREATED
+                assert second.status_code == HTTPStatus.ACCEPTED
                 classification_release.set()
                 await pipeline.wait_for_vault_pipeline_tasks()
             finally:
@@ -493,23 +504,27 @@ async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
         ("classify", 1),
         ("classify", 2),
         ("temporal", 2),
+        ("embeddings", 2),
+        ("eddies", 2),
+        ("threads", 2),
     ]
-    assert rows[0].follow_up_trigger == VaultPipelineTrigger.JOURNAL_WRITE.value
+    assert rows[0].follow_up_trigger == VaultPipelineTrigger.DOCUMENT_IMPORT.value
     assert {row.outcome for row in rows} == {VaultPipelineOutcome.COMPLETED}
 
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_slow_creek_jobs_converge_journal_and_import_over_live_http(
+async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_none(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both writes answer before their real ten-second jobs land, then converge.
+    """Both writes answer at once; the import's real ten-second job lands later.
 
-    Each peer answers its accepted classification only after the foreground
-    clock has expired, so both journeys cross the #2933 window every run: a
-    clock that cancelled the submit would lose the job and classify twice.
+    The import's peer answers its accepted classification only after the
+    foreground clock has expired, so it crosses the #2933 window every run: a
+    clock that cancelled the submit would lose the job and classify twice. The
+    journal save beside it replicates and asks its vault for no pass (#3859).
     """
     monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
     monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
@@ -557,29 +572,29 @@ async def test_slow_creek_jobs_converge_journal_and_import_over_live_http(
 
     assert journal_response.status_code == HTTPStatus.CREATED
     assert import_response.status_code == HTTPStatus.ACCEPTED
-    assert journal_peer.classification_elapsed is not None
+    # A journal save starts no pipeline stage (#3859): its vault is only written.
+    assert journal_peer.classification_elapsed is None
+    assert journal_peer.classification_requests == []
+    assert journal_peer.link_methods == []
     assert import_peer.classification_elapsed is not None
-    assert journal_peer.classification_elapsed > 10
     assert import_peer.classification_elapsed > 10
-    assert journal_peer.classification_requests == [{"method": "llm"}]
     assert import_peer.classification_requests == [{"method": "llm"}]
-    assert journal_peer.link_methods == ["temporal"]
     assert import_peer.link_methods == ["temporal", "embeddings", "eddies", "threads"]
 
     journal_fragment = next(iter(journal_peer.fragments.values()))
     import_fragment = next(iter(import_peer.fragments.values()))
     assert journal_fragment.tier == "open"
     assert import_fragment.tier == "personal"
-    assert journal_fragment.labels == {
+    assert journal_fragment.labels == {}
+    assert import_fragment.labels == {
         "frequency.primary": "F6",
         "wavelength.phase": "rising",
     }
-    assert import_fragment.labels == journal_fragment.labels
 
     rows = await _pipeline_rows(concurrent_session_factory, set(clients))
     journal_rows = [row for row in rows if row.user_id == ids[journal_email]]
     import_rows = [row for row in rows if row.user_id == ids[import_email]]
-    assert [row.stage for row in journal_rows] == ["classify", "temporal"]
+    assert journal_rows == []
     assert [row.stage for row in import_rows] == [
         "classify",
         "temporal",

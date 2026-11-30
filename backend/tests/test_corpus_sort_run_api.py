@@ -556,21 +556,23 @@ async def test_a_vault_sort_nudges_the_pipeline_once_after_sending_everything(
 ) -> None:
     """No classification polling races the sends; one nudge classifies all of them.
 
-    Each journal save nudges the vault pipeline, and that nudge spawns a
+    A journal save used to nudge the vault pipeline, and that nudge spawned a
     background classification task on the same client. During a sort that task
     ran beside the next send and pushed the vault over its concurrency limit, so
-    a sort sends without the per-write nudge and nudges once when it is done.
+    a sort sends with no per-write classification and nudges once when it is done.
     """
-    per_write: list[int] = []
+    per_write: list[object] = []
     at_the_end: list[int] = []
 
-    async def counting_write(*_args: object, user_id: int, **_kwargs: object) -> None:
-        per_write.append(user_id)
+    async def counting_write(*args: object, **_kwargs: object) -> None:
+        per_write.append(args)
 
     async def counting_end(*_args: object, user_id: int, **_kwargs: object) -> None:
         at_the_end.append(user_id)
 
-    monkeypatch.setattr(journal_vault_write, "drive_vault_pipeline", counting_write)
+    # Since #3859 a send's only classification would be a Finish's scoped pass,
+    # and a sort's send is never a Finish.
+    monkeypatch.setattr(journal_vault_write, "classify_finished_entry", counting_write)
     monkeypatch.setattr(corpus_vault_sort, "drive_vault_pipeline", counting_end)
     vault = SequencedVaultClient()
     app.dependency_overrides[get_creek_vault_client] = lambda: vault

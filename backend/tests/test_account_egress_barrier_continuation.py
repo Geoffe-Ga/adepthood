@@ -16,6 +16,7 @@ no vault dial is recorded past it.
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncGenerator
 from http import HTTPStatus
 from typing import cast
@@ -34,11 +35,14 @@ from domain.creek_vault import (
     CreekCapabilityUnsupportedError,
     CreekVaultPipelineClient,
     VaultClassificationPass,
+    VaultIngestAction,
     VaultLinkPass,
     VaultLinkStage,
     VaultPipelineJob,
     VaultPipelineJobState,
     VaultPipelineStage,
+    VaultUploadRequest,
+    VaultUploadResult,
 )
 from domain.vault_pipeline_status import VaultPipelineStatus
 from main import app
@@ -124,6 +128,7 @@ class PausedContinuationVaultClient(SequencedVaultClient):
                     CreekCapability.JOURNAL_WITHDRAW,
                     CreekCapability.CLASSIFY,
                     CreekCapability.PIPELINE,
+                    CreekCapability.UPLOAD,
                 }
             )
         )
@@ -131,6 +136,12 @@ class PausedContinuationVaultClient(SequencedVaultClient):
         self.continuation_dialled = asyncio.Event()
         self.release = asyncio.Event()
         self.job_polls = 0
+
+    async def upload(self, _request: VaultUploadRequest, /) -> VaultUploadResult:
+        """Store the imported document: the write that climbs the ladder (#3859)."""
+        return VaultUploadResult(
+            stored=True, vault_ref="vault-fragment-1", action=VaultIngestAction.CREATED, tags=()
+        )
 
     async def classify_corpus(self) -> VaultClassificationPass | VaultPipelineJob:
         """Accept a durable job rather than answering counts inline."""
@@ -203,17 +214,31 @@ async def test_no_pipeline_rung_is_climbed_after_the_deletion_response(
     concurrent_async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The detached ladder does not dial Creek for an account already erased."""
+    """The detached ladder does not dial Creek for an account already erased.
+
+    Occasioned by a document import: since #3859 a journal save climbs no
+    ladder, and the import is the write that still does. Its foreground clock
+    is held to the journal's old ten seconds so the rung hands off as before.
+    """
+    monkeypatch.setattr(
+        pipeline,
+        "_DEEP_RUN_BUDGET_SECONDS",
+        pipeline._JOURNAL_RUN_BUDGET_SECONDS,  # noqa: SLF001
+    )
     fake = PausedContinuationVaultClient()
     monkeypatch.setitem(app.dependency_overrides, get_creek_vault_client, lambda: fake)
     headers, email = await signup(concurrent_async_client, "continuation_race")
 
     written = await concurrent_async_client.post(
-        "/journal/",
-        json={"message": "Ontologize me, then forget me.", "classification": "personal"},
+        "/corpus/import",
+        json={
+            "filename": "forget-me.md",
+            "content_base64": base64.b64encode(b"Ontologize me, then forget me.").decode(),
+            "classification": "personal",
+        },
         headers=headers,
     )
-    assert written.status_code == HTTPStatus.CREATED
+    assert written.status_code == HTTPStatus.ACCEPTED
     await asyncio.wait_for(fake.continuation_dialled.wait(), timeout=_SETTLE_TIMEOUT_SECONDS)
     assert fake.order == [CLASSIFY_SUBMISSION, FOREGROUND_POLL], (
         "the foreground rung did not hand exactly one classification job to a "

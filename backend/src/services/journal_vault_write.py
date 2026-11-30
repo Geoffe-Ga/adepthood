@@ -199,7 +199,7 @@ async def _after_vault_write(
         await observe_entry_lineage(session, LineageOperation.VAULT_WRITE, entry)
         await session.commit()
     if finished and outcome.status is VaultWriteStatus.INGESTED:
-        await classify_finished_entry(vault_client, entry)
+        await classify_finished_entry(session, vault_client, entry)
 
 
 class _Binding(enum.Enum):

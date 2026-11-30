@@ -1,10 +1,15 @@
-"""The writer's key on a document import and a journal save, at the HTTP edge (#3437).
+"""The writer's key on a document import and a journal Finish, at the HTTP edge (#3437).
 
-``POST /corpus/import`` and ``POST /journal/`` hand a vault new writing, and
-the classification pass that onboards it is the one call of theirs that may
-carry the writer's own key: never the upload or the journal upsert. Driven
-through the real HTTP adapter against a scripted managed vault, so the headers
-asserted are the ones a socket would have carried.
+``POST /corpus/import`` and a journal Finish hand a vault new writing, and the
+classification pass that onboards it is the one call of theirs that may carry
+the writer's own key: never the upload or the journal upsert. Driven through
+the real HTTP adapter against a scripted managed vault, so the headers asserted
+are the ones a socket would have carried.
+
+Since #3859 a journal save drives no pipeline: only its Finish classifies, and
+only that entry (a scoped pass a vault listing contract 0.40 serves). The keyed
+admission machinery of the whole-corpus ladder is therefore exercised here
+through the document import, the request that still climbs it.
 """
 
 from __future__ import annotations
@@ -62,6 +67,7 @@ _CLASSIFICATIONS: Final = "/v1/classifications"
 _UPLOADS: Final = "/v1/uploads"
 _JOURNAL_ENTRIES: Final = "/v1/journal-entries/"
 _MINOR: Final = ".".join(CONTRACT_VERSION.split(".")[:2])
+_SCOPE_MINOR: Final = "0.40"
 #: Longer than the header limit the reading routes enforce, and shaped like a key.
 _OVERLONG_KEY: Final = "sk-ant-api03-" + "x" * LLM_API_KEY_MAX_LENGTH
 
@@ -122,7 +128,9 @@ class _ManagedVault:
                 "capabilities": ["capabilities", "journal-upsert", "upload", "pipeline"],
                 "contract_version": CONTRACT_VERSION,
                 "contract_minor": _MINOR,
-                "supported_contract_minors": [_MINOR],
+                # 0.40 too, so a journal Finish's scoped classification (#3859)
+                # is served; the whole-corpus ladder never reads it.
+                "supported_contract_minors": [_MINOR, _SCOPE_MINOR],
                 "request_key_providers": list(self.providers),
                 "ontology_version": "1.0.0",
                 "attestation": None,
@@ -324,7 +332,7 @@ async def test_an_overlong_key_header_never_fails_the_save(
 
 
 @pytest.mark.asyncio
-async def test_a_journal_save_admits_queued_classification_with_its_key_before_handoff(
+async def test_an_import_admits_queued_classification_with_its_key_before_handoff(
     async_client: AsyncClient, db_session: AsyncSession, managed_jobs: _ManagedJobVault
 ) -> None:
     """The keyless continuation must inherit a durable handle, never an unstarted keyed submit."""
@@ -333,12 +341,12 @@ async def test_a_journal_save_admits_queued_classification_with_its_key_before_h
     await _queue_classification(db_session, user_id)
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.peer.keyed() == [_CLASSIFICATIONS], managed_jobs.peer.sends
     assert {key for _path, key in managed_jobs.peer.sends if key} == {ANTHROPIC_KEY}
     rows = await db_session.execute(
@@ -365,16 +373,16 @@ async def test_a_due_keyed_classification_is_admitted_even_after_the_polling_clo
 ) -> None:
     """A spent foreground polling budget does not spend the writer's one key opportunity."""
     headers = await _signup(async_client, "spent_clock_relay")
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.0)
+    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.0)
     caplog.set_level(logging.INFO, logger=pipeline.__name__)
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.peer.keyed() == [_CLASSIFICATIONS], managed_jobs.peer.sends
     assert list(managed_jobs.sources.values()) == ["request_key:anthropic"]
     assert {key for _path, key in managed_jobs.peer.sends if key} == {ANTHROPIC_KEY}
@@ -400,12 +408,12 @@ async def test_a_fresh_follow_up_is_admitted_before_the_keyed_request_ends(
 
     managed_jobs.before_first_classification = _another_write_arrived
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.peer.keyed() == [_CLASSIFICATIONS, _CLASSIFICATIONS], (
         managed_jobs.peer.sends
     )
@@ -434,14 +442,14 @@ async def test_queued_admission_relays_only_a_present_eligible_provider_key(
         headers[_BYOK_HEADER] = key
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers=headers,
     )
     managed_jobs.release_jobs.set()
     await wait_for_vault_pipeline_tasks()
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     submitted = [value for path, value in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
     assert submitted == [key if key is not None and "anthropic" in providers else None]
     assert all(value is None for path, value in managed_jobs.peer.sends if path != _CLASSIFICATIONS)
@@ -470,18 +478,18 @@ async def test_a_keyed_write_never_readmits_an_active_classification_handle(
     await db_session.commit()
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.peer.keyed() == []
     assert _CLASSIFICATIONS not in managed_jobs.peer.paths()
     await db_session.refresh(active)
     assert active.job_id == job_id
     assert active.attempt_count == 1
-    assert active.follow_up_trigger == VaultPipelineTrigger.JOURNAL_WRITE.value
+    assert active.follow_up_trigger == VaultPipelineTrigger.DOCUMENT_IMPORT.value
 
 
 @pytest.mark.asyncio
@@ -494,13 +502,13 @@ async def test_a_queued_synchronous_result_is_not_submitted_twice(
     await _queue_classification(db_session, user_id)
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await wait_for_vault_pipeline_tasks()
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_vault.keyed() == [_CLASSIFICATIONS], managed_vault.sends
     assert managed_vault.paths().count(_CLASSIFICATIONS) == 1
 
@@ -530,13 +538,13 @@ async def test_only_first_admission_may_relay_the_key_when_the_vault_refuses(
     await _queue_classification(db_session, user_id)
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await wait_for_vault_pipeline_tasks()
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     submitted = [key for path, key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
     assert submitted == [ANTHROPIC_KEY, *([None] * (attempts - 1))]
     rows = await db_session.execute(
@@ -562,13 +570,13 @@ async def test_an_unconfirmed_admission_log_does_not_claim_the_stage_failed(
     headers = await _signup(async_client, "unconfirmed_relay")
 
     response = await async_client.post(
-        "/journal/",
-        json={"message": "the willow bent", "classification": "personal"},
+        "/corpus/import",
+        json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await wait_for_vault_pipeline_tasks()
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.sources == {}
     assert "creek vault pipeline admission unconfirmed" in caplog.messages
     assert "creek vault pipeline job admitted; polling deferred" not in caplog.messages
@@ -610,14 +618,14 @@ async def test_scheduler_recovery_uses_the_key_only_while_the_request_can_admit(
     monkeypatch.setattr(pipeline, "_start_queued_run", _fail_before_admission)
     async with asyncio.timeout(5):
         response = await async_client.post(
-            "/journal/",
-            json={"message": "the willow bent", "classification": "personal"},
+            "/corpus/import",
+            json=_document(),
             headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
         )
     managed_jobs.release_jobs.set()
     await wait_for_vault_pipeline_tasks()
 
-    assert response.status_code == HTTPStatus.CREATED, response.text
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert calls == failures + 1
     submitted = [key for path, key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
     assert submitted == [ANTHROPIC_KEY if failures == 1 else None]
@@ -701,17 +709,17 @@ async def _saved_entry(
 
 
 @pytest.mark.asyncio
-async def test_an_edit_relays_the_key_to_its_reclassification(
+async def test_a_finish_relays_the_key_to_its_scoped_classification(
     async_client: AsyncClient, db_session: AsyncSession, managed_vault: _ManagedVault
 ) -> None:
-    """Editing the body re-onboards the entry, so its classification pass carries the key too."""
-    headers = await _signup(async_client, "edit_relay")
-    entry_id = await _saved_entry(async_client, db_session, headers, "edit_relay")
+    """Finishing re-onboards the entry, so its own scoped pass carries the key too (#3859)."""
+    headers = await _signup(async_client, "finish_relay")
+    entry_id = await _saved_entry(async_client, db_session, headers, "finish_relay")
     managed_vault.sends.clear()
 
     response = await async_client.patch(
         f"/journal/{entry_id}",
-        json={"message": "the willow bent, then rose"},
+        json={"message": "the willow bent, then rose", "status": "finished"},
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await wait_for_vault_pipeline_tasks()
@@ -729,8 +737,9 @@ async def test_an_edit_relays_the_key_to_its_reclassification(
         ({"message": "the willow bent, then rose"}, None),
         ({"message": "the willow bent, then rose"}, _OVERLONG_KEY),
         ({"title": "Willow"}, ANTHROPIC_KEY),
+        ({"message": "the willow bent, then rose"}, ANTHROPIC_KEY),
     ],
-    ids=["edit-without-key", "edit-overlong-key", "title-only-edit"],
+    ids=["edit-without-key", "edit-overlong-key", "title-only-edit", "autosave-with-key"],
 )
 @pytest.mark.asyncio
 async def test_an_edit_relays_nothing_without_an_eligible_key_or_a_reingest(
@@ -740,8 +749,12 @@ async def test_an_edit_relays_nothing_without_an_eligible_key_or_a_reingest(
     body: dict[str, str],
     key: str | None,
 ) -> None:
-    """No key, a malformed key, or a PATCH that re-ingests nothing: no send carries a key."""
-    username = f"edit_nokey_{len(body)}_{len(key or '')}"
+    """No key, a malformed key, a PATCH that re-ingests nothing, or a plain autosave.
+
+    No send carries a key, and none is a classification: an autosave starts no
+    pipeline stage at all (#3859).
+    """
+    username = f"edit_nokey_{len(body)}_{len(key or '')}_{len(str(body))}"
     headers = await _signup(async_client, username)
     entry_id = await _saved_entry(async_client, db_session, headers, username)
     managed_vault.sends.clear()
@@ -754,3 +767,4 @@ async def test_an_edit_relays_nothing_without_an_eligible_key_or_a_reingest(
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert managed_vault.keyed() == [], managed_vault.sends
+    assert _CLASSIFICATIONS not in managed_vault.paths(), managed_vault.sends

@@ -1093,7 +1093,7 @@ async def _hand_update_to_vault(
         elif entry.vault_ref is not None:
             # Return the pooled connection before the dial, as a save does.
             await session.commit()
-            await classify_finished_entry(vault.client, entry)
+            await classify_finished_entry(session, vault.client, entry)
     if reingests:
         await _record_corpus_fragment(session, entry)
 

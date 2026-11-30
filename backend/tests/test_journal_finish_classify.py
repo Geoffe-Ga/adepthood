@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator, Sequence
 from http import HTTPStatus
-from typing import Final
+from typing import Final, cast
 
 import pytest
 from httpx import AsyncClient
@@ -44,10 +44,12 @@ from domain.creek_vault import (
     VaultPipelineJob,
 )
 from main import app
+from models.journal_entry import JournalClassification, JournalEntry
 from models.vault_pipeline_run import VaultPipelineRun
 from routers import journal as journal_router
 from services.creek_vault_pipeline import close_vault_pipeline_tasks
 from services.creek_vault_telemetry import VaultCallTimedOutError
+from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_write import wait_for_deferred_journal_writes
 from tests.test_journal_vault_write import SequencedVaultClient, _signup
 from tests.vault_client_doubles import bind_every_account_to_a_recorded_vault
@@ -336,3 +338,24 @@ async def test_a_deferred_replication_carries_whether_it_was_a_finish(
     assert len(vault.ingest_calls) == 2
     assert vault.scoped_passes == ([(entry_id,)] if expected == "finish" else [])
     assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_the_seam_itself_never_dials_for_an_intimate_entry() -> None:
+    """Defence in depth: called directly, the seam refuses an Intimate entry before any dial.
+
+    The routes already keep an Intimate entry from reaching it; this pins the
+    seam's own guard, so a future caller cannot route one past it.
+    """
+    vault = _ScopedVault()
+    entry = JournalEntry(
+        id=41,
+        user_id=1,
+        sender="user",
+        message=_BODY,
+        classification=JournalClassification.INTIMATE,
+    )
+
+    await classify_finished_entry(cast("AsyncSession", None), vault, entry)
+
+    assert vault.scoped_passes == []

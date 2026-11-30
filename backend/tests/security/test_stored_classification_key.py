@@ -91,11 +91,12 @@ _CLASSIFIED: Final[Mapping[str, object]] = {
 }
 
 
-def _capabilities(providers: tuple[str, ...]) -> dict[str, Any]:
-    """The published 0.26 handshake, advertising exactly ``providers``."""
+def _capabilities(providers: tuple[str, ...], extra_minors: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The published 0.26 handshake, advertising exactly ``providers`` (and ``extra_minors``)."""
     path = _FIXTURES / "creek_jobs_v026" / "examples" / "capabilities" / "success.json"
     loaded: dict[str, Any] = json.loads(path.read_bytes())
     loaded["request_key_providers"] = list(providers)
+    loaded["supported_contract_minors"] = [*extra_minors, *loaded["supported_contract_minors"]]
     return loaded
 
 
@@ -107,6 +108,8 @@ class _Vault:
     #: ``ok`` answers counts; ``unavailable`` refuses with 503; ``rejected``
     #: admits a job whose vendor turns the key down (contract 0.26).
     classify: str = "ok"
+    #: Minors listed beside the 0.26 document's own, e.g. 0.40's scoped pass (#3859).
+    extra_minors: tuple[str, ...] = ()
     sends: list[tuple[str, str | None, str | None]] = field(default_factory=list)
 
     def classification_keys(self) -> list[str | None]:
@@ -124,7 +127,9 @@ class _Vault:
             (path, request.headers.get(PROVIDER_HEADER), request.headers.get(PROVIDER_KEY_HEADER))
         )
         if path == "/v1/capabilities":
-            return httpx.Response(HTTPStatus.OK, json=_capabilities(self.providers))
+            return httpx.Response(
+                HTTPStatus.OK, json=_capabilities(self.providers, self.extra_minors)
+            )
         if path == _CLASSIFICATIONS:
             return self._classify()
         if path.startswith(_JOURNAL_ENTRIES):
@@ -609,12 +614,17 @@ async def test_account_deletion_deletes_the_stored_key(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_encrypted")
-async def test_a_keyed_journal_save_on_a_managed_vault_keeps_the_key(
+async def test_a_keyed_journal_finish_on_a_managed_vault_keeps_the_key(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """The whole path: ``POST /journal/`` with the header stores the key, encrypted."""
+    """The whole path: a keyed autosave spends and keeps nothing; its keyed Finish does both.
+
+    Since #3859 a save starts no classification, so the keyed admission that
+    retains the key is the Finish's scoped pass, served by a vault listing 0.40.
+    """
     headers, writer_id, _email = await _signup(async_client, "keeper")
-    vault = _Vault()
+    vault = _Vault(extra_minors=("0.40",))
+    keyed = {**headers, "X-LLM-API-Key": _WRITER_KEY}
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(
             _VAULT_URL, _VAULT_CREDENTIAL, http_client=http, pin_destination=False
@@ -624,14 +634,23 @@ async def test_a_keyed_journal_save_on_a_managed_vault_keeps_the_key(
             response = await async_client.post(
                 "/journal/",
                 json={"message": "a synthetic line", "classification": "personal"},
-                headers={**headers, "X-LLM-API-Key": _WRITER_KEY},
+                headers=keyed,
             )
             await pipeline.wait_for_vault_pipeline_tasks()
+            assert vault.classification_keys() == []
+            assert await _stored_rows(db_session) == {}
+            finished = await async_client.patch(
+                f"/journal/{response.json()['id']}",
+                json={"message": "a synthetic line, done", "status": "finished"},
+                headers=keyed,
+            )
         finally:
             app.dependency_overrides.pop(get_creek_vault_client, None)
 
     assert response.status_code == HTTPStatus.CREATED, response.text
+    assert finished.status_code == HTTPStatus.OK, finished.text
     assert _WRITER_KEY not in response.text
+    assert _WRITER_KEY not in finished.text
     assert vault.classification_keys() == [_WRITER_KEY]
     assert await _stored_rows(db_session) == {writer_id: _WRITER_KEY}
     assert all(_WRITER_KEY not in value for value in await _raw_column(db_session))
