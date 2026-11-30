@@ -8,6 +8,17 @@ import was not clustered that day. Instead the client presses
 ``POST /corpus/import/complete`` once when its queue drains, and this module
 carries that press to its end.
 
+**The key stays in the request (#3815).** When the owner agreed to their own
+AI key for this upload, the press carries it, and the press itself -- while it
+holds the header -- hands the pass on (steps 1 and 2 below): the classification
+job is admitted with the key and only its job id is recorded, on the pipeline's
+own row. The key is never retained (R1-1 is skipped for this consent), never on
+this module's row and never in a log, and the background driver that follows
+only polls, exactly as it polls a keyless pass. Creek admits a key on
+classification only today; the linkers (``embeddings``, ``eddies``,
+``threads``) join this admission once Creek advertises keyed links
+(Geoffe-Ga/Creek-Vault#2154), and until then climb keyless behind it.
+
 **The run.** A background driver, off the request and holding no relayed key
 (#3437):
 
@@ -47,7 +58,8 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Final
@@ -58,7 +70,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
-from domain.creek_vault import CreekCapability, CreekVaultClient
+from domain.creek_vault import CreekCapability, CreekVaultClient, VaultProviderKey
 from domain.dates import ensure_aware
 from models.vault_bulk_import_run import (
     BulkImportRunState,
@@ -74,7 +86,7 @@ from services.creek_vault_pipeline import (
     drive_vault_pipeline,
     wait_for_account_pipeline,
 )
-from services.creek_vault_relay import keyless_context
+from services.creek_vault_relay import forwarding_provider_key, keyless_context
 
 logger = logging.getLogger(__name__)
 
@@ -312,18 +324,48 @@ async def _insert(session: AsyncSession, run: VaultBulkImportRun) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class _Batch:
-    """One press: whose batch, which one, and how much of it landed."""
+class BulkImportPress:
+    """One press: whose batch, which one, how much of it landed, and the key it may spend.
+
+    ``relay_key`` is the owner's own key, for this press only (#3815). It is
+    never written to the run's row and never handed to the driver.
+    """
 
     user_id: int
     batch_id: str
     landed: int
+    relay_key: VaultProviderKey | None = field(default=None, repr=False)
+
+
+async def _hand_on_keyed(
+    session: AsyncSession,
+    drive: _Drive,
+    client: CreekVaultClient,
+    key: VaultProviderKey,
+) -> None:
+    """Hand the pass on inside the press, while it holds the owner's key (#3815).
+
+    The classification job is admitted with the key and only its job id is
+    committed, on the pipeline's own row; the key is relayed without being
+    retained. A vault that cannot take the pass is left to the driver, which
+    hands on keyless and records why it stopped: the key had nowhere to go. A
+    lease lost meanwhile means another driver holds the run, and it carries on.
+    Only classification is keyed today: Creek takes a key on its links once it
+    advertises them (Geoffe-Ga/Creek-Vault#2154), and the linkers then join
+    this same admission.
+    """
+    with forwarding_provider_key(key, retain=False), suppress(_LeaseLostError):
+        await _hand_on(session, drive, client)
 
 
 async def _start_running(
-    session: AsyncSession, batch: _Batch, client: CreekVaultClient
+    session: AsyncSession, batch: BulkImportPress, client: CreekVaultClient
 ) -> VaultBulkImportRun | None:
-    """Record the batch as the account's running run and start its driver; ``None`` if one runs."""
+    """Record the batch as the account's running run and start its driver; ``None`` if one runs.
+
+    A keyed press hands the pass on itself before the driver starts, so the
+    driver finds it dispatched and only follows it.
+    """
     owner = _new_owner()
     running = VaultBulkImportRun(
         user_id=batch.user_id,
@@ -335,12 +377,17 @@ async def _start_running(
     )
     if not await _insert(session, running):
         return None
-    if running.id is not None:
-        _spawn(factory_for(session), running.id, owner, client)
+    if running.id is None:
+        return running
+    if batch.relay_key is not None:
+        drive = _Drive(running.id, batch.user_id, owner, dispatched=False)
+        await _hand_on_keyed(session, drive, client, batch.relay_key)
+        await session.refresh(running)
+    _spawn(factory_for(session), running.id, owner, client)
     return running
 
 
-async def _queue_behind(session: AsyncSession, batch: _Batch) -> VaultBulkImportRun:
+async def _queue_behind(session: AsyncSession, batch: BulkImportPress) -> VaultBulkImportRun:
     """Record the batch queued behind the run going -- or answer the press that beat this one."""
     if await find_run(session, batch.user_id, batch.batch_id) is None:
         queued = VaultBulkImportRun(
@@ -358,7 +405,7 @@ async def _queue_behind(session: AsyncSession, batch: _Batch) -> VaultBulkImport
 
 
 async def _start(
-    session: AsyncSession, batch: _Batch, client: CreekVaultClient
+    session: AsyncSession, batch: BulkImportPress, client: CreekVaultClient
 ) -> VaultBulkImportRun:
     """Record a new run and start its driver -- or queue it behind the one running."""
     started = await _start_running(session, batch, client)
@@ -368,22 +415,22 @@ async def _start(
 
 
 async def start_or_join(
-    session: AsyncSession,
-    *,
-    user_id: int,
-    batch_id: str,
-    landed: int,
-    client: CreekVaultClient,
+    session: AsyncSession, press: BulkImportPress, client: CreekVaultClient
 ) -> VaultBulkImportRun:
     """Start the vault pass this drained batch is owed, or join the one already recorded.
 
     Returns the run either way, so pressing twice is pressing once. ``client``
     is the vault this request resolved; the driver dials only through it.
+    ``press.relay_key`` is the owner's key for this upload, when they agreed to
+    it: it is spent only by a press that starts the run, inside this request. A
+    press that joins a run, or queues behind one, spends nothing -- the run it
+    joins was handed on already, and a queued run is promoted later by a
+    driver that has no key.
     """
-    existing = await find_run(session, user_id, batch_id)
+    existing = await find_run(session, press.user_id, press.batch_id)
     if existing is not None:
         return await _join(session, existing, client)
-    return await _start(session, _Batch(user_id, batch_id, landed), client)
+    return await _start(session, press, client)
 
 
 async def _prepare(session: AsyncSession, *, run_id: int, owner: str) -> _Drive | None:

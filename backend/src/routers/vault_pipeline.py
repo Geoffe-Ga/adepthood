@@ -25,7 +25,8 @@ because each press may cost a whole clustering pass.
 ``POST /vault/pipeline/stages/{stage}/run`` is one row's "Retry" or "Complete"
 in the dashboard's stage table: that one stage, alone, for the caller's own
 vault (:mod:`services.vault_pipeline_stage_now`). ``stage`` is a rung of the
-ladder by name -- a closed vocabulary, and the only thing the request carries.
+ladder by name -- a closed vocabulary, and the only thing the request names; a
+classification row's press may also carry the owner's key (#3815).
 ``202`` with ``started``, or with ``already_running`` when that stage was
 already going (pressing a row twice is one run). The whole-ladder press's
 refusals apply, with one more: ``409 stage_waiting_on_earlier`` for a linker
@@ -42,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bounds import INT32_MAX, MIN_ROW_ID
 from database import get_session
-from dependencies.creek_vault import get_creek_vault_client
+from dependencies.creek_vault import PressVault, get_creek_vault_client, get_press_vault
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
 from error_responses import build_router
 from errors import conflict, service_unavailable
@@ -133,14 +134,17 @@ async def run_vault_pipeline_stage(
     stage: VaultPipelineStage,
     user_id: Annotated[int, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    vault: Annotated[CreekVaultPipelineClient, Depends(get_creek_vault_client)],
+    vault: Annotated[PressVault, Depends(get_press_vault)],
 ) -> VaultPipelineStageRunResponse:
     """Queue one stage, alone, over this account's own vault (a row's "Retry" / "Complete").
 
     Returns once the stage is handed to the durable pipeline, or was already
     going; it runs off-request, and ``GET /vault/pipeline`` shows it going.
+    The optional ``X-LLM-API-Key`` is sent only when the owner agreed, for
+    this press, to their own key (#3815); only a classification spends it,
+    inside this request, and it is never retained.
     """
-    answer = await run_vault_stage_now(session, vault, user_id, stage)
+    answer = await run_vault_stage_now(session, vault.client, user_id, stage, vault.relay_key)
     if isinstance(answer, RunNowRefusal):
         raise _refused(answer)
     return VaultPipelineStageRunResponse(
