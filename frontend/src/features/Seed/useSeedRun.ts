@@ -20,7 +20,7 @@
 import { useCallback, useMemo, useState } from 'react';
 
 import { pickSeedDocuments, type PickedDocument } from './pickSeedDocuments';
-import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from './seedCopy';
+import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE, type SeedRunHold } from './seedCopy';
 import {
   isRetryableSeedStatus,
   isSkippedSeedStatus,
@@ -111,6 +111,8 @@ export interface SeedRunController {
   isWaitingOnVault: boolean;
   /** Whether the run is giving a slow vault room: backing off, or paused (#3853). */
   isCatchingUp: boolean;
+  /** What the whole run is held for: its connection, a session, or nothing (#3868). */
+  waitingOn: SeedRunHold | null;
   /**
    * Whether anything in this run was held back for want of the upload consent.
    *
@@ -131,6 +133,13 @@ export interface SeedRunController {
  */
 function emptyPickNotice(kind: 'cancelled' | 'failed'): string {
   return kind === 'cancelled' ? SEED_CANCELLED_NOTICE : SEED_FAILED_PICK_NOTICE;
+}
+
+/** What the whole run is held for, read off the document it holds (#3868). */
+function runHold(items: readonly SeedItem[]): SeedRunHold | null {
+  if (items.some((item) => item.status === 'session_waiting')) return 'session';
+  if (items.some((item) => item.status === 'connection_waiting')) return 'connection';
+  return null;
 }
 
 /** The run's items in queue order, for rendering. */
@@ -272,6 +281,7 @@ export function useSeedRun({ askKeyConsent }: SeedRunOptions = {}): SeedRunContr
     isPaused: items.some((item) => item.status === 'waiting'),
     isWaitingOnVault: items.some((item) => item.status === 'vault_waiting'),
     isCatchingUp: items.some((item) => item.status === 'vault_catching_up'),
+    waitingOn: runHold(items),
     needsConsent: items.some((item) => item.status === 'consent_required'),
   };
 }

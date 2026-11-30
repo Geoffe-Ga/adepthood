@@ -214,6 +214,20 @@ describe('what never reaches the network', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  test('a device known to be offline never opens the file either (#3868)', async () => {
+    setNetworkOnlineGetter(() => false);
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toEqual({
+      status: 'offline',
+      answered: false,
+      retryAfterSeconds: null,
+      sent: false,
+      passRunning: false,
+      connection: 'offline',
+    });
+    expect(mocked.__fileBase64).not.toHaveBeenCalled();
+  });
+
   test('a device with no connectivity signal still sends', async () => {
     // "We don't know" is not "offline": with no signal registered the request
     // goes, rather than being refused on a guess.
@@ -342,6 +356,57 @@ describe('a request that produced no outcome', () => {
     warn.mockRestore();
     error.mockRestore();
     log.mockRestore();
+  });
+});
+
+describe('what an attempt says about the connection (#3868)', () => {
+  function refused(status: number, detail = 'x') {
+    return accepted(status, { detail });
+  }
+
+  test('a dropped connection is the connection going unanswered', async () => {
+    mockFetch.mockRejectedValue(new TypeError('Network request failed'));
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toMatchObject({
+      status: 'unconfirmed',
+      connection: 'unreachable',
+    });
+  });
+
+  test('a gateway or server error is too', async () => {
+    mockFetch.mockReturnValue(refused(502));
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toMatchObject({
+      status: 'unconfirmed',
+      connection: 'unreachable',
+    });
+  });
+
+  test('a refused credential is the session ending, not the document failing', async () => {
+    mockFetch.mockReturnValue(refused(401, 'session_expired'));
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toMatchObject({
+      status: 'failed',
+      connection: 'session',
+    });
+  });
+
+  test('a refusal of the document says nothing about the connection', async () => {
+    mockFetch.mockReturnValue(refused(422, 'invalid_document'));
+
+    const attempt = await attemptSeedDocument(document(), 'personal');
+
+    expect(attempt.status).toBe('failed');
+    expect(attempt.connection).toBeUndefined();
+  });
+
+  test('an answer that came back unreadable is the server answering', async () => {
+    mockFetch.mockReturnValue(accepted(202, { destination: 'nowhere' }));
+
+    const attempt = await attemptSeedDocument(document(), 'personal');
+
+    expect(attempt.status).toBe('unconfirmed');
+    expect(attempt.connection).toBeUndefined();
   });
 });
 

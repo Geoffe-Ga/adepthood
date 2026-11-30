@@ -23,6 +23,12 @@
  * gap between sends, a run of strained ones pauses everything until a cheap
  * check finds the vault answering again, and the pace then recovers gradually.
  *
+ * **A pause, not a failure, when the connection goes (#3868).** A device gone
+ * offline, a relay that stopped answering, or a session that ended holds the
+ * whole run before the next send ({@link connectionReady}), and the same
+ * document goes once that clears. None of it is read as the vault's health,
+ * and none of it spends a wait or a retry.
+ *
  * Two signals, because stopping and taking back are different acts. `signal`
  * stops the waits: a person stopping a batch never un-sends the document
  * already with the server. `requestSignal` reaches the request itself, and only
@@ -41,6 +47,7 @@ import {
   vaultSignalFor,
   type VaultBackpressure,
 } from './seedBackpressure';
+import { connectionReady, type SeedConnectionWatch } from './seedConnection';
 import type { SeedEntry, SeedRunAction, SeedWaitCause, SettledSeedStatus } from './seedRun';
 import {
   MAX_SEED_RATE_LIMIT_WAITS,
@@ -81,6 +88,10 @@ export interface SendContext {
   backpressure: VaultBackpressure;
   /** A cheap check of the vault, true once it answers healthily again (#3853). */
   probe: () => Promise<boolean>;
+  /** The queue's reading of its connection: offline, signed out, or unanswered (#3868). */
+  connection: SeedConnectionWatch;
+  /** A cheap check of the relay, true once anything answers it (#3868). */
+  probeRelay: () => Promise<boolean>;
   /** The id every document of this queue run is sent with (#3770). */
   runId: string;
 }
@@ -191,6 +202,7 @@ async function pacedAttempt(
   queued: SendableDocument,
   context: SendContext,
 ): Promise<SeedAttempt | null> {
+  if (!(await connectionReady(id, context))) return null;
   const readiness = await vaultReady(id, context);
   if (readiness === 'cancelled') return null;
   if (readiness === 'stopped') return decidedOnDevice('vault_unresponsive');
@@ -205,7 +217,11 @@ async function pacedAttempt(
     context.requestSignal,
   );
   if (attempt.answered) context.pacer.record();
-  const signal = attempt.sent ? vaultSignalFor(attempt.status, Date.now() - sentAt) : null;
+  context.connection.observe(attempt);
+  // An answer that never came says nothing about the vault, however fast it
+  // failed: it is the connection's, read just above (#3868).
+  const readsVault = attempt.sent && attempt.connection === undefined;
+  const signal = readsVault ? vaultSignalFor(attempt.status, Date.now() - sentAt) : null;
   if (signal !== null) context.backpressure.observe(signal, attempt.passRunning);
   return attempt;
 }
@@ -264,6 +280,12 @@ export async function sendOne(
   const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0, vaultUnresponsive: 0 };
   let attempt = await pacedAttempt(id, queued, context);
   while (attempt !== null) {
+    if (attempt.connection === 'offline' || attempt.connection === 'session') {
+      // Nothing was kept: the same document goes again once its connection
+      // lets it, which the next attempt waits for, and no budget is spent.
+      attempt = await pacedAttempt(id, queued, context);
+      continue;
+    }
     const wait = nextWait(attempt, taken);
     if (wait === null) return attempt.status;
     if (!(await holdFor(id, wait.ms, context, wait.cause))) return 'cancelled';

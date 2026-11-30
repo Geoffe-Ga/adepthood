@@ -33,6 +33,13 @@ import {
 } from '@/api';
 import { isDeviceKnownOffline } from '@/api/networkSignal';
 
+/**
+ * What an attempt said about the connection rather than the document (#3868):
+ * the device was offline, the request's session had ended, or the request left
+ * and no answer came back.
+ */
+export type SeedConnectionTrouble = 'offline' | 'session' | 'unreachable';
+
 /** What one attempt at a document came to, as the run needs to know it. */
 export interface SeedAttempt {
   /**
@@ -61,6 +68,8 @@ export interface SeedAttempt {
   sent: boolean;
   /** Whether the server said a pass is going over the vault right now (#3855). */
   passRunning: boolean;
+  /** Set when the attempt said something about the connection, not the document (#3868). */
+  connection?: SeedConnectionTrouble;
 }
 
 /** The 4xx range: the server's own answer that it turned the request away. */
@@ -68,6 +77,10 @@ const HTTP_CLIENT_ERROR_MIN = 400;
 const HTTP_SERVER_ERROR_MIN = 500;
 /** A 4xx that says the server gave up waiting, not that it refused. */
 const HTTP_REQUEST_TIMEOUT = 408;
+/** The server refusing the request's credential: the session has ended. */
+const HTTP_UNAUTHORIZED = 401;
+/** The status the client gives a request that reached nothing at all. */
+const HTTP_NO_RESPONSE = 0;
 
 /**
  * The vault's outcomes in the run's own vocabulary. `accepted` is renamed
@@ -135,10 +148,39 @@ function statusForError(error: unknown): SettledSeedStatus {
   return isDefiniteRefusal(error.status) ? 'failed' : 'unconfirmed';
 }
 
+/**
+ * Whether an unconfirmed failure was the connection's: no answer at all, the
+ * client giving up, or a gateway or server error. A reply that came back and
+ * could not be read is the server answering, so it is not.
+ */
+function isUnanswered(error: unknown): boolean {
+  if (!(error instanceof DocumentUploadError) || error.status === null) return true;
+  return (
+    error.status === HTTP_NO_RESPONSE ||
+    error.status === HTTP_REQUEST_TIMEOUT ||
+    error.status >= HTTP_SERVER_ERROR_MIN
+  );
+}
+
+/** What a failed request said about the connection, if anything (#3868). */
+function connectionTrouble(
+  error: unknown,
+  status: SettledSeedStatus,
+): SeedConnectionTrouble | undefined {
+  if (error instanceof DocumentUploadError && error.status === HTTP_UNAUTHORIZED) return 'session';
+  if (status === 'unconfirmed' && isUnanswered(error)) return 'unreachable';
+  return undefined;
+}
+
 /** One failed request as an attempt: a 429 carries its wait and was not counted. */
 function attemptForError(error: unknown): SeedAttempt {
   const status = statusForError(error);
-  const sent = { sent: true, passRunning: false };
+  const connection = connectionTrouble(error, status);
+  const sent = {
+    sent: true,
+    passRunning: false,
+    ...(connection === undefined ? {} : { connection }),
+  };
   if (status === 'rate_limited' && error instanceof DocumentUploadError) {
     return { status, answered: false, retryAfterSeconds: error.retryAfterSeconds, ...sent };
   }
@@ -209,15 +251,16 @@ export async function attemptSeedDocument(
   if (!document.seedable) {
     return decidedOnDevice('unsupported_format');
   }
+  // Checked before the file is opened (#3868): an offline device has no use
+  // for its bytes, and the run holds the document until it is back online.
+  // Only the platform's own signal counts; with none registered this is false
+  // and the request goes.
+  if (isDeviceKnownOffline()) {
+    return { ...decidedOnDevice('offline'), connection: 'offline' };
+  }
   const read = await readSeedDocument(document);
   if (read.kind !== 'read') {
     return decidedOnDevice(read.kind);
-  }
-  // Checked last, just before sending, so "wasn't sent" is true at the moment
-  // it would have gone. Only the platform's own signal counts; with none
-  // registered this is false and the request goes.
-  if (isDeviceKnownOffline()) {
-    return decidedOnDevice('offline');
   }
   try {
     const outcome = await corpus.importDocument({

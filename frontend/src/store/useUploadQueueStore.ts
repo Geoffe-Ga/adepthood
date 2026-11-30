@@ -47,6 +47,11 @@ import type { JournalClassification } from '@/api';
 import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
 import { createVaultBackpressure, type VaultBackpressure } from '@/features/Seed/seedBackpressure';
 import {
+  createConnectionWatch,
+  probeRelayAnswers,
+  type SeedConnectionWatch,
+} from '@/features/Seed/seedConnection';
+import {
   EMPTY_SEED_RUN,
   isLandedSeedStatus,
   isRetryableSeedStatus,
@@ -145,6 +150,8 @@ interface QueueRuntime {
   pacer: SeedUploadPacer;
   /** The queue run's reading of its vault (#3853); forgotten when a run starts. */
   backpressure: VaultBackpressure;
+  /** The queue run's reading of its connection (#3868); forgotten when a run starts. */
+  connection: SeedConnectionWatch;
   /** Reaches the requests themselves; aborted only by a reset. */
   session: AbortController;
   /** The document being sent, and the controller that stops its waits. */
@@ -166,6 +173,7 @@ function freshRuntime(): QueueRuntime {
     // Read through a closure so the clock is whatever `Date` is at the time.
     pacer: createSeedUploadPacer(() => Date.now()),
     backpressure: createVaultBackpressure(() => Date.now()),
+    connection: createConnectionWatch(),
     session: new AbortController(),
     current: null,
     sentThisRun: new Set(),
@@ -316,6 +324,8 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
           pacer: rt.pacer,
           backpressure: rt.backpressure,
           probe: () => probeVaultRecovered(),
+          connection: rt.connection,
+          probeRelay: () => probeRelayAnswers(),
           runId,
         });
   if (rt !== runtime) return null;
@@ -345,6 +355,7 @@ function startRun(runId: string, useKey?: boolean): void {
   // Each run reads its vault afresh: a pause the last one ended in, or a gap it
   // widened, says nothing about the vault an hour later (#3853).
   rt.backpressure.reset();
+  rt.connection.reset();
   set({ isSending: true, runId });
   void (async () => {
     // Awaited inside the loop deliberately: this is the one-at-a-time guarantee.

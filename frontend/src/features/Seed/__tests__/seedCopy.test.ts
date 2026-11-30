@@ -61,6 +61,8 @@ function tally(
 const EVERY_STATUS: readonly SeedItemStatus[] = [
   'queued',
   'waiting',
+  'connection_waiting',
+  'session_waiting',
   'uploading',
   'ingested',
   'vault_unavailable',
@@ -159,6 +161,18 @@ describe('what each outcome says', () => {
     expect(line).toMatch(/wasn't sent/);
     expect(ranksOrShames(line)).toBe(false);
   });
+
+  test.each(['connection_waiting', 'session_waiting'] as const)(
+    'a run held for its %s says what it waits for, and that it carries on by itself (#3868)',
+    (status) => {
+      const line = SEED_STATUS_LINES[status];
+
+      expect(line).toMatch(/^Waiting for /u);
+      expect(line).toMatch(/by itself/u);
+      expect(line).not.toMatch(/fail|vault|creek/iu);
+      expect(ranksOrShames(line)).toBe(false);
+    },
+  );
 
   test('a definite refusal keeps saying nothing was stored', () => {
     // `failed` is now only a 4xx answer to the one attempt there was, where the
