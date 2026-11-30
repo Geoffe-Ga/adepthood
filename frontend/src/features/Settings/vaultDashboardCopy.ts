@@ -246,8 +246,17 @@ export interface PassSummary {
   failureCode: string | null;
 }
 
+/**
+ * The row that follows Classified: what the model read for praxis in that pass
+ * (#3814). Not a stage of the ladder -- praxis is read inside classification --
+ * so it has no button of its own, and it is a row only when the pass kept a
+ * count the model gave.
+ */
+export const PRAXIS_STAGE = 'praxis';
+
 const PASS_STAGE_LABELS: Readonly<Record<string, string>> = {
   classify: 'Classified',
+  [PRAXIS_STAGE]: 'Read for praxis',
   embeddings: 'Linked by meaning',
   eddies: 'Eddies',
   threads: 'Threads',
@@ -283,9 +292,15 @@ const PASS_LINE_TAILS: Readonly<Record<Exclude<PassState, 'done' | 'unfinished'>
   unrun: "hasn't run yet",
 };
 
+/** "9 marked", "nothing new": what the model marked for praxis, in a few words. */
+function praxisMarked(count: number): string {
+  return count > 0 ? `${grouped(count)} marked` : 'nothing new';
+}
+
 /** "Eddies ✓ (9)", "Threads — running", "Classified — didn't finish: …". */
 export function passLine(pass: PassSummary): string {
   const label = PASS_STAGE_LABELS[pass.stage] ?? PASS_STAGE_FALLBACK;
+  if (pass.stage === PRAXIS_STAGE) return `${label} ✓ · ${praxisMarked(pass.emitted)}`;
   if (pass.state === 'done') {
     return pass.emitted > 0 ? `${label} ✓ (${String(pass.emitted)})` : `${label} ✓`;
   }
@@ -322,8 +337,17 @@ const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> =
 };
 const PASS_DONE_LABEL = 'Done';
 
-/** "Done · 13,144", "Running", "Didn't finish": a row's status, short enough for one line. */
-export function passStatusLabel(pass: Pick<PassSummary, 'state' | 'emitted'>): string {
+/**
+ * "Done · 13,144", "Running", "Didn't finish": a row's status, short enough for
+ * one line. The praxis row says what it marked: "9 marked", "Nothing new".
+ */
+export function passStatusLabel(
+  pass: Pick<PassSummary, 'state' | 'emitted'> & Partial<Pick<PassSummary, 'stage'>>,
+): string {
+  if (pass.stage === PRAXIS_STAGE) {
+    const words = praxisMarked(pass.emitted);
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
   if (pass.state !== 'done') return PASS_STATUS_LABELS[pass.state];
   return pass.emitted > 0 ? `${PASS_DONE_LABEL} · ${grouped(pass.emitted)}` : PASS_DONE_LABEL;
 }

@@ -53,6 +53,7 @@ const ANSWER: VaultPipeline = {
       fragments_seen: 212,
       emitted: 9,
       fragments_lost: 0,
+      praxis_marked: null,
       ran_at: '2026-11-20T17:04:00Z',
     },
   ],

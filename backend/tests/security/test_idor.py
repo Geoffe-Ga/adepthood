@@ -3645,6 +3645,8 @@ async def test_idor_a_bulk_import_batch_id_reaches_only_the_callers_own_run(
 
 
 _PIPELINE_STATUS_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_pipeline_status_v034"
+#: Alice's classification's praxis count, which Bob's dashboard must never carry.
+_ALICE_PRAXIS_MARKED = 7
 _ALICE_RECEIPT_NAME = "alice-only-divorce-notes-7c3e.md"
 
 
@@ -3688,6 +3690,19 @@ async def test_idor_vault_pipeline_shows_only_the_callers_receipts_runs_and_vaul
             fragments_seen=1,
             fragments_touched=1,
             fragments_lost=0,
+        )
+    )
+    # Her praxis count (#3814) is a count of her writing: none of it reaches Bob.
+    db_session.add(
+        VaultPipelineRun(
+            user_id=alice_id,
+            stage="classify",
+            outcome="completed",
+            trigger="bulk_import",
+            fragments_seen=_ALICE_PRAXIS_MARKED,
+            fragments_touched=_ALICE_PRAXIS_MARKED,
+            fragments_lost=0,
+            praxis_marked=_ALICE_PRAXIS_MARKED,
         )
     )
     await db_session.commit()
@@ -3740,6 +3755,7 @@ async def test_idor_vault_pipeline_shows_only_the_callers_receipts_runs_and_vaul
     body = response.json()
     assert body["recent_uploads"] == []
     assert body["stage_runs"] == []
+    assert "praxis_marked" not in response.text
     assert body["vault_status"] == "ok"
     # Alice's accepted receipt is in no count of Bob's (#3795): every outcome is zero.
     assert set(body["totals"]["sent"]) == set(RECEIPT_VAULT_STATUSES)

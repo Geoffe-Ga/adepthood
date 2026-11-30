@@ -527,6 +527,7 @@ def _finish_run(
     run.fragments_touched = counts.touched
     run.fragments_lost = counts.lost
     run.failure_code = counts.stored_failure_code
+    run.praxis_marked = counts.praxis_marked
     session.add(run)
 
 

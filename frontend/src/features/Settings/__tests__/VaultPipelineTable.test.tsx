@@ -275,6 +275,57 @@ describe('a stage no model could run', () => {
   });
 });
 
+describe('what the model read for praxis (#3814)', () => {
+  const PRAXIS_RUNS = [
+    stageRun({ stage: 'threads', outcome: 'completed', emitted: 30 }),
+    stageRun({ stage: 'eddies', outcome: 'completed', emitted: 9 }),
+    stageRun({ stage: 'embeddings', outcome: 'completed', emitted: 400 }),
+    stageRun({ stage: 'classify', outcome: 'completed', emitted: 412, praxis_marked: 9 }),
+  ];
+
+  test('is a row after Classified with its count, and no button', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: PRAXIS_RUNS }));
+    const screen = await renderScreen();
+
+    const table = screen.getByTestId('vault-dashboard-passes');
+    const order = within(table)
+      .getAllByTestId(/^vault-pass-name-/u)
+      .map((node) => String(node.props.children));
+    expect(order).toEqual([
+      'Classified',
+      'Read for praxis',
+      'Linked by meaning',
+      'Eddies',
+      'Threads',
+    ]);
+    expect(statusOf(screen, 'praxis')).toBe('9 marked');
+    expect(screen.getByTestId('vault-pass-status-praxis').props.accessibilityLabel).toBe(
+      'Read for praxis ✓ · 9 marked',
+    );
+    expect(screen.getByTestId('vault-pass-status-praxis').props.numberOfLines).toBe(1);
+    expect(screen.queryByTestId('vault-pass-action-praxis')).toBeNull();
+  });
+
+  test('says nothing new when the model marked none', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        stage_runs: [stageRun({ stage: 'classify', outcome: 'completed', praxis_marked: 0 })],
+      }),
+    );
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'praxis')).toBe('Nothing new');
+  });
+
+  test('is no row when the newest classification kept no count', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    expect(screen.queryByTestId('vault-pass-praxis')).toBeNull();
+    expect(screen.queryByText('Read for praxis')).toBeNull();
+  });
+});
+
 describe('a stage that wrote nothing', () => {
   test('is never a row, whatever an older server still answers', async () => {
     mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));

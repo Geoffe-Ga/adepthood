@@ -77,6 +77,8 @@ _NOTHING_SENT: Final = {
     "degraded": 0,
     "unsupported_source": 0,
 }
+#: How many fragments an arranged classification marked for praxis (#3814).
+_PRAXIS_MARKED = 9
 _STAGE_RUN_CAP: Final = 50
 _RECEIPT_PAGE: Final = 100
 _FILENAME: Final = "on-attention.html"
@@ -518,8 +520,41 @@ async def test_stage_runs_are_the_last_fifty_newest_first_with_legacy_triggers(
         "fragments_seen",
         "emitted",
         "fragments_lost",
+        "praxis_marked",
         "ran_at",
     }
+    assert {run["praxis_marked"] for run in runs} == {None}
+
+
+@pytest.mark.asyncio
+async def test_a_classification_run_carries_how_many_fragments_it_marked_for_praxis(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """The count the model gave is read back on its row, zero included (#3814)."""
+    headers, user_id = await signup(async_client, "pipeline_praxis")
+    for marked in (_PRAXIS_MARKED, 0):
+        db_session.add(
+            VaultPipelineRun(
+                user_id=user_id,
+                stage=VaultPipelineStage.CLASSIFY.value,
+                outcome=VaultPipelineOutcome.COMPLETED.value,
+                trigger="bulk_import",
+                fragments_seen=412,
+                fragments_touched=412,
+                fragments_lost=0,
+                praxis_marked=marked,
+            )
+        )
+    await db_session.commit()
+    serve(_Creek())
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    assert [run["praxis_marked"] for run in response.json()["stage_runs"]] == [0, _PRAXIS_MARKED]
 
 
 # --- receipts are written at import time ------------------------------------

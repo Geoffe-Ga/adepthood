@@ -16,6 +16,11 @@
  * One stage runs at a time, so while any is going the other rows' buttons are
  * dimmed rather than left to be refused. Nothing here is a score: a count is a
  * count, and a row with nothing to do has no button.
+ *
+ * Classified is followed by "Read for praxis" when its newest pass kept a count
+ * the model gave (#3814): how many fragments it marked, or "Nothing new". It is
+ * read inside classification, so it is not a stage of its own and never has a
+ * button.
  */
 import {
   Check,
@@ -49,7 +54,13 @@ import {
   type PassState,
   type PassSummary,
 } from './vaultDashboardCopy';
-import { isLadderStage, isPipelineBusy, passSummary, passTableRows } from './vaultDashboardModel';
+import {
+  isLadderStage,
+  isPipelineBusy,
+  passSummary,
+  passTableRows,
+  praxisPass,
+} from './vaultDashboardModel';
 
 import { ApiError, vault, type VaultPipeline, type VaultPipelineStage } from '@/api';
 import { Button } from '@/components/Button';
@@ -341,9 +352,10 @@ export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Elem
   const t = typeRamp(width);
   const keyConsent = useKeyConsent('retry');
   const { launching, note, launch } = useStageLaunch(keyConsent.ask);
-  const rows = passTableRows(passSummary(answer.stage_runs, answer.vault?.jobs ?? [])).map(
-    (row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row),
-  );
+  const rows = passTableRows(
+    passSummary(answer.stage_runs, answer.vault?.jobs ?? []),
+    praxisPass(answer.stage_runs),
+  ).map((row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row));
   if (rows.length === 0) {
     return <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NO_PASSES}</Text>;
   }

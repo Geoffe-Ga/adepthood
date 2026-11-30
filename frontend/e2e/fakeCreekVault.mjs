@@ -222,6 +222,15 @@ const PIPELINE_TOTALS_MINOR = '0.37';
  * pipeline is advertised, so a journal Finish's scoped pass (#3859) is served.
  */
 const CLASSIFICATION_SCOPE_MINOR = '0.40';
+/**
+ * Contract 0.43 (Creek-Vault#2158): a classification's `praxis_marked` counts the
+ * model's verdicts alone, so adepthood keeps it and the dashboard shows "Read
+ * for praxis" (#3814). Listed whenever the pipeline is advertised: this vault's
+ * passes are all the model's.
+ */
+const PRAXIS_BY_MODEL_MINOR = '0.43';
+/** What every classification job here marked for praxis: its one fragment. */
+const PRAXIS_MARKED = 1;
 /** The most journal ids one scoped pass may name, as Creek publishes it. */
 const MAX_SCOPED_JOURNAL_IDS = 100;
 /** Whether this vault lists 0.34 and 0.37 and answers `GET /v1/pipeline/status`. */
@@ -644,7 +653,7 @@ function capabilities(response) {
     .concat(requestKeysRejected ? [FAILURE_CODE_MINOR] : [])
     .concat(exportMinors())
     .concat(pipelineStatusServed ? [PIPELINE_STATUS_MINOR, PIPELINE_TOTALS_MINOR] : [])
-    .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR] : [])
+    .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR, PRAXIS_BY_MODEL_MINOR] : [])
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
@@ -1354,7 +1363,7 @@ async function pipelineCall(request, response, pathname) {
     preserved_llm: 0,
     privacy_tiers_assigned: 0,
     retiered: 0,
-    praxis_marked: 0,
+    praxis_marked: PRAXIS_MARKED,
     tags_extracted: 1,
     complete: !classifyPartially,
     inference_source: answeringRoute(request),

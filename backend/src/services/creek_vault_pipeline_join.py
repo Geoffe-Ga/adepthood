@@ -68,6 +68,7 @@ def record(
         fragments_seen=counts.seen,
         fragments_touched=counts.touched,
         fragments_lost=counts.lost,
+        praxis_marked=counts.praxis_marked,
     )
     session.add(run)
     return run

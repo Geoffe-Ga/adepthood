@@ -585,7 +585,13 @@ capability is still used for the others it supports:
   finish-vs-join race: a write arriving after the admitted snapshot produces
   one serial classification follow-up, even if terminalization already owns
   the active run row. Counts in `vaultpipelinerun` come from Creek's terminal
-  result. The
+  result. A classification row also keeps `praxis_marked` (#3814), the
+  dashboard's "Read for praxis" count, but only from a vault whose handshake
+  lists contract 0.43 (Creek-Vault#2158), from which that count is the model's
+  verdicts alone; through 0.42 it counted what a keyword table added after the
+  model, so from such a vault the column stays `NULL`. Creek serves the same
+  body to every declared minor, so the handshake's list, not the declared
+  minor, is what tells the two apart, and 0.43 is never declared. The
   classification request omits `retier`, so ontology enrichment never rewrites
   the `public` or `personal` tier submitted on the original write.
   Linkers wait for what they depend on. Creek's LLM classification holds the

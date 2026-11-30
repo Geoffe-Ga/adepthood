@@ -152,6 +152,7 @@ from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
     INFERENCE_UNAVAILABLE_SINCE_MINOR,
 )
+from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -2507,7 +2508,10 @@ class HttpCreekVaultClient:
             None,
             forwards_provider_key=True,
         )
-        return _classification_answer(response)
+        answer = _classification_answer(response)
+        if isinstance(answer, VaultClassificationPass):
+            return vouch_praxis_count(answer, self._last_handshake)
+        return answer
 
     async def classify_journal_entries(
         self, entry_ids: Sequence[int], /
@@ -2618,6 +2622,8 @@ class HttpCreekVaultClient:
             raise _read_failure(CreekCapability.PIPELINE, response) from None
         result = _durable_pipeline_result(_pipeline_payload(response), job)
         record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
+        if isinstance(result, VaultClassificationPass):
+            return vouch_praxis_count(result, self._last_handshake)
         return result
 
     async def _get_wheel(self) -> httpx.Response:
