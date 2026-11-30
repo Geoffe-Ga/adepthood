@@ -36,6 +36,8 @@ from domain.creek_vault import (
 )
 from services.creek_vault_client import HttpCreekVaultClient
 
+#: The reviewed Creek-Vault merge of the 0.40 scope (#2187; a git SHA, not a secret).
+_PINNED_COMMIT: Final = "79787ae7a09f019ce98cdfd8aa0168abaf3488fb"  # pragma: allowlist secret
 _ROOT: Final = Path(__file__).parent / "fixtures" / "creek_classification_scope_v040"
 _VAULT_URL: Final = "https://vault.example.test"
 _API_KEY: Final = "contract-040-test-key"  # pragma: allowlist secret
@@ -95,6 +97,7 @@ def test_the_snapshot_matches_the_producer_manifest_and_the_pin_stays_0_22() -> 
     """Every copied byte matches Creek's manifest; the base pin does not move."""
     vendor = _json(_ROOT / "vendor.json")
     manifest = _json(_ROOT / "manifest.json")
+    assert vendor["commit"] == _PINNED_COMMIT
     assert vendor["contract_version"] == manifest["contract_version"] == "0.40.0"
     assert CONTRACT_VERSION == "0.22.0"
     assert CLASSIFICATION_SCOPE_SINCE_MINOR == _SCOPE_MINOR
