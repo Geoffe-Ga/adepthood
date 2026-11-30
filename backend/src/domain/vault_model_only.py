@@ -8,7 +8,8 @@ vocabulary in :mod:`domain.creek_vault` they qualify:
   classifier but the model;
 * the stage values older builds stored that are no longer rungs of the ladder;
   and
-* the minor from which a pass's praxis count is the model's own (#3814).
+* the minor from which a pass's praxis count is the model's own (#3814), and
+  the status answer's praxis stage that minor also gates (#3895).
 
 Its own module rather than more of :mod:`domain.creek_vault`, for the reason
 :mod:`domain.vault_job_failure` gives: the vocabulary stays there, and the
@@ -17,10 +18,11 @@ policy over it lives beside it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
-from typing import Final
+from dataclasses import dataclass, fields, replace
+from typing import Final, Protocol
 
 from domain.creek_vault import CreekVaultPayloadError, HandshakeResult, VaultClassificationPass
+from domain.vault_pipeline_status import VaultDocumentStage, VaultPipelineStatus
 
 
 class CreekVaultClassifierRefusedError(CreekVaultPayloadError):
@@ -96,3 +98,41 @@ def model_praxis_count(result: VaultClassificationPass) -> int | None:
     nothing keyword-made is shown as progress.
     """
     return result.praxis_marked if isinstance(result, ModelPraxisPass) else None
+
+
+def model_praxis_status(
+    status: VaultPipelineStatus, handshake: HandshakeResult
+) -> VaultPipelineStatus:
+    """Creek's status answer, less its praxis stage unless its vault vouched it (#3895).
+
+    ``praxis_scanned`` is stamped by whatever produced the vault's praxis: through
+    0.42 that is Creek's keyword detector, which runs on every classified
+    fragment, so a document's trail and the corpus totals would show keyword-made
+    praxis as done. From a vault that does not list
+    :data:`PRAXIS_BY_MODEL_SINCE_MINOR` the stage is dropped from both -- not
+    shown at all, rather than shown as done. Every other stage is left as read.
+    """
+    if handshake.serves_minor(PRAXIS_BY_MODEL_SINCE_MINOR):
+        return status
+    totals = status.totals
+    return replace(
+        status,
+        documents=tuple(
+            replace(document, stages=_without_praxis(document.stages))
+            for document in status.documents
+        ),
+        totals=None if totals is None else replace(totals, stages=_without_praxis(totals.stages)),
+    )
+
+
+class _Staged(Protocol):
+    """A row that names the stage it is about: a document's stamp or a corpus total."""
+
+    @property
+    def stage(self) -> VaultDocumentStage:
+        """The stage this row is about."""
+
+
+def _without_praxis[RowT: _Staged](rows: tuple[RowT, ...]) -> tuple[RowT, ...]:
+    """``rows`` less any about Creek's praxis stage, in their order."""
+    return tuple(row for row in rows if row.stage is not VaultDocumentStage.PRAXIS_SCANNED)

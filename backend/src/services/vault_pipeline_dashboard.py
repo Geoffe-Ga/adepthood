@@ -51,6 +51,7 @@ from domain.creek_vault import (
     CreekVaultPipelineStatusClient,
     VaultErrorCode,
 )
+from domain.vault_model_only import model_praxis_status
 from domain.vault_pipeline_status import (
     PIPELINE_STATUS_MAX_LIMIT,
     VaultDocumentStatus,
@@ -190,7 +191,8 @@ async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
 
     A connected vault that cannot be reached at all is ``unreachable``; one
     whose handshake lists no minor of the status read is ``update_needed``
-    and is asked nothing more.
+    and is asked nothing more. The answer's praxis stage is kept only from a
+    vault whose praxis is the model's (#3895).
     """
     if not reaches_a_vault(client):
         return _VaultHalf(VaultStatusReach.NOT_CONNECTED)
@@ -203,7 +205,7 @@ async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
         status = await client.pipeline_status(VAULT_DOCUMENT_LIMIT)
     except CreekVaultError as error:
         return _VaultHalf(_degraded_reach(error))
-    return _VaultHalf(VaultStatusReach.OK, status)
+    return _VaultHalf(VaultStatusReach.OK, model_praxis_status(status, handshake))
 
 
 def _folder_of(fragment_path: str | None) -> str | None:

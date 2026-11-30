@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 
 import { bearer, frontendUrl } from './journalHabitsBrowserSupport';
 import {
@@ -26,8 +26,15 @@ import {
  * Creek's document by the external id it addressed the upload by. So the folder
  * the row and the dashboard name is the one Creek reported for this upload.
  *
+ * Creek's `praxis_scanned` stage is keyword-made on a vault that does not list
+ * contract 0.43 (#3895), so the status read alone -- 0.34 and 0.37 -- shows no
+ * praxis step in the file's trail or in "Everything you sent in", though the
+ * cell stamps it done. Switching on the vault's batch pipeline lists 0.43, the
+ * minor from which Creek's praxis is the model's alone, and the same screen,
+ * read again, shows the step done in both places.
+ *
  * Disarmed after each test: the lane vault is shared, and every other journey
- * expects a vault that predates 0.34.
+ * expects a vault that predates 0.34 and has no pipeline.
  */
 
 const HTTP_OK = 200;
@@ -35,23 +42,39 @@ const HTTP_OK = 200;
 /** Where Creek's published success cell puts its document, in the screen's words. */
 const LANDED_LINE = 'Landed in Writing · Substack';
 const SUBSTACK_FOLDER = '01-Fragments/Writing/Substack';
-/** The published cell's stages for that document, as the dashboard words them. */
-const STAGE_TRAIL = 'Brought in ✓ · Classified ✓ · Read for praxis ✓ · Eddies partly';
+/** The praxis step, in the screen's words. */
+const PRAXIS_LABEL = 'Read for praxis';
 
 /** How the screen groups digits, in the lane browser's locale. */
 const GROUPED = new Intl.NumberFormat('en-US');
-/** Every stage row of "Everything you sent in" (#3796), in pipeline order. */
-const STAGE_ROW_LABELS = [
-  'Brought in',
-  'Classified',
-  'Read for praxis',
-  'Linked by meaning',
-  'Eddies',
-  'Threads',
-];
-/** Rows the published cell's trail stamped ok, so they cover every file and carry the tick. */
-const FINISHED_ROWS = [0, 1, 2];
-const EDDIES_ROW = 4;
+
+/** What the dashboard shows of Creek's stages from one side of the 0.43 praxis gate. */
+interface StageView {
+  /** The published cell's stages for the upload, as the trail words them. */
+  trail: string;
+  /** Every stage row of "Everything you sent in" (#3796), in pipeline order. */
+  labels: readonly string[];
+  /** Rows the published cell stamped ok, so they cover every file and carry the tick. */
+  finished: readonly number[];
+  /** The Eddies row, which left every file partly done. */
+  eddiesRow: number;
+}
+
+/** A vault whose praxis is keyword-made: no praxis step anywhere, never one shown done. */
+const KEYWORD_PRAXIS: StageView = {
+  trail: 'Brought in ✓ · Classified ✓ · Eddies partly',
+  labels: ['Brought in', 'Classified', 'Linked by meaning', 'Eddies', 'Threads'],
+  finished: [0, 1],
+  eddiesRow: 3,
+};
+
+/** A vault that lists 0.43: its praxis is the model's, so the step is shown as Creek stamped it. */
+const MODEL_PRAXIS: StageView = {
+  trail: `Brought in ✓ · Classified ✓ · ${PRAXIS_LABEL} ✓ · Eddies partly`,
+  labels: ['Brought in', 'Classified', PRAXIS_LABEL, 'Linked by meaning', 'Eddies', 'Threads'],
+  finished: [0, 1, 2],
+  eddiesRow: 4,
+};
 /** Sub-pixel slack when comparing where two boxes end. */
 const EDGE_TOLERANCE_PX = 0.5;
 
@@ -80,19 +103,19 @@ type StageTotalsAnswer = NonNullable<NonNullable<PipelineTotalsAnswer['vault']>[
 /** One stage row against Creek's count for it; answers where its count ends. */
 async function expectStageRow(
   page: Page,
+  view: StageView,
   index: number,
-  label: string,
   totals: StageTotalsAnswer,
 ): Promise<number> {
   const at = String(index);
   const row = totals.stages[index];
   if (row === undefined) throw new Error(`Creek answered no stage ${at}`);
-  await expect(page.getByTestId(`corpus-stage-label-${at}`)).toHaveText(label);
+  await expect(page.getByTestId(`corpus-stage-label-${at}`)).toHaveText(String(view.labels[index]));
   await expect(page.getByTestId(`corpus-stage-count-${at}`)).toHaveText(
     filesOf(row.covered, totals.documents),
   );
   await expect(page.getByTestId(`corpus-stage-done-${at}`)).toHaveCount(
-    FINISHED_ROWS.includes(index) ? 1 : 0,
+    view.finished.includes(index) ? 1 : 0,
   );
   return rightEdge(page, `corpus-stage-count-${at}`);
 }
@@ -118,7 +141,11 @@ async function expectQuietAndFirst(page: Page): Promise<void> {
  * everything is ticked, one that left files says so, and the counts share one
  * right edge.
  */
-async function expectCorpusTotals(page: Page, answer: PipelineTotalsAnswer): Promise<void> {
+async function expectCorpusTotals(
+  page: Page,
+  view: StageView,
+  answer: PipelineTotalsAnswer,
+): Promise<void> {
   const sent = Object.values(answer.totals.sent).reduce((sum, count) => sum + count, 0);
   const landed = answer.totals.sent.accepted;
   if (landed === undefined || landed === 0) throw new Error('no receipt of this account landed');
@@ -129,16 +156,19 @@ async function expectCorpusTotals(page: Page, answer: PipelineTotalsAnswer): Pro
   const totals = answer.vault?.stage_totals;
   if (!totals) throw new Error('the lane vault answered no whole-corpus totals');
   expect(totals.documents).toBeGreaterThan(0);
-  expect(totals.stages).toHaveLength(STAGE_ROW_LABELS.length);
+  expect(totals.stages).toHaveLength(view.labels.length);
+  await expect(
+    page.getByTestId('corpus-totals-stages').getByTestId(/^corpus-stage-\d+$/),
+  ).toHaveCount(view.labels.length);
   const edges: number[] = [];
-  for (const [index, label] of STAGE_ROW_LABELS.entries()) {
-    edges.push(await expectStageRow(page, index, label, totals));
+  for (const index of view.labels.keys()) {
+    edges.push(await expectStageRow(page, view, index, totals));
   }
   const [first] = edges;
   for (const edge of edges) {
     expect(Math.abs(edge - Number(first))).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
   }
-  await expect(page.getByTestId(`corpus-stage-left-${String(EDDIES_ROW)}`)).toHaveText(
+  await expect(page.getByTestId(`corpus-stage-left-${String(view.eddiesRow)}`)).toHaveText(
     `${GROUPED.format(totals.documents)} partly done`,
   );
   await expect(page.getByTestId('corpus-stage-count-0')).toHaveCSS(
@@ -152,7 +182,11 @@ const { root: scratch } = registerSeedSpec('adepthood-vault-dashboard-');
 
 async function setPipelineStatus(
   page: Page,
-  control: 'advertise-pipeline-status' | 'withdraw-pipeline-status',
+  control:
+    | 'advertise-pipeline-status'
+    | 'withdraw-pipeline-status'
+    | 'enable-pipeline'
+    | 'disable-pipeline',
 ): Promise<void> {
   const response = await page.request.post(`${lane().vaultUrl}/__lane/${control}`, {
     headers: bearer(lane().vaultApiKey),
@@ -162,7 +196,30 @@ async function setPipelineStatus(
 
 test.afterEach(async ({ page }) => {
   await setPipelineStatus(page, 'withdraw-pipeline-status');
+  await setPipelineStatus(page, 'disable-pipeline');
 });
+
+function pipelineRead(page: Page): Promise<Response> {
+  return page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/vault/pipeline' &&
+      response.request().method() === 'GET',
+  );
+}
+
+/**
+ * Both places the dashboard shows Creek's stages, against one side of the
+ * praxis gate: the totals as the answer the screen read, and the upload's trail.
+ */
+async function expectStages(page: Page, view: StageView, read: Promise<Response>): Promise<void> {
+  const answer = (await (await read).json()) as PipelineTotalsAnswer;
+  await expectCorpusTotals(page, view, answer);
+  const trail = page.getByTestId('vault-document-0');
+  await expect(trail).toContainText(view.trail);
+  if (view.labels.includes(PRAXIS_LABEL)) return;
+  await expect(trail).not.toContainText(PRAXIS_LABEL);
+  await expect(page.getByTestId('corpus-totals')).not.toContainText(PRAXIS_LABEL);
+}
 
 test('a seeded file says where it landed, and "Your vault" shows its folder and stages', async ({
   page,
@@ -201,24 +258,29 @@ test('a seeded file says where it landed, and "Your vault" shows its folder and 
     SUBSTACK_FOLDER,
   );
 
-  const screenRead = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/vault/pipeline' &&
-      response.request().method() === 'GET',
-  );
+  const screenRead = pipelineRead(page);
   await page.getByTestId('seed-open-vault-dashboard').click();
   await expect(page.getByTestId('vault-dashboard-screen')).toBeVisible();
 
-  // Everything sent in: every receipt, and each stage over the whole corpus.
-  await expectCorpusTotals(page, (await (await screenRead).json()) as PipelineTotalsAnswer);
+  // Everything sent in, each stage over the whole corpus, and what Creek did
+  // with this upload, in words. The vault lists no 0.43, so its praxis stage
+  // is its keyword detector's: stamped done on the wire, shown nowhere.
+  await expectStages(page, KEYWORD_PRAXIS, screenRead);
 
   // What came in: this file, and where it went.
   const uploads = page.getByTestId('vault-dashboard-uploads');
   await expect(uploads.getByText(name).first()).toBeVisible();
   await expect(uploads.getByText(LANDED_LINE).first()).toBeVisible();
 
-  // What Creek has done: the stages it stamped on the upload, in words.
-  await expect(page.getByTestId('vault-document-0')).toContainText(STAGE_TRAIL);
+  // The same vault with its pipeline on lists 0.43: its praxis is the model's,
+  // so the same screen, opened again, shows the step done in both places.
+  await setPipelineStatus(page, 'enable-pipeline');
+  await page.goto(`${frontendUrl()}/settings`);
+  await page.getByTestId('settings-row-vault').click();
+  const modelRead = pipelineRead(page);
+  await page.getByTestId('vault-open-dashboard').click();
+  await expect(page.getByTestId('vault-dashboard-screen')).toBeVisible();
+  await expectStages(page, MODEL_PRAXIS, modelRead);
 
   // The vault's shape, by area and folded: Fragments carries the upload's
   // folder in its one-line summary; an empty area says once what fills it; the
