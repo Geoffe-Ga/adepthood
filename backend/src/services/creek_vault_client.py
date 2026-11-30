@@ -1658,6 +1658,11 @@ class HttpCreekVaultClient:
         self._pin_destination = pin_destination
         self._managed = managed
         self._last_handshake = HandshakeResult.unavailable()
+        # The newest handshake the vault itself answered (#3865). A degraded
+        # probe says the vault could not be reached, not what it can do, so a
+        # job this adapter already polls is gated on this one rather than on a
+        # timeout's empty capability set.
+        self._last_answered = HandshakeResult.unavailable()
         self._degrade_reason: HandshakeDegradeReason | None = None
 
     @property
@@ -1673,8 +1678,14 @@ class HttpCreekVaultClient:
 
     def adopt_handshake(self, result: HandshakeResult, /) -> None:
         """Answer the cached reads from a probe this run already made (#3770)."""
-        self._last_handshake = result
+        self._cache_handshake(result)
         self._degrade_reason = None
+
+    def _cache_handshake(self, result: HandshakeResult) -> None:
+        """Cache ``result``, keeping it as the answered one only when the vault answered."""
+        self._last_handshake = result
+        if result.available:
+            self._last_answered = result
 
     def _active_client(self) -> httpx.AsyncClient:
         """Return the injected client, or borrow the shared pool's (built on demand).
@@ -1878,7 +1889,8 @@ class HttpCreekVaultClient:
         which exceptions the probe happens to catch today.
         """
         with _CountingOutcome(CreekCapability.HANDSHAKE):
-            self._last_handshake, self._degrade_reason = await self._probe()
+            result, self._degrade_reason = await self._probe()
+            self._cache_handshake(result)
             # Looked up with a default rather than subscripted, for the reason
             # :mod:`services.creek_vault_telemetry` gives for its own severity
             # table: the mapping is total today, but a degrade reason added later
@@ -2462,6 +2474,12 @@ class HttpCreekVaultClient:
         except _HTTP_CALL_FAILED_ERRORS:
             raise CreekVaultUnavailableError(_PIPELINE_FAILED_MESSAGE) from None
 
+    def _job_poll_gate(self) -> HandshakeResult:
+        """The answered handshake a job poll reads from, refusing locally without the pipeline."""
+        if CreekCapability.PIPELINE not in self._last_answered.capabilities:
+            raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+        return self._last_answered
+
     def _pipeline_gate(self) -> None:
         """Refuse locally unless the cached handshake advertised the pipeline."""
         if not self.supports(CreekCapability.PIPELINE):
@@ -2605,14 +2623,20 @@ class HttpCreekVaultClient:
     async def _pipeline_job(
         self, job: VaultPipelineJob
     ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
-        """Return one correlated status or counts-only result from the wire."""
-        self._pipeline_gate()
+        """Return one correlated status or counts-only result from the wire.
+
+        Gated on the last handshake the vault answered, not the last one tried
+        (#3865): after a timed-out probe the job is still the vault's to report
+        on, and reading the empty degraded set as "no pipeline" turned a slow
+        vault into a lost job and a second whole-corpus pass.
+        """
+        answered = self._job_poll_gate()
         try:
             response = await self._authorized_request(
                 "GET",
                 f"{self._url}{_JOBS_PATH}/{job.job_id}",
                 ceiling=_PIPELINE_WIRE_CEILING,
-                departures=_job_status_departures(self._last_handshake),
+                departures=_job_status_departures(answered),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_PIPELINE_FAILED_MESSAGE) from None
@@ -2623,7 +2647,7 @@ class HttpCreekVaultClient:
         result = _durable_pipeline_result(_pipeline_payload(response), job)
         record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
         if isinstance(result, VaultClassificationPass):
-            return vouch_praxis_count(result, self._last_handshake)
+            return vouch_praxis_count(result, answered)
         return result
 
     async def _get_wheel(self) -> httpx.Response:
