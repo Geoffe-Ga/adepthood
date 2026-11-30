@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import httpx
 import pytest
@@ -43,6 +43,7 @@ from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
     resume_vault_pipeline_runs,
 )
+from services.creek_vault_pipeline_unresolved import UNRESOLVED_EVENT
 from services.creek_vault_pipeline_yield import YIELDED_EVENT
 
 _OWNER = 1
@@ -144,10 +145,11 @@ async def _a_pass_in_flight(
     *,
     ran_at: datetime,
     claim: tuple[str, datetime] | None = None,
+    user_id: int = _OWNER,
 ) -> int:
     """Record one admitted classification job, optionally under someone's claim."""
     run = VaultPipelineRun(
-        user_id=_OWNER,
+        user_id=user_id,
         stage=VaultPipelineStage.CLASSIFY.value,
         trigger=VaultPipelineTrigger.JOURNAL_WRITE.value,
         outcome=VaultPipelineOutcome.ATTEMPTED.value,
@@ -361,3 +363,91 @@ async def test_a_claim_whose_release_cannot_connect_is_left_to_go_stale(
     )
 
     assert any("could not release" in record.getMessage() for record in caplog.records)
+
+
+#: Three accounts, each with one abandoned pass; the middle one's vault is broken.
+_FIRST, _BROKEN, _THIRD = 1, 2, 3
+#: The recovery loop's interval between ticks (``main._PROVISIONING_RECOVERY_INTERVAL_SECONDS``).
+_NEXT_TICK = timedelta(seconds=30)
+#: What the broken account's resolver raises; it must never reach a log line.
+_UNRESOLVABLE_DETAIL = f"stored connection for {_VAULT_URL} with key {_API_KEY} is unreadable"
+
+
+class _ScheduledFor(Protocol):
+    """The one field of a continuation this scenario reads: whose pass it carries."""
+
+    user_id: int
+
+
+@pytest.mark.asyncio
+async def test_one_run_whose_client_cannot_be_resolved_does_not_hold_back_the_rest(
+    db_session: AsyncSession,
+    factory: async_sessionmaker[AsyncSession],
+    vault: tuple[_Vault, HttpCreekVaultClient],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The bad run is logged by id and cooled down; its neighbours resume in the same tick."""
+    for user_id in (_BROKEN, _THIRD):
+        db_session.add(
+            User(
+                id=user_id,
+                email=f"recovery-owner-{user_id}@example.com",
+                password_hash=_OWNER_PASSWORD_HASH,
+            )
+        )
+    await db_session.commit()
+    tick = datetime.now(UTC)
+    run_ids = {
+        user_id: await _a_pass_in_flight(db_session, ran_at=tick - _LONG_AGO, user_id=user_id)
+        for user_id in (_FIRST, _BROKEN, _THIRD)
+    }
+    resolved: list[int] = []
+    scheduled: list[int] = []
+
+    recorder, client = vault
+
+    async def _resolve(_session: AsyncSession, user_id: int) -> HttpCreekVaultClient:
+        resolved.append(user_id)
+        if user_id == _BROKEN:
+            raise ValueError(_UNRESOLVABLE_DETAIL)
+        return client
+
+    def _schedule(continuation: _ScheduledFor) -> bool:
+        scheduled.append(continuation.user_id)
+        return True
+
+    monkeypatch.setattr(pipeline, "_schedule_continuation", _schedule)
+    caplog.set_level(logging.INFO)
+
+    await resume_vault_pipeline_runs(
+        factory, _resolve, now=tick, unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE
+    )
+
+    assert resolved == [_FIRST, _BROKEN, _THIRD]
+    assert scheduled == [_FIRST, _THIRD]
+    unresolved = [r for r in caplog.records if r.getMessage() == UNRESOLVED_EVENT]
+    assert [(r.__dict__["run_id"], r.__dict__["user_id"]) for r in unresolved] == [
+        (run_ids[_BROKEN], _BROKEN)
+    ]
+    assert unresolved[0].__dict__["error"] == "ValueError"
+    assert unresolved[0].exc_info is None
+    for record in caplog.records:
+        assert _API_KEY not in record.getMessage()
+        assert _UNRESOLVABLE_DETAIL not in str(record.__dict__)
+    assert recorder.polls == 0
+    cooling = await _the_run(db_session, run_ids[_BROKEN])
+    assert cooling.outcome == VaultPipelineOutcome.ATTEMPTED.value
+    assert cooling.resume_claimed_at is not None
+
+    await resume_vault_pipeline_runs(
+        factory, _resolve, now=tick + _NEXT_TICK, unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE
+    )
+
+    assert resolved == [_FIRST, _BROKEN, _THIRD]
+
+    await resume_vault_pipeline_runs(
+        factory, _resolve, now=tick + _PAST_HORIZON, unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE
+    )
+
+    assert resolved.count(_BROKEN) == 2
