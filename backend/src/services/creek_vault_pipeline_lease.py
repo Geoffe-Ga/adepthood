@@ -36,6 +36,28 @@ class LeaseTarget:
     run_id: int
 
 
+@dataclass(frozen=True)
+class ResumeWindow:
+    """Which persisted rows one recovery scan may take, fixed at one instant.
+
+    A claim heartbeated before ``stale_before`` belongs to a chain that is no
+    longer beating. A row nobody claimed is a chain whose task already let go --
+    or a foreground request still driving it, which never takes a claim. So an
+    unclaimed row is taken only once it was started before ``unowned_before``:
+    a process scanning on a timer must not adopt a pass a live request in
+    another worker is in the middle of.
+    """
+
+    now: datetime
+    stale_before: datetime
+    unowned_before: datetime
+
+    @classmethod
+    def at(cls, now: datetime, stale_after: timedelta, unowned_grace: timedelta) -> ResumeWindow:
+        """The window a scan at ``now`` reads under the given horizons."""
+        return cls(now=now, stale_before=now - stale_after, unowned_before=now - unowned_grace)
+
+
 class ContinuationOwnershipLostError(Exception):
     """Another recovery worker owns this continuation's durable chain."""
 
@@ -107,7 +129,9 @@ async def release_resume_claim(
                 .values(resume_claim_id=None, resume_claimed_at=None)
             )
             await session.commit()
-    except SQLAlchemyError:
+    except (OSError, SQLAlchemyError):
+        # Left in place, the claim stops being heartbeated and goes stale, so
+        # the recovery loop still takes the pass back after the bounded horizon.
         _LOGGER.warning("creek vault pipeline could not release its startup claim")
 
 
@@ -132,7 +156,7 @@ async def heartbeat_resume_claim(
 
 
 def _lease_available(stale_before: datetime) -> ColumnElement[bool]:
-    """The existing bounded lease policy, shared by startup and normal handoff."""
+    """The bounded lease policy a normal handoff claims one exact row under."""
     return or_(
         col(VaultPipelineRun.resume_claimed_at).is_(None),
         col(VaultPipelineRun.resume_claimed_at) <= stale_before,
@@ -218,15 +242,13 @@ async def continuation_lease_present(
 
 
 async def claim_one_resumable_run(
-    session: AsyncSession, stale_after: timedelta
+    session: AsyncSession, window: ResumeWindow
 ) -> VaultPipelineRun | None:
-    """Atomically lease the oldest unowned or stale persisted run."""
-    now = datetime.now(UTC)
-    stale_before = now - stale_after
+    """Atomically lease the oldest abandoned persisted run the window admits."""
     claim_id = str(uuid4())
     candidate = (
         select(col(VaultPipelineRun.id))
-        .where(*_resumable_run_conditions(stale_before))
+        .where(*_resumable_run_conditions(window))
         .order_by(col(VaultPipelineRun.id))
         .limit(1)
         .scalar_subquery()
@@ -234,8 +256,8 @@ async def claim_one_resumable_run(
     result = await session.execute(
         update(VaultPipelineRun)
         .where(col(VaultPipelineRun.id) == candidate)
-        .where(*_resumable_run_conditions(stale_before))
-        .values(resume_claim_id=claim_id, resume_claimed_at=now)
+        .where(*_resumable_run_conditions(window))
+        .values(resume_claim_id=claim_id, resume_claimed_at=window.now)
         .returning(VaultPipelineRun)
     )
     run = result.scalars().one_or_none()
@@ -243,7 +265,18 @@ async def claim_one_resumable_run(
     return run
 
 
-def _resumable_run_conditions(stale_before: datetime) -> tuple[ColumnElement[bool], ...]:
+def _abandoned(window: ResumeWindow) -> ColumnElement[bool]:
+    """A claim that stopped beating, or no claim on a row older than a request could be."""
+    return or_(
+        and_(
+            col(VaultPipelineRun.resume_claimed_at).is_(None),
+            col(VaultPipelineRun.ran_at) <= window.unowned_before,
+        ),
+        col(VaultPipelineRun.resume_claimed_at) <= window.stale_before,
+    )
+
+
+def _resumable_run_conditions(window: ResumeWindow) -> tuple[ColumnElement[bool], ...]:
     """Return the eligibility predicate shared by the candidate read and CAS."""
     return (
         col(VaultPipelineRun.outcome).in_(
@@ -256,19 +289,36 @@ def _resumable_run_conditions(stale_before: datetime) -> tuple[ColumnElement[boo
         # A rung the ladder no longer has (``temporal``, #3817) is never
         # resumed: there is no stage to send it as.
         col(VaultPipelineRun.stage).in_(LIVE_STAGES),
-        _lease_available(stale_before),
+        _abandoned(window),
     )
 
 
-async def resumable_run_exists(session: AsyncSession, stale_after: timedelta) -> bool:
+async def resumable_run_exists(session: AsyncSession, window: ResumeWindow) -> bool:
     """Distinguish an empty queue from losing one compare-and-swap race."""
-    stale_before = datetime.now(UTC) - stale_after
     result = await session.execute(
-        select(col(VaultPipelineRun.id)).where(*_resumable_run_conditions(stale_before)).limit(1)
+        select(col(VaultPipelineRun.id)).where(*_resumable_run_conditions(window)).limit(1)
     )
     exists = result.scalar_one_or_none() is not None
     await session.commit()
     return exists
+
+
+async def claim_resumable_runs(
+    session: AsyncSession, window: ResumeWindow
+) -> list[VaultPipelineRun]:
+    """Claim resumable rows one by one so every recovery chain has one owner.
+
+    Losing one row's compare-and-swap to a peer is not an empty queue, so the
+    loop ends only when nothing the window admits is left at all.
+    """
+    runs: list[VaultPipelineRun] = []
+    while True:
+        run = await claim_one_resumable_run(session, window)
+        if run is not None:
+            runs.append(run)
+            continue
+        if not await resumable_run_exists(session, window):
+            return runs
 
 
 def current_continuation_lease() -> ContinuationLease | None:

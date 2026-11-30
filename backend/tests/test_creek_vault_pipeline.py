@@ -51,6 +51,7 @@ from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_client
 from services import creek_vault_pipeline as pipeline
+from services import creek_vault_pipeline_lease as pipeline_lease
 from services import creek_vault_pipeline_scope as pipeline_scope
 from services.creek_vault_client import (
     _VAULT_TOTAL_DEADLINE_SECONDS as PRODUCTION_ADAPTER_DEADLINE_SECONDS,
@@ -1537,15 +1538,17 @@ async def test_a_lost_claim_race_continues_to_the_next_resumable_row(
             )
         await session.commit()
 
-    original_claim_one = pipeline._claim_one_resumable_run  # noqa: SLF001
+    original_claim_one = pipeline_lease.claim_one_resumable_run
     lose_oldest_once = True
 
-    async def _lose_once(session: AsyncSession) -> VaultPipelineRun | None:
+    async def _lose_once(
+        session: AsyncSession, window: pipeline_lease.ResumeWindow
+    ) -> VaultPipelineRun | None:
         nonlocal lose_oldest_once
         if lose_oldest_once:
             lose_oldest_once = False
             return None
-        return await original_claim_one(session)
+        return await original_claim_one(session, window)
 
     resumed: list[int] = []
 
@@ -1558,7 +1561,7 @@ async def test_a_lost_claim_race_continues_to_the_next_resumable_row(
         assert run.id is not None
         resumed.append(run.id)
 
-    monkeypatch.setattr(pipeline, "_claim_one_resumable_run", _lose_once)
+    monkeypatch.setattr(pipeline_lease, "claim_one_resumable_run", _lose_once)
     monkeypatch.setattr(pipeline, "_resume_run", _record_claim)
 
     await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, AsyncMock())
