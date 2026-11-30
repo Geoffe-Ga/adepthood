@@ -16,6 +16,7 @@ import {
 } from '@/api';
 
 /** Production journal client → live server → managed vault; keys stay request-scoped. */
+const SCOPE_MINOR = '0.40';
 const OWN_KEY = 'sk-ant-api03-lane3550classificationKEYzz'; // pragma: allowlist secret
 const HELPER = 'tests.e2e.keyed_classification';
 const CLASSIFY = '/v1/classifications';
@@ -31,7 +32,12 @@ interface Run {
 }
 
 interface Ledger {
-  received: Array<{ method: string; path: string }>;
+  received: Array<{
+    method: string;
+    path: string;
+    journalExternalIds?: string[];
+    declared?: string | null;
+  }>;
   keyed: Array<{ method: string; path: string; provider: string; keyDigest: string }>;
 }
 
@@ -71,8 +77,84 @@ async function settled(): Promise<Run> {
   throw new Error('the admitted classification never completed');
 }
 
+function digest(key: string): string {
+  return createHash('sha256').update(key, 'utf8').digest('hex');
+}
+
+async function signIn(): Promise<void> {
+  resetLlmApiKey();
+  const session = await auth.login({
+    email: lane().vaultOwnerEmail,
+    password: lane().vaultOwnerPassword,
+  });
+  setTokenGetter(() => session.token);
+}
+
+/**
+ * #3859: a journal save starts no pipeline stage, autosave or not. Only the
+ * writer's explicit Finish classifies, and only that entry: one keyed
+ * `POST /v1/classifications` naming its id in `journal_external_ids`, declared
+ * at contract 0.40 to a vault that lists it. No whole-corpus pass is queued.
+ */
+describe('a managed vault classifies a journal entry only when it is finished', () => {
+  it('sends nothing for a save or an autosave, and one keyed scoped pass on Finish', async () => {
+    await signIn();
+    try {
+      await control('advertise-request-keys');
+      await control('enable-pipeline');
+      await control('release-pipeline-jobs');
+      // Saves start from a cold vendor answer and wait briefly for discovery.
+      resetLlmApiKey();
+      setLlmApiKeyGetter(() => OWN_KEY);
+      const before = await ledger();
+      const runBefore = run('show');
+
+      const entry = await journal.create({
+        message: 'The willow bent all night and did not break.',
+        classification: 'personal',
+      });
+      const autosaved = await journal.update(entry.id, {
+        message: 'The willow bent all night, and by morning it stood.',
+      });
+      expect(autosaved.id).toBe(entry.id);
+      const saved = await ledger();
+      expect(saved.received.slice(before.received.length).map((call) => call.path)).not.toContain(
+        CLASSIFY,
+      );
+      expect(saved.keyed.slice(before.keyed.length)).toEqual([]);
+
+      const finished = await journal.update(entry.id, {
+        message: 'The willow bent all night, and by morning it stood tall.',
+        status: 'finished',
+      });
+      expect(finished.status).toBe('finished');
+      const after = await ledger();
+      const submits = after.received
+        .slice(before.received.length)
+        .filter((call) => call.path === CLASSIFY);
+      expect(submits).toEqual([
+        expect.objectContaining({
+          method: 'POST',
+          journalExternalIds: [String(entry.id)],
+          declared: SCOPE_MINOR,
+        }),
+      ]);
+      expect(after.keyed.slice(before.keyed.length)).toEqual([
+        { method: 'POST', path: CLASSIFY, provider: 'anthropic', keyDigest: digest(OWN_KEY) },
+      ]);
+      // The scoped pass is not a whole-corpus stage: no pipeline run was queued for it.
+      expect(run('show').run_id).toBe(runBefore.run_id);
+    } finally {
+      setLlmApiKeyGetter(null);
+      setTokenGetter(null);
+      await control('disable-pipeline');
+      await control('withdraw-request-keys');
+    }
+  });
+});
+
 describe('a managed vault classifies with the writing request key', () => {
-  it.each(['journal', 'journal edit', 'document', 'upgraded document'] as const)(
+  it.each(['document', 'upgraded document'] as const)(
     '%s commits the keyed handle before replying and polls it without the key',
     async (kind) => {
       resetLlmApiKey();
@@ -84,53 +166,24 @@ describe('a managed vault classifies with the writing request key', () => {
       setLlmApiKeyGetter(() => OWN_KEY);
       let arranged = false;
       try {
-        // An edit needs a page that already exists, written before the vault
-        // offers request keys, so its own save is keyless and admits nothing.
-        const existing =
-          kind === 'journal edit'
-            ? await journal.create({
-                message: 'A first draft about the willow.',
-                classification: 'personal',
-              })
-            : null;
         if (kind === 'upgraded document') {
           await control('withdraw-request-keys');
           expect(await vaultRequestKeys.get()).toEqual([]);
         }
         await control('advertise-request-keys');
         await control('enable-pipeline');
-        // Saves and edits start from a cold vendor answer and wait briefly for
-        // discovery; uploads discover before sending, and the upgraded case
-        // keeps its cached empty answer to prove the refresh.
-        if (kind === 'journal' || kind === 'journal edit') {
-          resetLlmApiKey();
-          setLlmApiKeyGetter(() => OWN_KEY);
-        }
         const before = await ledger();
         const queued = run('queue');
         arranged = true;
-        if (kind === 'journal') {
-          const entry = await journal.create({
-            message: 'The willow bent all night and did not break.',
-            classification: 'personal',
-          });
-          expect(entry.id).toBeGreaterThan(0);
-        } else if (existing !== null) {
-          const edited = await journal.update(existing.id, {
-            message: 'The willow bent all night, and by morning it stood.',
-          });
-          expect(edited.id).toBe(existing.id);
-        } else {
-          const imported = await corpus.importDocument({
-            filename: 'byok-first-upload.md',
-            contentBase64: Buffer.from('A willow bent in the wind and kept its roots.').toString(
-              'base64',
-            ),
-            classification: 'personal',
-          });
-          expect(imported.stored).toBe(true);
-          expect(imported.vault_status).toBe('accepted');
-        }
+        const imported = await corpus.importDocument({
+          filename: `byok-${kind.replace(' ', '-')}-upload.md`,
+          contentBase64: Buffer.from('A willow bent in the wind and kept its roots.').toString(
+            'base64',
+          ),
+          classification: 'personal',
+        });
+        expect(imported.stored).toBe(true);
+        expect(imported.vault_status).toBe('accepted');
         const admitted = run('show');
         expect(admitted).toMatchObject({
           run_id: queued.run_id,
@@ -143,7 +196,7 @@ describe('a managed vault classifies with the writing request key', () => {
             method: 'POST',
             path: CLASSIFY,
             provider: 'anthropic',
-            keyDigest: createHash('sha256').update(OWN_KEY, 'utf8').digest('hex'),
+            keyDigest: digest(OWN_KEY),
           },
         ]);
 

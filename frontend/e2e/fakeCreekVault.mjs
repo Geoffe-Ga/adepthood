@@ -216,6 +216,14 @@ const EXPORT_CONTROLS = new Map([
 const PIPELINE_STATUS_MINOR = '0.34';
 /** The minor whose status answer carries whole-corpus `totals` (contract 0.37, #3795). */
 const PIPELINE_TOTALS_MINOR = '0.37';
+/**
+ * Contract 0.40 (Creek-Vault#2182): `POST /v1/classifications` may name the
+ * caller's own journal entries in `journal_external_ids`. Listed whenever the
+ * pipeline is advertised, so a journal Finish's scoped pass (#3859) is served.
+ */
+const CLASSIFICATION_SCOPE_MINOR = '0.40';
+/** The most journal ids one scoped pass may name, as Creek publishes it. */
+const MAX_SCOPED_JOURNAL_IDS = 100;
 /** Whether this vault lists 0.34 and 0.37 and answers `GET /v1/pipeline/status`. */
 let pipelineStatusServed = false;
 /** The minor of Creek's owner voice and related threads (contracts 0.35/0.36, #3778). */
@@ -628,6 +636,7 @@ function capabilities(response) {
     .concat(requestKeysRejected ? [FAILURE_CODE_MINOR] : [])
     .concat(exportMinors())
     .concat(pipelineStatusServed ? [PIPELINE_STATUS_MINOR, PIPELINE_TOTALS_MINOR] : [])
+    .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR] : [])
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
@@ -1237,6 +1246,22 @@ function servedFailureCode(declared, code) {
  */
 const LINK_METHODS = ['temporal', 'embeddings', 'eddies', 'threads'];
 
+/**
+ * A classification body's journal scope (0.40): the ids, `null` for a
+ * whole-corpus body, or `false` for one Creek refuses -- a scope from a caller
+ * declaring an earlier minor, or one that is empty, oversized or not strings.
+ */
+function scopedJournalIds(body, declared) {
+  if (body === null || typeof body !== 'object' || !('journal_external_ids' in body)) return null;
+  const ids = body.journal_external_ids;
+  const shaped =
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= MAX_SCOPED_JOURNAL_IDS &&
+    ids.every((id) => typeof id === 'string' && id.trim() !== '');
+  return shaped && declared === CLASSIFICATION_SCOPE_MINOR ? ids : false;
+}
+
 /** The opt-in pipeline publishes only counts and a bounded inference source. */
 async function pipelineCall(request, response, pathname) {
   if (!pipelineAdvertised) return false;
@@ -1265,10 +1290,13 @@ async function pipelineCall(request, response, pathname) {
   const body = await readJson(request);
   const isLink = pathname === '/v1/links';
   const method = isLink ? body?.method : 'llm';
+  const declared = request.headers[CONTRACT_HEADER] ?? null;
+  const scope = isLink ? null : scopedJournalIds(body, declared);
   if (
     body === null ||
     typeof body !== 'object' ||
-    Object.keys(body).join() !== 'method' ||
+    scope === false ||
+    Object.keys(body).sort().join() !== (scope ? 'journal_external_ids,method' : 'method') ||
     (isLink ? !LINK_METHODS.includes(method) : body.method !== method)
   ) {
     refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
@@ -1286,6 +1314,7 @@ async function pipelineCall(request, response, pathname) {
     externalId: null,
     tier: null,
     ...(isLink ? { linkMethod: method } : {}),
+    ...(scope ? { journalExternalIds: scope, declared } : {}),
   });
   if (isLink) {
     send(response, HTTP_OK, {
