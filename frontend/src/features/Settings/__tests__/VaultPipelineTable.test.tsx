@@ -1,0 +1,354 @@
+/* eslint-env jest */
+/* global describe, test, expect, afterEach, beforeEach, jest */
+
+const mockPipeline = jest.fn<Promise<VaultPipeline>, []>();
+const mockRunStage = jest.fn<Promise<{ stage: string; state: string }>, [string]>();
+let mockWidth = 390;
+
+jest.mock('@/api', () => {
+  const actual = jest.requireActual<Record<string, unknown>>('@/api');
+  return {
+    ...actual,
+    vault: {
+      pipeline: () => mockPipeline(),
+      runPipeline: jest.fn(),
+      runPipelineStage: (stage: string) => mockRunStage(stage),
+    },
+  };
+});
+
+jest.mock('@react-navigation/native', () => {
+  const { useEffect } = jest.requireActual<typeof React>('react');
+  return {
+    useFocusEffect: (effect: () => void) => {
+      useEffect(() => effect(), [effect]);
+    },
+    useIsFocused: () => true,
+  };
+});
+
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: mockWidth, height: 844, scale: 1, fontScale: 1 }),
+}));
+
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import React from 'react';
+import { StyleSheet } from 'react-native';
+
+import {
+  STAGE_RUN_ALREADY_GOING,
+  STAGE_RUN_FAILED,
+  STAGE_RUN_TOO_SOON,
+  STAGE_RUN_WAITING,
+  VAULT_DASHBOARD_NO_PASSES,
+} from '../vaultDashboardCopy';
+import VaultDashboardScreen from '../VaultDashboardScreen';
+
+import { ApiError, type VaultPipeline } from '@/api';
+import { INTERACTIVE_TEXT_MIN, touchTarget } from '@/design/tokens';
+import { setActiveUser } from '@/storage/userScope';
+import { resetAllStores } from '@/store/registry';
+import { pipelineAnswer, stageRun } from '@/testing/vaultPipelineFixtures';
+
+/**
+ * The stage table at the top of the Corpus dashboard: one row per stage on one
+ * line, a "Retry" or "Complete" on each row short of done, a press that
+ * launches just that stage and reads "Running" at once, and a refusal that
+ * puts the row back and says why in one line.
+ */
+
+const PHONE_WIDTH = 390;
+const SMALL_PHONE_WIDTH = 360;
+
+/** The 13k-vault dashboard the request was written against. */
+const THIRTEEN_K_RUNS = [
+  stageRun({ stage: 'threads', outcome: 'ambiguous', emitted: 0 }),
+  stageRun({ stage: 'eddies', outcome: 'ambiguous', emitted: 0 }),
+  stageRun({ stage: 'embeddings', outcome: 'failed', emitted: 0 }),
+  stageRun({ stage: 'temporal', outcome: 'completed', emitted: 13144 }),
+  stageRun({ stage: 'classify', outcome: 'completed', emitted: 13144 }),
+];
+
+const EMBEDDINGS_GOING = [
+  stageRun({ stage: 'embeddings', outcome: 'queued', emitted: 0 }),
+  ...THIRTEEN_K_RUNS,
+];
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (_value: T) => void;
+  reject: (_reason: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (_value: T) => void;
+  let reject!: (_reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function renderScreen(): Promise<ReturnType<typeof render>> {
+  const screen = render(<VaultDashboardScreen navigation={{ navigate: jest.fn() }} />);
+  await screen.findByTestId('vault-dashboard-creek');
+  return screen;
+}
+
+function statusOf(screen: ReturnType<typeof render>, stage: string): string {
+  return String(screen.getByTestId(`vault-pass-status-${stage}`).props.children);
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockWidth = PHONE_WIDTH;
+  setActiveUser(1);
+  resetAllStores();
+});
+
+afterEach(() => {
+  setActiveUser(null);
+});
+
+describe('the stage table', () => {
+  test('is the first section on the page, ahead of the totals and the receipts', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    const sections = screen
+      .getAllByTestId(/^(vault-dashboard-(creek|uploads|documents|shape)|corpus-totals)$/u)
+      .map((node) => String(node.props.testID));
+
+    expect(sections).toEqual([
+      'vault-dashboard-creek',
+      'corpus-totals',
+      'vault-dashboard-uploads',
+      'vault-dashboard-documents',
+      'vault-dashboard-shape',
+    ]);
+    expect(
+      within(screen.getByTestId('vault-dashboard-creek')).getByTestId('vault-dashboard-passes'),
+    ).toBeTruthy();
+  });
+
+  test('has one row per stage, in pipeline order, each with a short status', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    const rows = ['classify', 'temporal', 'embeddings', 'eddies', 'threads'].map((stage) => [
+      String(screen.getByTestId(`vault-pass-name-${stage}`).props.children),
+      statusOf(screen, stage),
+    ]);
+
+    expect(rows).toEqual([
+      ['Classified', 'Done · 13,144'],
+      ['Linked in time', 'Done · 13,144'],
+      ['Linked by meaning', "Didn't finish"],
+      ['Eddies', 'Unknown'],
+      ['Threads', 'Unknown'],
+    ]);
+    expect(screen.getByTestId('vault-pass-last')).toHaveTextContent(/^Last pass /u);
+  });
+
+  test('keeps the whole sentence as each status’s spoken name', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-status-embeddings').props.accessibilityLabel).toBe(
+      "Linked by meaning — didn't finish: your Corpus will try again on its next pass.",
+    );
+    expect(screen.getByTestId('vault-pass-status-eddies').props.accessibilityLabel).toBe(
+      "Eddies — may have finished; your Corpus didn't say",
+    );
+  });
+
+  test.each([PHONE_WIDTH, SMALL_PHONE_WIDTH])(
+    'never lets a row run past one line at %ipx',
+    async (width) => {
+      mockWidth = width;
+      mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+      const screen = await renderScreen();
+
+      const table = screen.getByTestId('vault-dashboard-passes');
+      for (const stage of ['classify', 'temporal', 'embeddings', 'eddies', 'threads']) {
+        const row = within(table).getByTestId(`vault-pass-${stage}`);
+        expect(StyleSheet.flatten(row.props.style).flexDirection).toBe('row');
+        expect(within(row).getByTestId(`vault-pass-name-${stage}`).props.numberOfLines).toBe(1);
+        expect(within(row).getByTestId(`vault-pass-status-${stage}`).props.numberOfLines).toBe(1);
+      }
+      expect(screen.getByTestId('vault-pass-last').props.numberOfLines).toBe(1);
+    },
+  );
+
+  test('says so in a sentence, with no table, while no pass is recorded', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: [] }));
+    const screen = await renderScreen();
+
+    expect(screen.getByText(VAULT_DASHBOARD_NO_PASSES)).toBeTruthy();
+    expect(screen.queryByTestId('vault-dashboard-passes')).toBeNull();
+  });
+});
+
+describe('a row’s button', () => {
+  test('is Retry where a stage did not finish and Complete where it is unknown or not run', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        stage_runs: THIRTEEN_K_RUNS.filter((run) => run.stage !== 'threads'),
+      }),
+    );
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-action-embeddings')).toHaveTextContent('Retry');
+    expect(screen.getByTestId('vault-pass-action-eddies')).toHaveTextContent('Complete');
+    expect(statusOf(screen, 'threads')).toBe('Not run yet');
+    expect(screen.getByTestId('vault-pass-action-threads')).toHaveTextContent('Complete');
+    expect(screen.getByTestId('vault-pass-action-embeddings').props.accessibilityLabel).toBe(
+      'Retry: Linked by meaning',
+    );
+  });
+
+  test('is absent from a stage that is done', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    expect(screen.queryByTestId('vault-pass-action-classify')).toBeNull();
+    expect(screen.queryByTestId('vault-pass-action-temporal')).toBeNull();
+  });
+
+  test('is a full-size touch target with a legible label', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    const button = screen.getByTestId('vault-pass-action-embeddings');
+    expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(
+      touchTarget.minimum,
+    );
+    const label = within(button).getByText('Retry');
+    expect(StyleSheet.flatten(label.props.style).fontSize).toBeGreaterThanOrEqual(
+      INTERACTIVE_TEXT_MIN,
+    );
+  });
+
+  test('is absent from the running stage and dimmed on the others while one is going', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: EMBEDDINGS_GOING }));
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'embeddings')).toBe('Running');
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+    const waiting = screen.getByTestId('vault-pass-action-eddies');
+    expect(waiting.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(waiting);
+    expect(mockRunStage).not.toHaveBeenCalled();
+  });
+
+  test('is not offered when nothing is connected to run a stage', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS, vault: null, vault_status: 'not_connected' }),
+    );
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'embeddings')).toBe("Didn't finish");
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+    expect(screen.queryByTestId('vault-pass-action-eddies')).toBeNull();
+  });
+});
+
+describe('pressing a row’s button', () => {
+  test('launches just that stage and reads Running at once, before any answer', async () => {
+    const launch = deferred<{ stage: string; state: string }>();
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    mockRunStage.mockReturnValue(launch.promise);
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
+
+    expect(mockRunStage).toHaveBeenCalledTimes(1);
+    expect(mockRunStage).toHaveBeenCalledWith('embeddings');
+    expect(statusOf(screen, 'embeddings')).toBe('Running');
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+    expect(screen.getByTestId('vault-pass-action-eddies').props.accessibilityState.disabled).toBe(
+      true,
+    );
+    expect(statusOf(screen, 'eddies')).toBe('Unknown');
+
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: EMBEDDINGS_GOING }));
+    await act(async () => {
+      launch.resolve({ stage: 'embeddings', state: 'started' });
+      await launch.promise;
+    });
+
+    await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
+    expect(statusOf(screen, 'embeddings')).toBe('Running');
+    expect(screen.queryByTestId('vault-pass-note')).toBeNull();
+  });
+
+  test('then shows what the server recorded on the next read', async () => {
+    mockPipeline.mockResolvedValueOnce(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        stage_runs: [
+          stageRun({ stage: 'embeddings', outcome: 'completed', emitted: 13144 }),
+          ...THIRTEEN_K_RUNS,
+        ],
+      }),
+    );
+    mockRunStage.mockResolvedValue({ stage: 'embeddings', state: 'already_running' });
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
+
+    await waitFor(() => expect(statusOf(screen, 'embeddings')).toBe('Done · 13,144'));
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+  });
+
+  test.each([
+    [
+      'waiting on an earlier step',
+      new ApiError(409, 'stage_waiting_on_earlier'),
+      STAGE_RUN_WAITING,
+    ],
+    ['another step going', new ApiError(409, 'pipeline_already_running'), STAGE_RUN_ALREADY_GOING],
+    ['too soon', new ApiError(429, 'rate_limit_exceeded'), STAGE_RUN_TOO_SOON],
+    ['no answer at all', new Error('offline'), STAGE_RUN_FAILED],
+  ])(
+    'a refused press puts the row back and says why on one line (%s)',
+    async (_why, error, line) => {
+      mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+      mockRunStage.mockRejectedValue(error);
+      const screen = await renderScreen();
+
+      fireEvent.press(screen.getByTestId('vault-pass-action-eddies'));
+
+      const note = await screen.findByTestId('vault-pass-note');
+      expect(note).toHaveTextContent(line);
+      expect(note.props.numberOfLines).toBe(1);
+      expect(note.props.accessibilityLiveRegion).toBe('polite');
+      expect(statusOf(screen, 'eddies')).toBe('Unknown');
+      expect(screen.getByTestId('vault-pass-action-eddies')).toHaveTextContent('Complete');
+      expect(screen.getByTestId('vault-pass-action-eddies').props.accessibilityState.disabled).toBe(
+        false,
+      );
+    },
+  );
+
+  test('a new press clears the last refusal', async () => {
+    const second = deferred<{ stage: string; state: string }>();
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    mockRunStage.mockRejectedValueOnce(new ApiError(409, 'stage_waiting_on_earlier'));
+    mockRunStage.mockReturnValueOnce(second.promise);
+    const screen = await renderScreen();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-eddies'));
+    await screen.findByTestId('vault-pass-note');
+    fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
+
+    expect(screen.queryByTestId('vault-pass-note')).toBeNull();
+    expect(statusOf(screen, 'embeddings')).toBe('Running');
+    await act(async () => {
+      second.resolve({ stage: 'embeddings', state: 'started' });
+      await second.promise;
+    });
+  });
+});

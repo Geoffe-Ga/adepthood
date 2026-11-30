@@ -120,6 +120,7 @@ BARRIERED: frozenset[_Route] = frozenset(
         ("POST", "/corpus/sweep"),
         ("POST", "/corpus/import/complete"),
         ("POST", "/vault/pipeline/run"),
+        ("POST", "/vault/pipeline/stages/{stage}/run"),
         ("GET", "/invitations"),
     }
 )

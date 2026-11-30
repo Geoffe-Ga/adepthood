@@ -12599,6 +12599,45 @@
         "title": "VaultPipelineRunState",
         "type": "string"
       },
+      "VaultPipelineStage": {
+        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has five stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    TEMPORAL: The cheap linker stage.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
+        "enum": [
+          "classify",
+          "temporal",
+          "embeddings",
+          "eddies",
+          "threads"
+        ],
+        "title": "VaultPipelineStage",
+        "type": "string"
+      },
+      "VaultPipelineStageRunResponse": {
+        "additionalProperties": false,
+        "description": "The answer to one stage row's \"Retry\" / \"Complete\": that stage is going.",
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/VaultPipelineStage"
+          },
+          "state": {
+            "$ref": "#/components/schemas/VaultPipelineStageRunState"
+          }
+        },
+        "required": [
+          "stage",
+          "state"
+        ],
+        "title": "VaultPipelineStageRunResponse",
+        "type": "object"
+      },
+      "VaultPipelineStageRunState": {
+        "description": "What ``POST /vault/pipeline/stages/{stage}/run`` did with a press.\n\nBoth members are a ``202``: either way the stage is going, and ``GET\n/vault/pipeline`` follows it. A refusal is a ``409``/``503`` carrying one\nclosed token (see the route), never a third state.\n\nAttributes:\n    STARTED: The stage alone was queued on the durable pipeline.\n    ALREADY_RUNNING: The stage was already queued or awaiting its answer,\n        so the press queued nothing more.",
+        "enum": [
+          "started",
+          "already_running"
+        ],
+        "title": "VaultPipelineStageRunState",
+        "type": "string"
+      },
       "VaultPipelineTotalsResponse": {
         "additionalProperties": false,
         "description": "Whole-account counts that no page of ``recent_uploads`` can give (#3795).\n\n``sent`` maps every outcome a receipt may carry (``accepted`` and the ways\na file was not) to how many of the account's receipts carry it, zeros\nincluded. It does not depend on ``limit`` or ``before``.",
@@ -37237,6 +37276,134 @@
           }
         },
         "summary": "Run Vault Pipeline",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/pipeline/stages/{stage}/run": {
+      "post": {
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.",
+        "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VaultPipelineStage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPipelineStageRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Run Vault Pipeline Stage",
         "tags": [
           "vault"
         ]

@@ -4,20 +4,23 @@
  *
  * Opened deliberately, from Settings → Where your writing lives or from a
  * finished Seed run, and never pushed anywhere else (NORTH-STAR "Default to
- * quiet"). It renders ``GET /vault/pipeline`` (#3775) in three sections: the
- * receipts of what came in, the passes adepthood ran and the stages Creek
+ * quiet"). It renders ``GET /vault/pipeline`` (#3775) section by section. First
+ * the passes adepthood ran, as a table with one row per stage and a button on
+ * each row short of done (:mod:`./VaultPipelineTable`). Then the whole corpus
+ * (#3796): how many of the files sent landed, and each stage as "x of y files"
+ * over every file held. Then the receipts of what came in, the stages Creek
  * stamped on each recent file, and one row per ontology folder with its count.
- * Ahead of them (#3796) sits the whole corpus: how many of the files sent
- * landed, and each stage as "x of y files" over every file held.
  * Counts are counts and a finished stage is a tick: no score, no streak, no
  * percent-complete bar.
  *
  * Read once each time the screen comes into focus, and re-read every
  * :data:`VAULT_DASHBOARD_POLL_INTERVAL_MS` only while a pass or a vault job is
  * still going and the screen is in front. Owner-only, and read-only but for
- * one offer: wherever something did not finish, "Try to fix now"
- * (:mod:`./VaultDashboardFixNow`) asks for another pass, or -- for files that
- * couldn't be confirmed -- takes the person to Seed to send them again.
+ * two offers: a stage row's own "Retry" or "Complete" runs that one stage, and
+ * wherever something did not finish, "Try to fix now"
+ * (:mod:`./VaultDashboardFixNow`) asks for another pass over everything, or --
+ * for files that couldn't be confirmed -- takes the person to Seed to send them
+ * again.
  */
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
@@ -51,15 +54,12 @@ import {
   folderLabel,
   indexedLine,
   landedInLine,
-  lastPassLine,
-  passLine,
   receiptLine,
   sentLandedLine,
   sentNotLandedLine,
   stageLeftLine,
   VAULT_CREEK_HEADING,
   VAULT_DASHBOARD_LEAD,
-  VAULT_DASHBOARD_NO_PASSES,
   VAULT_DASHBOARD_NOT_CONNECTED,
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_OPEN_SETTINGS,
@@ -81,12 +81,12 @@ import {
   groupFolderAreas,
   groupReceipts,
   isPipelineBusy,
-  passSummary,
   sentSummary,
   stageFinished,
   type ReceiptGroup,
   type VaultArea,
 } from './vaultDashboardModel';
+import { PassTable } from './VaultPipelineTable';
 
 import type { VaultDocument, VaultFolder, VaultPipeline } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
@@ -107,7 +107,7 @@ import {
   type as typeRamp,
 } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
-import { detectDeviceTimezone, formatTimeInTZ } from '@/utils/dateUtils';
+import { detectDeviceTimezone } from '@/utils/dateUtils';
 
 /**
  * How often a going pass is re-read: often enough to see it move, rare enough
@@ -491,64 +491,41 @@ const DocumentTrail = ({
   );
 };
 
-/** The passes adepthood ran, newest of each stage. */
-const PassList = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
-  const { width } = useWindowDimensions();
-  const t = typeRamp(width);
-  const passes = passSummary(answer.stage_runs, answer.vault?.jobs ?? []);
-  const newest = answer.stage_runs[0];
-  if (passes.length === 0) {
-    return <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NO_PASSES}</Text>;
-  }
-  return (
-    <View style={styles.card} testID="vault-dashboard-passes">
-      {newest ? (
-        <Text style={[t.caption, styles.muted, styles.numerals]}>
-          {lastPassLine(formatTimeInTZ(new Date(newest.ran_at), detectDeviceTimezone()))}
-        </Text>
-      ) : null}
-      {passes.map((pass) => (
-        <Text
-          key={pass.stage}
-          style={[t.body, styles.passLine, styles.numerals]}
-          testID={`vault-pass-${pass.stage}`}
-        >
-          {passLine(pass)}
-        </Text>
-      ))}
-    </View>
-  );
-};
+/**
+ * What has been done with the Corpus: the stage table, each row with its own
+ * button, then the offer of one more pass over everything. First on the page,
+ * because it is where a person can act.
+ */
+const CreekSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => (
+  <EditorialSection title={VAULT_CREEK_HEADING} testID="vault-dashboard-creek">
+    <PassTable answer={answer} />
+    <FixPassesNow answer={answer} />
+  </EditorialSection>
+);
 
-/** What Creek has done: the passes, then each recent file's trail. */
-const CreekSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
+/** Each recent file as Creek reports it, step by step; nothing when there is none to name. */
+const DocumentsSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const documents = answer.vault?.documents ?? [];
   const withheld = withheldLine(answer.vault?.documents_withheld ?? 0);
+  if (documents.length === 0 && !withheld) return null;
   return (
-    <EditorialSection title={VAULT_CREEK_HEADING} testID="vault-dashboard-creek">
-      <PassList answer={answer} />
-      <FixPassesNow answer={answer} />
-      {documents.length > 0 || withheld ? (
-        <>
-          <Text style={[t.caption, styles.muted, styles.subLabel]}>{VAULT_DOCUMENTS_HEADING}</Text>
-          <View style={styles.card}>
-            {documents.map((document, index) => (
-              <DocumentTrail
-                key={`${document.filename}-${String(index)}`}
-                document={document}
-                index={index}
-              />
-            ))}
-            {withheld ? (
-              <Text style={[t.caption, styles.soft]} testID="vault-documents-withheld">
-                {withheld}
-              </Text>
-            ) : null}
-          </View>
-        </>
-      ) : null}
+    <EditorialSection title={VAULT_DOCUMENTS_HEADING} testID="vault-dashboard-documents">
+      <View style={styles.card}>
+        {documents.map((document, index) => (
+          <DocumentTrail
+            key={`${document.filename}-${String(index)}`}
+            document={document}
+            index={index}
+          />
+        ))}
+        {withheld ? (
+          <Text style={[t.caption, styles.soft]} testID="vault-documents-withheld">
+            {withheld}
+          </Text>
+        ) : null}
+      </View>
     </EditorialSection>
   );
 };
@@ -718,9 +695,10 @@ const DashboardBody = ({
 }): React.JSX.Element => (
   <>
     <VaultReachNotice answer={answer} navigation={navigation} waking={waking} />
+    <CreekSection answer={answer} />
     <CorpusTotalsSection answer={answer} />
     <UploadsSection answer={answer} navigation={navigation} />
-    <CreekSection answer={answer} />
+    <DocumentsSection answer={answer} />
     {answer.vault ? <ShapeSection folders={answer.vault.folders} /> : null}
   </>
 );
@@ -845,14 +823,6 @@ const styles = StyleSheet.create({
   name: {
     color: ink.primary,
     fontWeight: '600',
-  },
-  passLine: {
-    color: ink.primary,
-    marginTop: SPACING.xs,
-  },
-  subLabel: {
-    marginBottom: SPACING.sm,
-    marginTop: SPACING.sm,
   },
   folderHead: {
     alignItems: 'baseline',

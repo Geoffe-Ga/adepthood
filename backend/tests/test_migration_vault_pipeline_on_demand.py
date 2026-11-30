@@ -143,7 +143,9 @@ def test_the_migration_chains_from_its_authored_head(migration_config: Config) -
     revision = script.get_revision(_REVISION)
     assert revision is not None
     assert revision.down_revision == _BASE_REVISION
-    assert script.get_heads() == [_REVISION]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert _REVISION in {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
 
 
 def test_the_stored_vocabularies_match_their_enums() -> None:

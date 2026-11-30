@@ -602,6 +602,16 @@ capability is still used for the others it supports:
   drained bulk upload gets, for the caller's own vault: `202` once queued,
   `409 pipeline_already_running` while any rung is queued or attempted, and
   limited per account like `POST /corpus/import/complete`.
+  `POST /vault/pipeline/stages/{stage}/run` (one row's "Retry" or "Complete"
+  in the dashboard's stage table) queues that one rung alone under
+  `on_demand_stage`, window-free, with nothing climbed after it. It needs no
+  new Creek route: classification is the same `POST /v1/classifications`, a
+  linker the same `POST /v1/links` with its `method`. `202` with `started`,
+  or `already_running` when that rung was already going; `409
+  pipeline_already_running` while another rung is going or the vault itself
+  reports a pass; and `409 stage_waiting_on_earlier` for what the ladder
+  already holds a rung back for: a linker before any classification landed,
+  or eddies and threads before a finished embeddings pass.
 
 ## Intimate-tier content: pointer only
 

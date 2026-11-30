@@ -21,19 +21,29 @@ vault_not_connected`` / ``409 pipeline_unsupported`` and ``503
 vault_unavailable`` for a vault that cannot take one. Rate-limited per account
 at :data:`schemas.corpus.CONSENT_RATE_LIMIT`, the bulk-upload press's budget,
 because each press may cost a whole clustering pass.
+
+``POST /vault/pipeline/stages/{stage}/run`` is one row's "Retry" or "Complete"
+in the dashboard's stage table: that one stage, alone, for the caller's own
+vault (:mod:`services.vault_pipeline_stage_now`). ``stage`` is a rung of the
+ladder by name -- a closed vocabulary, and the only thing the request carries.
+``202`` with ``started``, or with ``already_running`` when that stage was
+already going (pressing a row twice is one run). The whole-ladder press's
+refusals apply, with one more: ``409 stage_waiting_on_earlier`` for a linker
+before any classification landed, or eddies and threads before a finished
+embeddings pass. Same per-account budget, counted on its own.
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Query, Request, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bounds import INT32_MAX, MIN_ROW_ID
 from database import get_session
 from dependencies.creek_vault import get_creek_vault_client
-from domain.creek_vault import CreekVaultPipelineClient
+from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
 from error_responses import build_router
 from errors import conflict, service_unavailable
 from rate_limit import limiter
@@ -44,6 +54,8 @@ from schemas.vault_pipeline import (
     VaultPipelineResponse,
     VaultPipelineRunResponse,
     VaultPipelineRunState,
+    VaultPipelineStageRunResponse,
+    VaultPipelineStageRunState,
 )
 from services.vault_pipeline_dashboard import (
     RECEIPT_PAGE_MAX,
@@ -52,12 +64,20 @@ from services.vault_pipeline_dashboard import (
     read_vault_pipeline,
 )
 from services.vault_pipeline_run_now import RunNowRefusal, run_vault_pipeline_now
+from services.vault_pipeline_stage_now import run_vault_stage_now
 
 router = build_router(
     prefix="/vault",
     tags=["vault"],
     extra_statuses=(status.HTTP_409_CONFLICT, status.HTTP_503_SERVICE_UNAVAILABLE),
 )
+
+
+def _refused(refusal: RunNowRefusal) -> HTTPException:
+    """The response for a press that queued nothing: its closed token, by status."""
+    if refusal is RunNowRefusal.VAULT_UNAVAILABLE:
+        return service_unavailable(refusal.value)
+    return conflict(refusal.value)
 
 
 @router.get("/pipeline", response_model=VaultPipelineResponse)
@@ -97,8 +117,32 @@ async def run_vault_pipeline(
     runs off-request, and ``GET /vault/pipeline`` shows it going.
     """
     refusal = await run_vault_pipeline_now(session, vault, user_id)
-    if refusal is RunNowRefusal.VAULT_UNAVAILABLE:
-        raise service_unavailable(refusal.value)
     if refusal is not None:
-        raise conflict(refusal.value)
+        raise _refused(refusal)
     return VaultPipelineRunResponse(state=VaultPipelineRunState.STARTED)
+
+
+@router.post(
+    "/pipeline/stages/{stage}/run",
+    response_model=VaultPipelineStageRunResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit(CONSENT_RATE_LIMIT, key_func=per_user_rate_limit_key)
+async def run_vault_pipeline_stage(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    stage: VaultPipelineStage,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    vault: Annotated[CreekVaultPipelineClient, Depends(get_creek_vault_client)],
+) -> VaultPipelineStageRunResponse:
+    """Queue one stage, alone, over this account's own vault (a row's "Retry" / "Complete").
+
+    Returns once the stage is handed to the durable pipeline, or was already
+    going; it runs off-request, and ``GET /vault/pipeline`` shows it going.
+    """
+    answer = await run_vault_stage_now(session, vault, user_id, stage)
+    if isinstance(answer, RunNowRefusal):
+        raise _refused(answer)
+    return VaultPipelineStageRunResponse(
+        stage=stage, state=VaultPipelineStageRunState(answer.value)
+    )

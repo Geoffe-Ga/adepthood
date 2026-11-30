@@ -109,6 +109,12 @@ path     = "/stages/{stage_number}/progress"
 category = "not_object_scoped"
 reason   = "stage_number is a curriculum position; progress is read for the caller only"
 
+[[route]]
+method   = "POST"
+path     = "/vault/pipeline/stages/{stage}/run"
+category = "not_object_scoped"
+reason   = "stage names a member of the VaultPipelineStage enum (a rung of the ladder), not a row; the stage is queued for the caller's own vault, and tests/test_vault_pipeline_stage_now.py pins that another account's rows neither block nor satisfy the press"
+
 # --- Capability tokens ------------------------------------------------------
 # The path carries an unguessable share token rather than a row id: holding the
 # token is the authorization, so reaching the resource with it is the feature.

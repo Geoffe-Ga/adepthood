@@ -130,6 +130,21 @@ async def pending_follow_up(
     return result.scalars().one_or_none()
 
 
+async def intent_for_queued_stage(
+    session: AsyncSession, user_id: int, stage: VaultPipelineStage
+) -> VaultPipelineFollowUp | None:
+    """The joined-write intent a queued run admits with, locked, or ``None``.
+
+    The intent row asks for a classification, so only a queued classification
+    reads it and takes its scope. A linker queued on its own
+    (:func:`services.creek_vault_pipeline_single.queue_linker_alone`) is not
+    one: it leaves the intent for the classification it was written for.
+    """
+    if stage is not VaultPipelineStage.CLASSIFY:
+        return None
+    return await pending_follow_up(session, user_id, for_update=True)
+
+
 async def consume_follow_up(session: AsyncSession, user_id: int) -> None:
     """Delete a marker once an unadmitted queued run carries its scope."""
     await session.execute(

@@ -71,6 +71,16 @@ export const SEED_SEE_WHERE_LABEL = 'See where everything went';
 
 export const WRITERLESS_LINE = "This one doesn't fill on its own";
 
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+
+/** Digits grouped the way the device's own locale groups them: 1,240. */
+const GROUPED = new Intl.NumberFormat();
+
+function grouped(count: number): string {
+  return GROUPED.format(count);
+}
+
 const NOTHING_YET = 'Nothing here yet — ';
 
 /** What fills an empty folder, by the writer Creek names for it. */
@@ -214,9 +224,11 @@ export function documentStageMark(outcome: DocumentOutcome): string {
 /**
  * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
  * a stage the server held back rather than send: another pass held the Corpus,
- * or the step it reads from had not finished.
+ * or the step it reads from had not finished. ``unrun`` is a stage of the
+ * ladder no pass is recorded for yet.
  */
-export type PassState = 'done' | 'partly' | 'running' | 'unfinished' | 'unconfirmed' | 'deferred';
+export type PassState =
+  'done' | 'partly' | 'running' | 'unfinished' | 'unconfirmed' | 'deferred' | 'unrun';
 
 /** One stage's newest pass, worded by :func:`passLine`. */
 export interface PassSummary {
@@ -262,7 +274,99 @@ export function passLine(pass: PassSummary): string {
       return `${label} — may have finished; your Corpus didn't say`;
     case 'deferred':
       return `${label} — waiting on the steps before it to finish`;
+    case 'unrun':
+      return `${label} — hasn't run yet`;
   }
+}
+
+/**
+ * The stage table: one row per stage, each on one line at phone width. A row
+ * is the stage's name, a status of a word or two, and -- where the stage is
+ * short of done -- its own button. The whole sentence (:func:`passLine`) is
+ * the status's spoken name, so nothing the short label drops is lost to a
+ * screen reader.
+ */
+export const PASS_TABLE_STEP_HEADING = 'Step';
+export const PASS_TABLE_STATUS_HEADING = 'Status';
+
+/** The stage's name, as its row and its button's spoken name say it. */
+export function passStageLabel(stage: string): string {
+  return PASS_STAGE_LABELS[stage] ?? PASS_STAGE_FALLBACK;
+}
+
+const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> = {
+  running: 'Running',
+  partly: 'Partly done',
+  unfinished: "Didn't finish",
+  unconfirmed: 'Unknown',
+  deferred: 'Waiting',
+  unrun: 'Not run yet',
+};
+const PASS_DONE_LABEL = 'Done';
+
+/** "Done · 13,144", "Running", "Didn't finish": a row's status, short enough for one line. */
+export function passStatusLabel(pass: Pick<PassSummary, 'state' | 'emitted'>): string {
+  if (pass.state !== 'done') return PASS_STATUS_LABELS[pass.state];
+  return pass.emitted > 0 ? `${PASS_DONE_LABEL} · ${grouped(pass.emitted)}` : PASS_DONE_LABEL;
+}
+
+/** What a row's button asks for: the stage again after it failed, or its completion. */
+export type PassAction = 'retry' | 'complete';
+
+const PASS_ACTIONS: Readonly<Partial<Record<PassState, PassAction>>> = {
+  unfinished: 'retry',
+  partly: 'complete',
+  unconfirmed: 'complete',
+  deferred: 'complete',
+  unrun: 'complete',
+};
+
+/** The button a row carries, or null for a stage that is done or already going. */
+export function passAction(state: PassState): PassAction | null {
+  return PASS_ACTIONS[state] ?? null;
+}
+
+const PASS_ACTION_LABELS: Readonly<Record<PassAction, string>> = {
+  retry: 'Retry',
+  complete: 'Complete',
+};
+
+export function passActionLabel(action: PassAction): string {
+  return PASS_ACTION_LABELS[action];
+}
+
+/** "Retry: Linked by meaning" -- the button's spoken name says which row it is on. */
+export function passActionAccessibilityLabel(action: PassAction, stage: string): string {
+  return `${PASS_ACTION_LABELS[action]}: ${passStageLabel(stage)}`;
+}
+
+/**
+ * One row's press that did not start its stage: one short line under the
+ * table, by the server's status and closed ``detail``. Each says what
+ * happened and, where there is one, what to do next.
+ */
+export const STAGE_RUN_TOO_SOON = 'Asked a moment ago. Try again in a minute.';
+export const STAGE_RUN_ALREADY_GOING = 'Another step is running. Try this one after it.';
+export const STAGE_RUN_WAITING = 'This step needs an earlier one to finish first.';
+export const STAGE_RUN_SEED_ACTIVE = 'Your documents are still coming in. Try after.';
+export const STAGE_RUN_UNREACHABLE = "Your Corpus didn't answer. Try again in a moment.";
+export const STAGE_RUN_CANNOT = "Your Corpus can't run steps from here yet.";
+export const STAGE_RUN_FAILED = "That didn't go through. Try again in a moment.";
+
+const STAGE_RUN_REFUSALS: Readonly<Record<string, string>> = {
+  pipeline_already_running: STAGE_RUN_ALREADY_GOING,
+  stage_waiting_on_earlier: STAGE_RUN_WAITING,
+  seed_run_active: STAGE_RUN_SEED_ACTIVE,
+  vault_not_connected: STAGE_RUN_CANNOT,
+  pipeline_unsupported: STAGE_RUN_CANNOT,
+};
+
+/** The line for a row's press the server refused, by its status and closed ``detail``. */
+export function stageRunRefusalLine(status: number, detail: string): string {
+  if (status === HTTP_TOO_MANY_REQUESTS) return STAGE_RUN_TOO_SOON;
+  const known = STAGE_RUN_REFUSALS[detail];
+  if (known !== undefined) return known;
+  return status === HTTP_SERVICE_UNAVAILABLE ? STAGE_RUN_UNREACHABLE : STAGE_RUN_FAILED;
 }
 
 /**
@@ -290,8 +394,6 @@ export const FIX_NOW_SEED_RUN_ACTIVE =
 export const FIX_NOW_FAILED =
   "That didn't go through just now. Your writing is safe; try again in a moment.";
 
-const HTTP_TOO_MANY_REQUESTS = 429;
-const HTTP_SERVICE_UNAVAILABLE = 503;
 const ALREADY_GOING_DETAIL = 'pipeline_already_running';
 const SEED_RUN_ACTIVE_DETAIL = 'seed_run_active';
 const CANNOT_DETAILS: ReadonlySet<string> = new Set([
@@ -368,13 +470,6 @@ export function withheldLine(count: number): string | null {
 export const CORPUS_TOTALS_HEADING = 'Everything you sent in';
 export const CORPUS_TOTALS_NOTHING_SENT = "You haven't sent anything in to your Corpus yet.";
 export const CORPUS_TOTALS_NONE_WORKED = "Your Corpus hasn't worked through any of them yet.";
-
-/** Digits grouped the way the device's own locale groups them: 1,240. */
-const GROUPED = new Intl.NumberFormat();
-
-function grouped(count: number): string {
-  return GROUPED.format(count);
-}
 
 /** "1,180 of 1,240 files": a count beside the count it is out of, and nothing derived from them. */
 export function filesOfLine(count: number, outOf: number): string {

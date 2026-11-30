@@ -51,6 +51,9 @@ class RunNowRefusal(enum.StrEnum):
         SEED_RUN_ACTIVE: This account's Seed run is still sending documents
             (#3855). A whole-corpus pass beside it would fight it for the same
             small vault, so the press waits until the run settles.
+        WAITING_ON_EARLIER: Only a single pressed stage answers this
+            (:mod:`services.vault_pipeline_stage_now`): the stage reads what
+            an earlier one writes, and that one has not finished.
     """
 
     NOT_CONNECTED = "vault_not_connected"
@@ -58,6 +61,7 @@ class RunNowRefusal(enum.StrEnum):
     PIPELINE_UNSUPPORTED = "pipeline_unsupported"
     ALREADY_RUNNING = "pipeline_already_running"
     SEED_RUN_ACTIVE = "seed_run_active"
+    WAITING_ON_EARLIER = "stage_waiting_on_earlier"
 
 
 async def _refusal_before_dialling(
@@ -75,10 +79,14 @@ async def _refusal_before_dialling(
     return None
 
 
-async def _refusal(
+async def vault_cannot_take_a_pass(
     session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
 ) -> RunNowRefusal | None:
-    """Why this account's vault cannot take a pass now, or ``None`` when it can."""
+    """Why this account's vault can take no pass at all now, or ``None`` when it can.
+
+    Everything short of "is one already going", which the whole-ladder press
+    and a single stage's press read differently.
+    """
     local = await _refusal_before_dialling(session, client, user_id)
     if local is not None:
         return local
@@ -87,6 +95,16 @@ async def _refusal(
         return RunNowRefusal.VAULT_UNAVAILABLE
     if not client.supports(CreekCapability.PIPELINE):
         return RunNowRefusal.PIPELINE_UNSUPPORTED
+    return None
+
+
+async def _refusal(
+    session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
+) -> RunNowRefusal | None:
+    """Why this account's vault cannot take a pass now, or ``None`` when it can."""
+    cannot = await vault_cannot_take_a_pass(session, client, user_id)
+    if cannot is not None:
+        return cannot
     if await pipeline_pass_in_flight(session, user_id):
         return RunNowRefusal.ALREADY_RUNNING
     return None

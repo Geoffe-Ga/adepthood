@@ -98,7 +98,7 @@ async function expectStageRow(
   return rightEdge(page, `corpus-stage-count-${at}`);
 }
 
-/** The section is first on the screen and in words only: no wire token, no share, no bar. */
+/** The section sits ahead of the receipts and in words only: no wire token, no share, no bar. */
 async function expectQuietAndFirst(page: Page): Promise<void> {
   const section = page.getByTestId('corpus-totals');
   const top = await section.boundingBox();

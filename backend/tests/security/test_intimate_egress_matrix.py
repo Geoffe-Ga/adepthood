@@ -563,6 +563,15 @@ async def _act_run_now(h: Harness, _entry_id: int) -> None:
     await pipeline.wait_for_vault_pipeline_tasks()
 
 
+async def _act_stage_now(h: Harness, _entry_id: int) -> None:
+    """Press one stage row's button: that stage alone, and let its continuation finish.
+
+    One rung of the same content-free ladder "Try to fix now" hands over whole.
+    """
+    _ok(await h.client.post("/vault/pipeline/stages/classify/run", headers=h.headers))
+    await pipeline.wait_for_vault_pipeline_tasks()
+
+
 async def _act_bulk_resume(h: Harness, _entry_id: int) -> None:
     """Recover a bulk upload pass whose driver died, as the recovery loop does."""
     async with h.factory() as session:
@@ -727,6 +736,12 @@ ROWS: Final[tuple[Row, ...]] = (
         ("POST", "/vault/pipeline/run"),
         "",
         _act_run_now,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        ("POST", "/vault/pipeline/stages/{stage}/run"),
+        "",
+        _act_stage_now,
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
