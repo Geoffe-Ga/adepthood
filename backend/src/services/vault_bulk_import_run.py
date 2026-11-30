@@ -86,6 +86,7 @@ from services.creek_vault_pipeline import (
     drive_vault_pipeline,
     wait_for_account_pipeline,
 )
+from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import forwarding_provider_key, keyless_context
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,8 @@ HEARTBEAT_SECONDS: Final[float] = 30.0
 FINISHED_EVENT: Final[str] = "vault_bulk_import_run_finished"
 FAULT_EVENT: Final[str] = "vault_bulk_import_run_fault"
 ORDERING_REFUSED_EVENT: Final[str] = "vault_bulk_import_run_ordering_refused"
+#: Recovery set a run aside: its account's vault client could not be resolved (#3904).
+UNRESOLVED_EVENT: Final[str] = "vault_bulk_import_run_set_aside_unresolved"
 
 #: Builds a vault client for an account, for a run resumed off any request.
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultClient]]
@@ -183,14 +186,15 @@ async def find_run(session: AsyncSession, user_id: int, batch_id: str) -> VaultB
     return result.scalars().first()
 
 
-async def _claim(session: AsyncSession, run_id: int) -> str | None:
+async def _claim(session: AsyncSession, run_id: int, now: datetime | None = None) -> str | None:
     """Take over a running row whose lease is stale; the new token, or ``None``.
 
     A compare-and-swap, so two claimants racing for one orphan cannot both win.
     The staleness test runs in SQL only, as in :mod:`services.corpus_sort_run`.
+    ``now`` is the claimant's clock, the wall clock unless one is injected.
     """
     owner = _new_owner()
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) if now is None else now
     result = await session.execute(
         update(VaultBulkImportRun)
         .where(
@@ -210,12 +214,15 @@ async def _claim(session: AsyncSession, run_id: int) -> str | None:
     return owner if claimed else None
 
 
-async def _promote(session: AsyncSession, user_id: int) -> tuple[int, str] | None:
+async def _promote(
+    session: AsyncSession, user_id: int, now: datetime | None = None
+) -> tuple[int, str] | None:
     """Start this account's oldest queued run, if none is running; its id and token.
 
     The single-flight index refuses the promotion while another row runs, and a
     refusal is simply "not yet": the running driver, or recovery, promotes it
-    once that run ends.
+    once that run ends. ``now`` stamps the new lease, the wall clock unless one
+    is injected.
     """
     oldest = await session.execute(
         select(col(VaultBulkImportRun.id))
@@ -241,7 +248,7 @@ async def _promote(session: AsyncSession, user_id: int) -> tuple[int, str] | Non
             .values(
                 state=BulkImportRunState.RUNNING.value,
                 owner_id=owner,
-                heartbeat_at=datetime.now(UTC),
+                heartbeat_at=datetime.now(UTC) if now is None else now,
             )
             .returning(col(VaultBulkImportRun.id))
             .execution_options(synchronize_session=False)
@@ -626,33 +633,54 @@ async def _drive(
         _spawn(factory, *promoted, client)
 
 
+async def _start_recovered(
+    session: AsyncSession,
+    factory: async_sessionmaker[AsyncSession],
+    resolve_client: VaultClientResolver,
+    held: tuple[int, str],
+    user_id: int,
+) -> None:
+    """Start the driver for a run this worker just claimed or promoted, if its client resolves.
+
+    One whose client cannot be resolved is set aside alone (#3904): the rest of
+    the tick goes on, and the lease just stamped on it, which no driver beats,
+    keeps it out of recovery until that lease goes stale.
+    """
+    run_id, owner = held
+    client = await resolve_or_set_aside(
+        resolve_client, session, run_id=run_id, user_id=user_id, event=UNRESOLVED_EVENT
+    )
+    if client is not None:
+        _spawn(factory, run_id, owner, client)
+
+
 async def _resume_stale(
     session: AsyncSession,
     factory: async_sessionmaker[AsyncSession],
     resolve_client: VaultClientResolver,
+    now: datetime,
 ) -> None:
-    """Claim and restart every running row whose driver has gone stale."""
+    """Claim and restart every running row whose driver has gone stale by ``now``."""
     result = await session.execute(
-        select(VaultBulkImportRun).where(
+        select(col(VaultBulkImportRun.id), col(VaultBulkImportRun.user_id)).where(
             col(VaultBulkImportRun.state) == BulkImportRunState.RUNNING.value,
             or_(
                 col(VaultBulkImportRun.heartbeat_at).is_(None),
-                col(VaultBulkImportRun.heartbeat_at) <= datetime.now(UTC) - STALE_AFTER,
+                col(VaultBulkImportRun.heartbeat_at) <= now - STALE_AFTER,
             ),
         )
     )
-    for run in result.scalars().all():
-        if run.id is None:
-            continue
-        owner = await _claim(session, run.id)
+    for run_id, user_id in result.all():
+        owner = await _claim(session, run_id, now)
         if owner is not None:
-            _spawn(factory, run.id, owner, await resolve_client(session, run.user_id))
+            await _start_recovered(session, factory, resolve_client, (run_id, owner), user_id)
 
 
 async def _promote_waiting(
     session: AsyncSession,
     factory: async_sessionmaker[AsyncSession],
     resolve_client: VaultClientResolver,
+    now: datetime,
 ) -> None:
     """Start the oldest queued run of every account that has none running."""
     result = await session.execute(
@@ -661,23 +689,28 @@ async def _promote_waiting(
         .distinct()
     )
     for user_id in result.scalars().all():
-        promoted = await _promote(session, user_id)
+        promoted = await _promote(session, user_id, now)
         if promoted is not None:
-            _spawn(factory, *promoted, await resolve_client(session, user_id))
+            await _start_recovered(session, factory, resolve_client, promoted, user_id)
 
 
 async def resume_bulk_import_runs(
-    factory: async_sessionmaker[AsyncSession], resolve_client: VaultClientResolver
+    factory: async_sessionmaker[AsyncSession],
+    resolve_client: VaultClientResolver,
+    *,
+    now: datetime | None = None,
 ) -> None:
     """Resume every run a dead worker left, and start every run whose turn has come.
 
     Called on the recovery loop, so a pass a deploy interrupted is finished
     without anybody uploading again. Two workers racing for one row meet in the
-    compare-and-swaps of :func:`_claim` and :func:`_promote`; one wins.
+    compare-and-swaps of :func:`_claim` and :func:`_promote`; one wins. ``now``
+    is the tick's clock, the wall clock unless one is injected.
     """
+    tick = datetime.now(UTC) if now is None else now
     async with factory() as session:
-        await _resume_stale(session, factory, resolve_client)
-        await _promote_waiting(session, factory, resolve_client)
+        await _resume_stale(session, factory, resolve_client, tick)
+        await _promote_waiting(session, factory, resolve_client, tick)
 
 
 async def wait_for_bulk_import_tasks() -> None:
