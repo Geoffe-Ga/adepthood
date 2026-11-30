@@ -116,9 +116,9 @@ function stageTotal(
 }
 
 /**
- * Creek's 0.37 whole-corpus stage counts (#3796), all seven stages in pipeline
- * order: two finished, one that left some partly done, one that left some
- * unfinished, one that left both, one under way and one not begun.
+ * Creek's whole-corpus stage counts (#3796), all six stages in pipeline order:
+ * two finished, one that left some partly done, one that left some unfinished,
+ * one that left both, and one not begun.
  */
 export const STAGE_TOTALS: StageTotals = {
   documents: TOTALS_DOCUMENTS,
@@ -127,8 +127,7 @@ export const STAGE_TOTALS: StageTotals = {
     stageTotal('classified', 1180, { partial: 60 }),
     stageTotal('praxis_scanned', TOTALS_DOCUMENTS),
     stageTotal('linked:embeddings', 900, { failed: 3 }),
-    stageTotal('linked:temporal', 1100, { partial: 12, failed: 2 }),
-    stageTotal('linked:eddies', 64),
+    stageTotal('linked:eddies', 1100, { partial: 12, failed: 2 }),
     stageTotal('linked:threads', 0),
   ],
 };

@@ -7,23 +7,22 @@ import { readLaneState } from './laneState';
 
 import { auth, corpus, resetLlmApiKey, setLlmApiKeyGetter, setTokenGetter, vault } from '@/api';
 
-/** Production client → live server → managed vault that answers with its rules floor. */
-const OWN_KEY = 'sk-ant-api03-lane3577rulesfloorKEYzzzzzz'; // pragma: allowlist secret
+/** Production clients → live server → a managed vault that answers `llm` with a keyword sort. */
+const OWN_KEY = 'sk-ant-api03-lane3817keywordsortKEYzzzz'; // pragma: allowlist secret
 const HELPER = 'tests.e2e.keyed_classification';
 const CLASSIFY = '/v1/classifications';
+const LINKS = '/v1/links';
+const NO_MODEL = 'inference_unavailable';
 const HTTP_OK = 200;
 const POLL_INTERVAL_MS = 100;
 const SETTLE_MS = 15000;
-/** The server's sentence, word for word: the client renders it and writes none of its own. */
-const ROUGH_SORT =
-  'Some of your writing has only had a rough sort so far. A fuller sort has not finished yet. ' +
-  'Nothing is waiting on you.';
 
 interface Run {
   run_id: number;
   job_id: string | null;
   outcome: string;
   attempt_count: number;
+  failure_code: string | null;
 }
 
 interface Ledger {
@@ -56,21 +55,7 @@ function run(command: 'queue' | 'show'): Run {
   return JSON.parse(runBackendModule(HELPER, [command, '--email', lane().vaultOwnerEmail])) as Run;
 }
 
-/**
- * Import one page as a document. Since #3859 a journal save starts no pipeline
- * stage, so a document import is the write that still admits a queued
- * whole-corpus classification -- the pass this journey owns.
- */
-async function importPage(message: string): Promise<void> {
-  const imported = await corpus.importDocument({
-    filename: `${createHash('sha256').update(message, 'utf8').digest('hex').slice(0, 12)}.md`,
-    contentBase64: Buffer.from(message).toString('base64'),
-    classification: 'personal',
-  });
-  expect(imported.stored).toBe(true);
-}
-
-async function landed(outcome: 'completed' | 'incomplete'): Promise<Run> {
+async function landed(outcome: 'completed' | 'failed'): Promise<Run> {
   const deadline = Date.now() + SETTLE_MS;
   while (Date.now() < deadline) {
     const state = run('show');
@@ -90,6 +75,20 @@ async function drained(): Promise<void> {
   throw new Error('the classification never drained');
 }
 
+/**
+ * Import one page as a document. Since #3859 a journal save starts no pipeline
+ * stage, so a document import is the write that still admits a queued
+ * whole-corpus classification -- the pass this journey owns.
+ */
+async function importPage(message: string): Promise<void> {
+  const imported = await corpus.importDocument({
+    filename: `${createHash('sha256').update(message, 'utf8').digest('hex').slice(0, 12)}.md`,
+    contentBase64: Buffer.from(message).toString('base64'),
+    classification: 'personal',
+  });
+  expect(imported.stored).toBe(true);
+}
+
 /** Import one page and let the vault answer the classification it admits. */
 async function classifyOnePage(message: string): Promise<Run> {
   run('queue');
@@ -100,19 +99,27 @@ async function classifyOnePage(message: string): Promise<Run> {
   return admitted;
 }
 
+/** The newest classification the dashboard's own read lists. */
+async function newestClassifyRow(): Promise<{ outcome: string; failure_code: string | null }> {
+  const answer = await vault.pipeline();
+  const row = answer.stage_runs.find((stage) => stage.stage === 'classify');
+  if (row === undefined) throw new Error('the dashboard lists no classification');
+  return { outcome: row.outcome, failure_code: row.failure_code };
+}
+
 /**
- * #3577: Creek's managed rules floor finishes a requested `llm` pass with
- * `method: 'rules'`, `complete: true`. The live server lands that row
- * `incomplete` -- once, with no retry -- and the production vault client reads
- * `classification_state: 'incomplete'` and the server's own sentence off
- * GET /vault/connection, which is what Settings renders. A later semantic pass
- * that completes turns the state `complete` and the sentence off.
- *
- * The lane's vault owner is the deployment-wide vault's owner, so the answer
- * says `connected: true` from the deployment source with no address (#3608).
+ * #3817, adepthood's side of Creek-Vault#2155 ("AI or nothing"). A managed vault
+ * on a contract before Creek-Vault#2156 finishes a requested `llm` pass with
+ * `method: 'rules'`, `complete: true`: a keyword sort. The live server refuses
+ * that answer. The run lands `failed` with the closed reason
+ * `inference_unavailable` -- once, with no retry and no linker after it -- and
+ * the production vault client reads that row off GET /vault/pipeline, which is
+ * what the Corpus dashboard renders as waiting for AI. It is never a sort: the
+ * state GET /vault/connection reports is exactly what it was before the pass.
+ * A later pass the model itself answers lands `completed`.
  */
-describe('a managed vault that sorts with its rules floor', () => {
-  it('reads as not finished until a full sort lands', async () => {
+describe('a managed vault that answers an llm pass with a keyword sort', () => {
+  it('is recorded as failed for want of a model, never as progress', async () => {
     resetLlmApiKey();
     const session = await auth.login({
       email: lane().vaultOwnerEmail,
@@ -125,30 +132,32 @@ describe('a managed vault that sorts with its rules floor', () => {
       await control('enable-pipeline');
       await control('classify-with-rules');
       setLlmApiKeyGetter(() => OWN_KEY);
+      const sortBefore = (await vault.connection()).classification_state;
       const before = await ledger();
       arranged = true;
-      const rough = await classifyOnePage('The river carved a rough channel first.');
-      expect(await landed('incomplete')).toMatchObject({
-        run_id: rough.run_id,
+
+      const refused = await classifyOnePage('The river sorted its stones by weight alone.');
+
+      expect(await landed('failed')).toMatchObject({
+        run_id: refused.run_id,
         attempt_count: 1,
+        failure_code: NO_MODEL,
       });
       const calls = (await ledger()).received.slice(before.received.length);
       expect(calls.filter((call) => call.path === CLASSIFY)).toHaveLength(1);
-      const roughAnswer = await vault.connection();
-      expect(roughAnswer.connected).toBe(true);
-      expect(roughAnswer.source).toBe('deployment');
-      expect(roughAnswer.vault_url).toBeNull();
-      expect(roughAnswer.classification_state).toBe('incomplete');
-      expect(roughAnswer.classification_message).toBe(ROUGH_SORT);
+      expect(calls.filter((call) => call.path === LINKS)).toHaveLength(0);
+      expect(await newestClassifyRow()).toEqual({ outcome: 'failed', failure_code: NO_MODEL });
+      const answer = await vault.pipeline();
+      expect(answer.stage_runs.map((stage) => stage.stage)).not.toContain('temporal');
+      expect((await vault.connection()).classification_state).toBe(sortBefore);
 
       await control('classify-with-llm');
       // Hold the next job again so its admission can be seen before it lands.
       await control('enable-pipeline');
-      const full = await classifyOnePage('Then the water smoothed every stone in it.');
-      expect(await landed('completed')).toMatchObject({ run_id: full.run_id });
-      const fullAnswer = await vault.connection();
-      expect(fullAnswer.classification_state).toBe('complete');
-      expect(fullAnswer.classification_message).toBeNull();
+      const full = await classifyOnePage('Then it read each one before it set it down.');
+      expect(await landed('completed')).toMatchObject({ run_id: full.run_id, failure_code: null });
+      expect(await newestClassifyRow()).toEqual({ outcome: 'completed', failure_code: null });
+      expect((await vault.connection()).classification_state).toBe('complete');
     } finally {
       setLlmApiKeyGetter(null);
       await control('release-pipeline-jobs');

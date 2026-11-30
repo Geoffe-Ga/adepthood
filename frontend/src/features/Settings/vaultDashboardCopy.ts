@@ -202,7 +202,6 @@ const DOCUMENT_STAGE_LABELS: Readonly<Record<DocumentStage, string>> = {
   classified: 'Classified',
   praxis_scanned: 'Read for praxis',
   'linked:embeddings': 'Linked by meaning',
-  'linked:temporal': 'Linked in time',
   'linked:eddies': 'Eddies',
   'linked:threads': 'Threads',
 };
@@ -225,10 +224,19 @@ export function documentStageMark(outcome: DocumentOutcome): string {
  * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
  * a stage the server held back rather than send: another pass held the Corpus,
  * or the step it reads from had not finished. ``unrun`` is a stage of the
- * ladder no pass is recorded for yet.
+ * ladder no pass is recorded for yet. ``waitingForAi`` is a stage that failed
+ * because no model could run it: nothing stands in for the model, so the stage
+ * waits until there is one.
  */
 export type PassState =
-  'done' | 'partly' | 'running' | 'unfinished' | 'unconfirmed' | 'deferred' | 'unrun';
+  | 'done'
+  | 'partly'
+  | 'running'
+  | 'unfinished'
+  | 'waitingForAi'
+  | 'unconfirmed'
+  | 'deferred'
+  | 'unrun';
 
 /** One stage's newest pass, worded by :func:`passLine`. */
 export interface PassSummary {
@@ -240,7 +248,6 @@ export interface PassSummary {
 
 const PASS_STAGE_LABELS: Readonly<Record<string, string>> = {
   classify: 'Classified',
-  temporal: 'Linked in time',
   embeddings: 'Linked by meaning',
   eddies: 'Eddies',
   threads: 'Threads',
@@ -258,25 +265,34 @@ function failureReason(failureCode: string | null): string {
   return (failureCode ? FAILURE_REASONS[failureCode] : undefined) ?? FAILURE_REASON_FALLBACK;
 }
 
-/** "Eddies ✓ (9)", "Linked in time — running", "Classified — didn't finish: …". */
+/**
+ * What a stage that is waiting for AI needs, said once under the table and in
+ * each such row's spoken name. It never promises a retry: none helps until a
+ * model can run the stage.
+ */
+export const PASS_WAITING_FOR_AI =
+  'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
+
+/** What follows a stage's name in its sentence, for every state whose words never vary. */
+const PASS_LINE_TAILS: Readonly<Record<Exclude<PassState, 'done' | 'unfinished'>, string>> = {
+  running: 'running',
+  partly: 'partly done; some writing is still to be sorted',
+  waitingForAi: PASS_WAITING_FOR_AI,
+  unconfirmed: "may have finished; your Corpus didn't say",
+  deferred: 'waiting on the steps before it to finish',
+  unrun: "hasn't run yet",
+};
+
+/** "Eddies ✓ (9)", "Threads — running", "Classified — didn't finish: …". */
 export function passLine(pass: PassSummary): string {
   const label = PASS_STAGE_LABELS[pass.stage] ?? PASS_STAGE_FALLBACK;
-  switch (pass.state) {
-    case 'done':
-      return pass.emitted > 0 ? `${label} ✓ (${String(pass.emitted)})` : `${label} ✓`;
-    case 'running':
-      return `${label} — running`;
-    case 'partly':
-      return `${label} — partly done; some writing is still to be sorted`;
-    case 'unfinished':
-      return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
-    case 'unconfirmed':
-      return `${label} — may have finished; your Corpus didn't say`;
-    case 'deferred':
-      return `${label} — waiting on the steps before it to finish`;
-    case 'unrun':
-      return `${label} — hasn't run yet`;
+  if (pass.state === 'done') {
+    return pass.emitted > 0 ? `${label} ✓ (${String(pass.emitted)})` : `${label} ✓`;
   }
+  if (pass.state === 'unfinished') {
+    return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
+  }
+  return `${label} — ${PASS_LINE_TAILS[pass.state]}`;
 }
 
 /**
@@ -298,6 +314,8 @@ const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> =
   running: 'Running',
   partly: 'Partly done',
   unfinished: "Didn't finish",
+  // "Waiting for AI" is one character too wide for the column at 360px.
+  waitingForAi: 'Awaiting AI',
   unconfirmed: 'Unknown',
   deferred: 'Waiting',
   unrun: 'Not run yet',
@@ -315,6 +333,7 @@ export type PassAction = 'retry' | 'complete';
 
 const PASS_ACTIONS: Readonly<Partial<Record<PassState, PassAction>>> = {
   unfinished: 'retry',
+  waitingForAi: 'retry',
   partly: 'complete',
   unconfirmed: 'complete',
   deferred: 'complete',

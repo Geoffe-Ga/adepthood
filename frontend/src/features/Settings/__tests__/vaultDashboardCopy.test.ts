@@ -22,7 +22,9 @@ import {
   folderLabel,
   folderNote,
   landedInLine,
+  PASS_WAITING_FOR_AI,
   passLine,
+  passStageLabel,
   receiptLine,
   sentLandedLine,
   sentNotLandedLine,
@@ -143,9 +145,39 @@ describe('stage and pass words', () => {
     ).not.toMatch(TOKEN_SHAPE);
   });
 
+  test.each(['classify', 'embeddings', 'eddies', 'threads'])(
+    'a %s pass waiting for AI says what it needs, and never promises a retry',
+    (stage) => {
+      const line = passLine({
+        stage,
+        state: 'waitingForAi',
+        emitted: 0,
+        failureCode: 'inference_unavailable',
+      });
+
+      expect(line).toBe(`${passStageLabel(stage)} — ${PASS_WAITING_FOR_AI}`);
+      expect(line).not.toMatch(/try again/iu);
+      expect(line).not.toMatch(TOKEN_SHAPE);
+    },
+  );
+
+  test('the waiting-for-AI sentence is the owner’s next step, in the app’s own names', () => {
+    expect(PASS_WAITING_FOR_AI).toBe(
+      'Waiting for AI: add your own AI key in Settings, or allow it when you upload.',
+    );
+    expect(PASS_WAITING_FOR_AI).not.toMatch(/vault|creek/iu);
+  });
+
+  test('the stage that wrote nothing has no name left to show', () => {
+    expect(passStageLabel('temporal')).not.toBe('Linked in time');
+    expect(
+      passLine({ stage: 'temporal', state: 'done', emitted: 12886, failureCode: null }),
+    ).not.toMatch(/Linked in time/u);
+  });
+
   test('running, partly done and unconfirmed passes each read plainly', () => {
-    expect(passLine({ stage: 'temporal', state: 'running', emitted: 0, failureCode: null })).toBe(
-      'Linked in time — running',
+    expect(passLine({ stage: 'embeddings', state: 'running', emitted: 0, failureCode: null })).toBe(
+      'Linked by meaning — running',
     );
     expect(passLine({ stage: 'classify', state: 'partly', emitted: 3, failureCode: null })).toMatch(
       /^Classified — partly done/u,

@@ -72,7 +72,17 @@ export function groupReceipts(
 }
 
 /** The order Creek runs its stages in; a stage this app does not know goes last. */
-const STAGE_ORDER: readonly string[] = ['classify', 'temporal', 'embeddings', 'eddies', 'threads'];
+const STAGE_ORDER: readonly string[] = ['classify', 'embeddings', 'eddies', 'threads'];
+
+/**
+ * A stage older servers recorded that is no longer one: it scored pairs by
+ * rule and wrote nothing. A row for it is never shown.
+ */
+const RETIRED_STAGES: ReadonlySet<string> = new Set(['temporal']);
+/** Job methods that are not a model's judgment. A job for one is never shown. */
+const RETIRED_JOB_METHODS: ReadonlySet<string> = new Set(['rules', 'temporal']);
+/** The published reason a pass failed because no model could run it. */
+const NO_MODEL_CODE = 'inference_unavailable';
 
 const RUN_STATES: Readonly<Record<string, PassState>> = {
   completed: 'done',
@@ -87,6 +97,7 @@ const RUN_STATES: Readonly<Record<string, PassState>> = {
 const NEEDS_FIXING: ReadonlySet<PassState> = new Set<PassState>([
   'partly',
   'unfinished',
+  'waitingForAi',
   'unconfirmed',
   'deferred',
 ]);
@@ -97,6 +108,12 @@ const RUNNING_JOB_STATES: ReadonlySet<VaultJob['state']> = new Set(['queued', 'r
 /** The pass stage a vault job is doing: classification, or the linker it names. */
 function jobStage(job: VaultJob): string {
   return job.kind === 'classification' ? 'classify' : job.method;
+}
+
+/** Where a recorded pass stands: a failure for want of a model is its own state. */
+function runState(run: StageRun): PassState {
+  if (run.outcome === 'failed' && run.failure_code === NO_MODEL_CODE) return 'waitingForAi';
+  return RUN_STATES[run.outcome] ?? 'unconfirmed';
 }
 
 function stageRank(stage: string): number {
@@ -112,16 +129,16 @@ function stageRank(stage: string): number {
 export function passSummary(runs: readonly StageRun[], jobs: readonly VaultJob[]): PassSummary[] {
   const passes = new Map<string, PassSummary>();
   for (const run of runs) {
-    if (passes.has(run.stage)) continue;
+    if (passes.has(run.stage) || RETIRED_STAGES.has(run.stage)) continue;
     passes.set(run.stage, {
       stage: run.stage,
-      state: RUN_STATES[run.outcome] ?? 'unconfirmed',
+      state: runState(run),
       emitted: run.emitted,
       failureCode: run.failure_code,
     });
   }
   for (const job of jobs) {
-    if (!RUNNING_JOB_STATES.has(job.state)) continue;
+    if (!RUNNING_JOB_STATES.has(job.state) || RETIRED_JOB_METHODS.has(job.method)) continue;
     const stage = jobStage(job);
     const known = passes.get(stage);
     passes.set(stage, {
@@ -137,7 +154,6 @@ export function passSummary(runs: readonly StageRun[], jobs: readonly VaultJob[]
 /** The ladder's own stages, in order: the rows the stage table always has once a pass ran. */
 const LADDER_STAGES: readonly VaultPipelineStage[] = [
   'classify',
-  'temporal',
   'embeddings',
   'eddies',
   'threads',

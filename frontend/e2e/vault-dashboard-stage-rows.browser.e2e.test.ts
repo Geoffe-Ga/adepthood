@@ -14,9 +14,9 @@ import { lane, loginVaultOwner, vaultLedger } from './seedBrowserSupport';
  *
  * The lane's vault answers every pass cleanly, so the unfinished rows are
  * arranged in the lane database (`tests.e2e.pipeline_stage_rows`): a
- * classification and an embeddings pass that didn't finish, temporal links
- * done in their thousands, eddies and threads unconfirmed. Everything after
- * that is the real wire. The vault's batch
+ * classification no model could run (#3817), an embeddings pass that didn't
+ * finish, eddies unconfirmed, and threads done in their thousands. Everything
+ * after that is the real wire. The vault's batch
  * pipeline is switched on through its own lane control, with its durable
  * classification job held, so "Running" is the server's own answer and not
  * only the screen's guess. One request is held in the browser for a moment --
@@ -28,6 +28,8 @@ const STAGE_ROWS_HELPER = 'tests.e2e.pipeline_stage_rows';
 const STAGE_ARTIFACT_DIR = join(__dirname, 'artifacts', 'pipeline-table');
 const PHONE = { width: 390, height: 844 } as const;
 const SMALL_PHONE = { width: 360, height: 780 } as const;
+/** A desktop window, where the type ramp sets every caption larger than a phone's. */
+const DESKTOP = { width: 1280, height: 720 } as const;
 const HTTP_OK = 200;
 const HTTP_ACCEPTED = 202;
 const HTTP_CONFLICT = 409;
@@ -38,7 +40,10 @@ const EDGE_TOLERANCE_PX = 0.5;
 const ONE_LINE_MAX = 1.5;
 /** Generous: a going pass is re-read every ten seconds. */
 const STAGE_SETTLE_MS = 45_000;
-const LADDER = ['classify', 'temporal', 'embeddings', 'eddies', 'threads'] as const;
+const LADDER = ['classify', 'embeddings', 'eddies', 'threads'] as const;
+/** What a stage waiting for AI needs, as the screen says it once under the table. */
+const WAITING_FOR_AI =
+  'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
 type LadderStage = (typeof LADDER)[number];
 
 interface PipelineEntry {
@@ -82,6 +87,11 @@ function statusOf(page: Page, stage: LadderStage): Locator {
 
 function actionOf(page: Page, stage: LadderStage): Locator {
   return page.getByTestId(`vault-pass-action-${stage}`);
+}
+
+/** The font size a status is set in, which the type ramp chooses by window width. */
+async function captionSizeOf(status: Locator): Promise<number> {
+  return status.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
 }
 
 /** Whether an element's words fit its box on one line: nothing wrapped, nothing cut. */
@@ -152,22 +162,46 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     ]);
   }
   expect(shown).toEqual([
-    ['Classified', "Didn't finish"],
-    ['Linked in time', 'Done · 13,144'],
+    ['Classified', 'Awaiting AI'],
     ['Linked by meaning', "Didn't finish"],
     ['Eddies', 'Unknown'],
-    ['Threads', 'Unknown'],
+    ['Threads', 'Done · 13,144'],
   ]);
+  // The stage that wrote nothing is no row at all, and no word on the page.
+  await expect(page.getByTestId('vault-pass-temporal')).toHaveCount(0);
+  await expect(page.getByText('Linked in time')).toHaveCount(0);
+  // A stage no model could run says what it needs, in full, and promises no retry.
+  const waiting = page.getByTestId('vault-pass-waiting-for-ai');
+  await expect(waiting).toHaveText(WAITING_FOR_AI);
+  await expect(statusOf(page, 'classify')).toHaveAttribute(
+    'aria-label',
+    `Classified — ${WAITING_FOR_AI}`,
+  );
+  await expect(table.getByText(/try again/iu)).toHaveCount(0);
+  const waitingBox = await waiting.boundingBox();
+  const tableBox = await table.boundingBox();
+  if (waitingBox === null || tableBox === null) throw new Error('the waiting line has no box');
+  expect(waitingBox.y).toBeGreaterThanOrEqual(tableBox.y + tableBox.height);
+  expect(waitingBox.x + waitingBox.width).toBeLessThanOrEqual(PHONE.width);
   await expect(actionOf(page, 'classify')).toHaveText('Retry');
   await expect(actionOf(page, 'embeddings')).toHaveText('Retry');
   await expect(actionOf(page, 'eddies')).toHaveText('Complete');
-  await expect(actionOf(page, 'temporal')).toHaveCount(0);
+  await expect(actionOf(page, 'threads')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Retry: Linked by meaning' })).toBeVisible();
   const target = await actionOf(page, 'classify').boundingBox();
   expect(target?.height).toBeGreaterThanOrEqual(TOUCH_TARGET_MIN);
   await expectSingleLineRows(page);
   mkdirSync(STAGE_ARTIFACT_DIR, { recursive: true });
   await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-390.png') });
+  // A desktop window sets the statuses larger, and each still fits whole. The
+  // screen re-renders on the resize, so measure once its type has grown.
+  const phoneType = await captionSizeOf(statusOf(page, 'classify'));
+  await page.setViewportSize(DESKTOP);
+  await expect.poll(() => captionSizeOf(statusOf(page, 'classify'))).toBeGreaterThan(phoneType);
+  await expectSingleLineRows(page);
+  await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-1280.png') });
+  await page.setViewportSize(PHONE);
+  await expect.poll(() => captionSizeOf(statusOf(page, 'classify'))).toBe(phoneType);
 
   // A stage that reads what an earlier one has not finished says so, and stays as it was.
   const before = (await passesAsked(page)).length;
@@ -198,6 +232,8 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   await expect(actionOf(page, 'classify')).toHaveCount(0);
   await expect(actionOf(page, 'embeddings')).toBeDisabled();
   await expect(page.getByTestId('vault-pass-note')).toHaveCount(0);
+  // Nothing is waiting for AI while its one stage is going again.
+  await expect(page.getByTestId('vault-pass-waiting-for-ai')).toHaveCount(0);
   release();
   const started = await classifyPress;
   expect(started.status()).toBe(HTTP_ACCEPTED);
@@ -243,9 +279,10 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   for (const stage of ['classify', 'embeddings', 'eddies'] as const) {
     expect(stored[stage]).toEqual({ outcome: 'completed', trigger: 'on_demand_stage' });
   }
-  expect(stored.threads).toEqual({ outcome: 'ambiguous', trigger: 'bulk_import' });
-  await expect(statusOf(page, 'threads')).toHaveText('Unknown');
-  await expect(actionOf(page, 'threads')).toHaveText('Complete');
+  expect(stored.threads).toEqual({ outcome: 'completed', trigger: 'bulk_import' });
+  await expect(statusOf(page, 'threads')).toHaveText('Done · 13,144');
+  await expect(actionOf(page, 'threads')).toHaveCount(0);
+  await expect(page.getByTestId('vault-pass-waiting-for-ai')).toHaveCount(0);
 
   // A smaller phone: still one line a row, nothing cut.
   await page.setViewportSize(SMALL_PHONE);

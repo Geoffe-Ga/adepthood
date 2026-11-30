@@ -109,7 +109,7 @@ describe('canTryToFix', () => {
   });
 
   test('is hidden while a pass of ours is going', () => {
-    const going = [stageRun({ stage: 'temporal', outcome: 'attempted' }), ...unfinished];
+    const going = [stageRun({ stage: 'embeddings', outcome: 'attempted' }), ...unfinished];
 
     expect(canTryToFix(pipelineAnswer({ stage_runs: going }))).toBe(false);
   });

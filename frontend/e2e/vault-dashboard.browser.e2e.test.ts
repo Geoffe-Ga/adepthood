@@ -46,13 +46,12 @@ const STAGE_ROW_LABELS = [
   'Classified',
   'Read for praxis',
   'Linked by meaning',
-  'Linked in time',
   'Eddies',
   'Threads',
 ];
 /** Rows the published cell's trail stamped ok, so they cover every file and carry the tick. */
 const FINISHED_ROWS = [0, 1, 2];
-const EDDIES_ROW = 5;
+const EDDIES_ROW = 4;
 /** Sub-pixel slack when comparing where two boxes end. */
 const EDGE_TOLERANCE_PX = 0.5;
 

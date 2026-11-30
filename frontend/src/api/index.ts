@@ -700,9 +700,10 @@ export const SESSION_CHANGED_DETAIL = 'session_changed';
  * no key or a fresh vendor answer. Otherwise (the first save of a session, or
  * an answer older than {@link VAULT_KEY_VENDORS_TTL_MS}) it waits up to
  * {@link SAVE_KEY_DISCOVERY_WAIT_MS} for a new answer, so the first page written
- * after sign-in or a Vault upgrade is classified with the writer's key rather
- * than by the rules fallback. A slow or failed answer sends the save without
- * the key.
+ * after sign-in or a Vault upgrade is classified with the writer's key. There
+ * is no keyword fallback behind it: a save sent without the key, as a slow or
+ * failed answer makes it, leaves the page waiting for AI until a later pass
+ * has a model to run on.
  */
 function journalKeyHeaders(token?: string): KeyHeaders | Promise<KeyHeaders> {
   if (vaultKeyVendorFor(llmApiKeyGetter?.() ?? null) === null) return undefined;

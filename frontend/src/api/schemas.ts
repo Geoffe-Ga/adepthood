@@ -1801,8 +1801,8 @@ export const vaultConnectionResponseSchema = z.object({
   classification_key_rejected: z.boolean().optional(),
   /**
    * Whether the account's vault sorting is finished (#3577): the outcome of
-   * the latest classification pass that landed labels. `incomplete` covers a
-   * rules-only sort and a partial one; a newer failed pass never masks it, so
+   * the latest classification pass that landed labels. `incomplete` is a
+   * partial sort; a newer failed pass never masks it, so
    * it can stand beside `classification_key_rejected`. Null when the account
    * has no vault. A closed vocabulary: a state this client does not know is a
    * validation error, never a blank. Optional so an older server still parses.
@@ -1920,7 +1920,6 @@ export const VAULT_DOCUMENT_STAGES = [
   'classified',
   'praxis_scanned',
   'linked:embeddings',
-  'linked:temporal',
   'linked:eddies',
   'linked:threads',
 ] as const;
@@ -2094,13 +2093,7 @@ export const vaultPipelineRunResponseSchema = z.object({
 export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
 
 /** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
-export const VAULT_PIPELINE_STAGES = [
-  'classify',
-  'temporal',
-  'embeddings',
-  'eddies',
-  'threads',
-] as const;
+export const VAULT_PIPELINE_STAGES = ['classify', 'embeddings', 'eddies', 'threads'] as const;
 
 /**
  * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).

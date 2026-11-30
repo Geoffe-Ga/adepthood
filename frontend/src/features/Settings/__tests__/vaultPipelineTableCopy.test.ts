@@ -34,6 +34,7 @@ const STATES: readonly PassState[] = [
   'partly',
   'running',
   'unfinished',
+  'waitingForAi',
   'unconfirmed',
   'deferred',
   'unrun',
@@ -67,6 +68,7 @@ describe('a row’s status', () => {
       'Partly done',
       'Running',
       "Didn't finish",
+      'Awaiting AI',
       'Unknown',
       'Waiting',
       'Not run yet',
@@ -148,6 +150,90 @@ describe('a press the server refused', () => {
   });
 });
 
+describe('a stage no model could run', () => {
+  const noModel = stageRun({
+    stage: 'classify',
+    outcome: 'failed',
+    failure_code: 'inference_unavailable',
+    emitted: 0,
+  });
+
+  test.each(['classify', 'embeddings', 'eddies', 'threads'])(
+    'reads as waiting for AI on the %s row, with a Retry and no promise',
+    (stage) => {
+      const [row] = passSummary([{ ...noModel, stage }], []);
+
+      expect(row).toEqual({
+        stage,
+        state: 'waitingForAi',
+        emitted: 0,
+        failureCode: 'inference_unavailable',
+      });
+      expect(passStatusLabel({ state: 'waitingForAi', emitted: 0 })).toBe('Awaiting AI');
+      expect(passAction('waitingForAi')).toBe('retry');
+      expect(passLine({ ...pass('waitingForAi'), stage })).not.toMatch(/try again/iu);
+    },
+  );
+
+  test('is not confused with a failure that carries another reason, or none', () => {
+    const states = passSummary(
+      [
+        stageRun({ stage: 'classify', outcome: 'failed', failure_code: 'busy' }),
+        stageRun({ stage: 'embeddings', outcome: 'failed', failure_code: null }),
+        // The reason is only ever recorded on a failed pass.
+        stageRun({ stage: 'eddies', outcome: 'completed', failure_code: 'inference_unavailable' }),
+      ],
+      [],
+    ).map((row) => row.state);
+
+    expect(states).toEqual(['unfinished', 'unfinished', 'done']);
+  });
+});
+
+describe('what is never shown', () => {
+  const job = {
+    kind: 'link',
+    state: 'running',
+    failure_code: null,
+    updated_at: '2026-11-20T17:05:02Z',
+  } as const;
+
+  test('a "temporal" pass an older server recorded has no row', () => {
+    const rows = passTableRows(
+      passSummary(
+        [
+          stageRun({ stage: 'temporal', outcome: 'completed', emitted: 12886 }),
+          stageRun({ stage: 'temporal', outcome: 'attempted' }),
+          stageRun({ stage: 'classify', outcome: 'completed' }),
+        ],
+        [],
+      ),
+    );
+
+    expect(rows.map((row) => row.stage)).toEqual([...VAULT_PIPELINE_STAGES]);
+    expect(VAULT_PIPELINE_STAGES).not.toContain('temporal');
+    expect(isLadderStage('temporal')).toBe(false);
+  });
+
+  test('a going job for a method that is not a model’s judgment reads as nothing', () => {
+    const passes = passSummary(
+      [stageRun({ stage: 'classify', outcome: 'completed', emitted: 7 })],
+      [
+        { ...job, method: 'temporal' },
+        { ...job, kind: 'classification', method: 'rules' },
+      ],
+    );
+
+    expect(passes).toEqual([{ stage: 'classify', state: 'done', emitted: 7, failureCode: null }]);
+  });
+
+  test('a going job for a model’s own stage still reads as running', () => {
+    const passes = passSummary([], [{ ...job, method: 'embeddings' }]);
+
+    expect(passes.map((row) => [row.stage, row.state])).toEqual([['embeddings', 'running']]);
+  });
+});
+
 describe('the table’s rows', () => {
   test('are every stage of the ladder, in pipeline order, once any pass is recorded', () => {
     const rows = passTableRows(
@@ -162,7 +248,6 @@ describe('the table’s rows', () => {
 
     expect(rows.map((row) => [row.stage, row.state])).toEqual([
       ['classify', 'done'],
-      ['temporal', 'unrun'],
       ['embeddings', 'unrun'],
       ['eddies', 'unconfirmed'],
       ['threads', 'unrun'],
