@@ -142,9 +142,21 @@ class DocumentImportResponse(BaseModel):
         default=None,
         ge=1,
         description=(
-            "For vault_status vault_busy only: whole seconds to wait before sending the "
-            "same document again. The vault was busy and kept nothing; the wait is the "
-            "one its Retry-After named, or 30 when it named none."
+            "For the two waits only, vault_busy and vault_unresponsive: whole seconds to "
+            "wait before sending the same document again. A busy vault kept nothing, and "
+            "the wait is the one its Retry-After named, or 30 when it named none. An "
+            "unresponsive vault never answered (a timeout or a dropped connection), so the "
+            "document may or may not have arrived; resending is safe because the upload is "
+            "idempotent, and the wait is 15."
+        ),
+    )
+    vault_pass_running: bool = Field(
+        default=False,
+        description=(
+            "For a vault destination: whether a pipeline pass (classification or linking) "
+            "is queued or running over this account's vault right now. A client sending "
+            "many documents slows its pace while it is, so the two do not fight over one "
+            "vault. Always false for a corpus destination."
         ),
     )
     message: str = Field(description="Self-serve explanation for the person who imported it.")

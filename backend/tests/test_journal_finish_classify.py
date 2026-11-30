@@ -1,0 +1,361 @@
+"""Only an explicit Finish classifies, and only that entry (#3859).
+
+Until #3859 every journal save, the autosave the editor fires every 1.5 s
+included, ended by driving the vault pipeline: a whole-corpus LLM
+classification job plus temporal linking. Creek skipped what it had already
+stamped, but still walked and parsed the whole ~13k-fragment corpus under the
+vault's content lock, and on a shared-cpu-1x vault that blocked a Seed upload.
+
+The frontend already tells the two apart: the Finish write is the one ``PATCH``
+carrying ``status: "finished"``, and an autosave sends the body and title
+alone. Pinned here, through the routes:
+
+- a plain autosave (the create, then body PATCHes) replicates and starts no
+  pipeline stage at all, whole-corpus or scoped;
+- a Finish asks for a pass over that entry's own fragments and nothing else,
+  whether it carries the body or only the status;
+- an Intimate entry, a vault that cannot scope, and a vault that fails all
+  leave the Finish succeeding with nothing else asked of the vault;
+- a Finish whose replication outruns the foreground budget still classifies
+  once the continuation lands it, and an autosave's continuation does not.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator, Sequence
+from http import HTTPStatus
+from typing import Final, cast
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from dependencies.creek_vault import get_creek_vault_client
+from domain.creek_vault import (
+    CreekCapability,
+    CreekCapabilityUnsupportedError,
+    CreekVaultUnavailableError,
+    HandshakeResult,
+    VaultClassificationPass,
+    VaultLinkPass,
+    VaultLinkStage,
+    VaultPipelineJob,
+)
+from main import app
+from models.journal_entry import JournalClassification, JournalEntry
+from models.vault_pipeline_run import VaultPipelineRun
+from routers import journal as journal_router
+from services.creek_vault_pipeline import close_vault_pipeline_tasks
+from services.creek_vault_telemetry import VaultCallTimedOutError
+from services.journal_finish_classify import classify_finished_entry
+from services.journal_vault_write import wait_for_deferred_journal_writes
+from tests.test_journal_vault_write import SequencedVaultClient, _signup
+from tests.vault_client_doubles import bind_every_account_to_a_recorded_vault
+
+_JOURNAL: Final = "/journal/"
+_BODY: Final = "I sat with the thing I have been avoiding."
+_MORE: Final = "I sat with the thing I have been avoiding, and it softened."
+
+_PIPELINE_CAPABILITIES: Final = frozenset(
+    {
+        CreekCapability.JOURNAL,
+        CreekCapability.JOURNAL_WITHDRAW,
+        CreekCapability.PIPELINE,
+    }
+)
+
+
+class _UnscopedVault(SequencedVaultClient):
+    """A pipeline vault from before 0.40: it can only classify the whole corpus."""
+
+    def __init__(self) -> None:
+        """Advertise the pipeline and count every whole-corpus call."""
+        super().__init__(capabilities=_PIPELINE_CAPABILITIES)
+        self.corpus_passes = 0
+        self.link_stages: list[VaultLinkStage] = []
+
+    async def classify_corpus(self) -> VaultClassificationPass | VaultPipelineJob:
+        """Count a whole-corpus pass; no save may reach this."""
+        self.corpus_passes += 1
+        return VaultClassificationPass(
+            total=13_000,
+            classified=0,
+            preserved_manual=0,
+            preserved_llm=13_000,
+            privacy_tiers_assigned=0,
+            retiered=0,
+            praxis_marked=0,
+            tags_extracted=0,
+            complete=True,
+        )
+
+    async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass | VaultPipelineJob:
+        """Record a linker stage; no save may reach this either."""
+        self.link_stages.append(stage)
+        return VaultLinkPass(
+            stage=stage,
+            fragment_count=0,
+            link_count=0,
+            largest_cluster_fragments=0,
+            clusters_split=0,
+            oversized_discarded=0,
+        )
+
+
+class _ScopedVault(_UnscopedVault):
+    """A 0.40 vault: it can also classify named journal entries."""
+
+    def __init__(self, *, scoped_error: Exception | None = None) -> None:
+        """Record each scoped pass, or fail it with ``scoped_error``."""
+        super().__init__()
+        self.scoped_passes: list[tuple[int, ...]] = []
+        self._scoped_error = scoped_error
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Record the entry ids, then fail or report a one-fragment pass."""
+        self.scoped_passes.append(tuple(entry_ids))
+        if self._scoped_error is not None:
+            raise self._scoped_error
+        return VaultClassificationPass(
+            total=1,
+            classified=1,
+            preserved_manual=0,
+            preserved_llm=0,
+            privacy_tiers_assigned=0,
+            retiered=0,
+            praxis_marked=0,
+            tags_extracted=0,
+            complete=True,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _recorded_vault(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Serve the doubles as recorded vaults, and unbind them afterwards."""
+    bind_every_account_to_a_recorded_vault(monkeypatch)
+    yield
+    app.dependency_overrides.pop(get_creek_vault_client, None)
+
+
+def _serve(vault: SequencedVaultClient) -> None:
+    """Make ``vault`` the routes' vault for this test."""
+    app.dependency_overrides[get_creek_vault_client] = lambda: vault
+
+
+async def _create(client: AsyncClient, headers: dict[str, str], **extra: str) -> int:
+    """The editor's first autosave: a create carrying the body."""
+    resp = await client.post(_JOURNAL, json={"message": _BODY, **extra}, headers=headers)
+    assert resp.status_code == HTTPStatus.CREATED, resp.text
+    return int(resp.json()["id"])
+
+
+async def _patch(
+    client: AsyncClient, headers: dict[str, str], entry_id: int, body: dict[str, str]
+) -> None:
+    """One PATCH of the entry, asserting it saved."""
+    resp = await client.patch(f"{_JOURNAL}{entry_id}", json=body, headers=headers)
+    assert resp.status_code == HTTPStatus.OK, resp.text
+
+
+async def _pipeline_rows(session: AsyncSession) -> list[VaultPipelineRun]:
+    """Every pipeline attempt this test recorded."""
+    await close_vault_pipeline_tasks()
+    result = await session.execute(select(VaultPipelineRun).order_by(col(VaultPipelineRun.id)))
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_a_plain_autosave_starts_no_pipeline_stage(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The default path: a create and two body autosaves replicate, and nothing else."""
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "autosave_only")
+
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "title": "Draft"})
+    await _patch(async_client, headers, entry_id, {"message": _MORE + " Again."})
+
+    assert len(vault.ingest_calls) == 3
+    assert vault.corpus_passes == 0
+    assert vault.link_stages == []
+    assert vault.scoped_passes == []
+    assert await _pipeline_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_finish_classifies_only_the_finished_entry(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The Finish write (full body + title + status) asks for its own entry alone."""
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "finisher")
+    entry_id = await _create(async_client, headers)
+
+    await _patch(
+        async_client,
+        headers,
+        entry_id,
+        {"message": _MORE, "title": "Done", "status": "finished"},
+    )
+
+    assert vault.scoped_passes == [(entry_id,)]
+    assert vault.corpus_passes == 0
+    assert vault.link_stages == []
+    assert await _pipeline_rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_status_only_finish_classifies_an_entry_the_vault_holds(
+    async_client: AsyncClient,
+) -> None:
+    """A capture's create-then-finish sends no body twice, yet still classifies."""
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "capture_finisher")
+    entry_id = await _create(async_client, headers)
+
+    await _patch(async_client, headers, entry_id, {"status": "finished"})
+
+    assert len(vault.ingest_calls) == 1
+    assert vault.scoped_passes == [(entry_id,)]
+    assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_an_intimate_finish_asks_the_vault_nothing(async_client: AsyncClient) -> None:
+    """An entry that never left for the vault is never classified there."""
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "intimate_finisher")
+    entry_id = await _create(async_client, headers, classification="intimate")
+
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    assert vault.ingest_calls == []
+    assert vault.scoped_passes == []
+    assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_a_vault_that_cannot_scope_is_not_asked_for_the_corpus(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Against a pre-0.40 vault a Finish classifies nothing rather than everything."""
+    vault = _UnscopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "old_vault_finisher")
+    entry_id = await _create(async_client, headers)
+
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    assert len(vault.ingest_calls) == 2
+    assert vault.corpus_passes == 0
+    assert vault.link_stages == []
+    assert await _pipeline_rows(db_session) == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        CreekCapabilityUnsupportedError("vault lists no 0.40"),
+        CreekVaultUnavailableError("vault call failed"),
+        VaultCallTimedOutError("creek vault call failed"),
+    ],
+    ids=["unsupported", "unavailable", "timed-out"],
+)
+@pytest.mark.asyncio
+async def test_a_failed_scoped_pass_still_finishes_the_entry(
+    async_client: AsyncClient, error: Exception
+) -> None:
+    """The entry is already saved; a vault that refuses the pass costs nobody it."""
+    vault = _ScopedVault(scoped_error=error)
+    _serve(vault)
+    headers = await _signup(async_client, f"failed_pass_{type(error).__name__}")
+    entry_id = await _create(async_client, headers)
+
+    resp = await async_client.patch(
+        f"{_JOURNAL}{entry_id}", json={"message": _MORE, "status": "finished"}, headers=headers
+    )
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["status"] == "finished"
+    assert vault.scoped_passes == [(entry_id,)]
+    assert vault.corpus_passes == 0
+
+
+class _HeldVault(_ScopedVault):
+    """A 0.40 vault whose handshakes after the first wait until the test lets them."""
+
+    def __init__(self) -> None:
+        """Answer the create's handshake at once, then hold."""
+        super().__init__()
+        self.answer = asyncio.Event()
+        self._handshakes = 0
+
+    async def handshake(self) -> HandshakeResult:
+        """Hold every handshake after the first."""
+        self._handshakes += 1
+        if self._handshakes > 1:
+            await self.answer.wait()
+        return await super().handshake()
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"message": _MORE, "status": "finished"}, "finish"),
+        ({"message": _MORE}, "autosave"),
+    ],
+    ids=["finish", "autosave"],
+)
+@pytest.mark.asyncio
+async def test_a_deferred_replication_carries_whether_it_was_a_finish(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, str],
+    expected: str,
+) -> None:
+    """Past the foreground budget, the continuation classifies a Finish and only a Finish."""
+    monkeypatch.setattr(journal_router, "JOURNAL_FOREGROUND_REPLICATION_SECONDS", 0.05)
+    vault = _HeldVault()
+    _serve(vault)
+    headers = await _signup(async_client, f"deferred_{expected}")
+    entry_id = await _create(async_client, headers)
+    asyncio.get_running_loop().call_later(2.0, vault.answer.set)
+
+    await _patch(async_client, headers, entry_id, body)
+    assert vault.scoped_passes == []
+    vault.answer.set()
+    await wait_for_deferred_journal_writes()
+
+    assert len(vault.ingest_calls) == 2
+    assert vault.scoped_passes == ([(entry_id,)] if expected == "finish" else [])
+    assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_the_seam_itself_never_dials_for_an_intimate_entry() -> None:
+    """Defence in depth: called directly, the seam refuses an Intimate entry before any dial.
+
+    The routes already keep an Intimate entry from reaching it; this pins the
+    seam's own guard, so a future caller cannot route one past it.
+    """
+    vault = _ScopedVault()
+    entry = JournalEntry(
+        id=41,
+        user_id=1,
+        sender="user",
+        message=_BODY,
+        classification=JournalClassification.INTIMATE,
+    )
+
+    await classify_finished_entry(cast("AsyncSession", None), vault, entry)
+
+    assert vault.scoped_passes == []

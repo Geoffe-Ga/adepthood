@@ -7,7 +7,13 @@
 import type { PassState, PassSummary } from './vaultDashboardCopy';
 import { receiptLanded } from './vaultDashboardCopy';
 
-import type { StageRun, UploadReceipt, VaultFolder, VaultPipeline } from '@/api';
+import type {
+  StageRun,
+  UploadReceipt,
+  VaultFolder,
+  VaultPipeline,
+  VaultPipelineStage,
+} from '@/api';
 import { dayKeyInTZ } from '@/utils/dateUtils';
 
 type VaultJob = NonNullable<VaultPipeline['vault']>['jobs'][number];
@@ -74,7 +80,16 @@ const RUN_STATES: Readonly<Record<string, PassState>> = {
   queued: 'running',
   attempted: 'running',
   failed: 'unfinished',
+  deferred: 'deferred',
 };
+
+/** The pass states "Try to fix now" is offered for: anything short of done or going. */
+const NEEDS_FIXING: ReadonlySet<PassState> = new Set<PassState>([
+  'partly',
+  'unfinished',
+  'unconfirmed',
+  'deferred',
+]);
 
 const RUNNING_OUTCOMES: ReadonlySet<string> = new Set(['queued', 'attempted']);
 const RUNNING_JOB_STATES: ReadonlySet<VaultJob['state']> = new Set(['queued', 'running']);
@@ -119,6 +134,36 @@ export function passSummary(runs: readonly StageRun[], jobs: readonly VaultJob[]
   return [...passes.values()].sort((a, b) => stageRank(a.stage) - stageRank(b.stage));
 }
 
+/** The ladder's own stages, in order: the rows the stage table always has once a pass ran. */
+const LADDER_STAGES: readonly VaultPipelineStage[] = [
+  'classify',
+  'temporal',
+  'embeddings',
+  'eddies',
+  'threads',
+];
+
+/** Whether ``stage`` is a rung of the ladder, and so one a row's button may launch. */
+export function isLadderStage(stage: string): stage is VaultPipelineStage {
+  return (LADDER_STAGES as readonly string[]).includes(stage);
+}
+
+/**
+ * The stage table's rows: every stage of the ladder in order, a stage no pass
+ * is recorded for standing as ``unrun``, then any stage this app has no name
+ * for. Empty while no pass is recorded at all -- the screen says that in a
+ * sentence rather than as five rows of nothing.
+ */
+export function passTableRows(passes: readonly PassSummary[]): PassSummary[] {
+  if (passes.length === 0) return [];
+  const recorded = new Map(passes.map((pass) => [pass.stage, pass]));
+  const ladder = LADDER_STAGES.map(
+    (stage): PassSummary =>
+      recorded.get(stage) ?? { stage, state: 'unrun', emitted: 0, failureCode: null },
+  );
+  return [...ladder, ...passes.filter((pass) => !isLadderStage(pass.stage))];
+}
+
 /**
  * Whether anything is still going: a pass adepthood started that has not
  * answered, or a job the vault reports queued or running. The dashboard
@@ -128,6 +173,29 @@ export function isPipelineBusy(answer: VaultPipeline | null): boolean {
   if (answer === null) return false;
   if (answer.stage_runs.some((run) => RUNNING_OUTCOMES.has(run.outcome))) return true;
   return (answer.vault?.jobs ?? []).some((job) => RUNNING_JOB_STATES.has(job.state));
+}
+
+type StageTotals = NonNullable<NonNullable<VaultPipeline['vault']>['stage_totals']>;
+
+/** Whether any stage's newest pass is partly done, unfinished, unconfirmed or waiting. */
+export function passesNeedFixing(passes: readonly PassSummary[]): boolean {
+  return passes.some((pass) => NEEDS_FIXING.has(pass.state));
+}
+
+/** Whether Creek's whole-corpus counts leave any file partly done or not finished. */
+export function stageTotalsNeedFixing(totals: StageTotals | null | undefined): boolean {
+  return (totals?.stages ?? []).some((row) => row.partial > 0 || row.failed > 0);
+}
+
+/**
+ * Whether to offer "Try to fix now": something is short of done -- a pass, or
+ * a stage over the whole corpus -- nothing is going (the page is already
+ * following that one), and a vault is connected to go over it.
+ */
+export function canTryToFix(answer: VaultPipeline): boolean {
+  if (answer.vault_status === 'not_connected' || isPipelineBusy(answer)) return false;
+  const passes = passSummary(answer.stage_runs, answer.vault?.jobs ?? []);
+  return passesNeedFixing(passes) || stageTotalsNeedFixing(answer.vault?.stage_totals);
 }
 
 /**

@@ -4,21 +4,26 @@
  *
  * Opened deliberately, from Settings → Where your writing lives or from a
  * finished Seed run, and never pushed anywhere else (NORTH-STAR "Default to
- * quiet"). It renders ``GET /vault/pipeline`` (#3775) in three sections: the
- * receipts of what came in, the passes adepthood ran and the stages Creek
+ * quiet"). It renders ``GET /vault/pipeline`` (#3775) section by section. First
+ * the passes adepthood ran, as a table with one row per stage and a button on
+ * each row short of done (:mod:`./VaultPipelineTable`). Then the whole corpus
+ * (#3796): how many of the files sent landed, and each stage as "x of y files"
+ * over every file held. Then the receipts of what came in, the stages Creek
  * stamped on each recent file, and one row per ontology folder with its count.
- * Ahead of them (#3796) sits the whole corpus: how many of the files sent
- * landed, and each stage as "x of y files" over every file held.
  * Counts are counts and a finished stage is a tick: no score, no streak, no
  * percent-complete bar.
  *
  * Read once each time the screen comes into focus, and re-read every
  * :data:`VAULT_DASHBOARD_POLL_INTERVAL_MS` only while a pass or a vault job is
- * still going and the screen is in front. Owner-only and read-only: nothing
- * here starts or changes anything.
+ * still going and the screen is in front. Owner-only, and read-only but for
+ * two offers: a stage row's own "Retry" or "Complete" runs that one stage, and
+ * wherever something did not finish, "Try to fix now"
+ * (:mod:`./VaultDashboardFixNow`) asks for another pass over everything, or --
+ * for files that couldn't be confirmed -- takes the person to Seed to send them
+ * again.
  */
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
-import { ChevronDown, ChevronRight } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -32,7 +37,6 @@ import {
 import { CORPUS_GROUP_TITLE } from './corpusConsentCopy';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
 import { refreshVaultPipeline, useVaultPipeline } from './useVaultPipeline';
-import { VAULT_UNREACHABLE } from './vaultCopy';
 import {
   batchCountsLine,
   batchHeading,
@@ -50,42 +54,45 @@ import {
   folderLabel,
   indexedLine,
   landedInLine,
-  lastPassLine,
-  passLine,
   receiptLine,
   sentLandedLine,
   sentNotLandedLine,
   stageLeftLine,
   VAULT_CREEK_HEADING,
   VAULT_DASHBOARD_LEAD,
-  VAULT_DASHBOARD_NO_PASSES,
   VAULT_DASHBOARD_NOT_CONNECTED,
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_OPEN_SETTINGS,
   VAULT_DASHBOARD_READ_FAILURE,
+  VAULT_DASHBOARD_READING_AGAIN,
   VAULT_DASHBOARD_RETRY,
   VAULT_DASHBOARD_TITLE,
+  VAULT_DASHBOARD_TRY_AGAIN_HINT,
+  VAULT_DASHBOARD_UNREACHABLE,
+  VAULT_DASHBOARD_WAKING,
   VAULT_DOCUMENTS_HEADING,
   VAULT_SHAPE_HEADING,
   VAULT_UPDATE_NEEDED,
   VAULT_UPLOADS_HEADING,
   withheldLine,
 } from './vaultDashboardCopy';
+import { FixPassesNow, ResendUnconfirmed } from './VaultDashboardFixNow';
 import {
   groupFolderAreas,
   groupReceipts,
   isPipelineBusy,
-  passSummary,
   sentSummary,
   stageFinished,
   type ReceiptGroup,
   type VaultArea,
 } from './vaultDashboardModel';
+import { PassTable } from './VaultPipelineTable';
 
 import type { VaultDocument, VaultFolder, VaultPipeline } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
 import { Button } from '@/components/Button';
 import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
+import { Glyph } from '@/components/Glyph';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
@@ -100,7 +107,7 @@ import {
   type as typeRamp,
 } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
-import { detectDeviceTimezone, formatTimeInTZ } from '@/utils/dateUtils';
+import { detectDeviceTimezone } from '@/utils/dateUtils';
 
 /**
  * How often a going pass is re-read: often enough to see it move, rare enough
@@ -169,24 +176,99 @@ function usePipelinePolling(answer: VaultPipeline | null): void {
   useEffect(() => (busy ? pollUntilCancelled() : undefined), [busy]);
 }
 
+/**
+ * How long apart a waking Corpus is read again, about a minute in all, before
+ * the page falls back to "not reachable". A managed vault stopped while idle
+ * takes roughly forty seconds to boot.
+ */
+export const VAULT_WAKING_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+
+function countOneMore(made: number): number {
+  return made + 1;
+}
+
+/**
+ * Read a waking Corpus again on its own, with a growing wait, and say whether
+ * it is still doing so. Every attempt counts whether or not the read landed,
+ * and a Corpus that stops waking starts the count over.
+ */
+function useWakingRetry(answer: VaultPipeline | null): boolean {
+  const waking = answer?.vault_waking === true;
+  const [attempts, setAttempts] = useState(0);
+  useEffect(() => {
+    if (!waking) setAttempts(0);
+  }, [waking]);
+  const readAgain = useCallback(() => {
+    void refreshVaultPipeline().then(() => setAttempts(countOneMore));
+  }, []);
+  useEffect(() => {
+    const delay = VAULT_WAKING_RETRY_DELAYS_MS[attempts];
+    if (!waking || delay === undefined) return undefined;
+    const timer = setTimeout(readAgain, delay);
+    return () => clearTimeout(timer);
+  }, [waking, attempts, readAgain]);
+  return waking && attempts < VAULT_WAKING_RETRY_DELAYS_MS.length;
+}
+
+/**
+ * The outage notice, built around its one action. It says what is the matter
+ * and that the writing is kept, then what "Try again" does, then the button,
+ * and under it the one status line a try that still found the Corpus out
+ * leaves. Once a try finds it answering the page reads again and says so in
+ * place of all of that, so "answered" never stands beside "not reachable".
+ */
+const UnreachableNotice = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
+  const { width } = useWindowDimensions();
+  const t = typeRamp(width);
+  const [answeredFor, setAnsweredFor] = useState<VaultPipeline | null>(null);
+  const readAgain = useCallback(() => {
+    setAnsweredFor(answer);
+    void refreshVaultPipeline();
+  }, [answer]);
+  if (answeredFor === answer) {
+    return (
+      <View style={styles.notice} testID="vault-dashboard-unreachable">
+        <Text
+          style={[t.body, styles.noticeText]}
+          testID="vault-dashboard-unreachable-line"
+          accessibilityLiveRegion="polite"
+        >
+          {VAULT_DASHBOARD_READING_AGAIN}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.notice} testID="vault-dashboard-unreachable">
+      <Text style={[t.body, styles.noticeText]} testID="vault-dashboard-unreachable-line">
+        {VAULT_DASHBOARD_UNREACHABLE}
+      </Text>
+      <Text style={[t.label, styles.noticeHint]}>{VAULT_DASHBOARD_TRY_AGAIN_HINT}</Text>
+      <ManagedVaultReachability alreadySaidOut onReachable={readAgain} />
+    </View>
+  );
+};
+
 /** The one sentence for a vault whose half of the answer is missing. */
 const VaultReachNotice = ({
   answer,
   navigation,
+  waking,
 }: {
   answer: VaultPipeline;
   navigation?: DashboardNavigation;
+  waking: boolean;
 }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  if (answer.vault_unreachable) {
+  if (answer.vault_unreachable && waking) {
     return (
-      <View style={styles.notice} testID="vault-dashboard-unreachable">
-        <Text style={[t.body, styles.paragraph]}>{VAULT_UNREACHABLE}</Text>
-        <ManagedVaultReachability />
+      <View style={styles.notice} testID="vault-dashboard-waking" accessibilityLiveRegion="polite">
+        <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_WAKING}</Text>
       </View>
     );
   }
+  if (answer.vault_unreachable) return <UnreachableNotice answer={answer} />;
   if (answer.vault_status === 'update_needed') {
     return (
       <View style={styles.notice} testID="vault-dashboard-update-needed">
@@ -268,9 +350,11 @@ const StageTotalRow = ({
         </Text>
         <View style={styles.tickRoom}>
           {stageFinished(row.covered, documents) ? (
-            <Text style={[t.body, styles.tick]} testID={`corpus-stage-done-${at}`}>
-              {documentStageMark('ok')}
-            </Text>
+            <Glyph
+              icon={Check}
+              textStyle={[t.body, styles.tick]}
+              testID={`corpus-stage-done-${at}`}
+            />
           ) : null}
         </View>
       </View>
@@ -355,13 +439,20 @@ const ReceiptGroupCard = ({ group }: { group: ReceiptGroup }): React.JSX.Element
   );
 };
 
-/** What came in: the receipts, one card per import. */
-const UploadsSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
+/** What came in: the receipts, one card per import, and a way to resend what wasn't confirmed. */
+const UploadsSection = ({
+  answer,
+  navigation,
+}: {
+  answer: VaultPipeline;
+  navigation?: DashboardNavigation;
+}): React.JSX.Element => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const groups = groupReceipts(answer.recent_uploads, detectDeviceTimezone());
   return (
     <EditorialSection title={VAULT_UPLOADS_HEADING} testID="vault-dashboard-uploads">
+      <ResendUnconfirmed answer={answer} navigation={navigation} />
       {groups.length === 0 ? (
         <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NOTHING_YET}</Text>
       ) : (
@@ -400,63 +491,41 @@ const DocumentTrail = ({
   );
 };
 
-/** The passes adepthood ran, newest of each stage. */
-const PassList = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
-  const { width } = useWindowDimensions();
-  const t = typeRamp(width);
-  const passes = passSummary(answer.stage_runs, answer.vault?.jobs ?? []);
-  const newest = answer.stage_runs[0];
-  if (passes.length === 0) {
-    return <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NO_PASSES}</Text>;
-  }
-  return (
-    <View style={styles.card} testID="vault-dashboard-passes">
-      {newest ? (
-        <Text style={[t.caption, styles.muted, styles.numerals]}>
-          {lastPassLine(formatTimeInTZ(new Date(newest.ran_at), detectDeviceTimezone()))}
-        </Text>
-      ) : null}
-      {passes.map((pass) => (
-        <Text
-          key={pass.stage}
-          style={[t.body, styles.passLine, styles.numerals]}
-          testID={`vault-pass-${pass.stage}`}
-        >
-          {passLine(pass)}
-        </Text>
-      ))}
-    </View>
-  );
-};
+/**
+ * What has been done with the Corpus: the stage table, each row with its own
+ * button, then the offer of one more pass over everything. First on the page,
+ * because it is where a person can act.
+ */
+const CreekSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => (
+  <EditorialSection title={VAULT_CREEK_HEADING} testID="vault-dashboard-creek">
+    <PassTable answer={answer} />
+    <FixPassesNow answer={answer} />
+  </EditorialSection>
+);
 
-/** What Creek has done: the passes, then each recent file's trail. */
-const CreekSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
+/** Each recent file as Creek reports it, step by step; nothing when there is none to name. */
+const DocumentsSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const documents = answer.vault?.documents ?? [];
   const withheld = withheldLine(answer.vault?.documents_withheld ?? 0);
+  if (documents.length === 0 && !withheld) return null;
   return (
-    <EditorialSection title={VAULT_CREEK_HEADING} testID="vault-dashboard-creek">
-      <PassList answer={answer} />
-      {documents.length > 0 || withheld ? (
-        <>
-          <Text style={[t.caption, styles.muted, styles.subLabel]}>{VAULT_DOCUMENTS_HEADING}</Text>
-          <View style={styles.card}>
-            {documents.map((document, index) => (
-              <DocumentTrail
-                key={`${document.filename}-${String(index)}`}
-                document={document}
-                index={index}
-              />
-            ))}
-            {withheld ? (
-              <Text style={[t.caption, styles.soft]} testID="vault-documents-withheld">
-                {withheld}
-              </Text>
-            ) : null}
-          </View>
-        </>
-      ) : null}
+    <EditorialSection title={VAULT_DOCUMENTS_HEADING} testID="vault-dashboard-documents">
+      <View style={styles.card}>
+        {documents.map((document, index) => (
+          <DocumentTrail
+            key={`${document.filename}-${String(index)}`}
+            document={document}
+            index={index}
+          />
+        ))}
+        {withheld ? (
+          <Text style={[t.caption, styles.soft]} testID="vault-documents-withheld">
+            {withheld}
+          </Text>
+        ) : null}
+      </View>
     </EditorialSection>
   );
 };
@@ -618,15 +687,18 @@ const ReadFailure = ({ onRetry }: { onRetry: () => void }): React.JSX.Element =>
 const DashboardBody = ({
   answer,
   navigation,
+  waking,
 }: {
   answer: VaultPipeline;
   navigation?: DashboardNavigation;
+  waking: boolean;
 }): React.JSX.Element => (
   <>
-    <VaultReachNotice answer={answer} navigation={navigation} />
-    <CorpusTotalsSection answer={answer} />
-    <UploadsSection answer={answer} />
+    <VaultReachNotice answer={answer} navigation={navigation} waking={waking} />
     <CreekSection answer={answer} />
+    <CorpusTotalsSection answer={answer} />
+    <UploadsSection answer={answer} navigation={navigation} />
+    <DocumentsSection answer={answer} />
     {answer.vault ? <ShapeSection folders={answer.vault.folders} /> : null}
   </>
 );
@@ -638,14 +710,18 @@ const DashboardState = ({
   reading,
   onRetry,
   navigation,
+  waking,
 }: {
   answer: VaultPipeline | null;
   failed: boolean;
   reading: boolean;
   onRetry: () => void;
   navigation?: DashboardNavigation;
+  waking: boolean;
 }): React.JSX.Element => {
-  if (answer !== null) return <DashboardBody answer={answer} navigation={navigation} />;
+  if (answer !== null) {
+    return <DashboardBody answer={answer} navigation={navigation} waking={waking} />;
+  }
   if (failed && !reading) return <ReadFailure onRetry={onRetry} />;
   return (
     <View style={styles.loading} testID="vault-dashboard-loading">
@@ -662,6 +738,7 @@ const VaultDashboardScreen = ({
   const { answer, failed } = useVaultPipeline();
   const { reading, read } = useFocusRead();
   usePipelinePolling(answer);
+  const waking = useWakingRetry(answer);
   return (
     <ScreenScaffold scroll testID="vault-dashboard-screen">
       <ScreenHeader
@@ -676,6 +753,7 @@ const VaultDashboardScreen = ({
         reading={reading}
         onRetry={read}
         navigation={navigation}
+        waking={waking}
       />
     </ScreenScaffold>
   );
@@ -704,6 +782,12 @@ const styles = StyleSheet.create({
   },
   noticeText: {
     color: ink.primary,
+  },
+  noticeHint: {
+    color: ink.soft,
+    fontWeight: '400',
+    marginBottom: SPACING.lg,
+    marginTop: SPACING.sm,
   },
   noticeButton: {
     alignSelf: 'flex-start',
@@ -739,14 +823,6 @@ const styles = StyleSheet.create({
   name: {
     color: ink.primary,
     fontWeight: '600',
-  },
-  passLine: {
-    color: ink.primary,
-    marginTop: SPACING.xs,
-  },
-  subLabel: {
-    marginBottom: SPACING.sm,
-    marginTop: SPACING.sm,
   },
   folderHead: {
     alignItems: 'baseline',

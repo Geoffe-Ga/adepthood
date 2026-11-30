@@ -4,31 +4,72 @@ Moved out of :mod:`routers.journal` so a second caller -- the corpus sort for a
 vault-bound writer (:mod:`services.corpus_vault_sort`) -- sends an entry down
 the same path a journal save does rather than a copy of it: the same
 destination binding (#3095), the same Intimate-fold masking (#3059), the same
-ref reconciliation, the same lineage shadow and the same pipeline nudge.
+ref reconciliation and the same lineage shadow.
+
+**Only a Finish classifies, and only its own entry (#3859).** A save no longer
+drives the vault's pipeline. Every save, autosaves included, used to end with
+a whole-corpus classification job that walked and parsed the whole vault under
+its content lock; on a shared-cpu-1x vault that blocked an upload. A save still
+replicates its entry. The explicit Finish (``finished=True``) then asks for a
+pass over that entry's fragments alone
+(:func:`services.journal_finish_classify.classify_finished_entry`). A vault too
+old to scope is asked nothing.
 
 The caller holds the account barrier and the entry's vault-mutation lock, and
 relays any provider key; this module takes neither, because both are
 per-request facts the router already owns.
+
+**A save is not held open by a struggling vault (#3856).** The entry is already
+committed in Postgres when replication starts, yet the handshake and the ingest
+each have a 30-second whole-request deadline. On 2026-11-29 a starved vault made
+every journal save wait 10-30 s for an answer that never came. A save may pass a
+foreground budget (:data:`JOURNAL_FOREGROUND_REPLICATION_SECONDS`). If the vault
+has not answered within it, the save is answered at once and the same
+replication carries on off-request: :func:`_replicate_off_request` takes the
+account barrier and the entry's lock again, reloads the entry, and sends it
+exactly as a save would. The ingest is idempotent by entry id, so a send the
+budget cut short and its continuation address one fragment.
 """
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import logging
+from collections.abc import Coroutine
+from typing import Final
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import col, select
 
 from dependencies.creek_vault import resolved_vault_destination
 from domain.creek_vault import CreekVaultClient, VaultTierCeiling, tier_ceiling_for
 from models.journal_entry import JournalEntry
+from services.account_egress_barrier import account_is_live, hold_account
 from services.creek_vault_client import LocalFallbackCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_relay import keyless_context
 from services.creek_vault_withdraw import is_pre_binding_copy
 from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus, store_and_classify
 from services.folded_quote_privacy import egress_body
+from services.journal_finish_classify import classify_finished_entry
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
+from services.voice_draft_privacy import journal_vault_mutations
 
 logger = logging.getLogger(__name__)
+
+#: How long a journal save waits for its vault replication before answering and
+#: carrying it on off-request (#3856). A healthy vault handshakes and ingests in
+#: well under a second, so this is only ever reached by a vault that is
+#: struggling, and then the person is not kept waiting on it.
+JOURNAL_FOREGROUND_REPLICATION_SECONDS: Final = 5.0
+
+#: The off-request continuations still running, so shutdown and tests can await them.
+_DEFERRED: set[asyncio.Task[None]] = set()
+
+_DEFERRED_EVENT: Final = "journal_vault_write_deferred"
+_DEFERRED_FAULT_EVENT: Final = "journal_vault_write_deferred_fault"
 
 
 def _apply_vault_outcome(entry: JournalEntry, outcome: VaultWriteOutcome) -> bool:
@@ -57,19 +98,25 @@ async def record_vault_outcome(
     entry: JournalEntry,
     vault_client: CreekVaultClient,
     *,
-    drive_pipeline: bool = True,
+    finished: bool = False,
+    foreground_budget: float | None = None,
 ) -> VaultWriteOutcome | None:
     """Store a committed entry via the Creek Vault, reconciling its ref columns.
 
     Returns the write's outcome, or ``None`` when nothing was offered (an
-    unsaved entry, or one whose earlier copy is owed to another vault). A save
-    ignores it; a sort reads it to stop on a vault that cannot take writing.
+    unsaved entry, or one whose earlier copy is owed to another vault) or when
+    the outcome was handed off-request. A save ignores it; a sort reads it to
+    stop on a vault that cannot take writing.
 
-    ``drive_pipeline=False`` skips the classification nudge after an ingest. A
-    background sort (``services.corpus_sort_run``) sends many entries in a row,
-    and a nudge per entry spawned classification polling on the same client
-    beside the next send -- enough concurrent requests to make a managed vault
-    shed (``503 temporarily_unavailable``). The sort nudges once when it is done.
+    ``foreground_budget`` bounds how long the vault calls may hold the caller
+    (#3856). Past it, the replication carries on off-request and this returns
+    ``None``. ``None``, the default, waits for the vault as before: a sort runs
+    off-request already and wants each answer.
+
+    ``finished=True`` is the explicit Finish (#3859): after an ``INGESTED``
+    write, and only then, the vault is asked to classify this entry's own
+    fragments. Every other write -- an autosave, a create, a sort's send --
+    replicates and starts no pipeline stage at all.
 
     Best-effort: :func:`store_and_classify` never raises a vault error, so a
     missing, unreachable, or intimate-skipped write leaves the entry saved. An
@@ -79,14 +126,10 @@ async def record_vault_outcome(
     real column change re-commits, so the common no-op paths stay free of a
     redundant write.
 
-    The pipeline call is last and is a non-event for this request: it degrades
-    silently on a vault that never advertised the capability, stands down inside
-    its own per-stage interval, runs only the two cheap stages from here, bounds
-    itself in elapsed time, and never raises. It keeps the connection discipline
-    described below rather than undoing it -- it commits before it dials, so no
-    pooled connection is held across its network calls either. It is reached
-    only on an ``INGESTED`` outcome, because a pass over a corpus that did not
-    just gain a fragment has nothing new to classify.
+    The Finish's classification is last and is a non-event for this request: it
+    asks nothing of a vault that cannot scope, bounds itself in elapsed time and
+    never raises. It is reached only on an ``INGESTED`` outcome, after the
+    outcome commit, so no pooled connection is held across its call either.
 
     The commit below the id check is what keeps a pooled connection out of the
     network round trip. Callers reach here having already committed the entry,
@@ -110,19 +153,28 @@ async def record_vault_outcome(
     # vault inside this entry (#3059, owner decision R5-2).
     body = await egress_body(session, entry, entry.message)
     await session.commit()
-    outcome = await store_and_classify(
-        vault_client,
-        entry_id=entry.id,
-        body=body,
-        classification=entry.classification,
-        created_at=entry.timestamp,
+    outcome = await _send_within(
+        store_and_classify(
+            vault_client,
+            entry_id=entry.id,
+            body=body,
+            classification=entry.classification,
+            created_at=entry.timestamp,
+        ),
+        foreground_budget,
     )
+    if outcome is None:
+        # Nothing is reconciled here: a destination this write staged stays
+        # staged, because the cut-short ingest may already have landed, and the
+        # continuation owns the outcome.
+        _defer_replication(session, entry, vault_client, finished=finished)
+        return None
     # Bitwise ``|``, not ``or``: both helpers mutate ``entry`` and must both run.
     if _apply_vault_outcome(entry, outcome) | _unbind_if_nothing_sent(entry, binding, outcome):
         session.add(entry)
         await session.commit()
         await session.refresh(entry)
-    await _after_vault_write(session, entry, vault_client, outcome, drive_pipeline=drive_pipeline)
+    await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
 
 
@@ -132,26 +184,22 @@ async def _after_vault_write(
     vault_client: CreekVaultClient,
     outcome: VaultWriteOutcome,
     *,
-    drive_pipeline: bool,
+    finished: bool,
 ) -> None:
-    """Shadow-count a write that dialled, then drive the pipeline after one that stored.
+    """Shadow-count a write that dialled, then classify a Finished one that stored.
 
     The shadow (#3059) fires whenever the ingest was dialled: a DEGRADED write
     -- a lost acknowledgement, or ``stored=False`` -- has still handed the body
     to the vault. ``_NOTHING_SENT`` is the same predicate that decides whether
     the staged destination is kept. It commits straight away so nothing is held
-    across what follows; the pipeline runs only on a durable INGESTED write.
+    across what follows; the Finish's scoped classification runs only on a
+    durable INGESTED write.
     """
     if outcome.status not in _NOTHING_SENT:
         await observe_entry_lineage(session, LineageOperation.VAULT_WRITE, entry)
         await session.commit()
-    if drive_pipeline and outcome.status is VaultWriteStatus.INGESTED:
-        await drive_vault_pipeline(
-            session,
-            vault_client,
-            user_id=entry.user_id,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        )
+    if finished and outcome.status is VaultWriteStatus.INGESTED:
+        await classify_finished_entry(session, vault_client, entry)
 
 
 class _Binding(enum.Enum):
@@ -243,3 +291,108 @@ def _unbind_if_nothing_sent(
         return False
     entry.vault_destination = None
     return True
+
+
+async def _send_within(
+    sending: Coroutine[object, object, VaultWriteOutcome], budget: float | None
+) -> VaultWriteOutcome | None:
+    """Await one send, or ``None`` once ``budget`` seconds pass first (``None``: no bound)."""
+    if budget is None:
+        return await sending
+    try:
+        async with asyncio.timeout(budget):
+            return await sending
+    except TimeoutError:
+        return None
+
+
+def _defer_replication(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault_client: CreekVaultClient,
+    *,
+    finished: bool,
+) -> None:
+    """Carry one save's cut-short replication on off-request (#3856).
+
+    ``finished`` rides along, so a Finish whose replication ran long still
+    classifies its entry once the continuation lands it, and an autosave's
+    continuation still classifies nothing (#3859).
+
+    Started in :func:`~services.creek_vault_relay.keyless_context`, so the
+    request's relayed provider key ends with the request, and against the
+    request's own engine. Content-free logging: the entry's id only.
+    """
+    if session.bind is None or entry.id is None:
+        return
+    factory = async_sessionmaker(session.bind, class_=AsyncSession, expire_on_commit=False)
+    logger.info(_DEFERRED_EVENT, extra={"entry_id": entry.id})
+    task = asyncio.create_task(
+        _replicate_off_request(
+            factory, vault_client, user_id=entry.user_id, entry_id=entry.id, finished=finished
+        ),
+        context=keyless_context(),
+    )
+    _DEFERRED.add(task)
+    task.add_done_callback(_DEFERRED.discard)
+
+
+async def _replicate_off_request(
+    factory: async_sessionmaker[AsyncSession],
+    vault_client: CreekVaultClient,
+    *,
+    user_id: int,
+    entry_id: int,
+    finished: bool,
+) -> None:
+    """Send one entry exactly as a save does, under the save's own two locks.
+
+    The account barrier outermost and the entry's serializer innermost, the
+    fixed nesting everywhere the two meet. The entry is reloaded inside them, so
+    an erasure, a deletion or a move to Intimate that linearized first is
+    honoured: a gone account or entry sends nothing, and an Intimate one is
+    withheld by :func:`record_vault_outcome` itself. A refused barrier or a
+    database fault is logged content-free, and the entry stays saved, as any
+    degraded write leaves it.
+    """
+    try:
+        async with (
+            factory() as session,
+            hold_account(session, user_id),
+            journal_vault_mutations.hold(session, entry_id),
+        ):
+            if not await account_is_live(session, user_id):
+                return
+            entry = await _live_entry(session, user_id=user_id, entry_id=entry_id)
+            if entry is not None:
+                await record_vault_outcome(session, entry, vault_client, finished=finished)
+    except (SQLAlchemyError, HTTPException, OSError):
+        # The barrier refusing (503), the database or its connection failing:
+        # the entry stays saved, exactly as a degraded write leaves it.
+        logger.warning(_DEFERRED_FAULT_EVENT, extra={"entry_id": entry_id})
+
+
+async def _live_entry(session: AsyncSession, *, user_id: int, entry_id: int) -> JournalEntry | None:
+    """The account's own entry if it still exists and is not deleted."""
+    result = await session.execute(
+        select(JournalEntry).where(
+            col(JournalEntry.id) == entry_id,
+            col(JournalEntry.user_id) == user_id,
+            col(JournalEntry.deleted_at).is_(None),
+        )
+    )
+    return result.scalars().first()
+
+
+async def wait_for_deferred_journal_writes() -> None:
+    """Wait for every off-request replication this process started (tests, shutdown)."""
+    while _DEFERRED:
+        await asyncio.gather(*tuple(_DEFERRED), return_exceptions=True)
+
+
+async def close_deferred_journal_writes() -> None:
+    """Cancel off-request replications at shutdown; each entry stays saved."""
+    tasks = tuple(_DEFERRED)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)

@@ -63,6 +63,8 @@ import {
   vaultConnectionResponseSchema,
   vaultReachabilityResponseSchema,
   vaultPipelineSchema,
+  vaultPipelineRunResponseSchema,
+  vaultPipelineStageRunResponseSchema,
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
@@ -136,6 +138,8 @@ import {
   type VaultConnectionT,
   type VaultReachabilityT,
   type VaultPipelineT,
+  type VaultPipelineRunT,
+  type VaultPipelineStageRunT,
   type UploadReceiptT,
   type StageRunT,
   type VaultFolderT,
@@ -401,11 +405,23 @@ export type DocumentUploadErrorKind =
   | 'unknown';
 
 /**
- * Upload timeout: 120s, four times {@link FETCH_TIMEOUT_MS}. A 10 MB document
- * encodes to ~13 MB of JSON and is then forwarded to the vault, so the default
- * 30s would abort uploads that are simply large rather than stuck.
+ * How long the server waits for the vault to ingest one upload: the backend's
+ * `_UPLOAD_DEADLINE_SECONDS` in `services/creek_vault_client.py` (#3858). A
+ * split export part on a throttled vault takes minutes. Mirrored here so the
+ * request timeout below can be held above it. A backend test pins the two to
+ * the same value.
  */
-export const UPLOAD_DOCUMENT_TIMEOUT_MS = 120_000;
+export const VAULT_UPLOAD_DEADLINE_MS = 300_000;
+
+/**
+ * Upload timeout: six minutes. It sits above {@link VAULT_UPLOAD_DEADLINE_MS}
+ * with a minute to spare for the server's own work: the capability probe
+ * before the upload (at most 30 s) and the receipt it writes after. A timeout
+ * below the server's wait would abandon an upload the vault is still ingesting.
+ * That was the case at 120 s. The run would then settle the part as
+ * `unconfirmed`, even though the server was about to hear that it landed.
+ */
+export const UPLOAD_DOCUMENT_TIMEOUT_MS = 360_000;
 
 /**
  * Typed failure for {@link corpus.importDocument}. PRIVACY: the message is a
@@ -4773,6 +4789,20 @@ export interface VaultPipelineQuery {
 
 const vaultPipelineResponseSchema = vaultPipelineSchema as unknown as z.ZodType<VaultPipeline>;
 
+/** What "Try to fix now" did (``POST /vault/pipeline/run``): one pass was queued. */
+export type VaultPipelineRun = VaultPipelineRunT;
+
+const vaultPipelineRunSchema =
+  vaultPipelineRunResponseSchema as unknown as z.ZodType<VaultPipelineRun>;
+
+/** A rung of the ladder one stage row's button may launch on its own. */
+export type VaultPipelineStage = VaultPipelineStageRunT['stage'];
+/** What one stage row's "Retry" / "Complete" did: that stage is going. */
+export type VaultPipelineStageRun = VaultPipelineStageRunT;
+
+const vaultPipelineStageRunSchema =
+  vaultPipelineStageRunResponseSchema as unknown as z.ZodType<VaultPipelineStageRun>;
+
 const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodType<
   ConnectedAgentT[]
 >;
@@ -4852,6 +4882,39 @@ export const vault = {
     return request<VaultPipeline>(`/vault/pipeline${qs ? `?${qs}` : ''}`, {
       token,
       schema: vaultPipelineResponseSchema,
+    });
+  },
+  /**
+   * "Try to fix now": queue one pass over the whole ladder for this account's
+   * own vault, past every stage window. A 202 once queued; the pass runs on
+   * the server, and :meth:`pipeline` shows it going. A pass already going is a
+   * 409 ``pipeline_already_running``; a vault that cannot take one is a 409 or
+   * 503 with its own ``detail``. Deliberately not retried: each press may cost
+   * a whole clustering pass, and the server budgets presses per account.
+   */
+  runPipeline(token?: string): Promise<VaultPipelineRun> {
+    return request<VaultPipelineRun>('/vault/pipeline/run', {
+      method: 'POST',
+      token,
+      schema: vaultPipelineRunSchema,
+      retry: false,
+    });
+  },
+  /**
+   * One stage row's "Retry" / "Complete": queue that stage alone for this
+   * account's own vault. A 202 says it is going -- ``started``, or
+   * ``already_running`` when it already was -- and :meth:`pipeline` shows it.
+   * Another stage going is a 409 ``pipeline_already_running``; a stage that
+   * reads what an earlier one has not finished is a 409
+   * ``stage_waiting_on_earlier``. Not retried, for the reason
+   * :meth:`runPipeline` is not.
+   */
+  runPipelineStage(stage: VaultPipelineStage, token?: string): Promise<VaultPipelineStageRun> {
+    return request<VaultPipelineStageRun>(`/vault/pipeline/stages/${stage}/run`, {
+      method: 'POST',
+      token,
+      schema: vaultPipelineStageRunSchema,
+      retry: false,
     });
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */

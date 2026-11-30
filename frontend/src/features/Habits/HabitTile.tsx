@@ -1,4 +1,4 @@
-import { CalendarDays } from 'lucide-react-native';
+import { CalendarDays, Lock } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Text, TouchableOpacity, View, type DimensionValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -735,7 +735,14 @@ const LockedTileButton = ({
     style={getLockedTileStyle(stageColor, scale, gridGutter, tileMinHeight)}
   >
     <View testID="habit-header" style={{ flexDirection: 'row', alignItems: 'center' }}>
-      <Text style={{ fontSize: gridType.lockGlyph, marginRight: spacing(1, scale) }}>🔒</Text>
+      <View style={{ marginRight: spacing(1, scale) }}>
+        <Lock
+          {...decorativeHidden()}
+          color={LOCKED_NAME_STYLE.color}
+          size={gridType.lockGlyph}
+          testID="habit-lock-glyph"
+        />
+      </View>
       <Text style={{ ...LOCKED_NAME_STYLE, fontSize: gridType.lockedName }}>{habit.name}</Text>
     </View>
     <Text

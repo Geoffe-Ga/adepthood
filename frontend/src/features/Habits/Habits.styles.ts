@@ -695,9 +695,6 @@ export const styles = StyleSheet.create({
     marginLeft: SPACING.md,
     padding: SPACING.xs,
   },
-  iconEditButtonText: {
-    fontSize: 18,
-  },
 
   // ===== Energy Rating =====
   energyTile: {

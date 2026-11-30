@@ -2,7 +2,12 @@
 /* global describe, test, expect, beforeEach, jest */
 import { waitFor } from '@testing-library/react-native';
 
-import { corpus, DocumentUploadError, UPLOAD_DOCUMENT_TIMEOUT_MS } from '../index';
+import {
+  corpus,
+  DocumentUploadError,
+  UPLOAD_DOCUMENT_TIMEOUT_MS,
+  VAULT_UPLOAD_DEADLINE_MS,
+} from '../index';
 import { documentImportSchema } from '../schemas';
 
 const mockFetch = jest.fn() as jest.Mock;
@@ -313,6 +318,11 @@ describe('corpus.importDocument failures', () => {
 
   test('allows a slow, large import the default fetch timeout would abort', () => {
     expect(UPLOAD_DOCUMENT_TIMEOUT_MS).toBeGreaterThan(30_000);
+  });
+
+  test("outlasts the server's wait for the vault, so a long ingest is heard (#3858)", () => {
+    // The server's probe takes up to 30 s before the upload starts.
+    expect(UPLOAD_DOCUMENT_TIMEOUT_MS).toBeGreaterThan(VAULT_UPLOAD_DEADLINE_MS + 30_000);
   });
 });
 

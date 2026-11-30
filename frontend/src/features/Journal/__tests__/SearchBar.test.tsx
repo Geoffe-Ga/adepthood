@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent, act, within } from '@testing-library/react-native';
+import { Search } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -21,11 +22,12 @@ describe('SearchBar', () => {
   });
 
   it('renders search icon button when collapsed', () => {
-    const { getByTestId, queryByTestId, getByText } = render(<SearchBar onSearch={onSearch} />);
+    const { getByTestId, queryByTestId } = render(<SearchBar onSearch={onSearch} />);
     expect(getByTestId('search-toggle')).toBeTruthy();
     expect(queryByTestId('search-input')).toBeNull();
-    // Real magnifier glyph, not the old literal "?" placeholder.
-    expect(getByText('🔍')).toBeTruthy();
+    // A drawn magnifier, hidden from readers: the button's label names it.
+    const magnifier = within(getByTestId('search-toggle')).UNSAFE_getByType(Search);
+    expect(magnifier.props['aria-hidden']).toBe(true);
   });
 
   it('expands to show text input on toggle press', () => {

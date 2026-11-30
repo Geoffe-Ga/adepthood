@@ -322,7 +322,7 @@ describe('Read next to a Start Here resource (#3234)', () => {
 
     expect(mockMarkResourceRead).toHaveBeenCalledWith('liminal-creep');
     expect(mockNextUnread).toHaveBeenCalledTimes(2);
-    expect(getByText('✓ Read')).toBeTruthy();
+    expect(getByText('Read')).toBeTruthy();
     expect(getByTestId('resource-mark-read-button').props.accessibilityState).toMatchObject({
       disabled: true,
     });

@@ -584,6 +584,34 @@ capability is still used for the others it supports:
   result. The
   classification request omits `retier`, so ontology enrichment never rewrites
   the `public` or `personal` tier submitted on the original write.
+  Linkers wait for what they depend on. Creek's LLM classification holds the
+  vault's content lock and the consumer's one job slot for its whole pass, so
+  before each linker the ladder first adopts a classification admitted
+  mid-climb (joining it with its own scope, polling it to its end, and
+  resuming from the successor that join queued), then reads Creek's 0.34
+  `GET /v1/pipeline/status` jobs: a detached climb waits out a job still
+  queued or running for up to the polling ceiling, and a request never waits.
+  Eddies and threads run only once an embeddings pass completed, because over a
+  cold cache they cannot finish inside their 45-second synchronous deadline. A
+  rung held back for either reason is recorded `deferred`: no socket opened, no
+  attempt counted, and its stage window left open. A linker Creek kept
+  refusing with `503 temporarily_unavailable` closes `failed` with
+  `failure_code = busy`, not `ambiguous`, because each refusal said nothing was
+  written. `POST /vault/pipeline/run` ("Try to fix now" on the Corpus
+  dashboard) queues one `on_demand` pass, the same window-free whole ladder a
+  drained bulk upload gets, for the caller's own vault: `202` once queued,
+  `409 pipeline_already_running` while any rung is queued or attempted, and
+  limited per account like `POST /corpus/import/complete`.
+  `POST /vault/pipeline/stages/{stage}/run` (one row's "Retry" or "Complete"
+  in the dashboard's stage table) queues that one rung alone under
+  `on_demand_stage`, window-free, with nothing climbed after it. It needs no
+  new Creek route: classification is the same `POST /v1/classifications`, a
+  linker the same `POST /v1/links` with its `method`. `202` with `started`,
+  or `already_running` when that rung was already going; `409
+  pipeline_already_running` while another rung is going or the vault itself
+  reports a pass; and `409 stage_waiting_on_earlier` for what the ladder
+  already holds a rung back for: a linker before any classification landed,
+  or eddies and threads before a finished embeddings pass.
 
 ## Intimate-tier content: pointer only
 

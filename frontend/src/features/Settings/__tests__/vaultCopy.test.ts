@@ -80,6 +80,8 @@ const FORM_KEYS = [
   'VAULT_DEPLOYMENT_CONNECTED',
   'VAULT_CHECK_NOW_BUTTON',
   'VAULT_CHECKING_BUTTON',
+  'VAULT_TRY_AGAIN_BUTTON',
+  'VAULT_STILL_UNREACHABLE',
   'VAULT_REACHABLE',
   'VAULT_UNREACHABLE',
   'VAULT_REACHABILITY_UNKNOWN',
@@ -386,6 +388,11 @@ describe('vaultCopy — the form deck, verbatim', () => {
     expect(vaultCopy.VAULT_CHECK_TOO_SOON).toBe(
       'You have checked a few times just now. Try again in a minute.',
     );
+  });
+
+  it('beside a notice that already says the vault is out, the check is "Try again" and one short status', () => {
+    expect(vaultCopy.VAULT_TRY_AGAIN_BUTTON).toBe('Try again');
+    expect(vaultCopy.VAULT_STILL_UNREACHABLE).toBe('Still not reachable');
   });
 
   it('no reachability answer carries an em dash (house style)', () => {

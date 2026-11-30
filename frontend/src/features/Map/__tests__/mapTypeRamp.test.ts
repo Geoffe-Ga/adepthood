@@ -46,10 +46,7 @@ const REGION: Readonly<Record<string, Region>> = {
   lineText: 'grid',
   arrowLabelText: 'grid',
   titleText: 'grid',
-  lockText: 'grid',
-  lockLeft: 'grid',
   unlockTimeline: 'grid',
-  completedBadgeText: 'grid',
   // The glass magnifier riding the center column.
   magnifierHeadline: 'lens',
   magnifierDetail: 'lens',
@@ -81,12 +78,10 @@ const REGION: Readonly<Record<string, Region>> = {
   primaryActionText: 'modal',
   secondaryActionText: 'modal',
   historyTitle: 'modal',
-  historyToggle: 'modal',
   historyEmpty: 'modal',
   historyErrorText: 'modal',
   historyRetryText: 'modal',
   historySubheading: 'modal',
-  historyItemIcon: 'modal',
   historyItemName: 'modal',
   historyItemDetail: 'modal',
   goalBadgeText: 'modal',
@@ -104,7 +99,6 @@ const TAPPABLE = [
   'primaryActionText',
   'secondaryActionText',
   'historyTitle',
-  'historyToggle',
   'historyRetryText',
 ] as const;
 

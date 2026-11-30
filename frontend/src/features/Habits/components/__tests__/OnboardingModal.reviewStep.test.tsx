@@ -102,9 +102,9 @@ const renderModal = (existingHabits?: readonly Habit[], onSaveHabits = jest.fn()
   ),
 });
 
-/** The "x" on the nth habit chip -- the modal's own close button also reads "x". */
+/** The remove control on the nth habit chip -- the modal's own close button draws the same cross. */
 const removeChip = (result: ReturnType<typeof render>, index: number) =>
-  within(result.getAllByTestId('habit-chip')[index]!).getByText('\u00d7');
+  within(result.getAllByTestId('habit-chip')[index]!).getByRole('button', { name: /^Remove /u });
 
 /** Step 1 -> the cost step, clearing the "fewer than ten" nudge if it appears. */
 const pressContinue = (result: ReturnType<typeof render>) => {

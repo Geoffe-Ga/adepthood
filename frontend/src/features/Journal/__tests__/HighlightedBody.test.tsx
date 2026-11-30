@@ -1,11 +1,11 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
 import HighlightedBody from '../HighlightedBody';
-import { JOURNAL_TASK_GLYPHS } from '../JournalListBlock';
+import { JOURNAL_TASK_ICONS } from '../JournalListBlock';
 
 import type { Marginalia, PromotedQuote } from '@/api';
 import { SPACING, colors, editorialType } from '@/design/tokens';
@@ -480,42 +480,63 @@ describe('HighlightedBody -- headings, ordered items, tasks and rules (#3251)', 
     expect(renderedText(getByTestId('journal-markdown-item-8'))).toBe('  1. inner');
   });
 
-  it('draws a checkbox glyph for each task and dims, never strikes, a checked one', () => {
+  it('draws a checkbox for each task and dims, never strikes, a checked one', () => {
     const { getByTestId, queryByTestId } = render(
       <HighlightedBody body={'- [x] called Sam\n  - [ ] book'} notes={[]} onOpen={jest.fn()} />,
     );
-    const block = getByTestId('journal-markdown-task-0');
-    expect(renderedText(block)).toBe(
-      `${JOURNAL_TASK_GLYPHS.done} called Sam  ${JOURNAL_TASK_GLYPHS.open} book`,
-    );
-    expect(renderedText(getByTestId('journal-markdown-checkbox-0'))).toBe(
-      `${JOURNAL_TASK_GLYPHS.done} `,
-    );
+    // The box is drawn, not typed: no ballot-box character joins the text.
+    expect(renderedText(getByTestId('journal-markdown-task-0'))).toBe('called Sam  book');
+    const ticked = within(getByTestId('journal-markdown-checkbox-0'));
+    expect(ticked.UNSAFE_getByType(JOURNAL_TASK_ICONS.done)).toBeTruthy();
+    expect(ticked.UNSAFE_queryByType(JOURNAL_TASK_ICONS.open)).toBeNull();
+    const empty = within(getByTestId('journal-markdown-checkbox-17'));
+    expect(empty.UNSAFE_getByType(JOURNAL_TASK_ICONS.open)).toBeTruthy();
+    expect(empty.UNSAFE_queryByType(JOURNAL_TASK_ICONS.done)).toBeNull();
     const done = StyleSheet.flatten(getByTestId('journal-markdown-task-done-0').props.style);
     expect(done.color).toBe(colors.paper.inkSoft);
     expect(done.textDecorationLine).toBeUndefined();
     expect(queryByTestId('journal-markdown-task-done-17')).toBeNull();
   });
 
-  it('holds open and done checkboxes to one column, and a lone glyph sizes itself (#3252)', () => {
+  it('draws an open box and a ticked box as one square: same size, stroke, ink and cell', () => {
     const { getByTestId } = render(
       <HighlightedBody body={'- [x] done\n- [ ] open'} notes={[]} onOpen={jest.fn()} />,
     );
-    const open = getByTestId('journal-markdown-checkbox-11');
-    expect(StyleSheet.flatten(open.props.style)).toEqual(
-      expect.objectContaining({ position: 'absolute', left: 0, top: 0 }),
+    const done = within(getByTestId('journal-markdown-checkbox-0')).UNSAFE_getByType(
+      JOURNAL_TASK_ICONS.done,
     );
-    expect(renderedText(getByTestId('journal-markdown-item-11'))).toBe(
-      `${JOURNAL_TASK_GLYPHS.open} open`,
+    const open = within(getByTestId('journal-markdown-checkbox-11')).UNSAFE_getByType(
+      JOURNAL_TASK_ICONS.open,
     );
+    expect(open.props.size).toBe(done.props.size);
+    expect(open.props.strokeWidth).toBe(done.props.strokeWidth);
+    expect(open.props.color).toBe(done.props.color);
+    expect(open.props.color).toBe(colors.paper.inkSoft);
+    // It scales with the body it sits in, and one body line holds it.
+    expect(open.props.size).toBeGreaterThanOrEqual(editorialType.body.fontSize);
+    expect(open.props.size).toBeLessThanOrEqual(editorialType.body.lineHeight);
+    // One cell for both, so ticking a box moves neither the box nor its text.
+    const cellOf = (node: RenderedNode): unknown => StyleSheet.flatten(node.parent?.props.style);
+    expect(cellOf(open)).toEqual(cellOf(done));
+    expect(cellOf(open)).toEqual(
+      expect.objectContaining({ height: editorialType.body.lineHeight, justifyContent: 'center' }),
+    );
+    // No unseen sizer text: the cell is the column.
+    const sizers = unseenNodes(getByTestId('journal-markdown-item-marker-0')).filter(
+      (unseen) => unseen.type === 'Text',
+    );
+    expect(sizers).toEqual([]);
+    expect(renderedText(getByTestId('journal-markdown-item-11'))).toBe('open');
+  });
 
-    // A block whose every marker is the same glyph needs no sizer: in the flow.
-    const lone = render(
-      <HighlightedBody body={'- [ ] a\n- [ ] b'} notes={[]} onOpen={jest.fn()} />,
+  it('hides the drawn box from assistive technology: the checkbox names the task', () => {
+    const { getByTestId } = render(
+      <HighlightedBody body="- [ ] open" notes={[]} onOpen={jest.fn()} onTaskPress={jest.fn()} />,
     );
-    const glyph = lone.getByTestId('journal-markdown-checkbox-0');
-    expect(StyleSheet.flatten(glyph.props.style).position).toBeUndefined();
-    expect(unseenTexts(lone.getByTestId('journal-markdown-item-marker-0'))).toEqual([]);
+    const icon = within(getByTestId('journal-markdown-checkbox-0')).UNSAFE_getByType(
+      JOURNAL_TASK_ICONS.open,
+    );
+    expect(icon.props['aria-hidden']).toBe(true);
   });
 
   it('draws a continuation line as a row of its item: the block’s column, no marker (#3800)', () => {
@@ -589,6 +610,14 @@ describe('HighlightedBody -- headings, ordered items, tasks and rules (#3251)', 
     expect(onTaskPress).toHaveBeenLastCalledWith(0);
     expect(onTaskPress).toHaveBeenCalledTimes(2);
     expect(onOpen).not.toHaveBeenCalled();
+
+    // Enter belongs to the pressable itself; answering it here would tick twice.
+    checkbox.props.onKeyDown({
+      key: 'Enter',
+      preventDefault: jest.fn(),
+      stopPropagation: jest.fn(),
+    });
+    expect(onTaskPress).toHaveBeenCalledTimes(2);
   });
 
   it('draws a rule as a hairline with its characters hidden', () => {

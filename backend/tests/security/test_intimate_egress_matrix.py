@@ -553,6 +553,25 @@ async def _act_bulk_complete(h: Harness, _entry_id: int) -> None:
     await pipeline.wait_for_vault_pipeline_tasks()
 
 
+async def _act_run_now(h: Harness, _entry_id: int) -> None:
+    """Press "Try to fix now": one on-demand vault pass, and let its continuation finish.
+
+    Like the bulk press, the pass hands the vault a content-free classify and
+    link ladder; nothing of the account's writing rides on it.
+    """
+    _ok(await h.client.post("/vault/pipeline/run", headers=h.headers))
+    await pipeline.wait_for_vault_pipeline_tasks()
+
+
+async def _act_stage_now(h: Harness, _entry_id: int) -> None:
+    """Press one stage row's button: that stage alone, and let its continuation finish.
+
+    One rung of the same content-free ladder "Try to fix now" hands over whole.
+    """
+    _ok(await h.client.post("/vault/pipeline/stages/classify/run", headers=h.headers))
+    await pipeline.wait_for_vault_pipeline_tasks()
+
+
 async def _act_bulk_resume(h: Harness, _entry_id: int) -> None:
     """Recover a bulk upload pass whose driver died, as the recovery loop does."""
     async with h.factory() as session:
@@ -714,6 +733,18 @@ ROWS: Final[tuple[Row, ...]] = (
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
+        ("POST", "/vault/pipeline/run"),
+        "",
+        _act_run_now,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        ("POST", "/vault/pipeline/stages/{stage}/run"),
+        "",
+        _act_stage_now,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
         "the recovery-loop resume of bulk upload passes",
         "",
         _act_bulk_resume,
@@ -777,6 +808,7 @@ async def harness(
     # A resumed run with no job handle retries its rung after this backoff; the
     # order of what is sent is the property, not the production clock.
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
     ledger = Ledger()
     vault = ReadingRecordingVault(ledger)
     app.dependency_overrides[get_creek_vault_client] = lambda: vault

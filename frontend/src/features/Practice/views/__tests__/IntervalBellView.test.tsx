@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
+import { ArrowRight, Check } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -59,9 +60,11 @@ describe('IntervalBellView', () => {
     // 4 intervals + start + end = 6 rows
     expect(getByTestId('interval-bell-offsets')).toBeTruthy();
     // First struck row shows the check mark
-    expect(getByTestId('interval-bell-row-mark-0').props.children).toBe('✓');
+    expect(within(getByTestId('interval-bell-row-mark-0')).UNSAFE_getByType(Check)).toBeTruthy();
     // Third row (index 2 after two struck) is the upcoming row
-    expect(getByTestId(`interval-bell-row-mark-${10 * 60_000}`).props.children).toBe('→');
+    expect(
+      within(getByTestId(`interval-bell-row-mark-${10 * 60_000}`)).UNSAFE_getByType(ArrowRight),
+    ).toBeTruthy();
   });
 
   it('renders 00:00 when there is no next cue (final bell struck)', () => {

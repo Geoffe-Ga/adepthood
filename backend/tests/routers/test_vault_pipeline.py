@@ -342,6 +342,53 @@ async def test_a_vault_that_answers_503_is_unreachable(
 
     assert response.json()["vault_status"] == "unreachable"
     assert response.json()["vault_unreachable"] is True
+    assert response.json()["vault_waking"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_handshake_that_runs_out_of_time_is_a_vault_waking_up(
+    async_client: AsyncClient, serve: Callable[[_Creek], None]
+) -> None:
+    """A managed vault that stopped while idle boots for ~40 s, past the 10 s handshake.
+
+    The probe ran out of time rather than being refused, so the answer says the
+    vault is waking (``vault_waking``) -- still the outage case, so an older
+    client reads it as before -- and the dashboard can read again on its own.
+    """
+    headers, _user_id = await signup(async_client, "pipeline_waking")
+
+    def _booting(request: httpx.Request) -> Exception:
+        return httpx.ReadTimeout("synthetic cold boot", request=request)
+
+    serve(_Creek(transport_error=_booting))
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    body = response.json()
+    assert (body["vault_status"], body["vault_unreachable"], body["vault_waking"]) == (
+        "unreachable",
+        True,
+        True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_connection_is_not_a_vault_waking_up(
+    async_client: AsyncClient, serve: Callable[[_Creek], None]
+) -> None:
+    """Nothing answered at all: that is the outage, not a boot, and is never retried as one."""
+    headers, _user_id = await signup(async_client, "pipeline_refused")
+
+    def _down(request: httpx.Request) -> Exception:
+        return httpx.ConnectError("synthetic outage", request=request)
+
+    serve(_Creek(transport_error=_down))
+
+    body = (await async_client.get(_PIPELINE, headers=headers)).json()
+
+    assert (body["vault_unreachable"], body["vault_waking"]) == (True, False)
 
 
 @pytest.mark.asyncio

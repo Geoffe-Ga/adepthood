@@ -1067,7 +1067,7 @@ describe('JournalEntryScreen', () => {
     await waitFor(() => expect(getByTestId('journal-body-read').props.children).toBeTruthy());
     expect(queryByTestId('journal-body-input')).toBeNull();
     expect(queryByTestId('journal-finish-button')).toBeNull();
-    expect(getByTestId('journal-body-read')).toHaveTextContent('☑ milk (stored)');
+    expect(getByTestId('journal-body-read')).toHaveTextContent('milk (stored)');
   });
 
   it('does not replace a newer editor body when an in-flight task PATCH settles', async () => {

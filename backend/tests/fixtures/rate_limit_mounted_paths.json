@@ -164,5 +164,7 @@
   "/vault/connection",
   "/vault/connection/check",
   "/vault/pipeline",
+  "/vault/pipeline/run",
+  "/vault/pipeline/stages/{stage}/run",
   "/webhooks/gumroad/ping"
 ]

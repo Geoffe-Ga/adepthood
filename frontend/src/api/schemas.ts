@@ -438,6 +438,11 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  *
  * ``unsupported_source`` (#3771) is the vault refusing the file's type with a
  * ``415``: nothing was stored, and the same file is refused the same way.
+ *
+ * ``vault_unresponsive`` (#3852) is the second wait: the vault never answered
+ * (a timeout or a dropped connection), so the document may or may not have
+ * arrived. Sending it again is safe because the upload is idempotent, and
+ * ``retry_after_seconds`` names the first wait.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
@@ -446,6 +451,7 @@ export const vaultUploadStatusSchema = z.enum([
   'degraded',
   'vault_busy',
   'unsupported_source',
+  'vault_unresponsive',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 
@@ -498,8 +504,10 @@ export const documentImportSchema = z.object({
   tags: z.array(z.string()),
   corpus_status: corpusImportStatusSchema.nullable().optional(),
   fragment_id: z.number().int().nullable().optional(),
-  /** For ``vault_busy`` only: whole seconds to wait before sending it again. */
+  /** For the two waits only: whole seconds to wait before sending it again. */
   retry_after_seconds: z.number().int().positive().nullable().optional(),
+  /** Whether a pass is going over this account's vault right now (#3855). */
+  vault_pass_running: z.boolean().optional(),
   message: z.string(),
 });
 export type DocumentImportT = z.infer<typeof documentImportSchema>;
@@ -2065,9 +2073,52 @@ export const vaultPipelineSchema = z.object({
   vault: vaultSnapshotSchema.nullable(),
   vault_status: z.enum(VAULT_STATUS_REACHES),
   vault_unreachable: z.boolean(),
+  /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
+  vault_waking: z.boolean(),
 });
 
 export type VaultPipelineT = z.infer<typeof vaultPipelineSchema>;
+
+/** What "Try to fix now" did with a press (``VaultPipelineRunState``): one pass was queued. */
+export const VAULT_PIPELINE_RUN_STATES = ['started'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/run`` (``VaultPipelineRunResponse``). A
+ * refusal is never a 202 with another state: it is a 409 or 503 carrying one
+ * closed ``detail`` token, so the only accepted answer is that a pass started.
+ */
+export const vaultPipelineRunResponseSchema = z.object({
+  state: z.enum(VAULT_PIPELINE_RUN_STATES),
+});
+
+export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
+
+/** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
+export const VAULT_PIPELINE_STAGES = [
+  'classify',
+  'temporal',
+  'embeddings',
+  'eddies',
+  'threads',
+] as const;
+
+/**
+ * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).
+ * Either way the stage is going: queued by this press, or already.
+ */
+export const VAULT_PIPELINE_STAGE_RUN_STATES = ['started', 'already_running'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/stages/{stage}/run``
+ * (``VaultPipelineStageRunResponse``). A refusal is a 409 or 503 carrying one
+ * closed ``detail`` token, never a third state.
+ */
+export const vaultPipelineStageRunResponseSchema = z.object({
+  stage: z.enum(VAULT_PIPELINE_STAGES),
+  state: z.enum(VAULT_PIPELINE_STAGE_RUN_STATES),
+});
+
+export type VaultPipelineStageRunT = z.infer<typeof vaultPipelineStageRunResponseSchema>;
 
 /** Durable, secret-free progress for an explicitly requested Creek allocation. */
 export const vaultActivationResponseSchema = z

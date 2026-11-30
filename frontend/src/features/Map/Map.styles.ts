@@ -100,6 +100,21 @@ const BADGE_DIAMETER = editorialType.caption.lineHeight;
  * The grid is token-only and laid out purely with flex; the modal keeps the
  * existing mystical treatment.
  */
+/**
+ * The Map's drawn glyphs (lucide icons). Each takes the size of the type step
+ * the character it replaced was set in, and the ink of the text beside it.
+ */
+export const MAP_ICON = {
+  /** A locked stage's padlock, in the grid's margin. */
+  lock: { size: MARGIN_SIZE, color: ink.muted },
+  /** The tick on a completed stage's round badge. */
+  badge: { size: CAPTION_SIZE, color: colors.text.light, strokeWidth: 3 },
+  /** The chevron that opens and closes "Your Journey". */
+  historyToggle: { size: ACTION_SIZE, color: onShowcase.soft },
+  /** The leading mark of a practice row in the stage history. */
+  historyItem: { size: ACTION_SIZE, color: onShowcase.soft },
+} as const;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -393,15 +408,9 @@ const styles = StyleSheet.create({
     justifyContent: FLEX_END,
     paddingLeft: WAVE_KEEP_OUT,
   },
-  lockText: {
-    fontSize: MARGIN_SIZE,
-    color: ink.muted,
-  },
   // Left-column padlock: pinned to the far left of the stage block's row,
   // vertically centered by the row's alignItems.
   lockLeft: {
-    fontSize: MARGIN_SIZE,
-    color: ink.muted,
     marginRight: spacing(0.5),
   },
   // Locked stages read recessed
@@ -512,11 +521,6 @@ const styles = StyleSheet.create({
   },
   completedBadgeRight: {
     right: spacing(0.25),
-  },
-  completedBadgeText: {
-    fontSize: CAPTION_SIZE,
-    color: colors.text.light,
-    fontWeight: '700',
   },
 
   // Optional decorative backdrop behind the grid (only when art is configured)
@@ -731,10 +735,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: onShowcase.primary,
   },
-  historyToggle: {
-    fontSize: ACTION_SIZE,
-    color: onShowcase.soft,
-  },
   historyStatus: {
     paddingVertical: spacing(1.5),
     alignItems: CENTER,
@@ -802,7 +802,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing(0.5),
   },
   historyItemIcon: {
-    fontSize: ACTION_SIZE,
     marginRight: spacing(0.75),
   },
   historyItemName: {

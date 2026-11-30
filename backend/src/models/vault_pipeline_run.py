@@ -77,15 +77,23 @@ _MIN_ATTEMPTS = 1
 #: Every occasion a pass may be recorded under, as stored. Mirrors
 #: :class:`services.creek_vault_pipeline.VaultPipelineTrigger`, which a model may
 #: not import; ``tests/test_corpus_import_complete.py`` pins the two together.
-#: ``bulk_import`` is one whole pass after a bulk upload drains (#3773).
-PIPELINE_TRIGGERS: tuple[str, ...] = ("journal_write", "document_import", "bulk_import")
+#: ``bulk_import`` is one whole pass after a bulk upload drains (#3773);
+#: ``on_demand`` is the same pass, pressed by the owner from the dashboard;
+#: ``on_demand_stage`` is one stage alone, pressed from that stage's own row.
+PIPELINE_TRIGGERS: tuple[str, ...] = (
+    "journal_write",
+    "document_import",
+    "bulk_import",
+    "on_demand",
+    "on_demand_stage",
+)
 
 
 class VaultPipelineOutcome(enum.StrEnum):
     """Where one durable rung is in its admission lifecycle.
 
-    Six members, separating promised work, uncertain admission, incomplete work,
-    failure, and ambiguity.
+    Seven members, separating promised work, uncertain admission, incomplete
+    work, failure, ambiguity, and work deliberately not started.
     ``INCOMPLETE`` covers Creek's ``complete: false`` and a managed rules
     fallback: semantic classification still has work to do. The labels already
     written are real and the stages that read them may run. Folding this into
@@ -117,6 +125,12 @@ class VaultPipelineOutcome(enum.StrEnum):
         AMBIGUOUS: Bounded retries were exhausted without a terminal answer.
             The vault may still have landed an idempotent pass, so this outcome
             must never be promoted into proof that it failed.
+        DEFERRED: The ladder chose not to send this stage at all: the vault
+            was still running another pass that would have answered it
+            ``busy``, or the clustering stage's embeddings did not finish in
+            this pass and a cold cache would have timed it out. No socket was
+            opened, so the row carries no attempt, and it closes no window --
+            the stage stays due for the next pass.
     """
 
     QUEUED = "queued"
@@ -125,6 +139,7 @@ class VaultPipelineOutcome(enum.StrEnum):
     INCOMPLETE = "incomplete"
     FAILED = "failed"
     AMBIGUOUS = "ambiguous"
+    DEFERRED = "deferred"
 
 
 def _quoted(values: tuple[str, ...]) -> str:
@@ -197,11 +212,20 @@ def _failure_code_check() -> CheckConstraint:
     )
 
 
+#: The outcomes recorded before any wire attempt: a promised follow-up, and a
+#: stage the ladder deliberately did not send.
+UNATTEMPTED_OUTCOMES: tuple[str, ...] = (
+    VaultPipelineOutcome.QUEUED.value,
+    VaultPipelineOutcome.DEFERRED.value,
+)
+
+
 def _attempt_count_check() -> CheckConstraint:
-    """CHECK that only a durably queued follow-up has no wire attempt yet."""
+    """CHECK that only an unsent row -- queued or deferred -- has no wire attempt."""
+    unattempted = _quoted(UNATTEMPTED_OUTCOMES)
     return CheckConstraint(
-        "(outcome = 'queued' AND attempt_count = 0) OR "
-        f"(outcome != 'queued' AND attempt_count >= {_MIN_ATTEMPTS})",
+        f"(outcome IN ({unattempted}) AND attempt_count = 0) OR "
+        f"(outcome NOT IN ({unattempted}) AND attempt_count >= {_MIN_ATTEMPTS})",
         name="ck_vaultpipelinerun_attempt_count_range",
     )
 

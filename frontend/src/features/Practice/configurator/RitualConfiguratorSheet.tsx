@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -19,6 +20,7 @@ import { ErrorList } from './forms/shared';
 
 import { type UserPractice, type UserPracticeCustomize, userPractices } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { IconLabel } from '@/components/IconLabel';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -144,7 +146,9 @@ const RecipeLibraryButton = ({ onPress }: RecipeLibraryButtonProps): React.JSX.E
     style={styles.recipeLibraryButton}
     testID="ritual-configurator-recipe-library"
   >
-    <Text style={styles.recipeLibraryText}>Browse recipe library →</Text>
+    <IconLabel icon={ArrowRight} side="trailing" textStyle={styles.recipeLibraryText}>
+      Browse recipe library
+    </IconLabel>
   </TouchableOpacity>
 );
 

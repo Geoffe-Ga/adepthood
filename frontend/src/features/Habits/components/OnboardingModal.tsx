@@ -1,4 +1,5 @@
 import Slider from '@react-native-community/slider';
+import { GripVertical, Pencil, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutAnimation,
@@ -20,7 +21,9 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
 import { goalGroups as goalGroupsApi, type ApiGoalGroup } from '../../../api';
+import { decorativeHidden } from '../../../components/a11yHidden';
 import DatePicker, { parseISODate, toISODate } from '../../../components/DatePicker';
+import { Glyph } from '../../../components/Glyph';
 import { colors, STAGE_COLORS } from '../../../design/tokens';
 import { selectProgramStartDate, useProgramStore } from '../../../store/useProgramStore';
 import { detectDeviceTimezone } from '../../../utils/dateUtils';
@@ -60,6 +63,9 @@ import { HABIT_NAME_MAX_LENGTH, validateAndAddHabit } from './onboardingValidati
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+
+/** Side of the change-icon pencil on a habit row, in dp. */
+const EDIT_ICON_SIZE = 18;
 
 const REVEAL_STAGGER_MS = 150;
 const REVEAL_SORT_PAUSE_MS = 500;
@@ -104,8 +110,13 @@ const HabitChip = ({ habit, onRemove }: HabitChipProps) => (
     <Text style={styles.habitChipText}>
       {habit.icon} {habit.name}
     </Text>
-    <TouchableOpacity style={styles.removeHabitChip} onPress={onRemove}>
-      <Text style={styles.removeHabitChipText}>×</Text>
+    <TouchableOpacity
+      style={styles.removeHabitChip}
+      onPress={onRemove}
+      accessibilityRole="button"
+      accessibilityLabel={`Remove ${habit.name}`}
+    >
+      <Glyph icon={X} textStyle={styles.removeHabitChipText} />
     </TouchableOpacity>
   </View>
 );
@@ -170,7 +181,7 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
       >
         <View style={styles.habitDragInfo}>
           <View accessibilityLabel={`Reorder ${item.name}`} style={styles.dragHandle}>
-            <Text style={styles.dragHandleText}>≡</Text>
+            <Glyph icon={GripVertical} textStyle={styles.dragHandleText} />
           </View>
           <View style={styles.habitDragText}>
             <Text style={styles.habitListItemDate}>
@@ -183,8 +194,13 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
               {item.icon} {item.name}
             </Text>
           </View>
-          <TouchableOpacity style={styles.iconEditButton} onPress={() => onEditIcon(index)}>
-            <Text style={styles.iconEditButtonText}>📝</Text>
+          <TouchableOpacity
+            style={styles.iconEditButton}
+            onPress={() => onEditIcon(index)}
+            accessibilityRole="button"
+            accessibilityLabel={`Change icon for ${item.name}`}
+          >
+            <Pencil {...decorativeHidden()} color={colors.text.secondary} size={EDIT_ICON_SIZE} />
           </TouchableOpacity>
         </View>
         <View style={styles.habitEnergyInfo}>
@@ -1534,7 +1550,7 @@ export const OnboardingModal = ({
               style={styles.modalClose}
               onPress={s.handleAttemptClose}
             >
-              <Text style={styles.modalCloseText}>×</Text>
+              <Glyph icon={X} textStyle={styles.modalCloseText} />
             </TouchableOpacity>
             {renderOnboardingStep(s)}
           </View>

@@ -15,6 +15,7 @@
  * the link in another app routes through `App.tsx`'s linking config to
  * the `SharePreviewScreen`.
  */
+import { X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,6 +30,7 @@ import {
 } from 'react-native';
 
 import { practiceShare, type ShareLinkResponse } from '@/api/practiceShare';
+import { Glyph } from '@/components/Glyph';
 import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { LoadErrorRetry, LoadingBlock } from '@/features/Practice/components/LoadErrorRetry';
 import { parsePositiveInt } from '@/features/Practice/utils/parsePositiveInt';
@@ -224,7 +226,7 @@ function SheetHeader({ onClose }: { onClose: () => void }) {
         style={styles.closeButton}
         testID="share-sheet-close"
       >
-        <Text style={styles.closeButtonText}>✕</Text>
+        <Glyph icon={X} textStyle={styles.closeButtonText} />
       </TouchableOpacity>
     </View>
   );

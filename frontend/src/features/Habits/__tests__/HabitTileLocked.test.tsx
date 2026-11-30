@@ -87,8 +87,10 @@ describe('HabitTile locked state', () => {
     const texts = component.root.findAllByType(Text);
     const textContents = texts.map((t: { props: { children: string } }) => t.props.children);
 
-    // Should contain lock icon
-    expect(textContents).toContain('🔒');
+    // Should draw the padlock, as an icon rather than an emoji
+    const { Lock } = require('lucide-react-native');
+    expect(component.root.findAllByType(Lock)).toHaveLength(1);
+    expect(textContents).not.toContain('🔒');
 
     // Should contain habit name
     expect(textContents).toContain('Locked Habit');

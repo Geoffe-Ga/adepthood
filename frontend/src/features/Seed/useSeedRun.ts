@@ -25,6 +25,7 @@ import {
   type SeedRunState,
   type SeedRunTally,
 } from './seedRun';
+import { expandSeedExports } from './splitSeedExport';
 
 import type { JournalClassification } from '@/api';
 import {
@@ -92,7 +93,10 @@ export interface SeedRunController {
   cancel: () => void;
   /** Stop one batch the same way, leaving the others to go over (#3772). */
   cancelBatch: (_batchId: string) => void;
-  /** A one-line word about a pick that yielded nothing; null otherwise. */
+  /**
+   * A word about the latest pick: that it yielded nothing, or that a large
+   * export is being opened or has gone over in parts. Null otherwise.
+   */
   notice: string | null;
   /** Whether the queue is still sending, from this screen or before it was opened. */
   isSending: boolean;
@@ -100,6 +104,8 @@ export interface SeedRunController {
   isPaused: boolean;
   /** Whether the next document is waiting out a busy vault (#3770). */
   isWaitingOnVault: boolean;
+  /** Whether the run is giving a slow vault room: backing off, or paused (#3853). */
+  isCatchingUp: boolean;
   /**
    * Whether anything in this run was held back for want of the upload consent.
    *
@@ -197,7 +203,12 @@ export function useSeedRun(): SeedRunController {
   const [notice, setNotice] = useState<string | null>(null);
 
   const sendDocuments = useCallback(
-    (documents: readonly PickedDocument[]) => enqueue(documents, classification),
+    async (documents: readonly PickedDocument[]) => {
+      // A large conversation export is opened here and queued as its parts;
+      // everything else is queued exactly as it was chosen.
+      const expanded = await expandSeedExports(documents, setNotice);
+      await enqueue(expanded, classification);
+    },
     [enqueue, classification],
   );
 
@@ -229,6 +240,7 @@ export function useSeedRun(): SeedRunController {
     isSending,
     isPaused: items.some((item) => item.status === 'waiting'),
     isWaitingOnVault: items.some((item) => item.status === 'vault_waiting'),
+    isCatchingUp: items.some((item) => item.status === 'vault_catching_up'),
     needsConsent: items.some((item) => item.status === 'consent_required'),
   };
 }

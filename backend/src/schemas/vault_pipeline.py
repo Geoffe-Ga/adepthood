@@ -32,6 +32,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from domain.creek_vault import VaultPipelineStage
 from domain.vault_pipeline_status import (
     VaultDocumentStage,
     VaultFolderWriterlessReason,
@@ -224,3 +225,58 @@ class VaultPipelineResponse(BaseModel):
     vault: VaultSnapshotResponse | None
     vault_status: VaultStatusReach
     vault_unreachable: bool
+    #: The outage case's one refinement: the handshake ran out of time rather
+    #: than being refused, which is what a managed vault booting after an idle
+    #: stop looks like. ``vault_unreachable`` stays ``true`` (an older client
+    #: reads the outage it always did); a dashboard that knows this field says
+    #: the vault is waking up and reads again on its own.
+    vault_waking: bool
+
+
+class VaultPipelineRunState(enum.StrEnum):
+    """What ``POST /vault/pipeline/run`` did with a press.
+
+    One member: a refusal is never a ``202`` with a different state, it is a
+    ``409``/``503`` carrying one closed token (see the route), so the only
+    accepted answer is that a pass was queued.
+
+    Attributes:
+        STARTED: One ``on_demand`` pass over the whole ladder was queued on the
+            durable pipeline; ``GET /vault/pipeline`` follows it.
+    """
+
+    STARTED = "started"
+
+
+class VaultPipelineRunResponse(BaseModel):
+    """The answer to "Try to fix now" on the Corpus dashboard: the pass was queued."""
+
+    model_config = _CLOSED
+
+    state: VaultPipelineRunState
+
+
+class VaultPipelineStageRunState(enum.StrEnum):
+    """What ``POST /vault/pipeline/stages/{stage}/run`` did with a press.
+
+    Both members are a ``202``: either way the stage is going, and ``GET
+    /vault/pipeline`` follows it. A refusal is a ``409``/``503`` carrying one
+    closed token (see the route), never a third state.
+
+    Attributes:
+        STARTED: The stage alone was queued on the durable pipeline.
+        ALREADY_RUNNING: The stage was already queued or awaiting its answer,
+            so the press queued nothing more.
+    """
+
+    STARTED = "started"
+    ALREADY_RUNNING = "already_running"
+
+
+class VaultPipelineStageRunResponse(BaseModel):
+    """The answer to one stage row's "Retry" / "Complete": that stage is going."""
+
+    model_config = _CLOSED
+
+    stage: VaultPipelineStage
+    state: VaultPipelineStageRunState

@@ -14,11 +14,13 @@
  * be collapsed back to the trigger, so a named chord costs the writing column a
  * couple of lines rather than nineteen chips.
  */
+import { Check } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
 import styles from './JournalEntry.styles';
 
+import { IconLabel } from '@/components/IconLabel';
 import { RadioGroup } from '@/components/RadioOption';
 import { readableGlyphOn, resolveStageColor } from '@/design/tokens';
 import { STAGE_COUNT } from '@/domain/stageProgression';
@@ -37,8 +39,8 @@ export const EMPTY_CHORD: AspectChordValue = { primary: null, secondary: null };
 /** Warm, declinable copy for the collapsed trigger when nothing is named. */
 const TRIGGER_LABEL = 'Name an Aspect (optional)';
 
-/** Prefix marking the chosen chip without relying on its colour (WCAG 1.4.1). */
-const CHOSEN_MARK = '✓';
+/** A tick marks the chosen chip without relying on its colour (WCAG 1.4.1). */
+const CHOSEN_ICON = Check;
 
 /** Separator between the two voices when the collapsed trigger names a chord. */
 const CHORD_SEPARATOR = ' · ';
@@ -149,9 +151,20 @@ function AspectChip({
       accessibilityState={{ selected, disabled }}
       testID={testID}
     >
-      <Text style={labelStyle} testID={`${testID}-label`}>
-        {selected ? `${CHOSEN_MARK} ${label}` : label}
-      </Text>
+      {selected ? (
+        <IconLabel
+          icon={CHOSEN_ICON}
+          textStyle={labelStyle}
+          testID={`${testID}-label`}
+          iconTestID={`${testID}-chosen`}
+        >
+          {label}
+        </IconLabel>
+      ) : (
+        <Text style={labelStyle} testID={`${testID}-label`}>
+          {label}
+        </Text>
+      )}
     </TouchableOpacity>
   );
 }

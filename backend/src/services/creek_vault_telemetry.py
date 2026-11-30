@@ -147,6 +147,19 @@ class VaultCallTimedOutError(CreekVaultUnavailableError):
     """
 
 
+class VaultCallDroppedError(CreekVaultUnavailableError):
+    """A call left adepthood and its connection failed before any answer came back.
+
+    The upload path's sibling of :class:`VaultCallTimedOutError` (#3852). Both are
+    silence rather than an answer: a refused or reset connection, a socket
+    error. Neither says what the vault did, so the upload service can treat both
+    as a wait and resend an idempotent document, where an answered 5xx keeps
+    degrading. A subclass for the same reason the timeout is one: every existing
+    ``except CreekVaultUnavailableError`` still catches it, and telemetry still
+    counts it as unavailable through the wide type.
+    """
+
+
 # Which outcome a coded contract failure is, when the vault named a reason we
 # recognize. Only two codes earn their own outcome. ``privacy_refused`` says
 # adepthood asked for material above the ceiling it declared, whose remedy is to

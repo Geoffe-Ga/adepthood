@@ -1,5 +1,6 @@
 /* eslint-env jest */
 /* global describe, it, expect, beforeEach, jest */
+import { Lock } from 'lucide-react-native';
 import React from 'react';
 import { Image, ScrollView, StyleSheet, Text } from 'react-native';
 import { act, create } from 'react-test-renderer';
@@ -76,9 +77,18 @@ jest.mock('../../../store/useStageStore', () =>
 );
 
 // react-test-renderer ships no node types, so structurally type just the props.
-type TestNode = { props: Record<string, unknown> };
+type TestNode = { type: unknown; props: Record<string, unknown> };
 
-const isLockIcon = (node: TestNode): boolean => node.props.children === '🔒';
+const isLockIcon = (node: TestNode): boolean => node.type === Lock;
+
+/** Stands in for the drawn padlock in a reading-order list of a node's text. */
+const PADLOCK = '<padlock>';
+
+/** A node's strings and padlocks, in the order they are drawn. */
+const readingOrder = (root: ReturnType<typeof create>['root']): string[] =>
+  root
+    .findAll((node: TestNode) => isLockIcon(node) || typeof node.props.children === 'string')
+    .map((node: TestNode) => (isLockIcon(node) ? PADLOCK : (node.props.children as string)));
 
 /** Whether the first hotspot of ``stageNumber`` renders a padlock overlay. */
 const hotspotHasLock = (tree: ReturnType<typeof create>, stageNumber: number): boolean => {
@@ -1029,11 +1039,9 @@ describe('MapScreen center-cell overlay layout', () => {
     expect(flat.alignItems).toBe('center');
 
     // The lock renders before the persona text (far left of the row).
-    const texts = leftHotspot
-      .findAll((node: TestNode) => typeof node.props.children === 'string')
-      .map((node: TestNode) => node.props.children as string);
-    expect(texts.indexOf('🔒')).toBeGreaterThanOrEqual(0);
-    expect(texts.indexOf('🔒')).toBeLessThan(texts.indexOf(goldenStage(8).persona));
+    const texts = readingOrder(leftHotspot);
+    expect(texts.indexOf(PADLOCK)).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf(PADLOCK)).toBeLessThan(texts.indexOf(goldenStage(8).persona));
   });
 
   it('centers the three text lines of an unlocked left block across its height', () => {
@@ -1051,21 +1059,17 @@ describe('MapScreen center-cell overlay layout', () => {
   it('rides the padlock beside the countdown on the outer edge of a locked center cell', () => {
     mockMapState.daysUntilStage = 42;
     const tree = create(<MapScreen />);
-    const textOrder = (testID: string): string[] =>
-      tree.root
-        .findByProps({ testID })
-        .findAll((node: TestNode) => typeof node.props.children === 'string')
-        .map((node: TestNode) => node.props.children as string);
+    const textOrder = (testID: string): string[] => readingOrder(tree.root.findByProps({ testID }));
 
     // Stage 8 hugs the right corner: the countdown, then the padlock at the edge.
     const right = textOrder('stage-hotspot-8-1');
     const rightCountdown = right.findIndex((text) => text.startsWith('Opens'));
     expect(rightCountdown).toBeGreaterThanOrEqual(0);
-    expect(rightCountdown).toBeLessThan(right.indexOf('🔒'));
+    expect(rightCountdown).toBeLessThan(right.indexOf(PADLOCK));
     // Stage 7 hugs the left corner: the padlock at the edge, then the countdown.
     const left = textOrder('stage-hotspot-7-1');
-    expect(left.indexOf('🔒')).toBeGreaterThanOrEqual(0);
-    expect(left.indexOf('🔒')).toBeLessThan(left.findIndex((text) => text.startsWith('Opens')));
+    expect(left.indexOf(PADLOCK)).toBeGreaterThanOrEqual(0);
+    expect(left.indexOf(PADLOCK)).toBeLessThan(left.findIndex((text) => text.startsWith('Opens')));
   });
 
   it('groups stage 1 (Agency) label in the left corner, unlocked with no countdown', () => {

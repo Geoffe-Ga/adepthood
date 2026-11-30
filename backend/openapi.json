@@ -2073,7 +2073,7 @@
                 "type": "null"
               }
             ],
-            "description": "For vault_status vault_busy only: whole seconds to wait before sending the same document again. The vault was busy and kept nothing; the wait is the one its Retry-After named, or 30 when it named none.",
+            "description": "For the two waits only, vault_busy and vault_unresponsive: whole seconds to wait before sending the same document again. A busy vault kept nothing, and the wait is the one its Retry-After named, or 30 when it named none. An unresponsive vault never answered (a timeout or a dropped connection), so the document may or may not have arrived; resending is safe because the upload is idempotent, and the wait is 15.",
             "title": "Retry After Seconds"
           },
           "stored": {
@@ -2088,6 +2088,12 @@
             },
             "title": "Tags",
             "type": "array"
+          },
+          "vault_pass_running": {
+            "default": false,
+            "description": "For a vault destination: whether a pipeline pass (classification or linking) is queued or running over this account's vault right now. A client sending many documents slows its pace while it is, so the two do not fight over one vault. Always false for a corpus destination.",
+            "title": "Vault Pass Running",
+            "type": "boolean"
           },
           "vault_ref": {
             "anyOf": [
@@ -12552,6 +12558,10 @@
           "vault_unreachable": {
             "title": "Vault Unreachable",
             "type": "boolean"
+          },
+          "vault_waking": {
+            "title": "Vault Waking",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12561,10 +12571,72 @@
           "totals",
           "vault",
           "vault_status",
-          "vault_unreachable"
+          "vault_unreachable",
+          "vault_waking"
         ],
         "title": "VaultPipelineResponse",
         "type": "object"
+      },
+      "VaultPipelineRunResponse": {
+        "additionalProperties": false,
+        "description": "The answer to \"Try to fix now\" on the Corpus dashboard: the pass was queued.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/VaultPipelineRunState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "VaultPipelineRunResponse",
+        "type": "object"
+      },
+      "VaultPipelineRunState": {
+        "description": "What ``POST /vault/pipeline/run`` did with a press.\n\nOne member: a refusal is never a ``202`` with a different state, it is a\n``409``/``503`` carrying one closed token (see the route), so the only\naccepted answer is that a pass was queued.\n\nAttributes:\n    STARTED: One ``on_demand`` pass over the whole ladder was queued on the\n        durable pipeline; ``GET /vault/pipeline`` follows it.",
+        "enum": [
+          "started"
+        ],
+        "title": "VaultPipelineRunState",
+        "type": "string"
+      },
+      "VaultPipelineStage": {
+        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has five stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    TEMPORAL: The cheap linker stage.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
+        "enum": [
+          "classify",
+          "temporal",
+          "embeddings",
+          "eddies",
+          "threads"
+        ],
+        "title": "VaultPipelineStage",
+        "type": "string"
+      },
+      "VaultPipelineStageRunResponse": {
+        "additionalProperties": false,
+        "description": "The answer to one stage row's \"Retry\" / \"Complete\": that stage is going.",
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/VaultPipelineStage"
+          },
+          "state": {
+            "$ref": "#/components/schemas/VaultPipelineStageRunState"
+          }
+        },
+        "required": [
+          "stage",
+          "state"
+        ],
+        "title": "VaultPipelineStageRunResponse",
+        "type": "object"
+      },
+      "VaultPipelineStageRunState": {
+        "description": "What ``POST /vault/pipeline/stages/{stage}/run`` did with a press.\n\nBoth members are a ``202``: either way the stage is going, and ``GET\n/vault/pipeline`` follows it. A refusal is a ``409``/``503`` carrying one\nclosed token (see the route), never a third state.\n\nAttributes:\n    STARTED: The stage alone was queued on the durable pipeline.\n    ALREADY_RUNNING: The stage was already queued or awaiting its answer,\n        so the press queued nothing more.",
+        "enum": [
+          "started",
+          "already_running"
+        ],
+        "title": "VaultPipelineStageRunState",
+        "type": "string"
       },
       "VaultPipelineTotalsResponse": {
         "additionalProperties": false,
@@ -12882,14 +12954,15 @@
         "type": "string"
       },
       "VaultUploadStatus": {
-        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.",
+        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.\n\n``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and\nno answer came back: the upload timed out or its connection dropped, or the\ncapability probe before it timed out. It is ambiguous where ``VAULT_BUSY``\nis not, because the vault may have kept the document and lost only its\nreply. But the upload is idempotent by ``external_id``, so it is answered\nas a wait, with ``retry_after_seconds``, and the caller sends the same\ndocument again. It is apart from ``DEGRADED`` because that one settles\nthe document. A starved vault answers nothing at all, and settling each\ndocument while sending the next at full pace is how the 2026-11-29\nincident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.",
         "enum": [
           "accepted",
           "vault_unavailable",
           "capability_unsupported",
           "degraded",
           "vault_busy",
-          "unsupported_source"
+          "unsupported_source",
+          "vault_unresponsive"
         ],
         "title": "VaultUploadStatus",
         "type": "string"
@@ -24560,7 +24633,7 @@
         ]
       },
       "patch": {
-        "description": "Patch ``message`` / ``title`` / ``status`` on the caller's own entry.\n\nScoped to the caller's non-deleted rows: a missing id, a soft-deleted row, or\nanother user's entry all resolve to 404 (enumeration-safe). Editing the body\nre-sanitizes it and invokes the marginalia re-anchor seam; ``updated_at`` is\nrefreshed.\n\nThe account barrier is taken on the re-ingesting branch alone. The other\nbranch changes a title or a status and dials nothing, so ordering it against\nan erasure would buy no confidentiality and would put a lock on the cheapest\nPATCH the client makes.\n\nA re-ingesting edit hands the vault changed writing just as a create does,\nso its classification pass may carry the optional ``X-LLM-API-Key`` under\nthe same rule as :func:`create_journal_entry` (#3437): relayed only to that\npass and only when the vault advertised the vendor. A PATCH that re-ingests\nnothing dials nothing, so it relays nothing.",
+        "description": "Patch ``message`` / ``title`` / ``status`` on the caller's own entry.\n\nScoped to the caller's non-deleted rows: a missing id, a soft-deleted row, or\nanother user's entry all resolve to 404 (enumeration-safe). Editing the body\nre-sanitizes it and invokes the marginalia re-anchor seam; ``updated_at`` is\nrefreshed.\n\nThe account barrier is taken on the re-ingesting branch alone. The other\nbranch changes a title or a status and dials nothing, so ordering it against\nan erasure would buy no confidentiality and would put a lock on the cheapest\nPATCH the client makes.\n\nA re-ingesting edit hands the vault changed writing just as a create does,\nso its classification pass may carry the optional ``X-LLM-API-Key`` under\nthe same rule as :func:`create_journal_entry` (#3437): relayed only to that\npass and only when the vault advertised the vendor.\n\n**Only the Finish classifies (#3859).** The client's Finish write is the\none PATCH that carries ``status: \"finished\"``; an autosave sends the body\nand title alone. A Finish asks the vault to classify this entry's own\nfragments and nothing else, after its re-ingest when it carries a body, or\non its own when it carries only the status of an entry already in the\nvault (a capture's create-then-finish). An autosave replicates and starts\nno pipeline stage. A PATCH that neither re-ingests nor finishes dials\nnothing, so it relays nothing.",
         "operationId": "update_journal_entry_journal__entry_id__patch",
         "parameters": [
           {
@@ -37041,6 +37114,16 @@
             },
             "description": "No such resource -- or none this caller is allowed to see."
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -37060,9 +37143,267 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Read Vault Pipeline Status",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/pipeline/run": {
+      "post": {
+        "description": "Queue one whole-ladder pass over this account's own vault, now (\"Try to fix now\").\n\nReturns once the pass is handed to the durable pipeline; the climb itself\nruns off-request, and ``GET /vault/pipeline`` shows it going.",
+        "operationId": "run_vault_pipeline_vault_pipeline_run_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPipelineRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Run Vault Pipeline",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/pipeline/stages/{stage}/run": {
+      "post": {
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.",
+        "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VaultPipelineStage"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPipelineStageRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Run Vault Pipeline Stage",
         "tags": [
           "vault"
         ]

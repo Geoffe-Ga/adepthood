@@ -1,10 +1,12 @@
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
+import { ArrowRight } from 'lucide-react-native';
 import React from 'react';
 import { Animated, Pressable, Text } from 'react-native';
 
 import { journalHeroStyles as s } from './JournalHero.styles';
 
+import { IconLabel } from '@/components/IconLabel';
 import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 import { useEntrance } from '@/hooks/useEntrance';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
@@ -64,7 +66,14 @@ const JournalHero = (): React.JSX.Element => {
           testID="journal-hero-position"
         >
           <Text style={s.positionText}>{text}</Text>
-          <Text style={s.positionCue}>{MAP_HINT} →</Text>
+          <IconLabel
+            icon={ArrowRight}
+            side="trailing"
+            textStyle={s.positionCue}
+            style={s.positionCueRow}
+          >
+            {MAP_HINT}
+          </IconLabel>
         </Pressable>
       </ShowcaseCard>
     </Animated.View>

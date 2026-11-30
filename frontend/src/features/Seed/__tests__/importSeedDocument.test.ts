@@ -362,6 +362,8 @@ describe('one attempt, as the run sees it', () => {
       status: 'rate_limited',
       answered: false,
       retryAfterSeconds: 12,
+      sent: true,
+      passRunning: false,
     });
   });
 
@@ -381,6 +383,8 @@ describe('one attempt, as the run sees it', () => {
       status: 'ingested',
       answered: true,
       retryAfterSeconds: null,
+      sent: true,
+      passRunning: false,
     });
     await expect(attemptSeedDocument(document(), 'personal')).resolves.toMatchObject({
       status: 'failed',
@@ -404,7 +408,13 @@ describe('one attempt, as the run sees it', () => {
         document({ name: '141234.my-post.opens.csv', skipped: 'subscriber_data' }),
         'personal',
       ),
-    ).resolves.toEqual({ status: 'subscriber_data', answered: false, retryAfterSeconds: null });
+    ).resolves.toEqual({
+      status: 'subscriber_data',
+      answered: false,
+      retryAfterSeconds: null,
+      sent: false,
+      passRunning: false,
+    });
     expect(mocked.__fileBase64).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
@@ -412,8 +422,54 @@ describe('one attempt, as the run sees it', () => {
   test('counts nothing for a document refused on device', async () => {
     await expect(
       attemptSeedDocument(document({ name: 'x.exe', seedable: false }), 'personal'),
-    ).resolves.toEqual({ status: 'unsupported_format', answered: false, retryAfterSeconds: null });
+    ).resolves.toEqual({
+      status: 'unsupported_format',
+      answered: false,
+      retryAfterSeconds: null,
+      sent: false,
+      passRunning: false,
+    });
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('an unresponsive vault (#3852)', () => {
+  function reply(body: Record<string, unknown>) {
+    return accepted(202, {
+      destination: 'vault',
+      stored: false,
+      vault_ref: null,
+      tags: [],
+      corpus_status: null,
+      fragment_id: null,
+      message: 'slow',
+      ...body,
+    });
+  }
+
+  test('hands the run its wait, and counts toward the pace: the request reached the limiter', async () => {
+    mockFetch.mockReturnValue(
+      reply({ vault_status: 'vault_unresponsive', retry_after_seconds: 15 }),
+    );
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toEqual({
+      status: 'vault_unresponsive',
+      answered: true,
+      retryAfterSeconds: 15,
+      sent: true,
+      passRunning: false,
+    });
+  });
+
+  test('carries the word that a pass is going over the vault (#3855)', async () => {
+    mockFetch.mockReturnValue(
+      reply({ stored: true, vault_status: 'accepted', vault_pass_running: true }),
+    );
+
+    await expect(attemptSeedDocument(document(), 'personal')).resolves.toMatchObject({
+      status: 'ingested',
+      passRunning: true,
+    });
   });
 });
 
@@ -439,6 +495,8 @@ describe('a busy vault (#3770)', () => {
       status: 'vault_busy',
       answered: false,
       retryAfterSeconds: 7,
+      sent: true,
+      passRunning: false,
     });
   });
 
@@ -447,7 +505,13 @@ describe('a busy vault (#3770)', () => {
 
     const attempt = await attemptSeedDocument(document(), 'personal');
 
-    expect(attempt).toEqual({ status: 'vault_busy', answered: false, retryAfterSeconds: null });
+    expect(attempt).toEqual({
+      status: 'vault_busy',
+      answered: false,
+      retryAfterSeconds: null,
+      sent: true,
+      passRunning: false,
+    });
   });
 
   test('sends the run id with the document, and none when there is no run', async () => {

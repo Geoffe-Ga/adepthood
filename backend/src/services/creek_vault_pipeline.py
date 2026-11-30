@@ -65,12 +65,10 @@ from functools import partial
 from typing import Final, cast
 from uuid import uuid4
 
-from sqlalchemy import case, delete, func, text, update
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import func, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlmodel import SQLModel, col, select
+from sqlmodel import col, select
 
 from domain.creek_vault import (
     CreekCapability,
@@ -83,6 +81,7 @@ from domain.creek_vault import (
     CreekVaultPipelineClient,
     CreekVaultUnavailableError,
     VaultClassificationPass,
+    VaultJobFailureCode,
     VaultLinkPass,
     VaultLinkStage,
     VaultPipelineJob,
@@ -94,7 +93,23 @@ from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.account_egress_barrier import account_is_live, hold_account
-from services.advisory_lock_namespaces import CLASSIFICATION_SCHEDULER_LOCK_NAMESPACE
+from services.creek_vault_pipeline_hold import defer_stages, linker_may_go, refused_busy
+from services.creek_vault_pipeline_join import NOTHING_REACHED as _NOTHING_REACHED
+from services.creek_vault_pipeline_join import StageContext as _StageContext
+from services.creek_vault_pipeline_join import active_classification as _active_classification
+from services.creek_vault_pipeline_join import consume_follow_up as _consume_follow_up
+from services.creek_vault_pipeline_join import (
+    intent_for_queued_stage as _intent_for_queued_stage,
+)
+from services.creek_vault_pipeline_join import (
+    join_active_classification as _join_active_classification,
+)
+from services.creek_vault_pipeline_join import (
+    lock_classification_scheduler as _lock_classification_scheduler,
+)
+from services.creek_vault_pipeline_join import pending_follow_up as _pending_follow_up
+from services.creek_vault_pipeline_join import pipeline_pass_in_flight
+from services.creek_vault_pipeline_join import record as _record
 from services.creek_vault_pipeline_lease import ContinuationLease as _ContinuationLease
 from services.creek_vault_pipeline_lease import (
     ContinuationOwnershipLostError as _ContinuationOwnershipLostError,
@@ -123,11 +138,11 @@ from services.creek_vault_pipeline_results import (
 )
 from services.creek_vault_pipeline_scope import (
     LADDER,
+    LONG_JOB_POLL_CEILING_SECONDS,
+    WINDOW_FREE_TRIGGERS,
     VaultPipelineTrigger,
     due_stages,
-    kept_or_deeper,
     stages_to_run,
-    stronger_scope_expression,
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
@@ -141,7 +156,7 @@ from services.vault_classification_key import (
 #: Re-exported: the ladder and its occasions moved to
 #: :mod:`services.creek_vault_pipeline_scope` (#3773), and every caller that
 #: drives a pass names them from here.
-__all__ = ["LADDER", "VaultPipelineTrigger"]
+__all__ = ["LADDER", "VaultPipelineTrigger", "pipeline_pass_in_flight"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -288,9 +303,12 @@ _JOB_POLL_MAX_SECONDS = 5.0
 
 # A durable job may legitimately outlive either originating HTTP request, but
 # one that reports queued/running forever must not own the user's in-process
-# continuation slot forever. Thirty minutes accommodates cold local model and
-# embedding passes; reaching it records ambiguity without admitting a duplicate.
-_JOB_RECONCILIATION_BUDGET_SECONDS = 30 * 60
+# continuation slot forever. The ceiling is the shared multi-hour one
+# (:data:`~services.creek_vault_pipeline_scope.LONG_JOB_POLL_CEILING_SECONDS`,
+# which says why); the cadence above stays at most five seconds throughout,
+# because those polls are the proxied traffic that keeps a managed vault up.
+# Reaching it records ambiguity without admitting a duplicate.
+_JOB_RECONCILIATION_BUDGET_SECONDS = LONG_JOB_POLL_CEILING_SECONDS
 
 # A startup worker atomically leases each persisted run before it builds a
 # client or touches Creek. The heartbeat keeps long cold-model jobs owned while
@@ -305,6 +323,20 @@ _RESUME_CLAIM_HEARTBEAT_SECONDS = 30.0
 _MAX_STAGE_ATTEMPTS = 3
 _RETRY_INITIAL_SECONDS = 1.0
 _RETRY_MAX_SECONDS = 30.0
+
+# A job the vault admitted and later reported ``failed`` with no reason is,
+# among other things, the wire shape of a job lost to a dead worker. Creek
+# rewrites a queued or running record that no live worker owns as ``failed``,
+# ``failure_reason: worker_lost``, ``failure_code: null``. On 2026-11-29 that
+# worker died because a whole-corpus classification ran a 1 GB vault out of
+# memory, and the one-second transient retry above resubmitted the same pass
+# onto the restarted, still-starved vault 53 seconds later: OOM, restart,
+# re-admit, OOM (#3854). So such a resubmit waits out a cooldown measured in
+# minutes rather than seconds, doubling and capped, before the same
+# whole-corpus pass is admitted again. A ``busy`` failure is an answer that
+# names its cause and keeps the short retry.
+_LOST_JOB_COOLDOWN_INITIAL_SECONDS = 5 * 60.0
+_LOST_JOB_COOLDOWN_MAX_SECONDS = 30 * 60.0
 _BACKGROUND_STAGE_BUDGET_SECONDS = 60.0
 
 _TaskKey = tuple[int, VaultPipelineStage]
@@ -378,10 +410,14 @@ async def _latest_attempt_per_stage(session: AsyncSession, user_id: int) -> list
     no bound chosen against an assumed write rate. It answers at most one row
     per rung, whatever the account's history, and the composite index over
     ``(user_id, stage, id)`` is the one it walks.
+
+    A ``deferred`` row is not an attempt -- nothing was sent -- so it is not
+    read here, and a held-back rung stays due.
     """
     newest = (
         select(func.max(col(VaultPipelineRun.id)))
         .where(col(VaultPipelineRun.user_id) == user_id)
+        .where(col(VaultPipelineRun.outcome) != VaultPipelineOutcome.DEFERRED.value)
         .group_by(col(VaultPipelineRun.stage))
     )
     result = await session.execute(
@@ -416,105 +452,8 @@ async def _classification_has_landed(session: AsyncSession, user_id: int) -> boo
     return result.first() is not None
 
 
-_NOTHING_REACHED = _StageCounts()
-
-
-@dataclass(frozen=True)
-class _StageContext:
-    """The persisted identity shared by every attempt at one logical rung."""
-
-    user_id: int
-    stage: VaultPipelineStage
-    trigger: VaultPipelineTrigger
-    resume_claim_id: str | None = None
-
-
-def _record(
-    session: AsyncSession,
-    context: _StageContext,
-    outcome: VaultPipelineOutcome,
-    counts: _StageCounts = _NOTHING_REACHED,
-) -> VaultPipelineRun:
-    """Stage one attempt's row and hand it back. The caller owns the commit."""
-    claimed_at = datetime.now(UTC) if context.resume_claim_id is not None else None
-    run = VaultPipelineRun(
-        user_id=context.user_id,
-        stage=context.stage.value,
-        trigger=context.trigger.value,
-        outcome=outcome.value,
-        attempt_count=0 if outcome is VaultPipelineOutcome.QUEUED else 1,
-        resume_claim_id=context.resume_claim_id,
-        resume_claimed_at=claimed_at,
-        fragments_seen=counts.seen,
-        fragments_touched=counts.touched,
-        fragments_lost=counts.lost,
-    )
-    session.add(run)
-    return run
-
-
-async def _lock_classification_scheduler(session: AsyncSession, user_id: int) -> None:
-    """Serialize run admission and terminalization for one PostgreSQL user.
-
-    The lock is transaction-scoped, so every caller releases it by committing
-    the scheduling mutation that it protects.  SQLite's deterministic writer
-    queue supplies the equivalent test-only serialization.
-    """
-    if session.get_bind().dialect.name != "postgresql":
-        return
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:namespace, :user_id)"),
-        {
-            "namespace": CLASSIFICATION_SCHEDULER_LOCK_NAMESPACE,
-            "user_id": user_id,
-        },
-    )
-
-
-async def _persist_follow_up_intent(
-    session: AsyncSession,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-) -> None:
-    """Durably merge one post-snapshot write into the per-user intent row."""
-    table = SQLModel.metadata.tables["vaultpipelinefollowup"]
-    insert = (
-        postgresql_insert(table)
-        if session.get_bind().dialect.name == "postgresql"
-        else sqlite_insert(table)
-    )
-    incoming = trigger.value
-    merged = kept_or_deeper(table.c.trigger, trigger)
-    statement = insert.values(user_id=user_id, trigger=incoming).on_conflict_do_update(
-        index_elements=[table.c.user_id],
-        set_={"trigger": merged},
-    )
-    await session.execute(statement)
-    # The marker must be visible while a terminalizer owns the run row.  Keeping
-    # it in the later, potentially blocking UPDATE transaction recreates the
-    # finish-vs-join deadlock this table exists to break.
-    await session.commit()
-
-
-async def _pending_follow_up(
-    session: AsyncSession,
-    user_id: int,
-    *,
-    for_update: bool = False,
-) -> VaultPipelineFollowUp | None:
-    """Read the content-free follow-up marker for ``user_id``."""
-    statement = select(VaultPipelineFollowUp).where(col(VaultPipelineFollowUp.user_id) == user_id)
-    if for_update:
-        statement = statement.with_for_update()
-    result = await session.execute(statement)
-    return result.scalars().one_or_none()
-
-
-async def _consume_follow_up(session: AsyncSession, user_id: int) -> None:
-    """Delete a marker once an unadmitted queued run carries its scope."""
-    await session.execute(
-        delete(VaultPipelineFollowUp).where(col(VaultPipelineFollowUp.user_id) == user_id)
-    )
+#: What a retry-exhausted run reached when its last answer said ``busy``.
+_BUSY_THROUGHOUT = _StageCounts(failure_code=VaultJobFailureCode.BUSY)
 
 
 async def _perform(
@@ -556,6 +495,9 @@ class _RunResult:
 
     run_id: int
     outcome: VaultPipelineOutcome
+    #: The attempt left in flight was refused ``busy``: Creek answered, and
+    #: wrote nothing, so the run is not ambiguous for it.
+    busy: bool = False
 
 
 def _finish_run(
@@ -887,6 +829,21 @@ _DEFINITIVE_REFUSALS: tuple[type[Exception], ...] = (
 )
 
 
+def _answered_busy(exc: BaseException, stage: VaultPipelineStage) -> bool:
+    """Whether a synchronous rung's refusal was a busy answer, not a lost one.
+
+    Only a synchronous linker: a job-admitting submit (:data:`_JOB_ADMITTING_STAGES`)
+    may have created its job before any answer, so its refusal stays
+    unanswered -- an earlier admission may have landed labels.
+    """
+    return stage not in _JOB_ADMITTING_STAGES and refused_busy(exc)
+
+
+def _unanswered_or_busy(exc: BaseException, stage: VaultPipelineStage) -> _RefusedBusy | None:
+    """A resubmit that raised: answered ``busy`` (:data:`_REFUSED_BUSY`), or unanswered."""
+    return _REFUSED_BUSY if _answered_busy(exc, stage) else None
+
+
 def _refusal_event(exc: Exception) -> str:
     """The log event for a definitive refusal, naming an operator suspension apart."""
     if isinstance(exc, VaultSendSuspendedError):
@@ -915,12 +872,14 @@ async def _attempt_committed_run(
             _NOTHING_REACHED,
         )
         return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.FAILED)
-    except (CreekVaultError, TimeoutError):
+    except (CreekVaultError, TimeoutError) as exc:
         _LOGGER.info(
             _pending_admission_event(run, stage),
             extra={"stage": stage.value},
         )
-        return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED)
+        return _RunResult(
+            run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED, busy=_answered_busy(exc, stage)
+        )
     if _poll_needs_reconciliation(run, outcome, counts):
         return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED)
     await _commit_finished_run(session, run, outcome, counts)
@@ -956,7 +915,7 @@ async def _start_queued_run(
     if run.id is None:
         raise RuntimeError("persisted vault pipeline run has no id")
     await _lock_classification_scheduler(session, run.user_id)
-    pending = await _pending_follow_up(session, run.user_id, for_update=True)
+    pending = await _intent_for_queued_stage(session, run.user_id, stage)
     trigger = _strongest_trigger(
         run.trigger,
         None if pending is None else pending.trigger,
@@ -1041,14 +1000,31 @@ async def _poll_until_terminal(
         return None
 
 
-async def _back_off(run: VaultPipelineRun) -> None:
-    """Leave the account available during retry delay, skipping exhausted work."""
-    delay = min(
-        _RETRY_INITIAL_SECONDS * (2 ** (run.attempt_count - 1)),
-        _RETRY_MAX_SECONDS,
-    )
+def _retry_delay_seconds(attempt_count: int, *, lost: bool) -> float:
+    """How long to wait before admission ``attempt_count + 1`` of one stage run.
+
+    Exponential and capped in both regimes. A transient refusal waits seconds.
+    A job that came back failed with no reason (``lost``, possibly a dead
+    worker) waits minutes, so a vault that just restarted out of memory is not
+    handed the same pass at once (#3854).
+    """
+    exponent = 2.0 ** (attempt_count - 1)
+    if lost:
+        return min(_LOST_JOB_COOLDOWN_INITIAL_SECONDS * exponent, _LOST_JOB_COOLDOWN_MAX_SECONDS)
+    return min(_RETRY_INITIAL_SECONDS * exponent, _RETRY_MAX_SECONDS)
+
+
+async def _back_off(run: VaultPipelineRun, *, lost: bool = False) -> None:
+    """Leave the account available during retry delay, skipping exhausted work.
+
+    Runs only off-request, inside a continuation whose resume claim is kept
+    alive by its own heartbeat, and with no pooled connection held, so a
+    cooldown of minutes costs the account nothing but the wait. Its row stays
+    ``attempted`` throughout, which is what makes every other trigger join it
+    rather than admit a second pass meanwhile.
+    """
     if run.attempt_count < _MAX_STAGE_ATTEMPTS:
-        await asyncio.sleep(delay)
+        await asyncio.sleep(_retry_delay_seconds(run.attempt_count, lost=lost))
 
 
 async def _retry_once(
@@ -1056,16 +1032,18 @@ async def _retry_once(
     client: CreekVaultPipelineClient,
     run: VaultPipelineRun,
     stage: VaultPipelineStage,
-    *,
-    ambiguous: bool,
-) -> tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob | VaultPipelineOutcome | None:
+    state: _Reconciliation,
+) -> _RetryResult:
     """Back off, then recheck and publish one admission under the account fence.
 
     A stale continuation can reach this point while a foreground request is
     admitting the same queued row. No retry metadata may change before that
     request releases its barrier with the handle durably published.
+
+    A resubmit the vault refuses ``busy`` answers :data:`_REFUSED_BUSY` rather
+    than ``None``: it was answered, so it adds no doubt about what landed.
     """
-    await _back_off(run)
+    await _back_off(run, lost=state.lost)
     async with _ordered_dial():
         await _refresh_owned_run(session, run)
         if run.outcome != VaultPipelineOutcome.ATTEMPTED.value:
@@ -1077,17 +1055,20 @@ async def _retry_once(
             await session.commit()
             return job
         if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
-            return await _finish_exhausted_run(session, run, ambiguous=ambiguous)
+            return await _finish_exhausted_run(session, run, state)
         run.attempt_count += 1
         run.job_id = None
         session.add(run)
         await session.commit()
         try:
             return await _submit_and_record(
-                session, client, run, _Admission(stage, _BACKGROUND_STAGE_BUDGET_SECONDS, ambiguous)
+                session,
+                client,
+                run,
+                _Admission(stage, _BACKGROUND_STAGE_BUDGET_SECONDS, state.ambiguous),
             )
-        except (CreekVaultUnavailableError, TimeoutError):
-            return None
+        except (CreekVaultUnavailableError, TimeoutError) as exc:
+            return _unanswered_or_busy(exc, stage)
 
 
 async def _land_result(
@@ -1110,6 +1091,26 @@ class _Reconciliation:
 
     job: VaultPipelineJob | None
     ambiguous: bool
+    #: The latest answer -- a failed job or a refused resubmit -- said ``busy``.
+    busy: bool = False
+    #: The latest answer was an admitted job that came back failed with no
+    #: reason -- how a job lost to a dead worker reads (#3854).
+    lost: bool = False
+
+
+class _RefusedBusy:
+    """The marker a resubmit the vault refused ``busy`` answers with."""
+
+
+_REFUSED_BUSY: Final = _RefusedBusy()
+
+_RetryResult = (
+    tuple[VaultPipelineOutcome, _StageCounts]
+    | VaultPipelineJob
+    | VaultPipelineOutcome
+    | _RefusedBusy
+    | None
+)
 
 
 async def _clear_job(session: AsyncSession, run: VaultPipelineRun) -> None:
@@ -1124,22 +1125,32 @@ async def _clear_job(session: AsyncSession, run: VaultPipelineRun) -> None:
 async def _finish_exhausted_run(
     session: AsyncSession,
     run: VaultPipelineRun,
-    *,
-    ambiguous: bool,
+    state: _Reconciliation,
 ) -> VaultPipelineOutcome:
-    """Close a retry-exhausted row without inventing certainty."""
-    outcome = VaultPipelineOutcome.AMBIGUOUS if ambiguous else VaultPipelineOutcome.FAILED
-    await _commit_finished_run(session, run, outcome, _NOTHING_REACHED)
-    return outcome
+    """Close a retry-exhausted row without inventing certainty, or losing a reason.
+
+    An unanswered attempt anywhere in the run leaves it ``ambiguous`` and
+    uncoded. Otherwise it failed, and when the last answer was ``busy`` the
+    row says so, so the dashboard can say the Corpus was busy rather than
+    nothing at all.
+    """
+    if state.ambiguous:
+        await _commit_finished_run(session, run, VaultPipelineOutcome.AMBIGUOUS, _NOTHING_REACHED)
+        return VaultPipelineOutcome.AMBIGUOUS
+    counts = _BUSY_THROUGHOUT if state.busy else _NOTHING_REACHED
+    await _commit_finished_run(session, run, VaultPipelineOutcome.FAILED, counts)
+    return VaultPipelineOutcome.FAILED
 
 
 def _continue_after_retry(
-    retried: tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob | None,
+    retried: tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob | _RefusedBusy | None,
     state: _Reconciliation,
 ) -> VaultPipelineOutcome | _Reconciliation:
     """Advance after the retry already published its handle or terminal answer."""
     if retried is None:
         return _Reconciliation(job=None, ambiguous=True)
+    if isinstance(retried, _RefusedBusy):
+        return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=True)
     if isinstance(retried, VaultPipelineJob):
         return _Reconciliation(job=retried, ambiguous=state.ambiguous)
     return retried[0]
@@ -1150,9 +1161,8 @@ async def _reconcile_existing_job(
     client: CreekVaultPipelineClient,
     run: VaultPipelineRun,
     job: VaultPipelineJob,
-    *,
-    ambiguous: bool,
-) -> VaultPipelineOutcome | None:
+    state: _Reconciliation,
+) -> VaultPipelineOutcome | _Reconciliation:
     """Poll off-pool, then land, retire, or bound one persisted job.
 
     Callers normally arrive immediately after a commit, but reconciliation is a
@@ -1163,12 +1173,27 @@ async def _reconcile_existing_job(
     await session.commit()
     polled = await _poll_until_terminal(client, job)
     if polled is None:
-        return await _finish_exhausted_run(session, run, ambiguous=True)
+        return await _finish_exhausted_run(session, run, replace(state, ambiguous=True))
     spent = run.attempt_count >= _MAX_STAGE_ATTEMPTS
-    if _lands_polled_job(polled, attempts_spent=spent, ambiguous=ambiguous):
+    if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
-    return None
+    return _after_failed_poll(polled, state)
+
+
+def _after_failed_poll(
+    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob, state: _Reconciliation
+) -> _Reconciliation:
+    """What the retry carries forward from a job that came back failed.
+
+    ``busy`` when the vault named lock contention. ``lost`` when it named
+    nothing, which is how a job lost to a dead worker reads, and that earns the
+    long cooldown before the same pass is resubmitted (#3854).
+    """
+    failed_job = polled if isinstance(polled, VaultPipelineJob) else None
+    busy = failed_job is not None and failed_job.failure_code is VaultJobFailureCode.BUSY
+    lost = failed_job is not None and failed_job.failure_code is None
+    return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=busy, lost=lost)
 
 
 async def _reconciliation_step(
@@ -1180,12 +1205,11 @@ async def _reconciliation_step(
 ) -> VaultPipelineOutcome | _Reconciliation:
     """Advance one poll-or-admit transition of a logical stage run."""
     if state.job is not None:
-        outcome = await _reconcile_existing_job(
-            session, client, run, state.job, ambiguous=state.ambiguous
-        )
-        if outcome is not None:
-            return outcome
-    retried = await _retry_once(session, client, run, stage, ambiguous=state.ambiguous)
+        settled = await _reconcile_existing_job(session, client, run, state.job, state)
+        if isinstance(settled, VaultPipelineOutcome):
+            return settled
+        state = settled
+    retried = await _retry_once(session, client, run, stage, state)
     if isinstance(retried, VaultPipelineOutcome):
         return retried
     return _continue_after_retry(retried, state)
@@ -1221,13 +1245,24 @@ async def _prepare_reconciliation(
     return run
 
 
+def _first_reconciliation(job: VaultPipelineJob | None, *, busy: bool) -> _Reconciliation:
+    """Where reconciliation starts: a lost answer is ambiguous; a busy refusal was an answer."""
+    return _Reconciliation(job=job, ambiguous=job is None and not busy, busy=busy)
+
+
 async def _reconcile_run(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
     run_id: int,
     stage: VaultPipelineStage,
+    *,
+    busy: bool = False,
 ) -> VaultPipelineOutcome | None:
-    """Poll or retry one in-flight row until counts land or retries exhaust."""
+    """Poll or retry one in-flight row until counts land or retries exhaust.
+
+    ``busy`` says the attempt left in flight was refused busy: answered, so it
+    does not make the run ambiguous the way a lost answer does.
+    """
     run = await session.get(VaultPipelineRun, run_id)
     if run is None:
         return VaultPipelineOutcome.AMBIGUOUS
@@ -1239,171 +1274,10 @@ async def _reconcile_run(
         return prepared
     await session.commit()
     job = _job_from_run(run, stage)
-    state: VaultPipelineOutcome | _Reconciliation = _Reconciliation(
-        job=job,
-        ambiguous=job is None,
-    )
+    state: VaultPipelineOutcome | _Reconciliation = _first_reconciliation(job, busy=busy)
     while isinstance(state, _Reconciliation):
         state = await _reconciliation_step(session, client, run, stage, state)
     return state
-
-
-@dataclass(frozen=True)
-class _ClassificationJoin:
-    """Result of joining a snapshot, including work this caller must start."""
-
-    joined: bool
-    queued: VaultPipelineRun | None = None
-
-
-async def _observe_active_snapshot(
-    session: AsyncSession,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-) -> tuple[str | None, str | None] | None:
-    """Persist intent for the active run and return its immutable scope values."""
-    observed = await _active_classification(session, user_id)
-    if observed is None:
-        return None
-    snapshot = observed.trigger, observed.follow_up_trigger
-    await session.commit()
-    await _persist_follow_up_intent(session, user_id, trigger)
-    return snapshot
-
-
-async def _finish_active_join(
-    session: AsyncSession,
-    user_id: int,
-    active: VaultPipelineRun | None,
-) -> _ClassificationJoin | None:
-    """Commit an active-row join, consuming intent when admission is still pending."""
-    if active is None:
-        return None
-    queued = active if active.outcome == VaultPipelineOutcome.QUEUED.value else None
-    if queued is not None:
-        await _consume_follow_up(session, user_id)
-    await session.commit()
-    return _ClassificationJoin(joined=True, queued=queued)
-
-
-async def _materialize_missed_join(
-    session: AsyncSession,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-    observed_scope: tuple[str | None, str | None],
-) -> _ClassificationJoin:
-    """Create the queue when the observed run terminalized before the join."""
-    pending = await _pending_follow_up(session, user_id, for_update=True)
-    successor_scope = _strongest_trigger(
-        *observed_scope,
-        trigger.value,
-        None if pending is None else pending.trigger,
-    )
-    queued = _record(
-        session,
-        _StageContext(
-            user_id=user_id,
-            stage=VaultPipelineStage.CLASSIFY,
-            trigger=successor_scope,
-        ),
-        VaultPipelineOutcome.QUEUED,
-    )
-    await _consume_follow_up(session, user_id)
-    await session.commit()
-    return _ClassificationJoin(joined=True, queued=queued)
-
-
-async def _join_active_classification(
-    session: AsyncSession,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-) -> _ClassificationJoin:
-    """Persist that this write is not covered by an admitted shared snapshot.
-
-    An ``attempted`` row has already crossed the admission boundary, so a write
-    joining it requests one later pass without rewriting the active pass's
-    provenance.  A ``queued`` row has not opened a socket yet; a write joining
-    that promise is safely coalesced into it, with document-import scope winning
-    over journal scope.
-
-    The first read establishes whether this successful write arrived while a
-    snapshot was active.  If so, its scope is committed to the separate intent
-    row *before* this function waits on the per-user scheduler lock.  A
-    terminalizer can therefore consume that intent even while it owns the run
-    row; if it committed first, this writer materializes the durable queue.
-
-    This ordering is specifically stronger than one conditional PostgreSQL
-    ``UPDATE``. Under READ COMMITTED a statement that found an attempted row,
-    waited on its lock, and then saw it become terminal does not rescan for a
-    successor inserted after its original statement snapshot.
-    """
-    observed_scope = await _observe_active_snapshot(session, user_id, trigger)
-    if observed_scope is None:
-        return _ClassificationJoin(joined=False)
-
-    await _lock_classification_scheduler(session, user_id)
-    stronger_scope = stronger_scope_expression(trigger)
-    joined = await session.execute(
-        update(VaultPipelineRun)
-        .where(col(VaultPipelineRun.user_id) == user_id)
-        .where(col(VaultPipelineRun.stage) == VaultPipelineStage.CLASSIFY.value)
-        .where(
-            col(VaultPipelineRun.outcome).in_(
-                (
-                    VaultPipelineOutcome.QUEUED.value,
-                    VaultPipelineOutcome.ATTEMPTED.value,
-                )
-            )
-        )
-        .values(
-            trigger=case(
-                (
-                    col(VaultPipelineRun.outcome) == VaultPipelineOutcome.QUEUED.value,
-                    stronger_scope,
-                ),
-                else_=col(VaultPipelineRun.trigger),
-            ),
-            follow_up_trigger=case(
-                (
-                    col(VaultPipelineRun.outcome) == VaultPipelineOutcome.ATTEMPTED.value,
-                    stronger_scope,
-                ),
-                else_=col(VaultPipelineRun.follow_up_trigger),
-            ),
-        )
-        .returning(VaultPipelineRun)
-    )
-    active = joined.scalars().one_or_none()
-    finished = await _finish_active_join(session, user_id, active)
-    if finished is not None:
-        return finished
-    return await _materialize_missed_join(
-        session,
-        user_id,
-        trigger,
-        observed_scope,
-    )
-
-
-async def _active_classification(
-    session: AsyncSession,
-    user_id: int,
-) -> VaultPipelineRun | None:
-    """Return the one queued or attempted classification for this account."""
-    result = await session.execute(
-        select(VaultPipelineRun)
-        .where(col(VaultPipelineRun.user_id) == user_id)
-        .where(col(VaultPipelineRun.stage) == VaultPipelineStage.CLASSIFY.value)
-        .where(
-            col(VaultPipelineRun.outcome).in_(
-                (
-                    VaultPipelineOutcome.QUEUED.value,
-                    VaultPipelineOutcome.ATTEMPTED.value,
-                )
-            )
-        )
-    )
-    return result.scalars().one_or_none()
 
 
 async def _scope_after_classification(
@@ -1557,7 +1431,9 @@ async def _continue_stage(
     )
     outcome = started.outcome
     if outcome is VaultPipelineOutcome.ATTEMPTED:
-        reconciled = await _reconcile_run(session, client, started.run_id, context.stage)
+        reconciled = await _reconcile_run(
+            session, client, started.run_id, context.stage, busy=started.busy
+        )
         if reconciled is None:
             return False
         outcome = reconciled
@@ -1600,7 +1476,11 @@ async def _reconcile_pending(
     }:
         return continuation.pending.outcome
     return await _reconcile_run(
-        session, continuation.client, continuation.pending.run_id, continuation.stage
+        session,
+        continuation.client,
+        continuation.pending.run_id,
+        continuation.stage,
+        busy=continuation.pending.busy,
     )
 
 
@@ -1641,28 +1521,75 @@ async def _stands_down(session: AsyncSession, user_id: int) -> bool:
     return True
 
 
-async def _climb_detached(session: AsyncSession, continuation: _Continuation) -> None:
-    """Reconcile one rung and climb successors, each dial ordered on the way."""
+async def _adopt_concurrent_classification(
+    session: AsyncSession,
+    current: _Continuation,
+    trigger: VaultPipelineTrigger,
+) -> _Continuation | None:
+    """Follow a classification admitted mid-climb before sending the next linker.
+
+    It holds the vault's content lock for its whole pass, so a linker sent
+    beside it is answered ``busy``. Joining it with this chain's scope makes
+    whoever terminalizes it queue one successor at least this deep; adopting
+    it under this chain's lease lets the climb poll it to its end and resume
+    from that successor. A live owner elsewhere keeps it, and this chain
+    stands down -- its joined scope is already that owner's to climb.
+    """
+    active = await _active_classification(session, current.user_id)
+    await session.commit()
+    if active is None:
+        return None
+    await _join_active_classification(session, current.user_id, trigger)
+    return await _follow_up_continuation(
+        session, factory=current.factory, client=current.client, user_id=current.user_id
+    )
+
+
+async def _climb_linkers_detached(
+    session: AsyncSession,
+    current: _Continuation,
+    trigger: VaultPipelineTrigger,
+    remaining: tuple[VaultPipelineStage, ...],
+) -> _Continuation | None:
+    """Climb the linker rungs; hand back a classification to follow first, if one appears."""
+    for index, next_stage in enumerate(remaining):
+        adopted = await _adopt_concurrent_classification(session, current, trigger)
+        if adopted is not None:
+            return adopted
+        context = _StageContext(
+            current.user_id, next_stage, trigger, resume_claim_id=current.resume_claim_id
+        )
+        if not await linker_may_go(session, current.client, context, wait=True, dial=_ordered_dial):
+            await defer_stages(session, context, remaining[index:], dial=_ordered_dial)
+            return None
+        if not await _continue_stage(session, current.client, context):
+            return None
+    return None
+
+
+async def _climb_detached_once(
+    session: AsyncSession, continuation: _Continuation
+) -> _Continuation | None:
+    """Settle one classification chain and climb its linkers; the next chain, if any."""
     settled = await _reconcile_classification_chain(session, continuation)
     if settled is None:
-        return
+        return None
     current, outcome = settled
     if not _classification_allows_progress(current.stage, outcome):
-        return
+        return None
     trigger, remaining = await _continuation_scope(session, current)
-    for next_stage in remaining:
-        should_continue = await _continue_stage(
-            session,
-            current.client,
-            _StageContext(
-                current.user_id,
-                next_stage,
-                trigger,
-                resume_claim_id=current.resume_claim_id,
-            ),
-        )
-        if not should_continue:
-            return
+    return await _climb_linkers_detached(session, current, trigger, remaining)
+
+
+async def _climb_detached(session: AsyncSession, continuation: _Continuation) -> None:
+    """Reconcile one rung and climb successors, each dial ordered on the way.
+
+    A classification admitted while the linkers climb is adopted and followed
+    to its end, and the climb resumes from the chain it leaves.
+    """
+    current: _Continuation | None = continuation
+    while current is not None:
+        current = await _climb_detached_once(session, current)
 
 
 async def _climb_or_stand_down(session: AsyncSession, continuation: _Continuation) -> None:
@@ -2063,6 +1990,78 @@ async def _advance_climb_progress(
     )
 
 
+async def _join_concurrent_classification(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    user_id: int,
+    trigger: VaultPipelineTrigger,
+) -> bool:
+    """Fold this request's linkers into a classification admitted mid-climb, if one is.
+
+    The request never polls it. It records this scope on it -- whoever
+    terminalizes it queues a successor at least this deep -- and starts that
+    successor here only when the join itself left it queued.
+    """
+    active = await _active_classification(session, user_id)
+    await session.commit()
+    if active is None:
+        return False
+    joined = await _join_active_classification(session, user_id, trigger)
+    if joined.queued is not None:
+        await _handoff_queued_classification(
+            session,
+            _continuation_from_active_run(
+                joined.queued,
+                factory=_session_factory_for(session),
+                client=client,
+                user_id=user_id,
+            ),
+        )
+    return True
+
+
+async def _foreground_linker_may_go(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    context: _ClimbContext,
+    progress: _ClimbProgress,
+) -> bool:
+    """Whether a request may send this linker now; otherwise its rungs are joined or held back."""
+    if await _join_concurrent_classification(session, client, context.user_id, progress.trigger):
+        return False
+    stage_context = _StageContext(
+        context.user_id, progress.stages[progress.index], progress.trigger
+    )
+    if await linker_may_go(session, client, stage_context, wait=False, dial=_ordered_dial):
+        return True
+    await defer_stages(
+        session, stage_context, progress.stages[progress.index :], dial=_ordered_dial
+    )
+    return False
+
+
+async def _foreground_rung_may_start(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    context: _ClimbContext,
+    progress: _ClimbProgress,
+) -> bool:
+    """Whether the request should start this rung: time left for it, and nothing it waits on.
+
+    A stage is not begun with less than :data:`_LEAST_WORTH_STARTING_SECONDS`
+    left, except a keyed classification admission; a linker is also not begun
+    beside another pass, or -- for eddies and threads -- before embeddings.
+    """
+    stage = progress.stages[progress.index]
+    remaining_budget = context.deadline - time.monotonic()
+    keyed_admission = stage is VaultPipelineStage.CLASSIFY and has_forwarded_provider_key()
+    if remaining_budget < _LEAST_WORTH_STARTING_SECONDS and not keyed_admission:
+        return False
+    if stage is VaultPipelineStage.CLASSIFY:
+        return True
+    return await _foreground_linker_may_go(session, client, context, progress)
+
+
 async def _climb_once(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -2071,15 +2070,13 @@ async def _climb_once(
 ) -> _ClimbProgress | None:
     """Run one foreground rung, scheduling durable continuation when needed."""
     stage = progress.stages[progress.index]
-    remaining_budget = context.deadline - time.monotonic()
-    keyed_admission = stage is VaultPipelineStage.CLASSIFY and has_forwarded_provider_key()
-    if remaining_budget < _LEAST_WORTH_STARTING_SECONDS and not keyed_admission:
+    if not await _foreground_rung_may_start(session, client, context, progress):
         return None
     result = await _run_stage(
         session,
         client,
         _StageContext(context.user_id, stage, progress.trigger),
-        max(remaining_budget, _ADMISSION_ONLY_BUDGET_SECONDS),
+        max(context.deadline - time.monotonic(), _ADMISSION_ONLY_BUDGET_SECONDS),
     )
     if await _handoff_foreground_run(
         session,
@@ -2219,7 +2216,9 @@ async def _pipeline_stages(
     )
 
 
-async def _bulk_pipeline_plan(session: AsyncSession, user_id: int) -> _PipelinePlan:
+async def _bulk_pipeline_plan(
+    session: AsyncSession, user_id: int, trigger: VaultPipelineTrigger
+) -> _PipelinePlan:
     """Durably queue one window-free pass, or fold it into the classification going.
 
     Never climbed in the caller: a bulk pass is the whole ladder over a whole
@@ -2231,8 +2230,12 @@ async def _bulk_pipeline_plan(session: AsyncSession, user_id: int) -> _PipelineP
     terminalizer queues the pass; a queued one not yet admitted simply takes
     the deeper scope. With nothing active, the queued row is written here,
     under the same scheduler lock, carrying any intent another write left.
+
+    ``trigger`` is one of :data:`WINDOW_FREE_TRIGGERS`: a drained upload's
+    ``bulk_import``, the ``on_demand`` pass an owner pressed, or the
+    ``on_demand_stage`` classification pressed from its own row, which queues
+    the same way and climbs nothing after it.
     """
-    trigger = VaultPipelineTrigger.BULK_IMPORT
     joined = await _join_active_classification(session, user_id, trigger)
     if joined.joined:
         return _PipelinePlan(queued=joined.queued)
@@ -2252,9 +2255,9 @@ async def _bulk_pipeline_plan(session: AsyncSession, user_id: int) -> _PipelineP
 async def _plan_for(
     session: AsyncSession, user_id: int, trigger: VaultPipelineTrigger
 ) -> _PipelinePlan:
-    """Plan a bulk pass onto the durable queue, and every other occasion as before."""
-    if trigger is VaultPipelineTrigger.BULK_IMPORT:
-        return await _bulk_pipeline_plan(session, user_id)
+    """Plan a window-free pass onto the durable queue, and every other occasion as before."""
+    if trigger in WINDOW_FREE_TRIGGERS:
+        return await _bulk_pipeline_plan(session, user_id, trigger)
     return await _pipeline_stages(session, user_id, trigger)
 
 

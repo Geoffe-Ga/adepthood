@@ -12,6 +12,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import Final
 
 from sqlalchemy import case, or_
 from sqlalchemy.sql.elements import ColumnElement
@@ -44,28 +45,46 @@ class VaultPipelineTrigger(enum.StrEnum):
     caller, which is why it is an enum here and not a parameter.
 
     Attributes:
-        JOURNAL_WRITE: After an entry replicated to the vault. The cheap half
-            only — classification and temporal linking — under the adapter's
-            standing deadline.
+        JOURNAL_WRITE: The cheap half only — classification and temporal
+            linking — under the adapter's standing deadline. Named for the
+            journal save that used to occasion it; since #3859 a save drives
+            no pipeline (a Finish classifies only its own entry, through
+            :mod:`services.journal_finish_classify`), and the one caller left
+            is a backlog sort's single nudge once its sends are done
+            (:func:`services.corpus_vault_sort.nudge_vault_pipeline`).
         DOCUMENT_IMPORT: After a document was stored in the vault. The whole
             ladder, under a wall clock.
         BULK_IMPORT: Once, after a bulk upload drained (#3773). The whole ladder,
             every stage due whatever its window, handed straight to the durable
             background continuation rather than climbed inside any request.
+        ON_DEMAND: The owner pressed "Try to fix now" on the Corpus dashboard
+            (``POST /vault/pipeline/run``). The same window-free whole ladder
+            as ``BULK_IMPORT``, recorded under its own name so a pass a person
+            asked for is never mistaken for one an upload occasioned.
+        ON_DEMAND_STAGE: The owner pressed one row's "Retry" or "Complete" on
+            the Corpus dashboard (``POST /vault/pipeline/stages/{stage}/run``).
+            Window-free, and exactly the rung the row names: the row is
+            recorded for that stage, and nothing is climbed after it.
     """
 
     JOURNAL_WRITE = "journal_write"
     DOCUMENT_IMPORT = "document_import"
     BULK_IMPORT = "bulk_import"
+    ON_DEMAND = "on_demand"
+    ON_DEMAND_STAGE = "on_demand_stage"
 
 
 #: How deep each scope is, shallowest first. A joined or merged scope is the
 #: deepest one any party asked for, so a bulk pass joined to a journal save's
-#: classification keeps its whole, window-free ladder.
+#: classification keeps its whole, window-free ladder. A single pressed stage
+#: is the shallowest there is: any other occasion joined to it still gets the
+#: rungs that occasion earned.
 TRIGGER_DEPTH: tuple[VaultPipelineTrigger, ...] = (
+    VaultPipelineTrigger.ON_DEMAND_STAGE,
     VaultPipelineTrigger.JOURNAL_WRITE,
     VaultPipelineTrigger.DOCUMENT_IMPORT,
     VaultPipelineTrigger.BULK_IMPORT,
+    VaultPipelineTrigger.ON_DEMAND,
 )
 
 
@@ -93,16 +112,42 @@ STAGES_BY_TRIGGER: Mapping[VaultPipelineTrigger, frozenset[VaultPipelineStage]] 
     ),
     VaultPipelineTrigger.DOCUMENT_IMPORT: frozenset(LADDER),
     VaultPipelineTrigger.BULK_IMPORT: frozenset(LADDER),
+    VaultPipelineTrigger.ON_DEMAND: frozenset(LADDER),
+    # What a pressed classification climbs: itself. A pressed linker is
+    # recorded on its own row and has nothing in here to climb after it, so a
+    # single-stage run resumed after a restart stops where the press did.
+    VaultPipelineTrigger.ON_DEMAND_STAGE: frozenset({VaultPipelineStage.CLASSIFY}),
 }
 
 #: The scopes no stage window stands down. A bulk upload's pass is pressed once
 #: per drained upload run, rate-limited per account, and exists precisely so a
 #: morning's import is clustered that morning rather than six hours after its
-#: first document closed the window (#3773).
+#: first document closed the window (#3773). An on-demand pass is a person
+#: asking for the unfinished stages to be tried again now; a window that held
+#: it back would answer their press with nothing -- and so would one that held
+#: back the single stage a row's own button names.
 WINDOW_FREE_TRIGGERS: frozenset[VaultPipelineTrigger] = frozenset(
-    {VaultPipelineTrigger.BULK_IMPORT}
+    {
+        VaultPipelineTrigger.BULK_IMPORT,
+        VaultPipelineTrigger.ON_DEMAND,
+        VaultPipelineTrigger.ON_DEMAND_STAGE,
+    }
 )
 
+
+#: How long the pipeline keeps following a durable job the vault still reports
+#: ``queued``/``running`` -- its own, or a pass a linker waits out -- before it
+#: records the run ``ambiguous`` and lets the slot go. Six hours, because:
+#:
+#: * a ~13,000-fragment managed vault's LLM classification ran past the old
+#:   thirty-minute ceiling, and corpora grow;
+#: * the polls are what keep that vault up. Fly's proxy auto-stops a Machine
+#:   about four minutes after proxied traffic stops and cannot see work inside
+#:   it, so abandoning the poll stopped the vault mid-pass four minutes later;
+#: * it is still a bound: a job Creek lost track of cannot hold this account's
+#:   continuation, or keep its vault awake, for ever. Past it, the row is left
+#:   as before -- ``ambiguous``, never a duplicate admission.
+LONG_JOB_POLL_CEILING_SECONDS: Final = 6 * 60 * 60
 
 # How long a stage stands down for after an attempt, successful or not.
 #

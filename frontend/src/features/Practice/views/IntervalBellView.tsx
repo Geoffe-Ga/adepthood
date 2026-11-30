@@ -1,3 +1,4 @@
+import { ArrowRight, Check, type LucideIcon } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -15,6 +16,7 @@ import {
   SessionContainer,
 } from './shared';
 
+import { Glyph } from '@/components/Glyph';
 import { SPACING } from '@/design/tokens';
 
 interface Props {
@@ -112,14 +114,41 @@ const OffsetRow = ({
     >
       {CUE_LABELS[kind]}
     </Text>
-    <Text
-      style={[styles.rowMark, { color: surface.accent }]}
+    <RowMark
+      state={struck ? 'struck' : upcoming ? 'upcoming' : 'waiting'}
+      color={surface.accent}
       testID={`interval-bell-row-mark-${atMs}`}
-    >
-      {struck ? '✓' : upcoming ? '→' : ''}
-    </Text>
+    />
   </View>
 );
+
+/** Width held for a row's trailing mark, so times and kinds line up down the list. */
+const ROW_MARK_WIDTH = 24;
+
+/** Where a bell stands in the sitting: rung, next to ring, or further off. */
+type RowMarkState = 'struck' | 'upcoming' | 'waiting';
+
+/** The icon each marked state draws; a bell further off draws none. */
+const ROW_MARK_ICONS: Readonly<Record<Exclude<RowMarkState, 'waiting'>, LucideIcon>> = {
+  struck: Check,
+  upcoming: ArrowRight,
+};
+
+/** The trailing mark of a bell row. Its column is held even when it draws nothing. */
+const RowMark = ({
+  state,
+  color,
+  testID,
+}: {
+  state: RowMarkState;
+  color: string;
+  testID: string;
+}): React.JSX.Element =>
+  state === 'waiting' ? (
+    <View style={styles.rowMarkEmpty} testID={testID} />
+  ) : (
+    <Glyph icon={ROW_MARK_ICONS[state]} textStyle={[styles.rowMark, { color }]} testID={testID} />
+  );
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
@@ -148,7 +177,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   rowKind: { flex: 1, minWidth: 0, fontSize: 14 },
-  rowMark: { minWidth: 24, flexShrink: 0, textAlign: 'right', fontSize: 16 },
+  rowMark: { minWidth: ROW_MARK_WIDTH, flexShrink: 0, textAlign: 'right', fontSize: 16 },
+  rowMarkEmpty: { minWidth: ROW_MARK_WIDTH, flexShrink: 0 },
   rowStruck: { textDecorationLine: 'line-through' },
 });
 

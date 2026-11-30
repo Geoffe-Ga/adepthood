@@ -1,11 +1,52 @@
+import {
+  CircleCheck,
+  Medal,
+  Pointer,
+  Sparkles,
+  Star,
+  Target,
+  TriangleAlert,
+  WifiOff,
+  type LucideIcon,
+} from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius, shadows, SPACING } from '../design/tokens';
 
+import { decorativeHidden } from './a11yHidden';
+
+/**
+ * The marks a toast can lead with, by what they mean. A caller names the
+ * meaning; this file owns the drawing, so the services that raise toasts carry
+ * no icon library (and stay loadable outside the bundler).
+ */
+export const TOAST_ICONS = {
+  /** A logged check-in that crossed no goal. */
+  logged: CircleCheck,
+  /** The Low, Clear and Stretch Goals, in rising order. */
+  'goal-low': Medal,
+  'goal-clear': Target,
+  'goal-stretch': Star,
+  /** Something did not save. */
+  warning: TriangleAlert,
+  /** Saved on this device, waiting for a connection. */
+  offline: WifiOff,
+  /** An invitation, such as a sample tile. */
+  invitation: Sparkles,
+  /** A pointer to where to tap next. */
+  hint: Pointer,
+} as const satisfies Record<string, LucideIcon>;
+
+/** The name of a toast's leading mark. */
+export type ToastIcon = keyof typeof TOAST_ICONS;
+
+/** Side of a toast's leading icon, in dp. */
+const TOAST_ICON_SIZE = 24;
+
 export interface ToastConfig {
   message: string;
-  icon?: string;
+  icon?: ToastIcon;
   color?: string;
   duration?: number;
 }
@@ -62,6 +103,12 @@ function useToastAnimation(duration: number | undefined, onDismiss: () => void) 
   return { opacity, translateY };
 }
 
+/** A toast's leading mark: in the toast's own accent when it has one, else in body ink. */
+const ToastGlyph = ({ icon, color }: { icon: ToastIcon; color: string }): React.JSX.Element => {
+  const Icon = TOAST_ICONS[icon];
+  return <Icon {...decorativeHidden()} color={color} size={TOAST_ICON_SIZE} />;
+};
+
 export default function Toast({ message, icon, color, duration, onDismiss }: ToastProps) {
   const { opacity, translateY } = useToastAnimation(duration, onDismiss);
   const borderColor = color ?? colors.tier.default;
@@ -83,9 +130,9 @@ export default function Toast({ message, icon, color, duration, onDismiss }: Toa
       ]}
     >
       {icon ? (
-        <Text style={styles.icon} testID="toast-icon">
-          {icon}
-        </Text>
+        <View style={styles.icon} testID="toast-icon">
+          <ToastGlyph icon={icon} color={color ?? colors.text.primary} />
+        </View>
       ) : null}
       <View style={styles.content}>
         <Text style={styles.message} testID="toast-message">
@@ -110,7 +157,6 @@ const styles = StyleSheet.create({
     ...shadows.medium,
   },
   icon: {
-    fontSize: 24,
     marginRight: SPACING.md,
   },
   content: {

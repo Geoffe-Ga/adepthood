@@ -1,3 +1,4 @@
+import { Check, ChevronDown, ChevronUp, Flower2, Lock, X } from 'lucide-react-native';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -48,7 +49,7 @@ import {
 import { focusScrollOffset, lensCaption, lensFrame } from './magnifierGeometry';
 import type { LensCaption } from './magnifierGeometry';
 import { MagnifierLens } from './MagnifierLens';
-import styles from './Map.styles';
+import styles, { MAP_ICON } from './Map.styles';
 import MapDrawer from './MapDrawer';
 import {
   ARROW_LABEL_LADDER,
@@ -82,6 +83,7 @@ import { nominalAnchorY } from './waveGeometry';
 import type { StageAnchors } from './waveGeometry';
 import { WaveOverlay } from './WaveOverlay';
 
+import { decorativeHidden } from '@/components/a11yHidden';
 import { Button } from '@/components/Button';
 import {
   DrawerNavSection,
@@ -90,6 +92,7 @@ import {
   type ScreenDrawerState,
 } from '@/components/drawer';
 import { Celebration } from '@/components/feedback/Celebration';
+import { Glyph } from '@/components/Glyph';
 import { ContentContainer } from '@/components/layout/ContentContainer';
 import { hyphenate } from '@/design/hyphenation';
 import { colors } from '@/design/tokens';
@@ -177,7 +180,10 @@ const LockedNote = ({
   stageNumber: number;
   corner: LabelCorner;
 }): React.JSX.Element => {
-  const padlock = <Text style={styles.lockText}>🔒</Text>;
+  // Named, so the browser lane can measure where it sits (an icon is not text).
+  const padlock = (
+    <Lock {...decorativeHidden()} {...MAP_ICON.lock} testID={`stage-lock-${stageNumber}-1`} />
+  );
   return (
     <View style={[styles.lockedNote, LOCKED_NOTE_STYLE[corner]]}>
       {corner === 'left' ? padlock : null}
@@ -290,7 +296,15 @@ const StageTextBlock = ({
       accessibilityRole="button"
       accessibilityLabel={stageNodeLabel(display, fullness, { locked, current })}
     >
-      {locked ? <Text style={styles.lockLeft}>🔒</Text> : null}
+      {locked ? (
+        <View style={styles.lockLeft}>
+          <Lock
+            {...decorativeHidden()}
+            {...MAP_ICON.lock}
+            testID={`stage-lock-${display.stageNumber}-0`}
+          />
+        </View>
+      ) : null}
       <View
         style={styles.stageLines}
         testID={`stage-text-fit-${display.stageNumber}`}
@@ -456,7 +470,7 @@ const StageCenterCell = ({
         style={[styles.completedBadge, BADGE_CORNER_STYLE[labelCorner(display.stageNumber)]]}
         testID={`stage-complete-${stage.stageNumber}`}
       >
-        <Text style={styles.completedBadgeText}>✓</Text>
+        <Check {...decorativeHidden()} {...MAP_ICON.badge} />
       </View>
     ) : null}
     {/* Connector down to the stage below; stage 1 is the foot of the spiral. */}
@@ -702,7 +716,9 @@ const GOAL_TIER_LABELS: Record<string, string> = {
 
 const PracticeHistoryRow = ({ item }: { item: PracticeHistoryItem }): React.JSX.Element => (
   <View style={styles.historyItem} testID="practice-history-item">
-    <Text style={styles.historyItemIcon}>🧘</Text>
+    <View style={styles.historyItemIcon}>
+      <Flower2 {...decorativeHidden()} {...MAP_ICON.historyItem} />
+    </View>
     <Text style={styles.historyItemName}>{item.name}</Text>
     <Text style={styles.historyItemDetail}>
       {item.sessions_completed} sessions, {formatMinutes(item.total_minutes)}
@@ -876,6 +892,7 @@ const StageHistorySection = ({
   }, [expanded, isUnlocked, history, error, loading, loadHistory]);
 
   if (!isUnlocked) return null;
+  const HistoryChevron = expanded ? ChevronUp : ChevronDown;
 
   return (
     <View style={styles.historySection} testID="history-section">
@@ -885,7 +902,7 @@ const StageHistorySection = ({
         testID="history-toggle"
       >
         <Text style={styles.historyTitle}>Your Journey</Text>
-        <Text style={styles.historyToggle}>{expanded ? '▲' : '▼'}</Text>
+        <HistoryChevron {...decorativeHidden()} {...MAP_ICON.historyToggle} />
       </TouchableOpacity>
       {expanded && (
         <HistoryBody loading={loading} error={error} history={history} onRetry={loadHistory} />
@@ -909,7 +926,7 @@ const ModalBody = ({ stage, onClose, onNavigate }: ModalBodyProps): React.JSX.El
       accessibilityRole="button"
       accessibilityLabel="Close stage details"
     >
-      <Text style={styles.closeText}>×</Text>
+      <Glyph icon={X} textStyle={styles.closeText} />
     </TouchableOpacity>
     <View style={styles.titleRow}>
       <View style={[styles.colorDot, { backgroundColor: stage.color }]} />

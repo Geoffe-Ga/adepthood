@@ -52,13 +52,13 @@ from services.creek_vault_relay import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from domain.creek_vault import CreekVaultPipelineClient
+    from domain.creek_vault import CreekVaultClient
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def retain_forwarded_key(
-    session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
+    session: AsyncSession, client: CreekVaultClient, user_id: int
 ) -> None:
     """Store or replace the key this request relays, when the vault will spend it.
 
@@ -143,13 +143,14 @@ async def stored_classification_key(session: AsyncSession, user_id: int) -> Vaul
 
 async def classification_submit_key(
     session: AsyncSession,
-    client: CreekVaultPipelineClient,
+    client: CreekVaultClient,
     user_id: int,
     stage: VaultPipelineStage,
 ) -> VaultProviderKey | None:
     """The stored key a classification submit relays when its request carries none.
 
-    The pipeline's one admission point asks this before every send. A request
+    The pipeline's one admission point asks this before every send, and so does
+    a journal Finish's scoped pass (#3859). A request
     that relays the writer's key keeps relaying it, and retains it for later
     (:func:`retain_forwarded_key`). Any other classification submit -- a
     keyless save, a detached retry, a queued successor, restart recovery --

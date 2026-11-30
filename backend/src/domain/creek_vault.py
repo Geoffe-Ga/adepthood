@@ -912,6 +912,17 @@ class VaultUploadStatus(enum.StrEnum):
     again is refused the same way. It is apart from ``DEGRADED`` because that
     one says "try again", and from ``CAPABILITY_UNSUPPORTED`` because uploads
     work -- only this file does not go. Last, after ``VAULT_BUSY``.
+
+    ``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and
+    no answer came back: the upload timed out or its connection dropped, or the
+    capability probe before it timed out. It is ambiguous where ``VAULT_BUSY``
+    is not, because the vault may have kept the document and lost only its
+    reply. But the upload is idempotent by ``external_id``, so it is answered
+    as a wait, with ``retry_after_seconds``, and the caller sends the same
+    document again. It is apart from ``DEGRADED`` because that one settles
+    the document. A starved vault answers nothing at all, and settling each
+    document while sending the next at full pace is how the 2026-11-29
+    incident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.
     """
 
     ACCEPTED = "accepted"
@@ -920,6 +931,7 @@ class VaultUploadStatus(enum.StrEnum):
     DEGRADED = "degraded"
     VAULT_BUSY = "vault_busy"
     UNSUPPORTED_SOURCE = "unsupported_source"
+    VAULT_UNRESPONSIVE = "vault_unresponsive"
 
 
 @dataclass(frozen=True)

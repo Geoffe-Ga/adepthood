@@ -92,7 +92,7 @@ import asyncio
 import enum
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from http import HTTPStatus
@@ -147,6 +147,7 @@ from domain.reading_recommendations import (
     ReadingRecommendation,
     ReadingRequest,
 )
+from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import BUSY_FAILURE_CODE_SINCE_MINOR
 from domain.vault_pipeline_status import VaultPipelineStatus
@@ -202,6 +203,7 @@ from services.creek_vault_readings import recommend_from_vault
 from services.creek_vault_relay import relay_headers
 from services.creek_vault_retry_after import read_retry_after_seconds
 from services.creek_vault_telemetry import (
+    VaultCallDroppedError,
     VaultCallTimedOutError,
     VaultTelemetryOutcome,
     code_for_error,
@@ -879,7 +881,7 @@ class _CallDepartures:
     takes a verb, a URL, a body and a ceiling, and a signature that keeps growing
     a flag per capability is one nobody reads before adding the next. Both fields
     default to the standing behaviour, so a call that departs from neither says
-    nothing at all -- which is every call but two.
+    nothing at all -- which is most calls.
 
     Attributes:
         contract_versioned: Whether to carry :data:`_CONTRACT_VERSION_HEADER`.
@@ -973,6 +975,37 @@ _REFLECTION_CALL = _CallDepartures(
 # :data:`_REFLECTION_CALL`, so the two agree on a value and not an identity;
 # ``test_a_letter_runs_under_the_widened_phase_budgets`` holds both halves.
 _LETTER_CALL = _CallDepartures(deadline=_VAULT_TOTAL_DEADLINE_SECONDS, forwards_provider_key=True)
+
+# The whole-request budget for one ``POST /v1/uploads`` (#3858). Five minutes,
+# because the upload is a write the vault runs to completion. Creek dispatches it
+# through ``write_off_loop``, which its own 30 s server deadline deliberately
+# does not bind: the caller is meant to wait and hear the true answer, not be
+# told it timed out about a write that landed. Under the standing departures
+# the pooled client's ``read`` phase cut every upload at
+# :data:`_VAULT_TIMEOUT_SECONDS`, from request to first byte. On 2026-11-29 that
+# had two effects. A split part still ingesting minutes later on a throttled
+# vault read as unresponsive. So did the vault's own answer to the resend, a
+# ``503 temporarily_unavailable`` with ``Retry-After`` that arrived 11.2 s in,
+# after waiting about 11 s for the content lock. A run that never hears the
+# busy answer never takes the wait it names, and so cycled forever.
+#
+# Why 300 s. The largest body this call sends is bounded:
+# :data:`~services.creek_vault_upload_limits.MANAGED_UPLOAD_BODY_BYTES` (1 MiB)
+# on a managed vault, and ``splitSeedExport.ts`` keeps each part under 700 KiB
+# zipped, about 2 MiB of conversation JSON. On a shared-cpu-1x Machine at its
+# 6.25% baseline, a part a full core ingests in 15-20 s takes about 16 times
+# longer, roughly 240-320 s. The live part had written 457 fragments and was
+# still going minutes in. Five minutes covers that, and it is the bound the
+# frontend's own request timeout is set above. It is still a bound. An upload
+# past it is answered ``vault_unresponsive``, and the resend is safe because
+# ``external_id`` is Creek's idempotency key. It also stays under Railway's
+# documented 15-minute request ceiling. It costs a waiting coroutine and one
+# pooled connection, never CPU, and the Seed run sends one document at a time.
+_UPLOAD_DEADLINE_SECONDS = 300.0
+
+# The departures one upload runs under. Not keyed: an upload spends no
+# provider key, and that is unchanged here.
+_UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
 
 
 def _widened_phase_budgets(deadline: float) -> httpx.Timeout:
@@ -1094,6 +1127,35 @@ def _refuse_unratified(capability: CreekCapability) -> NoReturn:
     raise CreekCapabilityUnsupportedError(_unsupported_message(capability)) from None
 
 
+def _journal_external_id(entry_id: int) -> str:
+    """The ``external_id`` a journal write sends an entry under: its id, as text.
+
+    One spelling for both the ``PUT`` path segment and the scoped
+    classification's ``journal_external_ids`` (#3859), so the scope always names
+    exactly the identity the write created.
+    """
+    return str(entry_id)
+
+
+def _classification_answer(
+    response: httpx.Response,
+) -> VaultClassificationPass | VaultPipelineJob:
+    """Read one classification answer: a durable job, counts, or a normalized failure.
+
+    Shared by the whole-corpus and the scoped pass, which differ only in their
+    body, so the two cannot drift into two ideas of what Creek answered.
+    """
+    if not response.is_success:
+        raise _read_failure(CreekCapability.PIPELINE, response) from None
+    payload = _pipeline_payload(response)
+    if response.status_code == HTTPStatus.ACCEPTED:
+        record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
+        return _accepted_pipeline_job(payload, VaultPipelineStage.CLASSIFY)
+    result = _classification_pipeline_result(payload)
+    record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
+    return result
+
+
 def _entry_path_segment(entry_id: int) -> str:
     """Encode an entry id into exactly one path segment that cannot climb out of it.
 
@@ -1114,7 +1176,7 @@ def _entry_path_segment(entry_id: int) -> str:
     for this rule to protect -- which is why this is a single function again
     rather than a shared one with one caller.
     """
-    return quote(str(entry_id), safe="").replace(".", _ENCODED_DOT)
+    return quote(_journal_external_id(entry_id), safe="").replace(".", _ENCODED_DOT)
 
 
 def _voice_draft_path_segment(external_id: str) -> str:
@@ -1671,12 +1733,13 @@ class HttpCreekVaultClient:
         call time rather than captured, so a redeployment (or a test) can move
         the deadline without rebuilding the adapter.
 
-        ``deadline`` overrides that ceiling for the one class of call that
-        genuinely cannot fit inside it -- Creek's cold embedding stages, which
-        are minutes of local model work its own server deadline deliberately
-        does not shed. ``None`` is not "no deadline" but "the standing one", read
-        at call time exactly as before, so journal ingest, the wheel read, the
-        reflection and the upload are byte-identical to what they were.
+        ``deadline`` overrides that ceiling for calls that genuinely cannot fit
+        inside it. Creek's cold embedding stages are minutes of local model work.
+        An upload is a write the vault runs to completion (:data:`_UPLOAD_CALL`).
+        Its own server deadline deliberately sheds neither. ``None`` is not "no
+        deadline" but "the standing one", read at call time exactly as before,
+        so journal ingest and the wheel read are byte-identical to what they
+        were.
 
         **An override must move both clocks or it moves neither.** The pooled
         client carries :data:`_VAULT_HTTP_TIMEOUT`, whose ``read`` phase is ten
@@ -1975,26 +2038,38 @@ class HttpCreekVaultClient:
         path, and a single call would quietly make that an assumption.
 
         Every transport failure (connection refused, a socket error, a URL httpx
-        will not build a request for) becomes
-        :class:`CreekVaultUnavailableError` with ``from None``: the original
-        exception's text can carry the URL or the document itself, and neither its
-        message nor its traceback context may ride along. A call that ran out of
-        time raises the :class:`VaultCallTimedOutError` subclass carrying the same
-        static message, so every caller degrades identically while telemetry can
-        still tell a slow vault from an absent one. Its clause is ordered first
-        for the reason :meth:`_put_journal_entry` gives.
+        will not build a request for) becomes the :class:`VaultCallDroppedError`
+        subclass of :class:`CreekVaultUnavailableError`, with ``from None``: the
+        original exception's text can carry the URL or the document itself, and
+        neither its message nor its traceback context may ride along. A call that
+        ran out of time raises the :class:`VaultCallTimedOutError` subclass,
+        carrying the same static message. Every caller still catches both as the
+        wide type, and telemetry can still tell a slow vault from an absent one.
+        The upload service reads the two subclasses as silence rather than an
+        answer, so it answers a wait instead of a degrade (#3852). The timeout
+        clause is ordered first for the reason :meth:`_put_journal_entry` gives.
+
+        It departs on its own budget (:data:`_UPLOAD_CALL`, #3858). Without
+        it, the pooled client's ten-second ``read`` phase cut the call before a
+        throttled vault finished ingesting the part. It also cut the call
+        before the vault's late ``503`` busy answer arrived, so both read as
+        silence.
         """
         ceiling = wire_ceiling_for(request.tier_ceiling)
         body = _upload_document_body(request, wire_ceiling_for(request.tier))
         guard_managed_upload_body(body, managed=self._managed)
         try:
             return await self._authorized_request(
-                "POST", f"{self._url}{_UPLOADS_PATH}", body, ceiling=ceiling
+                "POST",
+                f"{self._url}{_UPLOADS_PATH}",
+                body,
+                ceiling=ceiling,
+                departures=_UPLOAD_CALL,
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
-            raise CreekVaultUnavailableError(_UPLOAD_FAILED_MESSAGE) from None
+            raise VaultCallDroppedError(_UPLOAD_FAILED_MESSAGE) from None
 
     async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
         """Hand ``request`` to the vault, requiring the UPLOAD capability.
@@ -2340,6 +2415,7 @@ class HttpCreekVaultClient:
         deadline: float | None,
         *,
         forwards_provider_key: bool = False,
+        contract_minor: str = CONTRACT_MINOR,
     ) -> httpx.Response:
         """Ask for one pipeline pass, normalizing any transport failure.
 
@@ -2358,7 +2434,8 @@ class HttpCreekVaultClient:
 
         ``forwards_provider_key`` is the classification pass's alone: it is the
         one pipeline route that calls a model, so the only one that may carry a
-        writer's key (#3437).
+        writer's key (#3437). ``contract_minor`` departs from the pin only for
+        the scoped classification (#3859), whose body field 0.40 published.
         """
         try:
             return await self._authorized_request(
@@ -2367,7 +2444,9 @@ class HttpCreekVaultClient:
                 body,
                 ceiling=_PIPELINE_WIRE_CEILING,
                 departures=_CallDepartures(
-                    deadline=deadline, forwards_provider_key=forwards_provider_key
+                    contract_minor=contract_minor,
+                    deadline=deadline,
+                    forwards_provider_key=forwards_provider_key,
                 ),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
@@ -2421,15 +2500,53 @@ class HttpCreekVaultClient:
             None,
             forwards_provider_key=True,
         )
-        if not response.is_success:
-            raise _read_failure(CreekCapability.PIPELINE, response) from None
-        payload = _pipeline_payload(response)
-        if response.status_code == HTTPStatus.ACCEPTED:
-            record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-            return _accepted_pipeline_job(payload, VaultPipelineStage.CLASSIFY)
-        result = _classification_pipeline_result(payload)
-        record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-        return result
+        return _classification_answer(response)
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Classify only these journal entries, requiring the 0.40 scope (#3859).
+
+        Creek 0.40 published ``journal_external_ids`` on the same route
+        :meth:`classify_corpus` calls: the pass visits only the fragments those
+        entries became and never walks the corpus. Each id is the entry id the
+        journal write used as its ``external_id``, so it names this writer's own
+        entries and nothing else. Counted exactly once, as every capability is.
+
+        A vault whose handshake did not list 0.40 raises
+        :class:`CreekCapabilityUnsupportedError` before any request is built,
+        exactly as the pipeline gate does, so the caller can tell "this vault
+        cannot scope" from a pass that failed -- and never falls back to a
+        whole-corpus pass on its own.
+        """
+        with _CountingOutcome(CreekCapability.PIPELINE):
+            return await self._classify_journal_entries(entry_ids)
+
+    async def _classify_journal_entries(
+        self, entry_ids: Sequence[int]
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Ask for the scoped pass and read it as :meth:`_classify_corpus` does.
+
+        A status-only Finish reaches here on a request that never wrote to the
+        vault, so this client may not have handshaken yet; it probes first in
+        that case rather than refusing a vault it has not asked.
+        """
+        if not self._last_handshake.available:
+            await self.handshake()
+        self._pipeline_gate()
+        if not self._last_handshake.serves_minor(CLASSIFICATION_SCOPE_SINCE_MINOR):
+            raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+        response = await self._post_pipeline(
+            _CLASSIFICATIONS_PATH,
+            {
+                **_classification_request_body(),
+                "journal_external_ids": [_journal_external_id(entry_id) for entry_id in entry_ids],
+            },
+            None,
+            forwards_provider_key=True,
+            contract_minor=CLASSIFICATION_SCOPE_SINCE_MINOR,
+        )
+        return _classification_answer(response)
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass | VaultPipelineJob:
         """Run one linker stage over the whole vault, requiring the PIPELINE capability.
@@ -2735,6 +2852,13 @@ class LocalFallbackCreekVaultClient:
 
     async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
         """Raise: there is no vault whose folders and uploads could be read."""
+        record_vault_outcome(self._outcome, CreekCapability.PIPELINE)
+        raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+
+    async def classify_journal_entries(
+        self, _entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Raise: there is no vault holding these entries to classify (#3859)."""
         record_vault_outcome(self._outcome, CreekCapability.PIPELINE)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
 

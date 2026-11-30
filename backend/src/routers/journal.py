@@ -79,7 +79,7 @@ from models.completion_suggestion import (
 from models.goal import Goal
 from models.goal_log_event import GoalLogSource
 from models.habit import Habit
-from models.journal_entry import JournalEntry, JournalTag
+from models.journal_entry import EntryStatus, JournalEntry, JournalTag
 from models.marginalia import Marginalia, MarginaliaKind, MarginaliaStatus
 from models.practice import Practice
 from models.practice_session import PracticeSession
@@ -200,7 +200,9 @@ from services.inference_provenance import (
     source_value,
     stamp_note,
 )
+from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_withdrawal import begin_deletion, withdraw_owed_copies
+from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from services.journal_vault_write import record_vault_outcome as _record_vault_outcome
 from services.journal_withdrawal_obligation import (
     complete_confirmed_delete,
@@ -631,7 +633,12 @@ async def create_journal_entry(
         if current is not None:
             entry = current
             with forwarding_provider_key(vault.relay_key):
-                await _record_vault_outcome(session, entry, vault.client)
+                await _record_vault_outcome(
+                    session,
+                    entry,
+                    vault.client,
+                    foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+                )
             await _record_corpus_fragment(session, entry)
     logger.info("journal_entry_created", extra={"user_id": current_user, "entry_id": entry.id})
     return entry
@@ -1006,11 +1013,20 @@ async def update_journal_entry(
     A re-ingesting edit hands the vault changed writing just as a create does,
     so its classification pass may carry the optional ``X-LLM-API-Key`` under
     the same rule as :func:`create_journal_entry` (#3437): relayed only to that
-    pass and only when the vault advertised the vendor. A PATCH that re-ingests
-    nothing dials nothing, so it relays nothing.
+    pass and only when the vault advertised the vendor.
+
+    **Only the Finish classifies (#3859).** The client's Finish write is the
+    one PATCH that carries ``status: "finished"``; an autosave sends the body
+    and title alone. A Finish asks the vault to classify this entry's own
+    fragments and nothing else, after its re-ingest when it carries a body, or
+    on its own when it carries only the status of an entry already in the
+    vault (a capture's create-then-finish). An autosave replicates and starts
+    no pipeline stage. A PATCH that neither re-ingests nor finishes dials
+    nothing, so it relays nothing.
     """
     reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
-    if not reingests:
+    finishing = payload.status is EntryStatus.FINISHED
+    if not (reingests or finishing):
         entry = await _persist_entry_update(
             entry_id,
             payload,
@@ -1033,21 +1049,68 @@ async def update_journal_entry(
                 payload,
                 current_user,
                 session,
-                withdraw_if_denied=True,
+                withdraw_if_denied=reingests,
             )
-            if not admits_egress(entry.classification):
-                await _apply_intimate_update(
-                    session,
-                    entry,
-                    vault.client,
-                    chose_intimate="classification" in payload.model_fields_set,
-                )
-            else:
-                with forwarding_provider_key(vault.relay_key):
-                    await _record_vault_outcome(session, entry, vault.client)
-                await _record_corpus_fragment(session, entry)
+            await _hand_update_to_vault(session, entry, vault, payload)
     logger.info("journal_entry_updated", extra={"user_id": current_user, "entry_id": entry_id})
     return entry
+
+
+async def _hand_update_to_vault(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault: OnboardingVault,
+    payload: JournalEntryUpdate,
+) -> None:
+    """Send a re-ingesting or finishing PATCH's entry outward, under the caller's locks.
+
+    An entry that may not leave (Intimate) is withdrawn when the PATCH chose
+    that, and otherwise left alone: a Finish on it never dials. A re-ingest
+    replicates the body, and classifies it only when ``finishing``. A
+    status-only Finish of an entry the vault already holds (``vault_ref``)
+    classifies it without sending the body again (#3859).
+    """
+    reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
+    if not admits_egress(entry.classification):
+        if reingests:
+            await _apply_intimate_update(
+                session,
+                entry,
+                vault.client,
+                chose_intimate="classification" in payload.model_fields_set,
+            )
+        return
+    with forwarding_provider_key(vault.relay_key):
+        await _replicate_or_classify(
+            session,
+            entry,
+            vault,
+            reingests=reingests,
+            finishing=payload.status is EntryStatus.FINISHED,
+        )
+    if reingests:
+        await _record_corpus_fragment(session, entry)
+
+
+async def _replicate_or_classify(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault: OnboardingVault,
+    *,
+    reingests: bool,
+    finishing: bool,
+) -> None:
+    """Re-send a changed body (classifying it on a Finish), or classify a held entry's Finish."""
+    if reingests:
+        await _record_vault_outcome(
+            session,
+            entry,
+            vault.client,
+            finished=finishing,
+            foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+        )
+    elif entry.vault_ref is not None:
+        await classify_finished_entry(session, vault.client, entry)
 
 
 async def _apply_intimate_update(

@@ -32,6 +32,12 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   vault_waiting:
     "Waiting for your Corpus… It's busy settling what it already holds, and this one goes " +
     "over as soon as it's free.",
+  // The vault has been slow to answer (#3852, #3853): the run is giving it room,
+  // either backing off before sending this one again or paused until a quick
+  // check finds it answering. Nothing has failed, and nothing is asked of anyone.
+  vault_catching_up:
+    'Your Corpus is catching up, so this one is giving it a little room. It goes over ' +
+    'by itself once your Corpus is answering again.',
   uploading: 'Going over now…',
   ingested: 'In your Corpus. It will show up in reflections from here on.',
   vault_unavailable:
@@ -66,6 +72,13 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   unsupported_source:
     "Skipped · your Corpus doesn't take this kind of file as a document, so nothing was " +
     'stored. It is still with you.',
+  // The vault never answered through every back-off the run would take, or the
+  // run stopped for now while it caught up (#3852). Nobody can say whether it
+  // arrived, so this says neither "stored" nor "not stored"; and sending again
+  // is safe, because the same file updates in place.
+  vault_unresponsive:
+    "Your Corpus was too slow to answer, so we couldn't tell whether this one arrived. " +
+    "Send it again once it's settled — the same file updates in place.",
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,
@@ -120,9 +133,12 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   attachments_off:
     'Skipped · attachments are off, so this was never sent. Bring the folder in again with ' +
     'them on if you want it too.',
+  // The app's own ceiling for one file, said as that and nothing wider: where
+  // the Corpus is kept may take less (`managed_too_large` below), and a line
+  // claiming this was "as much as one document can carry" contradicted it.
   too_large:
-    `Skipped · larger than ${MAX_SEED_DOCUMENT_LABEL}, which is as much as one document can ` +
-    'carry, so it was never sent.',
+    `Skipped · larger than ${MAX_SEED_DOCUMENT_LABEL}, the largest single file this app sends, ` +
+    'so it was never sent.',
   app_settings: "Skipped · an app's own settings rather than your writing, so it was never sent.",
   hidden_file: 'Skipped · a hidden file, so it was never sent.',
   unsafe_name:
@@ -140,8 +156,8 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   // byte of the document left it, so "nothing was stored" is a fact. The same
   // file can never fit, so this offers a smaller file rather than another go.
   managed_too_large:
-    'Too large for your Corpus, so nothing was stored. Your Corpus takes files up to about ' +
-    `${MANAGED_SEED_DOCUMENT_LABEL}; a smaller file, or this one split in parts, will go over.`,
+    'Too large for where your Corpus is kept, so nothing was stored. It takes single files up ' +
+    `to about ${MANAGED_SEED_DOCUMENT_LABEL}; a smaller file, or this one split in parts, will go over.`,
   unreadable: "This file wouldn't open on this device.",
   // Decided on device from the platform's own connectivity signal, before any
   // request was made, so "wasn't sent" is a fact rather than a guess.
@@ -175,6 +191,30 @@ export const SEED_EMPTY_INVITATION =
   'Whatever you have already written elsewhere can live here too — notes, exports, ' +
   'documents, a folder of markdown. Bring as much or as little as you like.';
 
+/**
+ * Said while a large conversation export is being opened on the device, before
+ * any of it is sent. Reading a big archive takes a moment, and a screen that
+ * says nothing looks like a pick that did not take.
+ */
+export function seedExportOpeningNotice(name: string): string {
+  return `Opening ${name} on this device…`;
+}
+
+/**
+ * Said once a large export has been turned into parts: why there are several
+ * rows where one file was chosen, and what was left behind.
+ */
+export function seedExportPartsNotice(name: string, parts: number): string {
+  const how =
+    parts === 1
+      ? 'so its conversations are going over on their own, as one smaller file'
+      : `so its conversations are going over in ${parts} parts`;
+  return (
+    `${name} is too large to send in one piece, ${how}. Anything else in it — pictures, ` +
+    'attachments, activity logs — stays on this device.'
+  );
+}
+
 /** What the picker button offers. */
 export const SEED_CHOOSE_LABEL = 'Choose files';
 
@@ -196,12 +236,16 @@ export const SEED_CONSENT_LINK_LABEL = 'Open that setting';
 /** Between two counts in a line: the same middle dot the batch headers use. */
 const COUNT_SEPARATOR = ' · ';
 
-/** How the skipped count is named: what kind of skip it mostly is. */
-const SKIPPED_LABEL = 'skipped (unsupported type)';
+/**
+ * How the skipped count is named. Just the word: a file is skipped for its
+ * type, its size, its place or its name, and each row says which. Naming one
+ * cause here told somebody whose export was too large that its type was wrong.
+ */
+const SKIPPED_LABEL = 'skipped';
 
 /**
  * The run's four counts, always in this order and always all four (#3771):
- * `12 landed · 3 failed · 40 remaining · 18 skipped (unsupported type)`. A
+ * `12 landed · 3 failed · 40 remaining · 18 skipped`. A
  * fifth, `stopped`, follows only when the person stopped something. Null
  * before the first pick, when there is nothing honest to count.
  *
@@ -253,9 +297,13 @@ export function seedProgressLine(
   tally: SeedRunTally,
   paused = false,
   waitingOnVault = false,
+  catchingUp = false,
 ): string | null {
   if (tally.remaining === 0) {
     return null;
+  }
+  if (catchingUp) {
+    return SEED_CATCHING_UP_PROGRESS_LINE;
   }
   if (waitingOnVault) {
     return SEED_VAULT_BUSY_PROGRESS_LINE;
@@ -283,6 +331,15 @@ export const SEED_PAUSED_PROGRESS_LINE =
  */
 export const SEED_VAULT_BUSY_PROGRESS_LINE =
   "Waiting for your Corpus to finish what it's doing. The rest go over once it's free…";
+
+/**
+ * The progress line while the run gives a slow vault room (#3853): backing off,
+ * or paused until a quick check finds it answering. Calm on purpose. Nothing
+ * failed, nothing is asked of the person, and the run carries on by itself.
+ */
+export const SEED_CATCHING_UP_PROGRESS_LINE =
+  "Your Corpus is catching up, so we've slowed down to give it room. We'll carry on " +
+  'by ourselves as soon as it is answering again…';
 
 /**
  * The offer to send again the documents that did not go over (#3556), counting

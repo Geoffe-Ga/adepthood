@@ -19,10 +19,10 @@ jest.mock('@react-navigation/native', () => {
   };
 });
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { Check } from 'lucide-react-native';
 import React from 'react';
 
-import { VAULT_UNREACHABLE } from '../vaultCopy';
 import {
   CORPUS_TOTALS_HEADING,
   CORPUS_TOTALS_NONE_WORKED,
@@ -32,6 +32,7 @@ import {
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_READ_FAILURE,
   VAULT_DASHBOARD_TITLE,
+  VAULT_DASHBOARD_UNREACHABLE,
   VAULT_UPDATE_NEEDED,
   WRITERLESS_LINE,
 } from '../vaultDashboardCopy';
@@ -128,8 +129,12 @@ describe('VaultDashboardScreen', () => {
     expect(screen.getByText('1 landed')).toBeTruthy();
     expect(screen.getAllByText('Landed in Writing · Substack').length).toBeGreaterThan(0);
 
-    expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent('Classified ✓ (212)');
-    expect(screen.getByTestId('vault-pass-eddies')).toHaveTextContent('Eddies ✓ (9)');
+    expect(screen.getByTestId('vault-pass-name-classify')).toHaveTextContent('Classified');
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212');
+    expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
+      'Classified ✓ (212)',
+    );
+    expect(screen.getByTestId('vault-pass-status-eddies')).toHaveTextContent('Done · 9');
     expect(screen.getByTestId('vault-document-0')).toHaveTextContent(
       /Brought in ✓ · Classified ✓ · Eddies partly/u,
     );
@@ -174,7 +179,10 @@ describe('VaultDashboardScreen', () => {
     expect(await screen.findByText('A folder · 20 Nov')).toBeTruthy();
     expect(screen.getByText("1 landed · 1 didn't")).toBeTruthy();
     expect(screen.getByTestId('vault-receipt-1')).toHaveTextContent(/Couldn't be confirmed/u);
-    expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent(/didn't finish/u);
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent("Didn't finish");
+    expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
+      "Classified — didn't finish: your Corpus was busy, so it will try again.",
+    );
     expect(screen.getByTestId('vault-document-0')).not.toHaveTextContent(/Landed in/u);
     expect(screen.queryByTestId('vault-documents-withheld')).toBeNull();
   });
@@ -281,7 +289,7 @@ describe('VaultDashboardScreen', () => {
     );
     const screen = await renderScreen();
 
-    expect(await screen.findByText(VAULT_UNREACHABLE)).toBeTruthy();
+    expect(await screen.findByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy();
     expect(screen.getByTestId('vault-check-now')).toBeTruthy();
     expect(screen.queryByText(VAULT_DASHBOARD_READ_FAILURE)).toBeNull();
   });
@@ -359,7 +367,7 @@ describe('VaultDashboardScreen polling', () => {
     });
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.getByTestId('vault-pass-classify')).toHaveTextContent('Classified ✓ (212)'),
+      expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212'),
     );
 
     await act(async () => {
@@ -495,8 +503,8 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     const screen = await renderScreen();
     await screen.findByTestId('corpus-totals-stages');
 
-    expect(screen.getByTestId('corpus-stage-done-0')).toHaveTextContent('✓');
-    expect(screen.getByTestId('corpus-stage-done-2')).toHaveTextContent('✓');
+    expect(within(screen.getByTestId('corpus-stage-done-0')).UNSAFE_getByType(Check)).toBeTruthy();
+    expect(within(screen.getByTestId('corpus-stage-done-2')).UNSAFE_getByType(Check)).toBeTruthy();
     for (const unfinished of [1, 3, 4, 5, 6]) {
       expect(screen.queryByTestId(`corpus-stage-done-${String(unfinished)}`)).toBeNull();
     }
@@ -619,7 +627,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('corpus-stage-count-1')).toHaveTextContent('1,240 of 1,240 files'),
     );
-    expect(screen.getByTestId('corpus-stage-done-1')).toHaveTextContent('✓');
+    expect(within(screen.getByTestId('corpus-stage-done-1')).UNSAFE_getByType(Check)).toBeTruthy();
     expect(screen.queryByTestId('corpus-stage-left-1')).toBeNull();
   });
 });
