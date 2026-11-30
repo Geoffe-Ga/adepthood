@@ -47,6 +47,7 @@ from models.journal_entry import JournalEntry
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VaultPipelineTrigger
+from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from tests.integration import privacy_order_workers as workers
 from tests.integration.privacy_order_workers import (
     CREATE_EVIDENCE_TABLE,
@@ -75,6 +76,12 @@ _SIGNUP_PASSWORD = "secret12345"  # pragma: allowlist secret
 _JOIN_TIMEOUT_SECONDS: Final = 120.0
 _SIGNAL_TIMEOUT_SECONDS: Final = 90.0
 _LOCK_POLL_SECONDS: Final = 0.05
+#: How long race (b) keeps the mirror's send held before the reclassify process
+#: is spawned: past a save's foreground budget (#3856), so the in-flight copy is
+#: proved to stay in flight -- under its locks -- for as long as the test holds
+#: it, not merely for as long as the rival happens to take to queue (#3903).
+_BUDGET_MARGIN_SECONDS: Final = 1.0
+_OUTLAST_THE_BUDGET_SECONDS: Final = JOURNAL_FOREGROUND_REPLICATION_SECONDS + _BUDGET_MARGIN_SECONDS
 
 #: How long each egress worker stays inside the barrier. Long enough that two
 #: unordered workers released by one barrier certainly overlap.
@@ -278,6 +285,11 @@ async def test_no_mirror_lands_after_an_intimate_reclassification_in_another_pro
     )
     try:
         await _signalled(started)
+        # Outlast the save's foreground budget before the rival even spawns, so a
+        # held send that the budget could still cut short fails here every run.
+        await asyncio.sleep(_OUTLAST_THE_BUDGET_SECONDS)
+        held = _by_worker(await read_evidence(evidence_engine), "mirror")
+        assert held == [workers.UPSERT_STARTED], f"the held send did not stay in flight: {held}"
         reclassify = _start(
             spawn, workers.run_reclassify, Worker(pg_database_url, "reclassify"), token, entry_id
         )

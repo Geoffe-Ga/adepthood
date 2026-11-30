@@ -352,22 +352,48 @@ def run_egress_section(
 # ── (b) an Intimate reclassification racing a vault mirror ──────────────────
 
 
+#: The foreground budget the mirror's save runs under: none, so its send stays in
+#: flight, under its locks, for exactly as long as the test holds it (#3903).
+#:
+#: A save normally answers after ``JOURNAL_FOREGROUND_REPLICATION_SECONDS`` and
+#: carries the send on off-request (#3856). Left on here, that budget raced the
+#: test's own pacing: once the reclassify process took more than five seconds to
+#: spawn and queue -- routine on a loaded runner -- the budget cancelled the held
+#: ingest before ``upsert-landed`` and released the locks, so the reclassification
+#: either never queued (the test's lock poll timed out) or queued too late (the
+#: mirror answered 200 with nothing landed). ``None`` is the bound a sort already
+#: runs with; the budget's own hand-off is proved in
+#: ``tests/test_journal_save_foreground_budget.py``.
+_MIRROR_FOREGROUND_BUDGET: Final = None
+
+
 async def _mirror_edit(
     worker: Worker, token: str, entry_id: int, pause: tuple[Event, Event]
 ) -> None:
     async with _evidence(worker) as evidence, _worker_database(worker.url) as factory:
         vault = EvidenceVault(evidence, pause=pause)
-        async with app_client(factory, vault) as client:
-            response = await client.patch(
-                f"/journal/{entry_id}", json={"message": _MIRRORED_BODY}, headers=_bearer(token)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                journal_router, "JOURNAL_FOREGROUND_REPLICATION_SECONDS", _MIRROR_FOREGROUND_BUDGET
             )
+            async with app_client(factory, vault) as client:
+                response = await client.patch(
+                    f"/journal/{entry_id}",
+                    json={"message": _MIRRORED_BODY},
+                    headers=_bearer(token),
+                )
         await evidence.record(status_event(response.status_code))
 
 
 def run_mirror_edit(
     worker: Worker, token: str, entry_id: int, started: Event, release: Event
 ) -> None:
-    """Edit the entry's body, so Creek is sent a new copy -- and hold that send mid-flight."""
+    """Edit the entry's body, so Creek is sent a new copy -- and hold that send mid-flight.
+
+    The send is held until the test releases it, however long that takes
+    (:data:`_MIRROR_FOREGROUND_BUDGET`), so the reclassification is certain to
+    queue behind a copy that is still in flight.
+    """
     asyncio.run(_mirror_edit(worker, token, entry_id, (started, release)))
 
 
