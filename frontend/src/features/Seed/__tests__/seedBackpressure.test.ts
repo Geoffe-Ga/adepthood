@@ -87,6 +87,20 @@ describe('the pause', () => {
     expect(bp.phase()).toBe('paused');
   });
 
+  test('a slow answer that came breaks the streak too, so a long upload never pauses it (#3858)', () => {
+    const { clock } = clocked();
+    const bp = createVaultBackpressure(clock);
+    for (let step = 1; step < PAUSE_AFTER_STRAINED_ANSWERS; step += 1)
+      bp.observe('strained', false);
+    // A split part that took minutes to ingest, and landed.
+    const longLanding = vaultSignalFor('ingested', 4 * 60 * 1_000);
+    expect(longLanding).toBe('slow');
+    bp.observe('slow', false);
+    for (let step = 1; step < PAUSE_AFTER_STRAINED_ANSWERS; step += 1)
+      bp.observe('strained', false);
+    expect(bp.phase()).toBe('flowing');
+  });
+
   test('resumes at the widest gap, so the pace comes back gradually', () => {
     const { clock } = clocked();
     const bp = createVaultBackpressure(clock);

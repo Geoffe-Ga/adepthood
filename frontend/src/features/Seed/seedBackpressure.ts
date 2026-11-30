@@ -13,7 +13,8 @@
  *    The gap widens, doubling up to {@link MAX_VAULT_GAP_MS}.
  *  - **strained**: the vault never answered (`vault_unresponsive`). The gap
  *    widens the same way, and after {@link PAUSE_AFTER_STRAINED_ANSWERS} of
- *    these in a row the run **pauses**.
+ *    these in a row the run **pauses**. Any answer that comes, healthy or
+ *    slow, breaks the streak (#3858).
  *
  * A busy answer (`vault_busy`, #3770) is deliberately not read here. It is the
  * vault answering at once, cheaply, with the wait it wants, and the run already
@@ -117,11 +118,16 @@ export function createVaultBackpressure(clock: () => number = Date.now): VaultBa
         return;
       }
       gapMs = widened(gapMs);
-      if (signal === 'strained') {
-        strainedInARow += 1;
-        if (strainedInARow >= PAUSE_AFTER_STRAINED_ANSWERS && phase === 'flowing') {
-          phase = 'paused';
-        }
+      if (signal === 'slow') {
+        // Slow, but it answered: the streak is of answers that never came
+        // (#3858). A split part that took minutes to land must not count
+        // toward a pause.
+        strainedInARow = 0;
+        return;
+      }
+      strainedInARow += 1;
+      if (strainedInARow >= PAUSE_AFTER_STRAINED_ANSWERS && phase === 'flowing') {
+        phase = 'paused';
       }
     },
     delayMs: () => {

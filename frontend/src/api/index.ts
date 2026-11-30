@@ -403,11 +403,23 @@ export type DocumentUploadErrorKind =
   | 'unknown';
 
 /**
- * Upload timeout: 120s, four times {@link FETCH_TIMEOUT_MS}. A 10 MB document
- * encodes to ~13 MB of JSON and is then forwarded to the vault, so the default
- * 30s would abort uploads that are simply large rather than stuck.
+ * How long the server waits for the vault to ingest one upload: the backend's
+ * `_UPLOAD_DEADLINE_SECONDS` in `services/creek_vault_client.py` (#3858). A
+ * split export part on a throttled vault takes minutes. Mirrored here so the
+ * request timeout below can be held above it. A backend test pins the two to
+ * the same value.
  */
-export const UPLOAD_DOCUMENT_TIMEOUT_MS = 120_000;
+export const VAULT_UPLOAD_DEADLINE_MS = 300_000;
+
+/**
+ * Upload timeout: six minutes. It sits above {@link VAULT_UPLOAD_DEADLINE_MS}
+ * with a minute to spare for the server's own work: the capability probe
+ * before the upload (at most 30 s) and the receipt it writes after. A timeout
+ * below the server's wait would abandon an upload the vault is still ingesting.
+ * That was the case at 120 s. The run would then settle the part as
+ * `unconfirmed`, even though the server was about to hear that it landed.
+ */
+export const UPLOAD_DOCUMENT_TIMEOUT_MS = 360_000;
 
 /**
  * Typed failure for {@link corpus.importDocument}. PRIVACY: the message is a
