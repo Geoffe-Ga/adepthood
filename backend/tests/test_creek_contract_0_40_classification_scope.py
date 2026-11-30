@@ -29,11 +29,11 @@ import jsonschema
 import pytest
 
 from domain.creek_vault import (
-    CLASSIFICATION_SCOPE_SINCE_MINOR,
     CONTRACT_VERSION,
     CreekCapabilityUnsupportedError,
     VaultPipelineJob,
 )
+from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from services.creek_vault_client import HttpCreekVaultClient
 
 #: The reviewed Creek-Vault merge of the 0.40 scope (#2187; a git SHA, not a secret).

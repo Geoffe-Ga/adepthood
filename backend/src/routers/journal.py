@@ -1071,7 +1071,6 @@ async def _hand_update_to_vault(
     classifies it without sending the body again (#3859).
     """
     reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
-    finishing = payload.status is EntryStatus.FINISHED
     if not admits_egress(entry.classification):
         if reingests:
             await _apply_intimate_update(
@@ -1082,20 +1081,36 @@ async def _hand_update_to_vault(
             )
         return
     with forwarding_provider_key(vault.relay_key):
-        if reingests:
-            await _record_vault_outcome(
-                session,
-                entry,
-                vault.client,
-                finished=finishing,
-                foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
-            )
-        elif entry.vault_ref is not None:
-            # Return the pooled connection before the dial, as a save does.
-            await session.commit()
-            await classify_finished_entry(session, vault.client, entry)
+        await _replicate_or_classify(
+            session,
+            entry,
+            vault,
+            reingests=reingests,
+            finishing=payload.status is EntryStatus.FINISHED,
+        )
     if reingests:
         await _record_corpus_fragment(session, entry)
+
+
+async def _replicate_or_classify(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault: OnboardingVault,
+    *,
+    reingests: bool,
+    finishing: bool,
+) -> None:
+    """Re-send a changed body (classifying it on a Finish), or classify a held entry's Finish."""
+    if reingests:
+        await _record_vault_outcome(
+            session,
+            entry,
+            vault.client,
+            finished=finishing,
+            foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+        )
+    elif entry.vault_ref is not None:
+        await classify_finished_entry(session, vault.client, entry)
 
 
 async def _apply_intimate_update(

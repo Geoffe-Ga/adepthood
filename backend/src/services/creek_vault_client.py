@@ -103,7 +103,6 @@ from urllib.parse import quote
 import httpx
 
 from domain.creek_vault import (
-    CLASSIFICATION_SCOPE_SINCE_MINOR,
     CONTRACT_VERSION,
     JOB_FAILURE_CODE_SINCE_MINOR,
     CreekCapability,
@@ -148,6 +147,7 @@ from domain.reading_recommendations import (
     ReadingRecommendation,
     ReadingRequest,
 )
+from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import BUSY_FAILURE_CODE_SINCE_MINOR
 from domain.vault_pipeline_status import VaultPipelineStatus

@@ -35,11 +35,12 @@ from domain.creek_vault import (
     CreekCapabilityUnsupportedError,
     CreekVaultClient,
     CreekVaultError,
-    CreekVaultScopedClassifyClient,
     VaultPipelineStage,
+    VaultProviderKey,
     VaultTierCeiling,
     tier_ceiling_for,
 )
+from domain.vault_classification_scope import CreekVaultScopedClassifyClient
 from models.journal_entry import JournalEntry
 from services.vault_classification_key import classification_submit_key, relaying
 
@@ -64,7 +65,8 @@ async def classify_finished_entry(
     vault), or a client that cannot scope: one without
     :meth:`~domain.creek_vault.CreekVaultScopedClassifyClient.classify_journal_entries`,
     or whose vault refuses it as unsupported. The caller holds the account
-    barrier and has committed, so no pooled connection is held across the dial.
+    barrier; this commits before anything dials, so no pooled connection is held
+    across the handshake or the pass.
 
     The writer's key is handled as at the pipeline's own classification
     admission (:func:`services.vault_classification_key.classification_submit_key`):
@@ -76,21 +78,35 @@ async def classify_finished_entry(
         return
     if not isinstance(vault_client, CreekVaultScopedClassifyClient):
         return
+    entry_id, user_id = entry.id, entry.user_id
+    await session.commit()
+    stored = await _submit_key(session, vault_client, user_id)
+    with relaying(stored):
+        await _submit(vault_client, entry_id)
+
+
+async def _submit_key(
+    session: AsyncSession, vault_client: CreekVaultClient, user_id: int
+) -> VaultProviderKey | None:
+    """The stored key a keyless Finish relays, retaining a relayed one; ``None`` on a DB fault."""
     try:
-        stored = await classification_submit_key(
-            session, vault_client, entry.user_id, VaultPipelineStage.CLASSIFY
+        return await classification_submit_key(
+            session, vault_client, user_id, VaultPipelineStage.CLASSIFY
         )
     except SQLAlchemyError:
         await session.rollback()
-        stored = None
+        return None
+
+
+async def _submit(vault_client: CreekVaultScopedClassifyClient, entry_id: int) -> None:
+    """Send the scoped pass under :data:`FINISH_CLASSIFY_SECONDS`, logging any failure by id."""
     try:
         async with asyncio.timeout(FINISH_CLASSIFY_SECONDS):
-            with relaying(stored):
-                await vault_client.classify_journal_entries((entry.id,))
+            await vault_client.classify_journal_entries((entry_id,))
     except CreekCapabilityUnsupportedError:
-        logger.info(_UNSCOPED_VAULT_EVENT, extra={"entry_id": entry.id})
+        logger.info(_UNSCOPED_VAULT_EVENT, extra={"entry_id": entry_id})
         return
     except (CreekVaultError, TimeoutError) as exc:
-        logger.warning(_FAILED_EVENT, extra={"entry_id": entry.id, "error": type(exc).__name__})
+        logger.warning(_FAILED_EVENT, extra={"entry_id": entry_id, "error": type(exc).__name__})
         return
-    logger.info(_SUBMITTED_EVENT, extra={"entry_id": entry.id})
+    logger.info(_SUBMITTED_EVENT, extra={"entry_id": entry_id})
