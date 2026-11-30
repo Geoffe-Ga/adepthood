@@ -57,6 +57,15 @@
   "Amendment 2026-10-27: reviewer gates waived by owner" below. No review has
   happened, every claim boundary stands, and this record still unlocks no
   public claim.
+- **Amended 2026-11-30 by the owner (decisions 5 and 5a,
+  [ADR 0011](0011-vault-use-case-and-capacity.md),
+  [#3877](https://github.com/Geoffe-Ga/adepthood/issues/3877)).** An
+  activated managed vault keeps working plaintext and is operator-readable,
+  as an explicit exception to Decision item 1, accepted only with the
+  safeguards of epic [#3885](https://github.com/Geoffe-Ga/adepthood/issues/3885);
+  see "Amendment 2026-11-30" below. Item 1 still governs Adepthood's own
+  stores, the selection stays Option BD, and this record still unlocks no
+  public claim.
 
 ## Context
 
@@ -601,6 +610,112 @@ account's key.
 - A rejection that lands after the writer has already replaced the key can
   delete the replacement. The failure is closed: the next keyed admission
   stores the replacement again, and background sorting is keyless until then.
+
+## Amendment 2026-11-30: an activated managed vault keeps working plaintext, under access safeguards
+
+- **Decider:** Geoff (owner), decisions 5 and 5a of 2026-11-30, recorded in
+  [ADR 0011](0011-vault-use-case-and-capacity.md)
+  ([#3877](https://github.com/Geoffe-Ga/adepthood/issues/3877)). The text of
+  item 1, the 2026-10-07 amendment on ADR 0007 Decision 4, the "Amended
+  records" bullet on Creek-Vault ADR 0014 and phases (c) and (d) is kept as
+  decided on 2026-10-07.
+- **Paired record:**
+  [Creek-Vault ADR-0019](https://github.com/Geoffe-Ga/Creek-Vault/blob/main/creek-tools/docs/architecture/ADR/0019-managed-vault-use-case-and-capacity-envelope.md)
+  ([Creek-Vault#2209](https://github.com/Geoffe-Ga/Creek-Vault/issues/2209)),
+  which amends Creek-Vault ADR-0014 to match.
+
+**The decision.** On 2026-11-30 the owner decided that a managed vault
+processes plaintext at any time, and that operator access to it is mitigated
+rather than excluded. Decision 5: the reading happens "in the vault, any
+time: the vault keeps a working plaintext copy (or its own key), so
+background passes run unattended". Decision 5a: "mitigate as far as
+possible", with the safeguards listed below.
+
+**What changes.**
+
+1. **Item 1's premise still governs Adepthood's own stores**: the in-scope
+   `EncryptedString` columns (item 9) and the `DERIVED_FROM_PROSE`
+   plaintext. Phases (a)-(c) keep their aim for those stores.
+2. **An activated managed vault is an explicit exception.** For a person who
+   has activated a managed vault, their content is stored in that vault
+   readable by the operator, under `provider_managed` custody as Creek-Vault
+   ADR 0014 describes it. The 2026-10-07 target that journal content reach a
+   managed vault only as ciphertext under the person's key is withdrawn for
+   the managed vault. The option's cost, in the decision sheet's own words:
+   "The operator cannot read your journal" is not true at rest in the vault.
+3. **The exception is accepted only together with the safeguards of epic
+   [#3885](https://github.com/Geoffe-Ga/adepthood/issues/3885)**, split as the
+   epic splits them.
+
+   *Now:*
+   1. Access log anchored outside the vault and on the owner's device:
+      [Creek-Vault#2210](https://github.com/Geoffe-Ga/Creek-Vault/issues/2210)
+      (the vault's content-free, separately hash-chained access log) and
+      [#3886](https://github.com/Geoffe-Ga/adepthood/issues/3886) (an
+      append-only copy here, shown to the owner, with a device-side check for
+      rewritten history).
+   2. Break-glass, consent first:
+      [#3887](https://github.com/Geoffe-Ga/adepthood/issues/3887) and
+      [Creek-Vault#2213](https://github.com/Geoffe-Ga/Creek-Vault/issues/2213)
+      (a time-boxed, read-only grant; a recorded reason; the owner notified;
+      every read under it logged).
+   3. No standing access:
+      [Creek-Vault#2212](https://github.com/Geoffe-Ga/Creek-Vault/issues/2212)
+      (the control plane's Fly API calls pinned),
+      [Creek-Vault#2214](https://github.com/Geoffe-Ga/Creek-Vault/issues/2214)
+      (no standing human access to vault Machines, `needs-spec`) and
+      [#3888](https://github.com/Geoffe-Ga/adepthood/issues/3888) (no standing
+      database console, `needs-spec`).
+   4. No plaintext in operator logs:
+      [Creek-Vault#2211](https://github.com/Geoffe-Ga/Creek-Vault/issues/2211);
+      Adepthood's side is B10
+      ([#3064](https://github.com/Geoffe-Ga/adepthood/issues/3064)).
+   5. Least privilege, reviewed:
+      [#3889](https://github.com/Geoffe-Ga/adepthood/issues/3889) (no admin
+      route returns journal or vault prose), with the role listing and
+      quarterly review in #3888.
+   6. Snapshots and deletion:
+      [Creek-Vault#2215](https://github.com/Geoffe-Ga/Creek-Vault/issues/2215)
+      (`needs-spec`), coordinated with B08
+      ([#3063](https://github.com/Geoffe-Ga/adepthood/issues/3063)).
+   7. Truthful wording:
+      [#3890](https://github.com/Geoffe-Ga/adepthood/issues/3890), through the
+      claim ledger (B01,
+      [#3057](https://github.com/Geoffe-Ga/adepthood/issues/3057)).
+
+   *Later (filed `needs-spec`, or listed in the epic only):*
+   - Per-vault data keys wrapped by an external, audited key service
+     ([Creek-Vault#2216](https://github.com/Geoffe-Ga/Creek-Vault/issues/2216)).
+     The owner's 5a list names per-vault keys for data at rest; the epic
+     schedules this form of them as later, and this amendment keeps the
+     epic's split.
+   - Reads that need the writer present (a device-signed proof per
+     content-returning request). Not filed.
+   - A quarterly transparency report. Not filed.
+   - A two-person rule for break-glass. Not filed; until then the 24-hour
+     delay and owner notification of #3887 stand in.
+   - Confidential computing for the vault Machine. Not filed; it would
+     reopen D05 for the vault.
+4. **Phase (c), re-read.** Its "Withdraw Creek copies (B04)" (first
+   paragraph of "Phase (c): migration and plaintext retirement" below) does not withdraw an activated managed vault's working copy,
+   which decision 5 keeps. It follows that such an account cannot meet phase
+   (c)'s exit test ("Creek reports a confirmed withdrawal") while its managed
+   vault is active. How phase (c) labels such an account is not decided here.
+5. **Phase (d), re-read** ([#3583](https://github.com/Geoffe-Ga/adepthood/issues/3583)).
+   For an account with an activated managed vault, a feature moved "to the
+   vault" runs over the vault's plaintext, under this exception, not under
+   item 1's premise. The device path is unchanged. #3583's spec stays open.
+6. **INTIMATE is unchanged.** A managed vault does not receive INTIMATE
+   content, as ADR 0002 Decision 1, ADR 0007 Decision 6 and Creek-Vault ADR
+   0014 say. This amendment adds no condition for lifting skip-only.
+
+**The honest limit.** Epic #3885's own words stand after every safeguard
+ships: a person with control of the platform account can still, in
+principle, read a running vault. What the safeguards change is that such
+access is no longer routine or invisible.
+
+Nothing here is a public claim. Each claim waits for B24
+([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
 
 ## Threat actors
 
@@ -1275,6 +1390,14 @@ The B13 epic body that carries this plan is drafted at
   independent reviews stop being phase gates, by the "Amendment 2026-10-27:
   reviewer gates waived by owner" section appended after it, with the original
   text kept. The reviews stay owed and every claim boundary stands.
+- **2026-11-30 (owner decisions 5 and 5a, [ADR 0011](0011-vault-use-case-and-capacity.md)):**
+  item 1's premise keeps governing Adepthood's own stores, and an activated
+  managed vault becomes an explicit exception that keeps working plaintext
+  under the safeguards of epic #3885, by the "Amendment 2026-11-30: an
+  activated managed vault keeps working plaintext, under access safeguards"
+  section, with the original text kept. Creek-Vault ADR 0014's supersession
+  for journal content is withdrawn for the managed vault; Creek-Vault
+  ADR-0019 records the vault's half.
 
 ## Reopen triggers
 
