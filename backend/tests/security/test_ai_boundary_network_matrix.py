@@ -59,7 +59,7 @@ from __future__ import annotations
 import enum
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from http import HTTPStatus
@@ -149,6 +149,9 @@ _MANAGED_HANDSHAKE: Final[dict[str, object]] = {
     **_HANDSHAKE,
     "capabilities": ["journal-upsert", "reflections", "voice-drafts", "letters", "pipeline"],
     "request_key_providers": ["anthropic", "openai"],
+    # 0.40 serves a journal Finish's scoped classification, the only journal
+    # path that classifies since #3859.
+    "supported_contract_minors": [_CONTRACT_MINOR, "0.40"],
 }
 _PROVIDER_KEY_HEADER: Final = "X-Creek-Provider-Key"
 _PROVIDER_HEADER: Final = "X-Creek-Provider"
@@ -599,10 +602,19 @@ async def _essay(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Re
 
 
 async def _classify(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Response:
-    response = await client.post(
-        "/journal/",
-        json={"message": _BODY, "classification": "personal"},
-        headers=writer.with_key(byok=byok),
+    """Save then Finish an entry: the Finish is the classification pass (#3859)."""
+    return await _finish_new_entry(client, writer.with_key(byok=byok))
+
+
+async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> httpx.Response:
+    """Create a personal entry, then press Finish on it, both under ``headers``."""
+    created = await client.post(
+        "/journal/", json={"message": _BODY, "classification": "personal"}, headers=headers
+    )
+    if created.status_code != HTTPStatus.CREATED:
+        return created
+    response = await client.patch(
+        f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
     )
     await wait_for_vault_pipeline_tasks()
     return response
@@ -1291,12 +1303,7 @@ async def test_a_relayed_key_is_never_logged_persisted_or_echoed(
                 f"/journal/marginalia/{writer.target}/essay", json={}, headers=keyed
             )
         )
-        responses.append(
-            await harness.client.post(
-                "/journal/", json={"message": _BODY, "classification": "personal"}, headers=keyed
-            )
-        )
-        await wait_for_vault_pipeline_tasks()
+        responses.append(await _finish_new_entry(harness.client, keyed))
         responses.append(await harness.client.get("/user/usage", headers=keyed))
         responses.append(await harness.client.get(_VENDORS, headers=keyed))
         harness.edge.condition = Condition.VAULT_TIMEOUT

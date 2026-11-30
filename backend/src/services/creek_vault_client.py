@@ -92,7 +92,7 @@ import asyncio
 import enum
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from http import HTTPStatus
@@ -147,6 +147,7 @@ from domain.reading_recommendations import (
     ReadingRecommendation,
     ReadingRequest,
 )
+from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import BUSY_FAILURE_CODE_SINCE_MINOR
 from domain.vault_pipeline_status import VaultPipelineStatus
@@ -1126,6 +1127,35 @@ def _refuse_unratified(capability: CreekCapability) -> NoReturn:
     raise CreekCapabilityUnsupportedError(_unsupported_message(capability)) from None
 
 
+def _journal_external_id(entry_id: int) -> str:
+    """The ``external_id`` a journal write sends an entry under: its id, as text.
+
+    One spelling for both the ``PUT`` path segment and the scoped
+    classification's ``journal_external_ids`` (#3859), so the scope always names
+    exactly the identity the write created.
+    """
+    return str(entry_id)
+
+
+def _classification_answer(
+    response: httpx.Response,
+) -> VaultClassificationPass | VaultPipelineJob:
+    """Read one classification answer: a durable job, counts, or a normalized failure.
+
+    Shared by the whole-corpus and the scoped pass, which differ only in their
+    body, so the two cannot drift into two ideas of what Creek answered.
+    """
+    if not response.is_success:
+        raise _read_failure(CreekCapability.PIPELINE, response) from None
+    payload = _pipeline_payload(response)
+    if response.status_code == HTTPStatus.ACCEPTED:
+        record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
+        return _accepted_pipeline_job(payload, VaultPipelineStage.CLASSIFY)
+    result = _classification_pipeline_result(payload)
+    record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
+    return result
+
+
 def _entry_path_segment(entry_id: int) -> str:
     """Encode an entry id into exactly one path segment that cannot climb out of it.
 
@@ -1146,7 +1176,7 @@ def _entry_path_segment(entry_id: int) -> str:
     for this rule to protect -- which is why this is a single function again
     rather than a shared one with one caller.
     """
-    return quote(str(entry_id), safe="").replace(".", _ENCODED_DOT)
+    return quote(_journal_external_id(entry_id), safe="").replace(".", _ENCODED_DOT)
 
 
 def _voice_draft_path_segment(external_id: str) -> str:
@@ -2385,6 +2415,7 @@ class HttpCreekVaultClient:
         deadline: float | None,
         *,
         forwards_provider_key: bool = False,
+        contract_minor: str = CONTRACT_MINOR,
     ) -> httpx.Response:
         """Ask for one pipeline pass, normalizing any transport failure.
 
@@ -2403,7 +2434,8 @@ class HttpCreekVaultClient:
 
         ``forwards_provider_key`` is the classification pass's alone: it is the
         one pipeline route that calls a model, so the only one that may carry a
-        writer's key (#3437).
+        writer's key (#3437). ``contract_minor`` departs from the pin only for
+        the scoped classification (#3859), whose body field 0.40 published.
         """
         try:
             return await self._authorized_request(
@@ -2412,7 +2444,9 @@ class HttpCreekVaultClient:
                 body,
                 ceiling=_PIPELINE_WIRE_CEILING,
                 departures=_CallDepartures(
-                    deadline=deadline, forwards_provider_key=forwards_provider_key
+                    contract_minor=contract_minor,
+                    deadline=deadline,
+                    forwards_provider_key=forwards_provider_key,
                 ),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
@@ -2466,15 +2500,53 @@ class HttpCreekVaultClient:
             None,
             forwards_provider_key=True,
         )
-        if not response.is_success:
-            raise _read_failure(CreekCapability.PIPELINE, response) from None
-        payload = _pipeline_payload(response)
-        if response.status_code == HTTPStatus.ACCEPTED:
-            record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-            return _accepted_pipeline_job(payload, VaultPipelineStage.CLASSIFY)
-        result = _classification_pipeline_result(payload)
-        record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-        return result
+        return _classification_answer(response)
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Classify only these journal entries, requiring the 0.40 scope (#3859).
+
+        Creek 0.40 published ``journal_external_ids`` on the same route
+        :meth:`classify_corpus` calls: the pass visits only the fragments those
+        entries became and never walks the corpus. Each id is the entry id the
+        journal write used as its ``external_id``, so it names this writer's own
+        entries and nothing else. Counted exactly once, as every capability is.
+
+        A vault whose handshake did not list 0.40 raises
+        :class:`CreekCapabilityUnsupportedError` before any request is built,
+        exactly as the pipeline gate does, so the caller can tell "this vault
+        cannot scope" from a pass that failed -- and never falls back to a
+        whole-corpus pass on its own.
+        """
+        with _CountingOutcome(CreekCapability.PIPELINE):
+            return await self._classify_journal_entries(entry_ids)
+
+    async def _classify_journal_entries(
+        self, entry_ids: Sequence[int]
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Ask for the scoped pass and read it as :meth:`_classify_corpus` does.
+
+        A status-only Finish reaches here on a request that never wrote to the
+        vault, so this client may not have handshaken yet; it probes first in
+        that case rather than refusing a vault it has not asked.
+        """
+        if not self._last_handshake.available:
+            await self.handshake()
+        self._pipeline_gate()
+        if not self._last_handshake.serves_minor(CLASSIFICATION_SCOPE_SINCE_MINOR):
+            raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+        response = await self._post_pipeline(
+            _CLASSIFICATIONS_PATH,
+            {
+                **_classification_request_body(),
+                "journal_external_ids": [_journal_external_id(entry_id) for entry_id in entry_ids],
+            },
+            None,
+            forwards_provider_key=True,
+            contract_minor=CLASSIFICATION_SCOPE_SINCE_MINOR,
+        )
+        return _classification_answer(response)
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass | VaultPipelineJob:
         """Run one linker stage over the whole vault, requiring the PIPELINE capability.
@@ -2780,6 +2852,13 @@ class LocalFallbackCreekVaultClient:
 
     async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
         """Raise: there is no vault whose folders and uploads could be read."""
+        record_vault_outcome(self._outcome, CreekCapability.PIPELINE)
+        raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+
+    async def classify_journal_entries(
+        self, _entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Raise: there is no vault holding these entries to classify (#3859)."""
         record_vault_outcome(self._outcome, CreekCapability.PIPELINE)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
 

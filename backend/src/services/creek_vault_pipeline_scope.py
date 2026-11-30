@@ -45,9 +45,13 @@ class VaultPipelineTrigger(enum.StrEnum):
     caller, which is why it is an enum here and not a parameter.
 
     Attributes:
-        JOURNAL_WRITE: After an entry replicated to the vault. The cheap half
-            only — classification and temporal linking — under the adapter's
-            standing deadline.
+        JOURNAL_WRITE: The cheap half only — classification and temporal
+            linking — under the adapter's standing deadline. Named for the
+            journal save that used to occasion it; since #3859 a save drives
+            no pipeline (a Finish classifies only its own entry, through
+            :mod:`services.journal_finish_classify`), and the one caller left
+            is a backlog sort's single nudge once its sends are done
+            (:func:`services.corpus_vault_sort.nudge_vault_pipeline`).
         DOCUMENT_IMPORT: After a document was stored in the vault. The whole
             ladder, under a wall clock.
         BULK_IMPORT: Once, after a bulk upload drained (#3773). The whole ladder,

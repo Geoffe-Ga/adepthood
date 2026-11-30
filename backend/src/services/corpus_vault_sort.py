@@ -144,8 +144,6 @@ async def offer_to_vault(
     session: AsyncSession,
     target: VaultTarget,
     entry_id: int,
-    *,
-    drive_pipeline: bool = True,
 ) -> VaultWriteOutcome | None:
     """Offer one entry under the save path's own locks; ``None`` when nothing was offered.
 
@@ -153,10 +151,8 @@ async def offer_to_vault(
     vault shed for a moment (:attr:`VaultWriteOutcome.retryable`) from one it
     refused outright.
 
-    ``drive_pipeline`` is passed to
-    :func:`services.journal_vault_write.record_vault_outcome`: a caller sending
-    many entries in a row passes ``False`` and calls :func:`nudge_vault_pipeline`
-    once afterwards.
+    No send starts a pipeline stage (#3859): a caller sending many entries in a
+    row calls :func:`nudge_vault_pipeline` once afterwards.
 
     The account barrier outermost and the entry's vault-mutation lock inside
     it -- the nesting every journal write uses -- so a concurrent edit, delete,
@@ -176,9 +172,7 @@ async def offer_to_vault(
         )
         if entry is None:
             return None
-        return await record_vault_outcome(
-            session, entry, target.client, drive_pipeline=drive_pipeline
-        )
+        return await record_vault_outcome(session, entry, target.client)
 
 
 async def nudge_vault_pipeline(session: AsyncSession, target: VaultTarget) -> None:

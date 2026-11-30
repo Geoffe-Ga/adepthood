@@ -1,11 +1,13 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from '@jest/globals';
 
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
 
-import { auth, journal, resetLlmApiKey, setLlmApiKeyGetter, setTokenGetter, vault } from '@/api';
+import { auth, corpus, resetLlmApiKey, setLlmApiKeyGetter, setTokenGetter, vault } from '@/api';
 
-/** Production journal client → live server → managed vault that answers with its rules floor. */
+/** Production client → live server → managed vault that answers with its rules floor. */
 const OWN_KEY = 'sk-ant-api03-lane3577rulesfloorKEYzzzzzz'; // pragma: allowlist secret
 const HELPER = 'tests.e2e.keyed_classification';
 const CLASSIFY = '/v1/classifications';
@@ -54,6 +56,20 @@ function run(command: 'queue' | 'show'): Run {
   return JSON.parse(runBackendModule(HELPER, [command, '--email', lane().vaultOwnerEmail])) as Run;
 }
 
+/**
+ * Import one page as a document. Since #3859 a journal save starts no pipeline
+ * stage, so a document import is the write that still admits a queued
+ * whole-corpus classification -- the pass this journey owns.
+ */
+async function importPage(message: string): Promise<void> {
+  const imported = await corpus.importDocument({
+    filename: `${createHash('sha256').update(message, 'utf8').digest('hex').slice(0, 12)}.md`,
+    contentBase64: Buffer.from(message).toString('base64'),
+    classification: 'personal',
+  });
+  expect(imported.stored).toBe(true);
+}
+
 async function landed(outcome: 'completed' | 'incomplete'): Promise<Run> {
   const deadline = Date.now() + SETTLE_MS;
   while (Date.now() < deadline) {
@@ -74,11 +90,10 @@ async function drained(): Promise<void> {
   throw new Error('the classification never drained');
 }
 
-/** Save one page and let the vault answer the classification it admits. */
+/** Import one page and let the vault answer the classification it admits. */
 async function classifyOnePage(message: string): Promise<Run> {
   run('queue');
-  const entry = await journal.create({ message, classification: 'personal' });
-  expect(entry.id).toBeGreaterThan(0);
+  await importPage(message);
   const admitted = run('show');
   expect(admitted.outcome).toBe('attempted');
   await control('release-pipeline-jobs');
