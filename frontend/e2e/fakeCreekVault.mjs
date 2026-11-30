@@ -1252,7 +1252,7 @@ function servedFailureCode(declared, code) {
  * method. `temporal` is still one this vault would answer, as a vault on a
  * contract before Creek-Vault#2159 does; adepthood never asks for it (#3817).
  * A bulk upload's single pass (#3773) climbs embeddings, eddies and threads
- * after classification, where a journal save climbs no linker at all.
+ * after classification, where a journal save starts no stage at all (#3859).
  */
 const LINK_METHODS = ['temporal', 'embeddings', 'eddies', 'threads'];
 
