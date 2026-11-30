@@ -54,6 +54,9 @@ _JOB_PREFIX: Final = "/v1/jobs/"
 _FIRST_JOB: Final = str(UUID(int=1, version=4))
 _OLD_CLAIM: Final = str(UUID(int=73, version=4))
 _SETTLE_SECONDS: Final = 10.0
+#: The linker rungs a document import climbs after its classification (#3817:
+#: no ``temporal``), each one ``POST /v1/links`` on this vault.
+_LINKERS: Final = ("embeddings", "eddies", "threads")
 
 
 @dataclass
@@ -167,9 +170,7 @@ class _RacingVault:
         raise AssertionError(f"unexpected vault request: {request.method} {path}")
 
 
-async def _seed_queue(
-    factory: async_sessionmaker[AsyncSession], *, debounce_links: bool = True
-) -> int:
+async def _seed_queue(factory: async_sessionmaker[AsyncSession]) -> int:
     """Create a live account and the unstarted promise both contenders can observe."""
     async with factory() as session:
         session.add(
@@ -186,20 +187,6 @@ async def _seed_queue(
             fragments_lost=0,
         )
         session.add(run)
-        # Debounce the unrelated journal-only linker so this test observes only
-        # admission and reconciliation of the shared classification snapshot.
-        if debounce_links:
-            session.add(
-                VaultPipelineRun(
-                    user_id=_OWNER,
-                    stage=VaultPipelineStage.TEMPORAL.value,
-                    trigger=pipeline.VaultPipelineTrigger.JOURNAL_WRITE.value,
-                    outcome=VaultPipelineOutcome.COMPLETED.value,
-                    fragments_seen=0,
-                    fragments_touched=0,
-                    fragments_lost=0,
-                )
-            )
         await session.commit()
         assert run.id is not None
         return run.id
@@ -474,11 +461,16 @@ async def test_keyed_handle_is_recovered_with_a_new_lease_after_an_old_owner_die
 
 
 async def _seed_known_handle(factory: async_sessionmaker[AsyncSession]) -> int:
-    """Leave linking due after one already admitted classification snapshot."""
-    run_id = await _seed_queue(factory, debounce_links=False)
+    """Leave linking due after one already admitted classification snapshot.
+
+    A document import's, because a journal save climbs no linker after its
+    classification (#3817): only the whole ladder has successors to climb.
+    """
+    run_id = await _seed_queue(factory)
     async with factory() as session:
         run = await session.get(VaultPipelineRun, run_id)
         assert run is not None
+        run.trigger = pipeline.VaultPipelineTrigger.DOCUMENT_IMPORT.value
         run.outcome = VaultPipelineOutcome.ATTEMPTED.value
         run.attempt_count = 1
         run.job_id = _FIRST_JOB
@@ -535,15 +527,15 @@ async def test_two_unleased_worker_entries_have_one_poller_and_one_successor_cli
             await _race_independent_workers(concurrent_session_factory, wire, clients, run_id)
             assert not wire.posts
             assert len(wire.polls) == 1
-            assert len(wire.links) == 1
+            assert len(wire.links) == len(_LINKERS)
             assert PROVIDER_KEY_HEADER not in wire.polls[0].headers
-            assert PROVIDER_KEY_HEADER not in wire.links[0].headers
+            assert all(PROVIDER_KEY_HEADER not in request.headers for request in wire.links)
             async with concurrent_session_factory() as session:
                 result = await session.execute(
                     select(VaultPipelineRun).where(VaultPipelineRun.user_id == _OWNER)
                 )
                 rows = result.scalars().all()
-            assert len(rows) == 2
+            assert len(rows) == 1 + len(_LINKERS)
             assert all(row.outcome == VaultPipelineOutcome.COMPLETED.value for row in rows)
             assert all(row.resume_claim_id is None for row in rows)
         finally:
@@ -654,7 +646,7 @@ async def _seed_terminal_chain(
     active_claim: str | None = None,
 ) -> tuple[int, int | None]:
     """Represent a completed import whose original continuation arrived very late."""
-    run_id = await _seed_queue(factory, debounce_links=False)
+    run_id = await _seed_queue(factory)
     async with factory() as session:
         run = await session.get(VaultPipelineRun, run_id)
         assert run is not None
@@ -674,7 +666,7 @@ async def _seed_terminal_chain(
         if active:
             anchor = VaultPipelineRun(
                 user_id=_OWNER,
-                stage=VaultPipelineStage.TEMPORAL.value,
+                stage=VaultPipelineStage.EMBEDDINGS.value,
                 trigger=pipeline.VaultPipelineTrigger.DOCUMENT_IMPORT.value,
                 outcome=VaultPipelineOutcome.ATTEMPTED.value,
                 attempt_count=1,
@@ -766,7 +758,7 @@ async def test_terminal_first_entry_without_an_advanced_chain_runs_its_successor
     run_id, anchor_id = await _seed_terminal_chain(concurrent_session_factory, None, active=False)
     assert anchor_id is None
     await _enter_terminal_continuation(concurrent_session_factory, wire, run_id)
-    assert len(wire.links) == 4
+    assert len(wire.links) == len(_LINKERS)
     assert not wire.posts
     assert not wire.polls
     assert all(PROVIDER_KEY_HEADER not in request.headers for request in wire.links)

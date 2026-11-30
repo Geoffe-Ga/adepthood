@@ -94,6 +94,7 @@ from domain.creek_vault import (
     wire_ceiling_for,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX
+from domain.vault_model_only import CreekVaultClassifierRefusedError
 from domain.vault_related import VaultRelatedThread, VaultReplyVoice, VaultThreadStatus
 
 # The status a reflection response reports when it is a care handoff rather than
@@ -224,6 +225,13 @@ def _capability_message(prefix: str, capability: CreekCapability) -> str:
 
 _REFLECT_UNREADABLE_MESSAGE = _capability_message(_RESPONSE_UNREADABLE, CreekCapability.REFLECT)
 _LETTER_UNREADABLE_MESSAGE = _capability_message(_RESPONSE_UNREADABLE, CreekCapability.LETTERS)
+
+#: What a classification answer that did not come from the model is refused
+#: with (#3817). Static and capability-named, like every message here: it never
+#: quotes the classifier the vault named.
+CLASSIFIER_REFUSED_MESSAGE = _capability_message(
+    "creek vault answered with a classifier that is not the model", CreekCapability.PIPELINE
+)
 
 
 def _bounded_text(raw: object, limit: int) -> str | None:
@@ -1245,9 +1253,10 @@ def _classification_request_body() -> Mapping[str, object]:
 
     Two fields exist on the published shape and this sends one of them.
 
-    ``method`` is sent explicitly even though Creek defaults to rules, because
-    rules alone can leave a new fragment ontologically unclassified. Contract
-    0.14 gives ``llm`` a durable job surface, so Adepthood can request semantic
+    ``method`` is sent explicitly, and it is always the model: a vault on a
+    contract before Creek-Vault#2156 defaults an unnamed method to its keyword
+    classifier, which adepthood never asks for (#3817). Contract 0.14 gives
+    ``llm`` a durable job surface, so Adepthood can request semantic
     classification without binding a journal save to model runtime. It is
     emphatically *not* sent as ``null``: that remains a type violation.
 
@@ -1312,7 +1321,6 @@ def _admissible_pipeline_body(
 def _parse_classification_pass(
     payload: Mapping[str, object],
     accepted: VaultTierCeiling,
-    expected_method: VaultClassificationMethod,
 ) -> VaultClassificationPass | None:
     """Project an admissible classification body onto its domain value, or ``None``.
 
@@ -1320,12 +1328,18 @@ def _parse_classification_pass(
     ``bool`` specifically: it is the field that says whether the pass finished,
     so a vault answering ``"false"`` or ``0`` must not read as a clean run, and
     truthiness is exactly the reading that would let it.
+
+    Raises:
+        CreekVaultClassifierRefusedError: When an otherwise admissible body
+            names any classifier but the model (#3817). A managed vault on a
+            contract before Creek-Vault#2156 answers a keyless pass with
+            ``rules``; that is a keyword sort, not the pass that was asked
+            for, and it is refused rather than read as progress.
     """
     if not _admissible_pipeline_body(payload, _CLASSIFICATION_RESPONSE_REQUIRED_FIELDS, accepted):
         return None
-    method = _wire_value(VaultClassificationMethod, payload["method"])
-    if method not in {expected_method.value, VaultClassificationMethod.RULES.value}:
-        return None
+    if payload["method"] != VaultClassificationMethod.LLM.value:
+        raise CreekVaultClassifierRefusedError(CLASSIFIER_REFUSED_MESSAGE)
     complete = payload["complete"]
     counts = _counts(payload, _CLASSIFICATION_COUNT_FIELDS)
     if counts is None or not isinstance(complete, bool):
@@ -1340,7 +1354,6 @@ def _parse_classification_pass(
         praxis_marked=counts["praxis_marked"],
         tags_extracted=counts["tags_extracted"],
         complete=complete,
-        method=VaultClassificationMethod(method),
     )
 
 
@@ -1352,7 +1365,7 @@ def _parse_link_pass(
     The echoed ``method`` is checked against the stage that was *asked for*
     rather than merely read back. Creek publishes the echo "for correlation",
     and a correlation nobody verifies is a label: a body echoing ``threads`` for
-    a ``temporal`` request would otherwise be filed as the temporal stage having
+    an ``eddies`` request would otherwise be filed as the eddies stage having
     run, and the ladder would move on from a rung it never climbed.
     """
     if not _admissible_pipeline_body(payload, _LINK_RESPONSE_REQUIRED_FIELDS, accepted):
@@ -1450,11 +1463,7 @@ def _parse_succeeded_pipeline_job(
     if not isinstance(result, Mapping):
         return None
     if job.stage is VaultPipelineStage.CLASSIFY:
-        return _parse_classification_pass(
-            result,
-            accepted,
-            VaultClassificationMethod.LLM,
-        )
+        return _parse_classification_pass(result, accepted)
     return _parse_link_pass(result, VaultLinkStage(job.stage.value), accepted)
 
 

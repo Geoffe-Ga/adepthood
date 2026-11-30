@@ -573,8 +573,12 @@ capability is still used for the others it supports:
   the connected corpus through semantic classification and linking. Contract
   0.14 serves `llm` classification and `embeddings` as durable jobs; their
   opaque ids are persisted and polled through `GET /v1/jobs/{job_id}`. A
-  journal trigger reaches classification and temporal links. A document trigger
-  additionally prepares embeddings and then materialises eddies and threads.
+  journal trigger reaches classification only. A document trigger additionally
+  prepares embeddings and then materialises eddies and threads. Every rung is a
+  model's judgment (#3817, Creek-Vault#2155): a classification answered with
+  `method: "rules"` is refused and recorded `failed` with the reason
+  `inference_unavailable`, never as progress, and Creek's `temporal` link
+  method — which wrote nothing — is never requested.
   Foreground clocks bound only the originating HTTP request: accepted work
   continues with capped polling/retry backoff, and startup resumes in-flight
   rows. A content-free `vaultpipelinefollowup` marker closes the PostgreSQL

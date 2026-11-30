@@ -4,7 +4,7 @@ ADR 0009's "Amendment 2026-11-01": an **un-enrolled** account's BYOK key may be
 kept server-decryptable, encrypted at rest, so the vault classification that
 runs after the request that carried it -- the detached continuation, a bounded
 retry, restart recovery, a save from a device that sent no key -- still runs on
-the writer's own key instead of falling to the rules floor. An enrolled account
+the writer's own key instead of failing for want of a model. An enrolled account
 keeps its key user-held; nobody can enrol yet (enforced CSP plus SRI has not
 shipped), and :func:`retire_on_enrolment` is what enrolment must call.
 

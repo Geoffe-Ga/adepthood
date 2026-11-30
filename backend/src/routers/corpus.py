@@ -642,7 +642,7 @@ async def complete_corpus_import(
     is recorded and the request returns a 202 with it; a background driver
     (:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass
     to the durable pipeline -- classification (with Creek's Praxis pages), then
-    temporal, embeddings, eddies and threads, past every stage's window -- and
+    embeddings, eddies and threads, past every stage's window -- and
     then starts or joins the corpus sweep.
 
     Pressing again joins the batch's run, so the press is idempotent; a

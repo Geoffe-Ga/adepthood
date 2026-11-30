@@ -12,7 +12,7 @@ import { settle } from '@/testing/asyncSettle';
  * Whether the vault's sorting is finished, said on the vault it is about (#3577).
  *
  * The sentence is the server's: the screen renders `classification_message`
- * verbatim and writes none of its own, so a rules-only or partial sort reads as
+ * verbatim and writes none of its own, so a partial sort reads as
  * "not finished" in exactly the words the server chose. A finished sort, or no
  * sort yet, renders nothing at all -- no badge, no count, no button.
  */

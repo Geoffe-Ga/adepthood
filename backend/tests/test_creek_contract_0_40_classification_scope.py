@@ -34,11 +34,14 @@ from domain.creek_vault import (
     VaultPipelineJob,
 )
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
+from domain.vault_model_only import CreekVaultClassifierRefusedError
 from services.creek_vault_client import HttpCreekVaultClient
 
 #: The reviewed Creek-Vault merge of the 0.40 scope (#2187; a git SHA, not a secret).
 _PINNED_COMMIT: Final = "79787ae7a09f019ce98cdfd8aa0168abaf3488fb"  # pragma: allowlist secret
 _ROOT: Final = Path(__file__).parent / "fixtures" / "creek_classification_scope_v040"
+#: Creek's own synchronous classification example, which a keyword sort answers.
+_SYNCHRONOUS_PASS: Final = Path(__file__).parent / "fixtures" / "creek_v1" / "examples" / "pipeline"
 _VAULT_URL: Final = "https://vault.example.test"
 _API_KEY: Final = "contract-040-test-key"  # pragma: allowlist secret
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
@@ -62,9 +65,12 @@ def _capabilities_listing(*minors: str) -> dict[str, Any]:
 class _ClassifyVault:
     """A vault answering its handshake and admitting any classification as a job."""
 
-    def __init__(self, capabilities: dict[str, Any]) -> None:
-        """Serve ``capabilities``; admit every classification with a fresh job id."""
+    def __init__(
+        self, capabilities: dict[str, Any], *, answer: dict[str, Any] | None = None
+    ) -> None:
+        """Serve ``capabilities``; admit each classification as a job, or answer ``answer``."""
         self.capabilities = capabilities
+        self.answer = answer
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -72,6 +78,8 @@ class _ClassifyVault:
         self.requests.append(request)
         if request.url.path == "/v1/capabilities":
             return httpx.Response(HTTPStatus.OK, json=self.capabilities)
+        if self.answer is not None:
+            return httpx.Response(HTTPStatus.OK, json=self.answer)
         return httpx.Response(
             HTTPStatus.ACCEPTED,
             json={"status": "accepted", "job_id": str(uuid4()), "state": "queued"},
@@ -144,3 +152,22 @@ async def test_a_client_that_has_not_handshaken_probes_before_it_asks() -> None:
 
     assert isinstance(answer, VaultPipelineJob)
     assert [request.url.path for request in vault.requests] == ["/v1/capabilities", _CLASSIFY_PATH]
+
+
+@pytest.mark.asyncio
+async def test_a_keyword_sort_answering_the_scoped_pass_is_refused() -> None:
+    """A Finish's scoped pass admits only the model's answer, as the corpus pass does (#3817).
+
+    A vault before Creek-Vault#2156 answers a keyless ``llm`` pass inline with
+    ``method: "rules"``. The scoped pass reads its answer through the same
+    reader as :meth:`~services.creek_vault_client.HttpCreekVaultClient.classify_corpus`,
+    so that keyword sort is refused rather than taken for the entry's sort.
+    """
+    keyword_sort = _json(_SYNCHRONOUS_PASS / "success.json") | {"method": "rules"}
+    vault = _ClassifyVault(_capabilities_listing(_SCOPE_MINOR), answer=keyword_sort)
+
+    with pytest.raises(CreekVaultClassifierRefusedError):
+        await _classify(vault, (7,))
+
+    (request,) = vault.classify_requests()
+    assert json.loads(request.content)["method"] == "llm"

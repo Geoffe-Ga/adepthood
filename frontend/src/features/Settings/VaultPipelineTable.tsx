@@ -4,8 +4,9 @@
  *
  * A row is the stage's name, a status of a word or two (with its count where
  * one is known), and -- where the stage is short of done -- its own button:
- * "Retry" for a stage that didn't finish, "Complete" for one that is partly
- * done, unconfirmed, held back or not run. A press asks the server for that
+ * "Retry" for a stage that didn't finish or is waiting for AI, "Complete" for
+ * one that is partly done, unconfirmed, held back or not run. A stage waiting
+ * for AI also gets one line under the table saying what it needs. A press asks the server for that
  * one stage (``POST /vault/pipeline/stages/{stage}/run``) and the row reads
  * "Running" at once; the dashboard is then read again, so the row shows what
  * the server recorded and the screen's own polling follows it. A press the
@@ -23,6 +24,7 @@ import {
   CircleDashed,
   CircleQuestionMark,
   Clock,
+  Hourglass,
   LoaderCircle,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -34,6 +36,7 @@ import {
   lastPassLine,
   PASS_TABLE_STATUS_HEADING,
   PASS_TABLE_STEP_HEADING,
+  PASS_WAITING_FOR_AI,
   passAction,
   passActionAccessibilityLabel,
   passActionLabel,
@@ -72,8 +75,10 @@ import { detectDeviceTimezone, formatTimeInTZ } from '@/utils/dateUtils';
 const ACTION_COLUMN_WIDTH = 88;
 /** The same column where the row has room to spare: more air around the word. */
 const ACTION_COLUMN_ROOMY_WIDTH = 96;
-/** The width a status keeps beside a button: "Didn't finish" at the caption size. */
+/** The width a status keeps beside a button: "Didn't finish" at a phone's caption size. */
 const STATUS_COLUMN_WIDTH = 74;
+/** The caption size {@link STATUS_COLUMN_WIDTH} was measured at: a phone's. */
+const STATUS_COLUMN_CAPTION_SIZE = 13;
 /** The status mark's box, kept on every row so the status words share one edge. */
 const STATUS_MARK_ROOM = 18;
 /**
@@ -87,9 +92,17 @@ function actionWidth(roomy: boolean): number {
   return roomy ? ACTION_COLUMN_ROOMY_WIDTH : ACTION_COLUMN_WIDTH;
 }
 
+/**
+ * The status column at this caption size. The type ramp sets captions larger on
+ * a wider window, so the column grows with them and no status is cut short.
+ */
+function statusWidth(captionSize: number): number {
+  return Math.ceil((STATUS_COLUMN_WIDTH * captionSize) / STATUS_COLUMN_CAPTION_SIZE);
+}
+
 /** The status and button columns together, with the mark's room when it is drawn. */
-function trailingWidth(roomy: boolean): number {
-  const columns = STATUS_COLUMN_WIDTH + SPACING.sm + actionWidth(roomy);
+function trailingWidth(roomy: boolean, captionSize: number): number {
+  const columns = statusWidth(captionSize) + SPACING.sm + actionWidth(roomy);
   return roomy ? columns + STATUS_MARK_ROOM : columns;
 }
 
@@ -98,6 +111,7 @@ const STATUS_MARKS: Readonly<Record<PassState, LucideIcon>> = {
   running: LoaderCircle,
   partly: CircleDashed,
   unfinished: CircleAlert,
+  waitingForAi: Hourglass,
   unconfirmed: CircleQuestionMark,
   deferred: Clock,
   unrun: Circle,
@@ -108,6 +122,7 @@ const STATUS_INK: Readonly<Record<PassState, string>> = {
   running: accent.primary,
   partly: ink.soft,
   unfinished: accent.strong,
+  waitingForAi: ink.soft,
   unconfirmed: ink.soft,
   deferred: ink.soft,
   unrun: ink.muted,
@@ -173,7 +188,7 @@ const HeaderRow = ({ marked }: { marked: boolean }): React.JSX.Element => {
       <Text style={[t.caption, styles.headerCell, styles.stage]} role="columnheader">
         {PASS_TABLE_STEP_HEADING}
       </Text>
-      <View style={[styles.trailing, { width: trailingWidth(marked) }]}>
+      <View style={[styles.trailing, { width: trailingWidth(marked, t.caption.fontSize) }]}>
         <Text
           style={[t.caption, styles.headerCell, marked ? styles.statusHeadMarked : null]}
           role="columnheader"
@@ -253,7 +268,7 @@ const StageRow = ({
       >
         {passStageLabel(stage)}
       </Text>
-      <View style={[styles.trailing, { width: trailingWidth(marked) }]}>
+      <View style={[styles.trailing, { width: trailingWidth(marked, t.caption.fontSize) }]}>
         <StatusCell pass={pass} marked={marked} />
         {action !== null && isLadderStage(stage) ? (
           <View style={{ width: actionWidth(marked) }} role="cell">
@@ -290,12 +305,28 @@ const LastPass = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | nu
   );
 };
 
+/**
+ * What a stage waiting for AI needs, in full, once under the table however
+ * many rows are waiting: the row itself has room for two words. It may wrap.
+ */
+const WaitingForAiNote = (): React.JSX.Element => {
+  const { width } = useWindowDimensions();
+  const t = typeRamp(width);
+  return (
+    <Text style={[t.caption, styles.note]} testID="vault-pass-waiting-for-ai">
+      {PASS_WAITING_FOR_AI}
+    </Text>
+  );
+};
+
 /** The passes adepthood ran, newest of each stage, as a table with a button per row. */
 export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Element {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const { launching, note, launch } = useStageLaunch();
-  const rows = passTableRows(passSummary(answer.stage_runs, answer.vault?.jobs ?? []));
+  const rows = passTableRows(passSummary(answer.stage_runs, answer.vault?.jobs ?? [])).map(
+    (row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row),
+  );
   if (rows.length === 0) {
     return <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NO_PASSES}</Text>;
   }
@@ -309,7 +340,7 @@ export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Elem
         {rows.map((row, index) => (
           <StageRow
             key={row.stage}
-            pass={row.stage === launching ? { ...row, state: 'running' } : row}
+            pass={row}
             first={index === 0}
             marked={marked}
             offered={offered}
@@ -319,6 +350,7 @@ export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Elem
         ))}
         <LastPass answer={answer} />
       </View>
+      {rows.some((row) => row.state === 'waitingForAi') ? <WaitingForAiNote /> : null}
       {note ? (
         <Text
           style={[t.caption, styles.note]}

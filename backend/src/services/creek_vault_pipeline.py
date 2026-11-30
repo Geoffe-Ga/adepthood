@@ -9,11 +9,16 @@ looks empty while being full. Creek's remedy is a pair of batch routes; this
 module is the thing that calls them, and the decisions about *when* are the
 whole content of the file.
 
-**The ladder.** Semantic classification first, then temporal links, durable
-embedding preparation, eddies and threads. The order is not stylistic.
-Classification writes the labels the thread stage reads; temporal makes a fresh
-corpus navigable immediately; the explicit embedding job keeps the two cluster
-passes from discovering a cold vector cache inside a synchronous request.
+**The ladder.** Semantic classification first, then durable embedding
+preparation, eddies and threads. The order is not stylistic. Classification
+writes the labels the thread stage reads; the explicit embedding job keeps the
+two cluster passes from discovering a cold vector cache inside a synchronous
+request.
+
+**A model, or nothing (#3817).** Every rung is a judgment a model makes. A
+classification answered by a keyword sort is recorded ``failed`` with the closed
+reason ``inference_unavailable`` and never as progress, and Creek's ``temporal``
+linker -- a hand-weighted score that wrote nothing -- is not a rung at all.
 
 **Why a rung is skipped is a stamp, not a flag.** Every stage carries its own
 minimum interval and its own row in ``vaultpipelinerun``, and a stage runs only
@@ -120,10 +125,14 @@ from services.creek_vault_pipeline_lease import track_owned_run as _track_owned_
 from services.creek_vault_pipeline_lease import (
     verify_continuation_lease as _verify_continuation_lease,
 )
+from services.creek_vault_pipeline_results import (
+    CLASSIFIER_REFUSED_EVENT as _CLASSIFIER_REFUSED_EVENT,
+)
 from services.creek_vault_pipeline_results import StageCounts as _StageCounts
 from services.creek_vault_pipeline_results import (
     classification_allows_progress as _classification_allows_progress,
 )
+from services.creek_vault_pipeline_results import classifier_refused as _classifier_refused
 from services.creek_vault_pipeline_results import counts_from_result as _counts_from_result
 from services.creek_vault_pipeline_results import failed_job as _failed_job
 from services.creek_vault_pipeline_results import job_from_run as _job_from_run
@@ -136,6 +145,7 @@ from services.creek_vault_pipeline_results import persisted_counts as _persisted
 from services.creek_vault_pipeline_results import (
     poll_needs_reconciliation as _poll_needs_reconciliation,
 )
+from services.creek_vault_pipeline_results import refusal_counts as _refusal_counts
 from services.creek_vault_pipeline_scope import (
     LADDER,
     LONG_JOB_POLL_CEILING_SECONDS,
@@ -270,7 +280,6 @@ _LABELS_LANDED: tuple[str, ...] = (
 #: stage" is a fact about this mapping rather than a condition somebody could
 #: invert, and a stage added to either vocabulary without the other notices here.
 LINK_STAGE_BY_PIPELINE_STAGE: Mapping[VaultPipelineStage, VaultLinkStage] = {
-    VaultPipelineStage.TEMPORAL: VaultLinkStage.TEMPORAL,
     VaultPipelineStage.EMBEDDINGS: VaultLinkStage.EMBEDDINGS,
     VaultPipelineStage.EDDIES: VaultLinkStage.EDDIES,
     VaultPipelineStage.THREADS: VaultLinkStage.THREADS,
@@ -365,7 +374,7 @@ _LEAST_WORTH_STARTING_SECONDS = 5.0
 # upload; a journal save is the most frequent write in the app and somebody is
 # waiting on it with something they just wrote. Ten seconds bounds waiting for
 # the semantic classification job; it does not bound the job itself, which has a
-# durable id and continues off-request before temporal linking runs.
+# durable id and continues off-request before any linker runs.
 #
 # It is a bound on *elapsed time*, not a gate on starting: each stage runs under
 # whatever is left of it. That distinction is the whole point. httpx's ``read``
@@ -674,10 +683,11 @@ async def _submit_and_record(
         with relaying(stored):
             result = await _submit(client, admission.stage, admission.budget)
     except _DEFINITIVE_REFUSALS as exc:
-        _LOGGER.info(_refusal_event(exc), extra={"stage": admission.stage.value})
+        _log_refusal(exc, admission.stage)
         outcome = _refused_admission_outcome(admission, exc)
-        await _commit_finished_run(session, run, outcome, _NOTHING_REACHED, admitted=True)
-        return outcome, _NOTHING_REACHED
+        counts = _refusal_counts(exc)
+        await _commit_finished_run(session, run, outcome, counts, admitted=True)
+        return outcome, counts
     if isinstance(result, VaultPipelineJob):
         run.job_id = str(result.job_id)
         session.add(run)
@@ -851,6 +861,18 @@ def _refusal_event(exc: Exception) -> str:
     return "creek vault pipeline stage was refused"
 
 
+def _log_refusal(exc: Exception, stage: VaultPipelineStage) -> None:
+    """Log one definitive refusal, in a stage name alone.
+
+    A classification no model answered is a warning for the operator (#3817):
+    the vault has no model to run on, and nothing was recorded as progress.
+    """
+    if _classifier_refused(exc):
+        _LOGGER.warning(_CLASSIFIER_REFUSED_EVENT, extra={"stage": stage.value})
+        return
+    _LOGGER.info(_refusal_event(exc), extra={"stage": stage.value})
+
+
 async def _attempt_committed_run(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -864,12 +886,12 @@ async def _attempt_committed_run(
     try:
         outcome, counts = await _perform_within_budget(session, client, run, stage, budget)
     except _DEFINITIVE_REFUSALS as exc:
-        _LOGGER.info(_refusal_event(exc), extra={"stage": stage.value})
+        _log_refusal(exc, stage)
         await _commit_finished_run(
             session,
             run,
             VaultPipelineOutcome.FAILED,
-            _NOTHING_REACHED,
+            _refusal_counts(exc),
         )
         return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.FAILED)
     except (CreekVaultError, TimeoutError) as exc:
@@ -958,8 +980,10 @@ async def _poll_job_once(
         CreekVaultAuthError,
         CreekVaultContractError,
         CreekVaultPayloadError,
-    ):
-        return _failed_job(job)
+    ) as exc:
+        if _classifier_refused(exc):
+            _LOGGER.warning(_CLASSIFIER_REFUSED_EVENT, extra={"stage": job.stage.value})
+        return _failed_job(job, exc)
     except CreekVaultUnavailableError:
         async with _ordered_dial():
             await client.handshake()

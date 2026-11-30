@@ -37,6 +37,7 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 
 import {
+  PASS_WAITING_FOR_AI,
   STAGE_RUN_ALREADY_GOING,
   STAGE_RUN_FAILED,
   STAGE_RUN_TOO_SOON,
@@ -61,7 +62,10 @@ import { pipelineAnswer, stageRun } from '@/testing/vaultPipelineFixtures';
 const PHONE_WIDTH = 390;
 const SMALL_PHONE_WIDTH = 360;
 
-/** The 13k-vault dashboard the request was written against. */
+/**
+ * The 13k-vault dashboard the request was written against, as an older server
+ * answered it: with a "temporal" row, which this app no longer shows.
+ */
 const THIRTEEN_K_RUNS = [
   stageRun({ stage: 'threads', outcome: 'ambiguous', emitted: 0 }),
   stageRun({ stage: 'eddies', outcome: 'ambiguous', emitted: 0 }),
@@ -137,14 +141,13 @@ describe('the stage table', () => {
     mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
     const screen = await renderScreen();
 
-    const rows = ['classify', 'temporal', 'embeddings', 'eddies', 'threads'].map((stage) => [
+    const rows = ['classify', 'embeddings', 'eddies', 'threads'].map((stage) => [
       String(screen.getByTestId(`vault-pass-name-${stage}`).props.children),
       statusOf(screen, stage),
     ]);
 
     expect(rows).toEqual([
       ['Classified', 'Done · 13,144'],
-      ['Linked in time', 'Done · 13,144'],
       ['Linked by meaning', "Didn't finish"],
       ['Eddies', 'Unknown'],
       ['Threads', 'Unknown'],
@@ -172,7 +175,7 @@ describe('the stage table', () => {
       const screen = await renderScreen();
 
       const table = screen.getByTestId('vault-dashboard-passes');
-      for (const stage of ['classify', 'temporal', 'embeddings', 'eddies', 'threads']) {
+      for (const stage of ['classify', 'embeddings', 'eddies', 'threads']) {
         const row = within(table).getByTestId(`vault-pass-${stage}`);
         expect(StyleSheet.flatten(row.props.style).flexDirection).toBe('row');
         expect(within(row).getByTestId(`vault-pass-name-${stage}`).props.numberOfLines).toBe(1);
@@ -188,6 +191,94 @@ describe('the stage table', () => {
 
     expect(screen.getByText(VAULT_DASHBOARD_NO_PASSES)).toBeTruthy();
     expect(screen.queryByTestId('vault-dashboard-passes')).toBeNull();
+  });
+});
+
+describe('a stage no model could run', () => {
+  const WAITING_RUNS = [
+    stageRun({ stage: 'threads', outcome: 'deferred', emitted: 0 }),
+    stageRun({ stage: 'eddies', outcome: 'deferred', emitted: 0 }),
+    stageRun({
+      stage: 'embeddings',
+      outcome: 'failed',
+      failure_code: 'inference_unavailable',
+      emitted: 0,
+    }),
+    stageRun({
+      stage: 'classify',
+      outcome: 'failed',
+      failure_code: 'inference_unavailable',
+      emitted: 0,
+    }),
+  ];
+
+  test('says it is waiting for AI on its own row, and what it needs once under the table', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'classify')).toBe('Awaiting AI');
+    expect(statusOf(screen, 'embeddings')).toBe('Awaiting AI');
+    expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
+      'Classified — Waiting for AI: add your own AI key in Settings, or allow it when you upload.',
+    );
+    expect(screen.getAllByTestId('vault-pass-waiting-for-ai')).toHaveLength(1);
+    expect(screen.getByTestId('vault-pass-waiting-for-ai')).toHaveTextContent(PASS_WAITING_FOR_AI);
+    expect(screen.getByTestId('vault-pass-waiting-for-ai').props.numberOfLines).toBeUndefined();
+    expect(screen.getByTestId('vault-pass-action-classify')).toHaveTextContent('Retry');
+  });
+
+  test('never says the Corpus will try again', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
+    const screen = await renderScreen();
+
+    const table = screen.getByTestId('vault-dashboard-creek');
+    expect(within(table).queryByText(/try again/iu)).toBeNull();
+    for (const stage of ['classify', 'embeddings']) {
+      expect(
+        String(screen.getByTestId(`vault-pass-status-${stage}`).props.accessibilityLabel),
+      ).not.toMatch(/try again/iu);
+    }
+  });
+
+  test('says nothing about AI while no stage is waiting for it', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    expect(screen.queryByTestId('vault-pass-waiting-for-ai')).toBeNull();
+  });
+
+  test('drops the line while its one waiting stage is being run again', async () => {
+    const launch = deferred<{ stage: string; state: string }>();
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({ stage_runs: WAITING_RUNS.filter((run) => run.stage === 'classify') }),
+    );
+    mockRunStage.mockReturnValue(launch.promise);
+    const screen = await renderScreen();
+    expect(screen.getByTestId('vault-pass-waiting-for-ai')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('vault-pass-action-classify'));
+
+    expect(statusOf(screen, 'classify')).toBe('Running');
+    expect(screen.queryByTestId('vault-pass-waiting-for-ai')).toBeNull();
+    await act(async () => {
+      launch.resolve({ stage: 'classify', state: 'started' });
+      await launch.promise;
+    });
+    await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('a stage that wrote nothing', () => {
+  test('is never a row, whatever an older server still answers', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    const screen = await renderScreen();
+
+    expect(THIRTEEN_K_RUNS.map((run) => run.stage)).toContain('temporal');
+    expect(screen.queryByTestId('vault-pass-temporal')).toBeNull();
+    expect(screen.queryByText('Linked in time')).toBeNull();
+    for (const stage of ['classify', 'embeddings', 'eddies', 'threads']) {
+      expect(screen.getByTestId(`vault-pass-${stage}`)).toBeTruthy();
+    }
   });
 });
 
@@ -214,7 +305,6 @@ describe('a row’s button', () => {
     const screen = await renderScreen();
 
     expect(screen.queryByTestId('vault-pass-action-classify')).toBeNull();
-    expect(screen.queryByTestId('vault-pass-action-temporal')).toBeNull();
   });
 
   test('is a full-size touch target with a legible label', async () => {

@@ -120,12 +120,19 @@ def test_the_failure_code_vocabulary_is_exactly_creeks_at_each_minor(
     assert named_by_then == published
 
 
-def test_the_newest_snapshot_names_every_code_adepthood_knows() -> None:
-    """No member is invented ahead of Creek: the 0.29 enum is the whole vocabulary."""
+#: The one code adepthood reads ahead of a vendored snapshot: Creek-Vault#2152's
+#: ``inference_unavailable`` had not merged when #3817 built the adepthood side
+#: of it. Vendor the snapshot that publishes it and this set goes back to empty.
+_AHEAD_OF_THE_SNAPSHOT: Final = frozenset({VaultJobFailureCode.INFERENCE_UNAVAILABLE})
+
+
+def test_the_newest_snapshot_names_every_code_adepthood_knows_but_the_one_awaiting_creek() -> None:
+    """No member is invented: the 0.29 enum, and the one code Creek-Vault#2152 specifies."""
     schema = _json(_FIXTURES / "creek_jobs_v029" / "schemas" / "JobStatusResponse.schema.json")
-    assert {code.value for code in VaultJobFailureCode} == set(
+    assert {code.value for code in set(VaultJobFailureCode) - _AHEAD_OF_THE_SNAPSHOT} == set(
         schema["$defs"]["JobFailureCode"]["enum"]
     )
+    assert {code.value for code in _AHEAD_OF_THE_SNAPSHOT} == {"inference_unavailable"}
 
 
 def test_the_rejected_key_document_this_suite_serves_is_one_creek_publishes() -> None:

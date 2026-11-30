@@ -68,7 +68,7 @@ _TOTALS_MINOR: Final = "0.37"
 #: The corpus of Creek's published 0.37 success cell, and its embedded share.
 _PUBLISHED_DOCUMENTS: Final = 1240
 _PUBLISHED_EMBEDDED: Final = 900
-_STAGE_COUNT: Final = 7
+_STAGE_COUNT: Final = 6
 #: What an account that sent nothing has sent: every outcome, at zero.
 _NOTHING_SENT: Final = {
     "accepted": 0,
@@ -503,7 +503,7 @@ async def test_stage_runs_are_the_last_fifty_newest_first_with_legacy_triggers(
     headers, user_id = await signup(async_client, "pipeline_runs")
     await _run(db_session, user_id, VaultPipelineStage.CLASSIFY, trigger=None)
     for _ in range(_STAGE_RUN_CAP):
-        await _run(db_session, user_id, VaultPipelineStage.TEMPORAL, trigger="journal_write")
+        await _run(db_session, user_id, VaultPipelineStage.EMBEDDINGS, trigger="journal_write")
     serve(_Creek())
 
     runs = (await async_client.get(_PIPELINE, headers=headers)).json()["stage_runs"]
@@ -852,7 +852,6 @@ async def test_a_vault_listing_0_37_is_asked_at_0_37_and_answers_stage_totals(
         "classified",
         "praxis_scanned",
         "linked:embeddings",
-        "linked:temporal",
         "linked:eddies",
         "linked:threads",
     ]
@@ -863,7 +862,7 @@ async def test_a_vault_listing_0_37_is_asked_at_0_37_and_answers_stage_totals(
         "failed": 0,
     }
     assert stage_totals["stages"][3]["covered"] == _PUBLISHED_EMBEDDED
-    assert stage_totals["stages"][5] == {
+    assert stage_totals["stages"][4] == {
         "stage": "linked:eddies",
         "covered": 0,
         "partial": _PUBLISHED_DOCUMENTS,
@@ -952,3 +951,159 @@ def test_one_imports_documents_share_a_batch_that_names_nothing() -> None:
     assert one is not None
     assert "Therapy" not in one
     assert batch_digest(1, None) is None
+
+
+# --- AI or nothing (#3817): what a vault on an older contract still offers ---
+
+_RETIRED_STAGE: Final = "temporal"
+_RETIRED_DOCUMENT_STAGE: Final = "linked:temporal"
+_JOB: Final = {
+    "job_id": "77777777-7777-4777-8777-777777777777",
+    "kind": "link",
+    "method": "embeddings",
+    "state": "running",
+    "failure_code": None,
+    "updated_at": "2026-11-20T17:05:02Z",
+}
+
+
+def _temporal_row(user_id: int, outcome: VaultPipelineOutcome) -> VaultPipelineRun:
+    """A row an older build recorded for the stage the ladder no longer has."""
+    going = outcome in {VaultPipelineOutcome.QUEUED, VaultPipelineOutcome.DEFERRED}
+    return VaultPipelineRun(
+        user_id=user_id,
+        stage=_RETIRED_STAGE,
+        outcome=outcome.value,
+        trigger="journal_write",
+        attempt_count=0 if going else 1,
+        fragments_seen=12_886,
+        fragments_touched=12_886,
+        fragments_lost=0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_temporal_row_an_older_build_recorded_stays_stored_and_is_never_shown(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """The row behind "Linked in time ✓ (12886)" counted nothing written: it stays, unshown."""
+    headers, user_id = await signup(async_client, "pipeline_retired_rows")
+    await _run(db_session, user_id, VaultPipelineStage.CLASSIFY)
+    for outcome in (VaultPipelineOutcome.COMPLETED, VaultPipelineOutcome.ATTEMPTED):
+        db_session.add(_temporal_row(user_id, outcome))
+    await db_session.commit()
+    serve(_Creek())
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    assert [run["stage"] for run in response.json()["stage_runs"]] == ["classify"]
+    assert _RETIRED_STAGE not in response.text
+    stored = await db_session.execute(
+        select(col(VaultPipelineRun.stage)).where(col(VaultPipelineRun.user_id) == user_id)
+    )
+    assert sorted(stored.scalars().all()) == ["classify", _RETIRED_STAGE, _RETIRED_STAGE]
+
+
+@pytest.mark.asyncio
+async def test_temporal_rows_do_not_crowd_the_live_stages_out_of_the_cap(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """Fifty newer temporal rows must not push the one classification off the page."""
+    headers, user_id = await signup(async_client, "pipeline_retired_cap")
+    await _run(db_session, user_id, VaultPipelineStage.CLASSIFY)
+    for _ in range(_STAGE_RUN_CAP):
+        db_session.add(_temporal_row(user_id, VaultPipelineOutcome.COMPLETED))
+    await db_session.commit()
+    serve(_Creek())
+
+    runs = (await async_client.get(_PIPELINE, headers=headers)).json()["stage_runs"]
+
+    assert [run["stage"] for run in runs] == ["classify"]
+
+
+@pytest.mark.asyncio
+async def test_a_vault_that_still_offers_rules_and_temporal_has_neither_shown(
+    async_client: AsyncClient,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """Jobs, document stamps and totals for either are read off the wire and left off the answer."""
+    headers, _user_id = await signup(async_client, "pipeline_retired_wire")
+    creek = _totalled_creek()
+    assert isinstance(creek.body, dict)
+    creek.body["jobs"] = [
+        _JOB | {"kind": "classification", "method": "rules"},
+        _JOB | {"method": _RETIRED_STAGE},
+        _JOB,
+        _JOB | {"kind": "classification", "method": "llm", "state": "failed"},
+    ]
+    creek.body["documents"][0]["stages"].append(
+        {"at": "2026-11-20T17:04:00Z", "outcome": "ok", "stage": _RETIRED_DOCUMENT_STAGE}
+    )
+    assert _RETIRED_DOCUMENT_STAGE in [row["stage"] for row in creek.body["totals"]["stages"]]
+    serve(creek)
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    vault = response.json()["vault"]
+    assert [(job["kind"], job["method"]) for job in vault["jobs"]] == [
+        ("link", "embeddings"),
+        ("classification", "llm"),
+    ]
+    assert len(vault["stage_totals"]["stages"]) == _STAGE_COUNT
+    (document,) = vault["documents"]
+    assert _RETIRED_DOCUMENT_STAGE not in [stage["stage"] for stage in document["stages"]]
+    assert _RETIRED_STAGE not in response.text
+    assert '"rules"' not in response.text
+
+
+@pytest.mark.asyncio
+async def test_a_vault_that_no_longer_lists_temporal_totals_is_read_all_the_same(
+    async_client: AsyncClient,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """After Creek-Vault#2159 the totals have one row fewer; the answer is the same six."""
+    headers, _user_id = await signup(async_client, "pipeline_future_totals")
+    creek = _totalled_creek()
+    assert isinstance(creek.body, dict)
+    creek.body["totals"]["stages"] = [
+        row for row in creek.body["totals"]["stages"] if row["stage"] != _RETIRED_DOCUMENT_STAGE
+    ]
+    serve(creek)
+
+    body = (await async_client.get(_PIPELINE, headers=headers)).json()
+
+    assert body["vault_status"] == "ok"
+    assert [row["stage"] for row in body["vault"]["stage_totals"]["stages"]] == [
+        "ingested",
+        "classified",
+        "praxis_scanned",
+        "linked:embeddings",
+        "linked:eddies",
+        "linked:threads",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_failed_for_want_of_a_model_says_so(
+    async_client: AsyncClient,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """``inference_unavailable`` on a vault's own job is a code this build reads (#2152)."""
+    headers, _user_id = await signup(async_client, "pipeline_no_model_job")
+    creek = _Creek()
+    assert isinstance(creek.body, dict)
+    creek.body["jobs"] = [_JOB | {"state": "failed", "failure_code": "inference_unavailable"}]
+    serve(creek)
+
+    body = (await async_client.get(_PIPELINE, headers=headers)).json()
+
+    assert body["vault_status"] == "ok"
+    assert [job["failure_code"] for job in body["vault"]["jobs"]] == ["inference_unavailable"]

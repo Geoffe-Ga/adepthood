@@ -118,7 +118,6 @@ from domain.creek_vault import (
     HandshakeResult,
     VaultAgentActivity,
     VaultClassification,
-    VaultClassificationMethod,
     VaultClassificationPass,
     VaultErrorCode,
     VaultIngestRequest,
@@ -149,7 +148,10 @@ from domain.reading_recommendations import (
 )
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
-from domain.vault_job_failure import BUSY_FAILURE_CODE_SINCE_MINOR
+from domain.vault_job_failure import (
+    BUSY_FAILURE_CODE_SINCE_MINOR,
+    INFERENCE_UNAVAILABLE_SINCE_MINOR,
+)
 from domain.vault_pipeline_status import VaultPipelineStatus
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -863,10 +865,8 @@ _COLD_EMBEDDING_DEADLINE_SECONDS = 45.0
 
 # Which stages get that longer budget. A table rather than a condition, so a
 # stage added to the linker vocabulary has to be given a budget rather than
-# inheriting one by falling through an ``else``. ``temporal`` is absent because
-# it genuinely is cheap -- no vectors, no model -- so it runs under the same
-# deadline every other capability does, and a stage that started needing more
-# would be a change worth making visible here.
+# inheriting one by falling through an ``else``. ``embeddings`` is absent
+# because it answers with a durable job handle rather than inside the request.
 _LINK_STAGE_DEADLINE_SECONDS: Mapping[VaultLinkStage, float] = {
     VaultLinkStage.EDDIES: _COLD_EMBEDDING_DEADLINE_SECONDS,
     VaultLinkStage.THREADS: _COLD_EMBEDDING_DEADLINE_SECONDS,
@@ -932,19 +932,30 @@ _FAILURE_CODE_POLL = _CallDepartures(contract_minor=JOB_FAILURE_CODE_SINCE_MINOR
 # The same poll against a 0.29 vault, whose failed job can also say ``busy``.
 _BUSY_CODE_POLL = _CallDepartures(contract_minor=BUSY_FAILURE_CODE_SINCE_MINOR)
 
+# The same poll against a vault that can say no model ran the pass
+# (``inference_unavailable``, Creek-Vault#2152, #3817).
+_INFERENCE_CODE_POLL = _CallDepartures(contract_minor=INFERENCE_UNAVAILABLE_SINCE_MINOR)
+
+# The poll's departures by the minor that earns them, newest first: the first
+# one a vault's handshake lists is the one declared to it.
+_JOB_POLLS_NEWEST_FIRST: Final = (
+    (INFERENCE_UNAVAILABLE_SINCE_MINOR, _INFERENCE_CODE_POLL),
+    (BUSY_FAILURE_CODE_SINCE_MINOR, _BUSY_CODE_POLL),
+    (JOB_FAILURE_CODE_SINCE_MINOR, _FAILURE_CODE_POLL),
+)
+
 
 def _job_status_departures(handshake: HandshakeResult) -> _CallDepartures:
-    """Declare 0.29, else 0.26, on a job poll only to a vault that listed it, else the pin.
+    """Declare the newest failure-code minor a vault listed on a job poll, else the pin.
 
     Creek refuses any minor its ``supported_contract_minors`` does not name, and
     the deployed managed vaults run older images, so an older vault keeps
     hearing a minor it serves and answers its own body, whose failed job carries
     fewer codes or none. Read from the latest handshake on every poll.
     """
-    if handshake.serves_minor(BUSY_FAILURE_CODE_SINCE_MINOR):
-        return _BUSY_CODE_POLL
-    if handshake.serves_minor(JOB_FAILURE_CODE_SINCE_MINOR):
-        return _FAILURE_CODE_POLL
+    for minor, departures in _JOB_POLLS_NEWEST_FIRST:
+        if handshake.serves_minor(minor):
+            return departures
     return _STANDING_CALL
 
 
@@ -1535,11 +1546,7 @@ def _classification_pipeline_result(
     payload: Mapping[str, object],
 ) -> VaultClassificationPass:
     """Read one synchronous semantic classification result."""
-    result = _parse_classification_pass(
-        payload,
-        _PIPELINE_TIER_CEILING,
-        VaultClassificationMethod.LLM,
-    )
+    result = _parse_classification_pass(payload, _PIPELINE_TIER_CEILING)
     if result is None:
         raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
     return result
@@ -2565,11 +2572,10 @@ class HttpCreekVaultClient:
 
         The deadline is chosen from the stage rather than passed in, because how
         long a stage needs is a fact about Creek's implementation of it and not
-        about why a caller wants it: ``temporal`` needs no vectors and runs under
-        the standing budget, while the two clustering stages fill a local vector
-        cache on their first pass and are given
-        :data:`_COLD_EMBEDDING_DEADLINE_SECONDS` for it. The explicit
-        ``embeddings`` member instead answers with a durable job handle.
+        about why a caller wants it: the two clustering stages fill a local
+        vector cache on their first pass and are given
+        :data:`_COLD_EMBEDDING_DEADLINE_SECONDS` for it, while the explicit
+        ``embeddings`` member answers with a durable job handle.
         """
         self._pipeline_gate()
         response = await self._post_pipeline(

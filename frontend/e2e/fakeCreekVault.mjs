@@ -560,11 +560,19 @@ let requestKeysRejected = false;
 /** Handles whose keyed pass the vendor refused. Opaque ids only. */
 const rejectedJobs = new Set();
 /**
- * A journey can model Creek's managed rules floor (#3577, Creek-Vault#1982): an
- * `llm` classification admitted meanwhile finishes `complete: true` with
- * `method: 'rules'`, which the server must read as a sort not yet finished.
+ * A journey can model Creek's managed rules floor (Creek-Vault#1982), which a
+ * vault on a contract before Creek-Vault#2156 still answers with: an `llm`
+ * classification admitted meanwhile finishes `complete: true` with
+ * `method: 'rules'`. The server must refuse that answer (#3817): the run is
+ * recorded failed for want of a model, never as a sort partly done.
  */
 let classifyWithRules = false;
+/**
+ * A journey can model the model's own pass skipping some fragments (#3577): an
+ * `llm` classification admitted meanwhile finishes `method: 'llm'` with
+ * `complete: false`, which the server reads as a sort not yet finished.
+ */
+let classifyPartially = false;
 /**
  * One classification admission a journey armed this vault to shed (#3647): the
  * next `POST /v1/classifications` is answered `503 temporarily_unavailable`, as
@@ -1241,8 +1249,10 @@ function servedFailureCode(declared, code) {
 
 /**
  * Every linker stage `POST /v1/links` answers synchronously here, echoing its
- * method: a bulk upload's single pass (#3773) climbs all four after
- * classification, where a journal save climbs only `temporal`.
+ * method. `temporal` is still one this vault would answer, as a vault on a
+ * contract before Creek-Vault#2159 does; adepthood never asks for it (#3817).
+ * A bulk upload's single pass (#3773) climbs embeddings, eddies and threads
+ * after classification, where a journal save starts no stage at all (#3859).
  */
 const LINK_METHODS = ['temporal', 'embeddings', 'eddies', 'threads'];
 
@@ -1346,7 +1356,7 @@ async function pipelineCall(request, response, pathname) {
     retiered: 0,
     praxis_marked: 0,
     tags_extracted: 1,
-    complete: true,
+    complete: !classifyPartially,
     inference_source: answeringRoute(request),
   });
   send(response, HTTP_ACCEPTED, { status: 'accepted', job_id: handle, state: 'queued' });
@@ -1618,10 +1628,15 @@ const server = createServer((request, response) => {
     }
     if (
       request.method === 'POST' &&
-      ['/__lane/classify-with-rules', '/__lane/classify-with-llm'].includes(pathname)
+      [
+        '/__lane/classify-with-rules',
+        '/__lane/classify-partially',
+        '/__lane/classify-with-llm',
+      ].includes(pathname)
     ) {
       request.resume();
       classifyWithRules = pathname === '/__lane/classify-with-rules';
+      classifyPartially = pathname === '/__lane/classify-partially';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

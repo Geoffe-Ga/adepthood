@@ -520,7 +520,7 @@ async def _act_ladder(h: Harness, _entry_id: int) -> None:
             trigger=VaultPipelineTrigger.JOURNAL_WRITE,
             pending=RunResult(run_id=run_id, outcome=VaultPipelineOutcome.ATTEMPTED),
             stage=VaultPipelineStage.CLASSIFY,
-            remaining=(VaultPipelineStage.TEMPORAL,),
+            remaining=(VaultPipelineStage.EMBEDDINGS,),
         )
     )
 

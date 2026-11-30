@@ -69,16 +69,21 @@ _LIMIT: Final = 50
 #: The published success cell's corpus: 1240 documents.
 _PUBLISHED_DOCUMENTS: Final = 1240
 _PUBLISHED_EMBEDDED: Final = 900
-#: Every stage Creek counts, in pipeline order.
-_STAGES_IN_ORDER: Final = (
+#: The stage Creek 0.37 still counts and adepthood reads past (#3817): it wrote
+#: nothing, and Creek-Vault#2159 removes it.
+_RETIRED_STAGE: Final = "linked:temporal"
+#: Every stage Creek 0.37 counts, in pipeline order.
+_PUBLISHED_IN_ORDER: Final = (
     "ingested",
     "classified",
     "praxis_scanned",
     "linked:embeddings",
-    "linked:temporal",
+    _RETIRED_STAGE,
     "linked:eddies",
     "linked:threads",
 )
+#: Every stage adepthood reads, in pipeline order: the published ones less the retired one.
+_STAGES_IN_ORDER: Final = tuple(stage for stage in _PUBLISHED_IN_ORDER if stage != _RETIRED_STAGE)
 _INGESTED: Final = 0
 _CLASSIFIED: Final = 1
 
@@ -167,13 +172,25 @@ def test_the_snapshot_is_pinned_to_the_producer_manifest_and_the_pin_stays_0_22(
 
 
 def test_the_totals_vocabulary_is_creeks_published_one() -> None:
-    """One row per published stage, in the order Creek lists them, and never a fourth count."""
+    """One row per published stage, in the order Creek lists them, and never a fourth count.
+
+    Adepthood's own vocabulary is the published one less ``linked:temporal``.
+    """
     schema = _json(_ROOT / "schemas" / "PipelineStatusResponse.schema.json")
     defs = schema["$defs"]
-    assert [stage.value for stage in VaultDocumentStage] == list(_STAGES_IN_ORDER)
-    assert set(_STAGES_IN_ORDER) == set(defs["PipelineStage"]["enum"])
+    assert [stage.value for stage in VaultDocumentStage] == [
+        "ingested",
+        "classified",
+        "praxis_scanned",
+        "linked:embeddings",
+        "linked:eddies",
+        "linked:threads",
+    ]
+    assert list(_STAGES_IN_ORDER) == [stage.value for stage in VaultDocumentStage]
+    assert set(_PUBLISHED_IN_ORDER) == set(defs["PipelineStage"]["enum"])
+    assert wire.RETIRED_DOCUMENT_STAGE == _RETIRED_STAGE
     stages = defs["PipelineTotals"]["properties"]["stages"]
-    assert stages["minItems"] == stages["maxItems"] == len(VaultDocumentStage)
+    assert stages["minItems"] == stages["maxItems"] == len(_PUBLISHED_IN_ORDER)
     assert set(defs["PipelineStageTotal"]["properties"]) == {
         "stage",
         "covered",
@@ -181,7 +198,7 @@ def test_the_totals_vocabulary_is_creeks_published_one() -> None:
         "failed",
     }
     assert set(defs["PipelineTotals"]["properties"]) == {"documents", "stages"}
-    assert [row["stage"] for row in _success()["totals"]["stages"]] == list(_STAGES_IN_ORDER)
+    assert [row["stage"] for row in _success()["totals"]["stages"]] == list(_PUBLISHED_IN_ORDER)
 
 
 def test_every_answer_this_suite_serves_is_one_creek_publishes() -> None:
@@ -265,6 +282,32 @@ async def test_a_vault_listing_neither_minor_is_never_asked() -> None:
     with pytest.raises(CreekCapabilityUnsupportedError):
         await _status(vault)
     assert vault.status_requests() == []
+
+
+@pytest.mark.asyncio
+async def test_the_retired_stage_is_read_past_and_never_reaches_the_answer() -> None:
+    """Creek 0.37 counts ``linked:temporal`` and may stamp it; adepthood keeps neither (#3817)."""
+    body = copy.deepcopy(_success())
+    body["documents"][0]["stages"].append(
+        {"at": "2026-11-20T17:04:00Z", "outcome": "ok", "stage": _RETIRED_STAGE}
+    )
+    status = await _status(_StatusVault(_capabilities(), body))
+    assert status.totals is not None
+    assert [row.stage.value for row in status.totals.stages] == list(_STAGES_IN_ORDER)
+    (document,) = status.documents
+    assert _RETIRED_STAGE not in [record.stage.value for record in document.stages]
+    assert len(document.stages) == len(body["documents"][0]["stages"]) - 1
+
+
+@pytest.mark.asyncio
+async def test_totals_from_a_vault_that_dropped_the_retired_stage_are_read_the_same() -> None:
+    """After Creek-Vault#2159 the row is gone; the six that remain are the same six."""
+    without = _with_stages(lambda rows: [row for row in rows if row["stage"] != _RETIRED_STAGE])
+    assert len(without["totals"]["stages"]) == len(_STAGES_IN_ORDER)
+    status = await _status(_StatusVault(_capabilities(), without))
+    assert status.totals is not None
+    assert [row.stage.value for row in status.totals.stages] == list(_STAGES_IN_ORDER)
+    assert status.totals.documents == _PUBLISHED_DOCUMENTS
 
 
 @pytest.mark.asyncio

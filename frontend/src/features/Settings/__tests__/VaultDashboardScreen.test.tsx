@@ -436,7 +436,6 @@ const STAGE_TOKENS = [
   'classified',
   'praxis_scanned',
   'linked:embeddings',
-  'linked:temporal',
   'linked:eddies',
   'linked:threads',
 ] as const;
@@ -477,8 +476,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
       ['classified', 'Classified', '1,180 of 1,240 files'],
       ['praxis_scanned', 'Read for praxis', '1,240 of 1,240 files'],
       ['linked:embeddings', 'Linked by meaning', '900 of 1,240 files'],
-      ['linked:temporal', 'Linked in time', '1,100 of 1,240 files'],
-      ['linked:eddies', 'Eddies', '64 of 1,240 files'],
+      ['linked:eddies', 'Eddies', '1,100 of 1,240 files'],
       ['linked:threads', 'Threads', '0 of 1,240 files'],
     ] as const;
     rows.forEach(([stage, label, count], index) => {
@@ -486,7 +484,8 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
       expect(screen.getByTestId(`corpus-stage-count-${String(index)}`)).toHaveTextContent(count);
       expect(STAGE_TOKENS[index]).toBe(stage);
     });
-    expect(screen.queryByTestId('corpus-stage-label-7')).toBeNull();
+    expect(screen.queryByTestId('corpus-stage-label-6')).toBeNull();
+    expect(screen.queryByText('Linked in time')).toBeNull();
 
     const section = textOf(screen);
     for (const line of section) {
@@ -505,7 +504,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
 
     expect(within(screen.getByTestId('corpus-stage-done-0')).UNSAFE_getByType(Check)).toBeTruthy();
     expect(within(screen.getByTestId('corpus-stage-done-2')).UNSAFE_getByType(Check)).toBeTruthy();
-    for (const unfinished of [1, 3, 4, 5, 6]) {
+    for (const unfinished of [1, 3, 4, 5]) {
       expect(screen.queryByTestId(`corpus-stage-done-${String(unfinished)}`)).toBeNull();
     }
     expect(screen.getByTestId('corpus-stage-left-1')).toHaveTextContent('60 partly done');
@@ -513,7 +512,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     expect(screen.getByTestId('corpus-stage-left-4')).toHaveTextContent(
       "12 partly done · 2 didn't finish",
     );
-    for (const quiet of [0, 2, 5, 6]) {
+    for (const quiet of [0, 2, 5]) {
       expect(screen.queryByTestId(`corpus-stage-left-${String(quiet)}`)).toBeNull();
     }
     expect(screen.getByTestId('corpus-stage-1')).toHaveTextContent(

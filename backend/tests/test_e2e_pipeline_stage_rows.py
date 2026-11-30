@@ -74,16 +74,15 @@ async def test_arrange_writes_the_unfinished_ladder_for_the_named_account_only(
     answer = await arrange(db_session, f"  {_OWNER.upper()} ")
 
     assert await _stages(db_session, owner.user_id) == [
-        (stage.value, outcome.value) for stage, outcome, _made in ARRANGED_ROWS
+        (stage.value, outcome.value) for stage, outcome, _made, _reason in ARRANGED_ROWS
     ]
     assert await _stages(db_session, bystander.user_id) == []
     assert isinstance(answer["from_id"], int)
     assert await show(db_session, _OWNER) == {
         "classify": {"outcome": "failed", "trigger": "bulk_import"},
-        "temporal": {"outcome": "completed", "trigger": "bulk_import"},
         "embeddings": {"outcome": "failed", "trigger": "bulk_import"},
         "eddies": {"outcome": "ambiguous", "trigger": "bulk_import"},
-        "threads": {"outcome": "ambiguous", "trigger": "bulk_import"},
+        "threads": {"outcome": "completed", "trigger": "bulk_import"},
     }
 
 
@@ -144,7 +143,7 @@ async def test_clear_removes_what_the_journey_wrote_and_nothing_older_or_anyone_
     """Rows before the arrange, another account's rows and a real drained upload all stay."""
     owner = await make_account(db_session, _OWNER)
     bystander = await make_account(db_session, _BYSTANDER)
-    db_session.add(_row(owner.user_id, VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.COMPLETED))
+    db_session.add(_row(owner.user_id, VaultPipelineStage.THREADS, VaultPipelineOutcome.COMPLETED))
     now = datetime.now(UTC)
     db_session.add(
         VaultBulkImportRun(
@@ -171,7 +170,7 @@ async def test_clear_removes_what_the_journey_wrote_and_nothing_older_or_anyone_
 
     assert await clear(db_session, _OWNER, from_id) == {"cleared_from": from_id}
 
-    assert await _stages(db_session, owner.user_id) == [("temporal", "completed")]
+    assert await _stages(db_session, owner.user_id) == [("threads", "completed")]
     assert await _stages(db_session, bystander.user_id) == [("classify", "completed")]
     assert await _batches(db_session, owner.user_id) == [_OTHER_BATCH]
 

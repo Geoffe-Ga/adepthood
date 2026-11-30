@@ -237,7 +237,6 @@ async def test_an_imported_document_alone_schedules_a_run(
     assert response.status_code == HTTPStatus.ACCEPTED
     assert vault.classification_calls == 1
     assert vault.link_stages == [
-        VaultLinkStage.TEMPORAL,
         VaultLinkStage.EMBEDDINGS,
         VaultLinkStage.EDDIES,
         VaultLinkStage.THREADS,

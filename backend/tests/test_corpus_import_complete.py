@@ -13,7 +13,7 @@ The properties pinned here:
 * **No inline pass for a run's documents.** A document carrying ``upload_run``
   reaches no pipeline stage. A document sent on its own keeps the inline pass.
 * **The whole ladder, once, past the clustering window.** Classification, then
-  temporal, embeddings, eddies and threads, each recorded in ``vaultpipelinerun``
+  embeddings, eddies and threads, each recorded in ``vaultpipelinerun``
   under the ``bulk_import`` trigger -- even right after an inline pass closed
   every window.
 * **Idempotent and single-flight.** A second press of the same batch joins its
@@ -74,7 +74,6 @@ _LANDED = 3
 _LONG_AGO = timedelta(days=1)
 
 _EVERY_LINK_STAGE = [
-    VaultLinkStage.TEMPORAL,
     VaultLinkStage.EMBEDDINGS,
     VaultLinkStage.EDDIES,
     VaultLinkStage.THREADS,
@@ -247,7 +246,6 @@ async def test_complete_drives_the_whole_ladder_once_under_the_bulk_trigger(
     rows = await _stage_runs(db_session)
     assert [row.stage for row in rows] == [
         VaultPipelineStage.CLASSIFY.value,
-        VaultPipelineStage.TEMPORAL.value,
         VaultPipelineStage.EMBEDDINGS.value,
         VaultPipelineStage.EDDIES.value,
         VaultPipelineStage.THREADS.value,

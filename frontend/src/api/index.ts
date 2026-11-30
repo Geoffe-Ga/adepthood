@@ -699,10 +699,12 @@ export const SESSION_CHANGED_DETAIL = 'session_changed';
  * sent in the same tick, inside the auth scope it was made in -- when there is
  * no key or a fresh vendor answer. Otherwise (the first save of a session, or
  * an answer older than {@link VAULT_KEY_VENDORS_TTL_MS}) it waits up to
- * {@link SAVE_KEY_DISCOVERY_WAIT_MS} for a new answer, so the first page written
- * after sign-in or a Vault upgrade is classified with the writer's key rather
- * than by the rules fallback. A slow or failed answer sends the save without
- * the key.
+ * {@link SAVE_KEY_DISCOVERY_WAIT_MS} for a new answer, so the first page
+ * finished after sign-in or a Vault upgrade is classified with the writer's
+ * key: only the Finish classifies, and only that page (#3859). There is no
+ * keyword fallback behind it: a Finish sent without the key, as a slow or
+ * failed answer makes it, leaves the page waiting for AI until a later pass
+ * has a model to run on.
  */
 function journalKeyHeaders(token?: string): KeyHeaders | Promise<KeyHeaders> {
   if (vaultKeyVendorFor(llmApiKeyGetter?.() ?? null) === null) return undefined;

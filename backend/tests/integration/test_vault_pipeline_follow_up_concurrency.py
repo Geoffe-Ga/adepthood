@@ -144,7 +144,6 @@ async def _assert_result_and_cleanup(
     assert [(row.stage, row.outcome) for row in rows] == [
         (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
-        (VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.EDDIES, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.THREADS, VaultPipelineOutcome.COMPLETED),
@@ -152,7 +151,7 @@ async def _assert_result_and_cleanup(
     assert rows[0].trigger == VaultPipelineTrigger.DOCUMENT_IMPORT.value
     assert rows[0].follow_up_trigger is None
     assert {row.trigger for row in rows[1:]} == {VaultPipelineTrigger.DOCUMENT_IMPORT.value}
-    assert client.calls == ["classify", "temporal", "embeddings", "eddies", "threads"]
+    assert client.calls == ["classify", "embeddings", "eddies", "threads"]
     assert client.maximum_active_classifications == 1
 
     async with AsyncSession(engine) as checking:

@@ -211,17 +211,17 @@ async def test_pressing_classify_runs_classification_and_nothing_after_it(
 async def test_pressing_a_linker_runs_that_linker_alone(
     async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
 ) -> None:
-    """Temporal linking after a landed classification: one rung, one call, no reclassification."""
-    headers, user_id = await _signup(async_client, "stage-now-temporal")
+    """Embeddings after a landed classification: one rung, one call, no reclassification."""
+    headers, user_id = await _signup(async_client, "stage-now-embeddings")
     await _seed(db_session, _run(user_id, VaultPipelineStage.CLASSIFY))
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    assert resp.json() == {"stage": "temporal", "state": "started"}
+    assert resp.json() == {"stage": "embeddings", "state": "started"}
     await wait_for_vault_pipeline_tasks()
-    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("temporal", "completed")]
-    assert vault.link_stages == [VaultLinkStage.TEMPORAL]
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
+    assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
     assert vault.classification_calls == 0
 
 
@@ -239,10 +239,10 @@ async def test_a_pressed_linker_reads_as_queued_before_it_is_sent(
         "services.creek_vault_pipeline_single._schedule_continuation", lambda _continuation: True
     )
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("temporal", "queued")]
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "queued")]
     assert vault.link_stages == []
 
 
@@ -271,9 +271,9 @@ async def test_pressing_a_cluster_stage_after_embeddings_runs_it_alone(
 @pytest.mark.parametrize(
     ("stage", "earlier"),
     [
-        pytest.param(VaultPipelineStage.TEMPORAL, (), id="no-classification-ever-landed"),
+        pytest.param(VaultPipelineStage.EMBEDDINGS, (), id="no-classification-ever-landed"),
         pytest.param(
-            VaultPipelineStage.TEMPORAL,
+            VaultPipelineStage.EMBEDDINGS,
             ((VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.FAILED),),
             id="classification-only-failed",
         ),
@@ -326,13 +326,13 @@ async def test_pressing_a_stage_already_going_is_idempotent(
     await _seed(
         db_session,
         _run(user_id, VaultPipelineStage.CLASSIFY),
-        _run(user_id, VaultPipelineStage.TEMPORAL, going),
+        _run(user_id, VaultPipelineStage.EMBEDDINGS, going),
     )
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    assert resp.json() == {"stage": "temporal", "state": "already_running"}
+    assert resp.json() == {"stage": "embeddings", "state": "already_running"}
     assert _stage_scope_rows(await _rows(db_session, user_id)) == []
     assert vault.link_stages == []
 
@@ -347,7 +347,7 @@ async def test_another_stage_going_refuses_the_press(
         db_session, _run(user_id, VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.ATTEMPTED)
     )
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.CONFLICT
     assert resp.json()["detail"] == "pipeline_already_running"
@@ -365,7 +365,7 @@ async def test_a_linker_is_not_sent_beside_a_pass_the_vault_itself_reports_going
     headers, user_id = await _signup(async_client, "stage-now-vault-busy")
     await _seed(db_session, _run(user_id, VaultPipelineStage.CLASSIFY))
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.CONFLICT
     assert resp.json()["detail"] == "pipeline_already_running"
@@ -385,7 +385,7 @@ async def test_a_press_that_loses_the_race_to_queue_its_stage_reads_as_already_r
     await _seed(
         db_session,
         _run(user_id, VaultPipelineStage.CLASSIFY),
-        _run(user_id, VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.QUEUED),
+        _run(user_id, VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.QUEUED),
     )
 
     async def _nothing_seen(*_args: object) -> bool:
@@ -395,10 +395,10 @@ async def test_a_press_that_loses_the_race_to_queue_its_stage_reads_as_already_r
     monkeypatch.setattr("services.vault_pipeline_stage_now._stage_going", _nothing_seen)
     monkeypatch.setattr("services.vault_pipeline_stage_now.pipeline_pass_in_flight", _nothing_seen)
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    assert resp.json() == {"stage": "temporal", "state": "already_running"}
+    assert resp.json() == {"stage": "embeddings", "state": "already_running"}
     assert _stage_scope_rows(await _rows(db_session, user_id)) == []
     assert vault.link_stages == []
 
@@ -415,18 +415,18 @@ async def test_a_queued_linker_leaves_a_joined_writes_classification_intent_alon
     )
     await db_session.commit()
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     await wait_for_vault_pipeline_tasks()
-    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("temporal", "completed")]
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
     intents = await db_session.execute(
         select(col(VaultPipelineFollowUp.trigger)).where(
             col(VaultPipelineFollowUp.user_id) == user_id
         )
     )
     assert intents.scalars().all() == [VaultPipelineTrigger.DOCUMENT_IMPORT.value]
-    assert vault.link_stages == [VaultLinkStage.TEMPORAL]
+    assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
 
 
 @pytest.mark.asyncio
@@ -444,9 +444,9 @@ async def test_a_queued_stage_resumed_after_a_restart_runs_alone_too(
             "services.creek_vault_pipeline_single._schedule_continuation",
             lambda _continuation: True,
         )
-        resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=headers)
+        resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("temporal", "queued")]
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "queued")]
 
     async def _resolve(_session: AsyncSession, owner: int) -> CreekVaultPipelineClient:
         assert owner == user_id
@@ -457,8 +457,8 @@ async def test_a_queued_stage_resumed_after_a_restart_runs_alone_too(
     await resume_vault_pipeline_runs(factory, _resolve)
     await wait_for_vault_pipeline_tasks()
 
-    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("temporal", "completed")]
-    assert vault.link_stages == [VaultLinkStage.TEMPORAL]
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
+    assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
     assert vault.classification_calls == 0
 
 
@@ -472,19 +472,19 @@ async def test_another_accounts_stage_going_blocks_nobody_else(
     await _seed(
         db_session,
         _run(alice_id, VaultPipelineStage.CLASSIFY),
-        _run(bob_id, VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.ATTEMPTED),
+        _run(bob_id, VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.ATTEMPTED),
     )
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=alice)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=alice)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert resp.json()["state"] == "started"
     await wait_for_vault_pipeline_tasks()
-    assert _stage_scope_rows(await _rows(db_session, alice_id)) == [("temporal", "completed")]
+    assert _stage_scope_rows(await _rows(db_session, alice_id)) == [("embeddings", "completed")]
     assert [(row.stage, row.outcome) for row in await _rows(db_session, bob_id)] == [
-        ("temporal", "attempted")
+        ("embeddings", "attempted")
     ]
-    assert vault.link_stages == [VaultLinkStage.TEMPORAL]
+    assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
 
 
 @pytest.mark.asyncio
@@ -496,7 +496,7 @@ async def test_a_stage_another_account_finished_does_not_satisfy_the_callers_pre
     _bob, bob_id = await _signup(async_client, "stage-now-other-prereq")
     await _seed(db_session, _run(bob_id, VaultPipelineStage.CLASSIFY))
 
-    resp = await async_client.post(_path(VaultPipelineStage.TEMPORAL), headers=alice)
+    resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=alice)
 
     assert resp.status_code == HTTPStatus.CONFLICT
     assert resp.json()["detail"] == "stage_waiting_on_earlier"
@@ -558,13 +558,17 @@ async def test_a_seed_run_still_sending_holds_the_press_back(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("vault")
+@pytest.mark.parametrize("name", ["everything", "temporal", "rules"])
 async def test_a_stage_this_ladder_does_not_have_is_refused_by_name(
-    async_client: AsyncClient, db_session: AsyncSession
+    async_client: AsyncClient, db_session: AsyncSession, name: str
 ) -> None:
-    """The path names a closed vocabulary; anything else is a 422, never a guess."""
-    headers, user_id = await _signup(async_client, "stage-now-unknown")
+    """The path names a closed vocabulary; anything else is a 422, never a guess.
 
-    resp = await async_client.post(_path("everything"), headers=headers)
+    ``temporal`` was a rung once (#3817). It is refused like any other word.
+    """
+    headers, user_id = await _signup(async_client, f"stage-now-{name}")
+
+    resp = await async_client.post(_path(name), headers=headers)
 
     assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert await _rows(db_session, user_id) == []

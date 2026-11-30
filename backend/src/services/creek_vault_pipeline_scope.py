@@ -22,12 +22,12 @@ from domain.creek_vault import VaultPipelineStage
 from models.vault_pipeline_run import VaultPipelineRun
 
 #: The ladder, in the order Creek documents it. Classification first because the
-#: thread stage reads the labels it writes; then the linker stages cheapest
-#: first, so a truncated pass leaves the corpus navigable rather than leaving it
-#: exactly as it found it.
+#: thread stage reads the labels it writes; then the vectors both cluster
+#: stages read; then the clusters. Every rung is a model's judgment (#3817):
+#: Creek's ``temporal`` linker, which scored pairs by rule and wrote nothing,
+#: is not one.
 LADDER: tuple[VaultPipelineStage, ...] = (
     VaultPipelineStage.CLASSIFY,
-    VaultPipelineStage.TEMPORAL,
     VaultPipelineStage.EMBEDDINGS,
     VaultPipelineStage.EDDIES,
     VaultPipelineStage.THREADS,
@@ -45,10 +45,10 @@ class VaultPipelineTrigger(enum.StrEnum):
     caller, which is why it is an enum here and not a parameter.
 
     Attributes:
-        JOURNAL_WRITE: The cheap half only — classification and temporal
-            linking — under the adapter's standing deadline. Named for the
-            journal save that used to occasion it; since #3859 a save drives
-            no pipeline (a Finish classifies only its own entry, through
+        JOURNAL_WRITE: The cheap half only — classification — under the
+            adapter's standing deadline. Named for the journal save that used
+            to occasion it; since #3859 a save drives no pipeline (a Finish
+            classifies only its own entry, through
             :mod:`services.journal_finish_classify`), and the one caller left
             is a backlog sort's single nudge once its sends are done
             (:func:`services.corpus_vault_sort.nudge_vault_pipeline`).
@@ -102,14 +102,12 @@ def strongest_trigger(*values: str | None) -> VaultPipelineTrigger:
 
 
 #: Which rungs each trigger is willing to pay for. The journal path's exclusion
-#: of the two clustering stages is the single most load-bearing line in this
-#: module: those stages run a local sentence-transformer pass over every uncached
+#: of the embedding and clustering stages is the single most load-bearing line
+#: in this module: those stages run a local sentence-transformer pass over every uncached
 #: fragment on a cold vault, which is minutes, and a journal save that could take
 #: minutes is a broken journal however well it is bounded.
 STAGES_BY_TRIGGER: Mapping[VaultPipelineTrigger, frozenset[VaultPipelineStage]] = {
-    VaultPipelineTrigger.JOURNAL_WRITE: frozenset(
-        {VaultPipelineStage.CLASSIFY, VaultPipelineStage.TEMPORAL}
-    ),
+    VaultPipelineTrigger.JOURNAL_WRITE: frozenset({VaultPipelineStage.CLASSIFY}),
     VaultPipelineTrigger.DOCUMENT_IMPORT: frozenset(LADDER),
     VaultPipelineTrigger.BULK_IMPORT: frozenset(LADDER),
     VaultPipelineTrigger.ON_DEMAND: frozenset(LADDER),
@@ -174,7 +172,6 @@ _CLUSTERING_STAGE_INTERVAL = timedelta(hours=6)
 #: through an ``else``.
 _STAGE_INTERVAL: Mapping[VaultPipelineStage, timedelta] = {
     VaultPipelineStage.CLASSIFY: _CHEAP_STAGE_INTERVAL,
-    VaultPipelineStage.TEMPORAL: _CHEAP_STAGE_INTERVAL,
     VaultPipelineStage.EMBEDDINGS: _CLUSTERING_STAGE_INTERVAL,
     VaultPipelineStage.EDDIES: _CLUSTERING_STAGE_INTERVAL,
     VaultPipelineStage.THREADS: _CLUSTERING_STAGE_INTERVAL,

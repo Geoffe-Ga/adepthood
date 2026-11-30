@@ -390,7 +390,7 @@ interface ConnectedVaultCardProps {
 
 /**
  * The server's own sentence saying the vault's sort is not finished (#3577),
- * or nothing. A rules-only or partial sort must never read as the full one; a
+ * or nothing. A partial sort must never read as the full one; a
  * finished sort is the norm and says nothing. No badge, no count, no button:
  * nothing is waiting on the person.
  */

@@ -503,7 +503,6 @@ async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
     assert [(row.stage, row.fragments_seen) for row in rows] == [
         ("classify", 1),
         ("classify", 2),
-        ("temporal", 2),
         ("embeddings", 2),
         ("eddies", 2),
         ("threads", 2),
@@ -579,7 +578,7 @@ async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_no
     assert import_peer.classification_elapsed is not None
     assert import_peer.classification_elapsed > 10
     assert import_peer.classification_requests == [{"method": "llm"}]
-    assert import_peer.link_methods == ["temporal", "embeddings", "eddies", "threads"]
+    assert import_peer.link_methods == ["embeddings", "eddies", "threads"]
 
     journal_fragment = next(iter(journal_peer.fragments.values()))
     import_fragment = next(iter(import_peer.fragments.values()))
@@ -597,7 +596,6 @@ async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_no
     assert journal_rows == []
     assert [row.stage for row in import_rows] == [
         "classify",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",

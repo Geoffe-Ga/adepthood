@@ -31,8 +31,8 @@ export type VaultConnectionState =
 /**
  * The server's sentence saying the vault's sort is not finished (#3577).
  *
- * Present only when the server sent one, which it does only for a rules-only
- * or partial sort. It rides the vault it is about, so a disconnect that
+ * Present only when the server sent one, which it does only for a partial
+ * sort. It rides the vault it is about, so a disconnect that
  * replaces the state drops it, and a connect reply that carries one brings it.
  */
 interface SortNote {

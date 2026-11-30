@@ -74,7 +74,6 @@ _BUSY_503 = {
 
 _WHOLE_LADDER = [
     {"method": "llm"},
-    {"method": "temporal"},
     {"method": "embeddings"},
     {"method": "eddies"},
     {"method": "threads"},
@@ -307,17 +306,16 @@ async def test_eddies_and_threads_are_deferred_when_embeddings_did_not_finish(
 
     await _drive(db_session, client, trigger)
 
-    assert vault.pipeline_bodies == _WHOLE_LADDER[:3]
+    assert vault.pipeline_bodies == _WHOLE_LADDER[:2]
     rows = await _rows(db_session)
     assert _stage_outcomes(rows) == [
         ("classify", "completed"),
-        ("temporal", "completed"),
         ("embeddings", "failed"),
         ("eddies", "deferred"),
         ("threads", "deferred"),
     ]
-    assert [row.attempt_count for row in rows[3:]] == [0, 0]
-    assert {row.trigger for row in rows[3:]} == {trigger.value}
+    assert [row.attempt_count for row in rows[2:]] == [0, 0]
+    assert {row.trigger for row in rows[2:]} == {trigger.value}
 
 
 @pytest.mark.asyncio
@@ -373,7 +371,6 @@ async def test_linkers_are_deferred_when_another_pass_outlasts_the_wait(
     assert vault.pipeline_bodies == _WHOLE_LADDER[:1]
     assert _stage_outcomes(await _rows(db_session)) == [
         ("classify", "completed"),
-        ("temporal", "deferred"),
         ("embeddings", "deferred"),
         ("eddies", "deferred"),
         ("threads", "deferred"),
@@ -397,7 +394,6 @@ async def test_a_document_import_defers_linkers_while_the_vault_reports_another_
         "deferred",
         "deferred",
         "deferred",
-        "deferred",
     ]
 
 
@@ -407,7 +403,7 @@ async def test_a_classification_admitted_mid_climb_is_adopted_before_the_next_li
 ) -> None:
     """A journal save's classification, admitted while the ladder links, is followed first.
 
-    It holds the vault's content lock, so embeddings sent beside it would be
+    It holds the vault's content lock, so eddies sent beside it would be
     answered ``busy``. The ladder joins it with its own scope, polls it to its
     end, and climbs the whole ladder again from the successor that join queued.
     """
@@ -416,7 +412,7 @@ async def test_a_classification_admitted_mid_climb_is_adopted_before_the_next_li
     admitted: list[str] = []
 
     async def _journal_classification_lands_mid_climb(method: str) -> None:
-        if method != "temporal" or admitted:
+        if method != "embeddings" or admitted:
             return
         admitted.append(method)
         async with factory() as other:
@@ -443,17 +439,16 @@ async def test_a_classification_admitted_mid_climb_is_adopted_before_the_next_li
     assert vault.foreign_job_polls == 2
     assert vault.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
+        {"method": "embeddings"},
         {"method": "llm"},
         *_WHOLE_LADDER[1:],
     ]
     rows = await _rows(db_session)
     assert [(row.stage, row.trigger, row.outcome) for row in rows] == [
         ("classify", "on_demand", "completed"),
-        ("temporal", "on_demand", "completed"),
+        ("embeddings", "on_demand", "completed"),
         ("classify", "journal_write", "completed"),
         ("classify", "on_demand", "completed"),
-        ("temporal", "on_demand", "completed"),
         ("embeddings", "on_demand", "completed"),
         ("eddies", "on_demand", "completed"),
         ("threads", "on_demand", "completed"),

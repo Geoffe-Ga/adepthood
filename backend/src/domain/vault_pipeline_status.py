@@ -70,13 +70,16 @@ class VaultDocumentStage(enum.StrEnum):
     """One stage a whole-vault pass may have run over an uploaded document.
 
     Declared in pipeline order: the order Creek lists a corpus's totals in.
+
+    Creek's ``linked:temporal`` is deliberately not a member (#3817): that
+    stage wrote nothing, and Creek-Vault#2159 removes it. A vault that still
+    stamps it is read, and the stamp is dropped at the wire.
     """
 
     INGESTED = "ingested"
     CLASSIFIED = "classified"
     PRAXIS_SCANNED = "praxis_scanned"
     LINKED_EMBEDDINGS = "linked:embeddings"
-    LINKED_TEMPORAL = "linked:temporal"
     LINKED_EDDIES = "linked:eddies"
     LINKED_THREADS = "linked:threads"
 
@@ -161,7 +164,10 @@ class VaultStatusJob:
     """One of the caller's newest durable pipeline jobs.
 
     ``failure_code`` is a published symbolic token (``request_key_rejected``,
-    ``busy``) on a failed job that named one, never vendor text.
+    ``busy``, ``inference_unavailable``) on a failed job that named one, never
+    vendor text. ``method`` is the wire's own word, so it can still be one
+    adepthood no longer asks for or shows (``rules``, ``temporal``): such a job
+    still holds the vault's lock while it is going.
     """
 
     job_id: str

@@ -27,8 +27,8 @@ import {
  * ontologization ladder inside their own requests. When the app-level queue
  * drains with something landed, the app presses `POST /corpus/import/complete`
  * once with the run's own id, and the server hands one full pass to the vault
- * in its background: classification, then temporal, embeddings, eddies and
- * threads -- past every stage's window. Jest pins the drain calling the route
+ * in its background: classification, then embeddings, eddies and threads --
+ * past every stage's window. Jest pins the drain calling the route
  * and the backend suite pins the ladder against doubles; what only the seam
  * can prove is that a real folder's uploads reach the lane's Creek vault with
  * no classification among them, that exactly one classification and every
@@ -142,7 +142,7 @@ test('a drained folder is woven into the vault once: one classification, every l
     pipelineCalls(fresh).map((entry) =>
       entry.path === CLASSIFY_PATH ? 'classify' : entry.linkMethod,
     ),
-  ).toEqual(['classify', 'temporal', 'embeddings', 'eddies', 'threads']);
+  ).toEqual(['classify', 'embeddings', 'eddies', 'threads']);
 
   // Then the wire: one press, for the run every document was sent under.
   const posts = importPosts(sent);

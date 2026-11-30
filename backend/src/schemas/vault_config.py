@@ -130,10 +130,10 @@ class VaultClassificationState(StrEnum):
     ambiguous, or is still in flight never hides what the writing last had done
     to it.
 
-    ``INCOMPLETE`` covers both of its persisted causes on purpose: a pass that
-    skipped fragments, and a managed rules floor that finished its own work
-    while the semantic sort is still due. The row does not keep which classifier
-    ran, and the person's next step is the same for both: none.
+    ``INCOMPLETE`` is a pass that skipped fragments. A row written before
+    #3817 may also record a keyword sort that way -- the row does not keep
+    which classifier ran -- and the person's next step is the same for both:
+    none. Since #3817 a keyword sort is recorded ``failed`` and lands nothing.
     """
 
     COMPLETE = "complete"

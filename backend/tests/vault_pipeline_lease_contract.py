@@ -166,7 +166,7 @@ async def assert_claim_contract(
             _row(
                 user_id,
                 ClaimCase("anchor", Outcome.ATTEMPTED, _FOREIGN, _LIVE, False),
-                stage="temporal",
+                stage="embeddings",
             )
         )
     await session.commit()
@@ -195,7 +195,7 @@ async def assert_anchor_contract(
     neighbor = _row(
         other_user_id if case.relation == "other-user" else user_id,
         ClaimCase("neighbor", case.outcome, case.token, _LIVE if case.token else None, False),
-        stage="temporal",
+        stage="embeddings",
     )
     ordered = [neighbor, terminal] if case.relation == "earlier" else [terminal, neighbor]
     for row in ordered:
