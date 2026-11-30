@@ -612,8 +612,9 @@ the persisted vault fragment.
 - [ ] `complete: false`, unchanged tags after all retries, internal provider timeout,
       partial counts, or a terminal job with per-fragment failure is shown/telemetried as
       incomplete and is recoverable. It must not be counted as a successful classification.
-- [ ] Temporal linking runs only after the required classification outcome and produces no
-      duplicate or self-links on retry.
+- [ ] No temporal link pass is requested at all (#3817), and a classification the vault
+      answers with `method: "rules"` is recorded failed (`inference_unavailable`) and shown
+      as waiting for AI, never as a sort partly done.
 - [ ] Re-editing into a different obvious Frequency updates classification deliberately;
       a stale F-tag cannot silently survive if the contract says reclassification occurs.
 - [ ] Changing Public↔Personal preserves the ceiling and classification. Changing to

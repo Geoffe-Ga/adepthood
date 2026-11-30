@@ -36,6 +36,7 @@ from domain.creek_vault import (
 )
 from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
+    INFERENCE_UNAVAILABLE_SINCE_MINOR,
     JOB_FAILURE_CODE_SINCE_MINOR_BY_CODE,
     TRANSIENT_JOB_FAILURE_CODES,
     failure_code_is_final,
@@ -110,6 +111,7 @@ def test_every_code_names_the_minor_creek_published_it_at() -> None:
     assert dict(JOB_FAILURE_CODE_SINCE_MINOR_BY_CODE) == {
         VaultJobFailureCode.REQUEST_KEY_REJECTED: "0.26",
         VaultJobFailureCode.BUSY: "0.29",
+        VaultJobFailureCode.INFERENCE_UNAVAILABLE: INFERENCE_UNAVAILABLE_SINCE_MINOR,
     }
     assert set(JOB_FAILURE_CODE_SINCE_MINOR_BY_CODE) == set(VaultJobFailureCode)
     assert JOB_FAILURE_CODE_SINCE_MINOR == "0.26"
@@ -122,14 +124,18 @@ _FINALITY: Final[dict[VaultJobFailureCode | None, bool]] = {
     None: False,
     VaultJobFailureCode.REQUEST_KEY_REJECTED: True,
     VaultJobFailureCode.BUSY: False,
+    VaultJobFailureCode.INFERENCE_UNAVAILABLE: True,
 }
 
 
 @pytest.mark.parametrize(("code", "final"), list(_FINALITY.items()), ids=str)
-def test_only_a_refused_key_is_a_final_failure(
+def test_only_a_reason_no_resubmit_clears_is_a_final_failure(
     code: VaultJobFailureCode | None, *, final: bool
 ) -> None:
-    """A refused key is refused again; a busy vault or an unnamed failure may clear."""
+    """A refused key is refused again and a vault with no model still has none.
+
+    A busy vault or an unnamed failure may clear.
+    """
     assert failure_code_is_final(code) is final
 
 

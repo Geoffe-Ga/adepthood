@@ -3,9 +3,9 @@
 The state is read from the latest classification row that *landed labels* --
 outcome ``completed`` or ``incomplete`` -- so a newer ``failed`` or
 ``ambiguous`` pass, or one still in flight, never hides what the writing last
-had done to it. A rules fallback is persisted ``incomplete`` by
-:func:`~services.creek_vault_pipeline_results.classification_outcome`, so it
-reads ``incomplete`` here by construction and never ``complete``.
+had done to it. A classification no model answered is persisted ``failed``
+with ``inference_unavailable`` (#3817), so it lands nothing and never reads as
+a sort; only the model's own partial pass is ``incomplete``.
 
 ``classification_key_rejected`` (#3595) answers a different question from a
 different row -- the latest *settled* one -- and the two are pinned side by side
@@ -25,13 +25,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dependencies.creek_vault import OWNER_ENV_VAR
 from domain.creek_vault import (
+    CreekVaultPayloadError,
     VaultClassificationMethod,
     VaultClassificationPass,
+    VaultJobFailureCode,
     VaultPipelineStage,
 )
+from domain.vault_model_only import CreekVaultClassifierRefusedError
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from schemas.vault_config import VAULT_CLASSIFICATION_MESSAGES, VaultClassificationState
-from services.creek_vault_pipeline_results import classification_outcome
+from services.creek_vault_pipeline_results import (
+    StageCounts,
+    classification_outcome,
+    classifier_refused,
+    refusal_counts,
+)
 from services.user_vault_config import store_vault_config
 
 _CONNECTION_PATH: Final = "/vault/connection"
@@ -153,7 +161,7 @@ async def test_a_connected_vault_with_nothing_landed_reads_not_run(
     ):
         await _row(db_session, user_id, outcome)
     await _row(
-        db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=VaultPipelineStage.TEMPORAL
+        db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=VaultPipelineStage.EMBEDDINGS
     )
     assert _state(await _read(async_client, headers)) == ("not_run", None)
 
@@ -179,13 +187,9 @@ async def test_a_partial_pass_reads_incomplete_with_the_servers_sentence(
     assert _state(await _read(async_client, headers)) == ("incomplete", _INCOMPLETE_MESSAGE)
 
 
-@pytest.mark.asyncio
-async def test_a_finished_rules_fallback_reads_incomplete_never_complete(
-    async_client: AsyncClient, db_session: AsyncSession
-) -> None:
-    """``method == rules, complete == true`` is persisted incomplete, so it reads incomplete."""
-    headers, user_id = await _connected(async_client, db_session, "cs-rules")
-    rules_floor = VaultClassificationPass(
+def _model_pass(*, complete: bool) -> VaultClassificationPass:
+    """A pass the model answered, finished or not."""
+    return VaultClassificationPass(
         total=3,
         classified=3,
         preserved_manual=0,
@@ -194,11 +198,46 @@ async def test_a_finished_rules_fallback_reads_incomplete_never_complete(
         retiered=0,
         praxis_marked=0,
         tags_extracted=0,
-        complete=True,
-        method=VaultClassificationMethod.RULES,
+        complete=complete,
     )
-    await _row(db_session, user_id, classification_outcome(rules_floor))
-    assert _state(await _read(async_client, headers)) == ("incomplete", _INCOMPLETE_MESSAGE)
+
+
+def test_only_the_models_own_pass_has_an_outcome_and_it_is_its_completeness() -> None:
+    """``complete`` alone decides it; there is no other classifier to weigh (#3817)."""
+    assert classification_outcome(_model_pass(complete=True)) is VaultPipelineOutcome.COMPLETED
+    assert classification_outcome(_model_pass(complete=False)) is VaultPipelineOutcome.INCOMPLETE
+    assert _model_pass(complete=True).method is VaultClassificationMethod.LLM
+
+
+def test_a_classification_no_model_answered_is_counted_as_nothing_with_the_closed_reason() -> None:
+    """The refusal carries ``inference_unavailable``; any other refusal carries none."""
+    refused = CreekVaultClassifierRefusedError("refused")
+    assert classifier_refused(refused)
+    assert refusal_counts(refused) == StageCounts(
+        failure_code=VaultJobFailureCode.INFERENCE_UNAVAILABLE
+    )
+    unreadable = CreekVaultPayloadError("unreadable")
+    assert not classifier_refused(unreadable)
+    assert refusal_counts(unreadable) == StageCounts()
+
+
+@pytest.mark.asyncio
+async def test_a_pass_no_model_answered_lands_nothing_and_never_reads_as_a_sort(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Failed for want of a model: not a rough sort, not a finished one, and no key verdict."""
+    headers, user_id = await _connected(async_client, db_session, "cs-no-model")
+    await _row(
+        db_session,
+        user_id,
+        VaultPipelineOutcome.FAILED,
+        failure_code=VaultJobFailureCode.INFERENCE_UNAVAILABLE.value,
+    )
+
+    answer = await _read(async_client, headers)
+
+    assert _state(answer) == ("not_run", None)
+    assert answer["classification_key_rejected"] is False
 
 
 @pytest.mark.asyncio

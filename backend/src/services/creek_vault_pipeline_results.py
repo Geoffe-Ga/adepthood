@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Final
 from uuid import UUID
 
 from domain.creek_vault import (
-    VaultClassificationMethod,
     VaultClassificationPass,
     VaultJobFailureCode,
     VaultLinkPass,
@@ -22,6 +22,7 @@ from domain.creek_vault import (
     VaultPipelineStage,
 )
 from domain.vault_job_failure import failure_code_is_final
+from domain.vault_model_only import CreekVaultClassifierRefusedError
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,11 +35,13 @@ def classification_outcome(result: VaultClassificationPass) -> VaultPipelineOutc
     on what it already stamped, so an incomplete run means the honest next step is
     to call again — and the labels it did write are real, which is why the stages
     that read them are still allowed to run in the same pass.
-    A finished rules fallback likewise leaves semantic classification pending;
-    its real counts can land without claiming an LLM completed the work.
+
+    Every pass that reaches here was answered by the model: an answer naming any
+    other classifier is refused at the wire (#3817) and never becomes a
+    :class:`VaultClassificationPass`, so no keyword sort can be read as partly
+    done.
     """
-    semantic_complete = result.complete and result.method is VaultClassificationMethod.LLM
-    return VaultPipelineOutcome.COMPLETED if semantic_complete else VaultPipelineOutcome.INCOMPLETE
+    return VaultPipelineOutcome.COMPLETED if result.complete else VaultPipelineOutcome.INCOMPLETE
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,32 @@ class StageCounts:
     def stored_failure_code(self) -> str | None:
         """The reason in the row's persisted vocabulary: its wire value, or ``NULL``."""
         return None if self.failure_code is None else self.failure_code.value
+
+
+#: What a pass no model ran reached: nothing, and the closed reason for it.
+NO_MODEL_RAN: Final = StageCounts(failure_code=VaultJobFailureCode.INFERENCE_UNAVAILABLE)
+
+#: What a refused rung reached when the refusal names no reason.
+_NOTHING_REACHED: Final = StageCounts()
+
+#: The operator's log event for a classification answer no model gave.
+CLASSIFIER_REFUSED_EVENT: Final = "creek vault classification was not answered by a model"
+
+
+def classifier_refused(exc: BaseException) -> bool:
+    """Whether a refusal is the vault answering with a classifier that is not the model."""
+    return isinstance(exc, CreekVaultClassifierRefusedError)
+
+
+def refusal_counts(exc: BaseException) -> StageCounts:
+    """What a definitively refused rung records: nothing, plus the reason when there is one.
+
+    A classification answered by anything but the model (#3817) is the vault
+    having no model to run the pass on, whatever its contract calls that
+    today, so it is recorded with the same closed reason Creek-Vault#2152
+    publishes for it. Every other refusal stays uncoded.
+    """
+    return NO_MODEL_RAN if classifier_refused(exc) else _NOTHING_REACHED
 
 
 def note_link_loss(stage: VaultLinkStage, result: VaultLinkPass) -> None:
@@ -204,12 +233,18 @@ def pending_admission_event(run: VaultPipelineRun, stage: VaultPipelineStage) ->
     return "creek vault pipeline admission unconfirmed"
 
 
-def failed_job(job: VaultPipelineJob) -> VaultPipelineJob:
-    """Return the content-free terminal handle used for definitive status faults."""
+def failed_job(job: VaultPipelineJob, refusal: BaseException | None = None) -> VaultPipelineJob:
+    """Return the content-free terminal handle used for definitive status faults.
+
+    ``refusal`` is the fault that ended the poll; the handle carries its closed
+    reason when it names one (:func:`refusal_counts`), so a job answered by a
+    keyword sort lands final instead of being re-admitted.
+    """
     return VaultPipelineJob(
         job_id=job.job_id,
         stage=job.stage,
         state=VaultPipelineJobState.FAILED,
+        failure_code=None if refusal is None else refusal_counts(refusal).failure_code,
     )
 
 

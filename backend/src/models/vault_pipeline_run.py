@@ -58,6 +58,7 @@ from sqlalchemy import CheckConstraint, Column, DateTime, Index, text
 from sqlmodel import Field, SQLModel
 
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
+from domain.vault_model_only import RETIRED_PIPELINE_STAGES
 
 # A stage reaches fragments or it reaches none; it cannot reach a negative
 # number of them, and a negative count would read as a sentinel nobody defined.
@@ -94,8 +95,9 @@ class VaultPipelineOutcome(enum.StrEnum):
 
     Seven members, separating promised work, uncertain admission, incomplete
     work, failure, ambiguity, and work deliberately not started.
-    ``INCOMPLETE`` covers Creek's ``complete: false`` and a managed rules
-    fallback: semantic classification still has work to do. The labels already
+    ``INCOMPLETE`` is Creek's ``complete: false``: the model's pass still has
+    work to do. A keyword sort is never recorded as one (#3817) -- it is
+    ``FAILED``, with the reason ``inference_unavailable``. The labels already
     written are real and the stages that read them may run. Folding this into
     ``COMPLETED`` would lose the reason to come back; folding it into ``FAILED``
     would stand down a stage that in fact wrote usable labels.
@@ -116,10 +118,10 @@ class VaultPipelineOutcome(enum.StrEnum):
             unknown": it holds the interval closed, and it does not count as a
             classification having landed.
         COMPLETED: The vault ran the stage and reported it clean.
-        INCOMPLETE: Classification skipped some fragments or used only the
-            rules floor instead of the requested semantic pass. Only a
-            classification pass can report this; the linker has no
-            per-fragment error accumulator to collapse.
+        INCOMPLETE: The model's classification pass skipped some fragments.
+            Only a classification pass can report this; the linker has no
+            per-fragment error accumulator to collapse. Rows written before
+            #3817 may also record a keyword sort this way.
         FAILED: The stage definitively failed or was refused after its bounded
             retry path. A timeout or lost answer alone is not sufficient.
         AMBIGUOUS: Bounded retries were exhausted without a terminal answer.
@@ -147,10 +149,21 @@ def _quoted(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{value}'" for value in values)
 
 
+#: The rungs a new row may name: the live ladder.
+LIVE_STAGES: tuple[str, ...] = tuple(stage.value for stage in VaultPipelineStage)
+
+#: Every word the ``stage`` column admits, in the order the deployed CHECK lists
+#: them: the live rungs, and ``temporal`` where it always stood. Retiring a rung
+#: (#3817) leaves its rows in the table, so the CHECK keeps admitting the word
+#: and no migration rewrites it; :data:`LIVE_STAGES` is what every read filters
+#: on, so a retired row is never shown, resumed or counted as going.
+STORED_STAGES: tuple[str, ...] = (LIVE_STAGES[0], *RETIRED_PIPELINE_STAGES, *LIVE_STAGES[1:])
+
+
 def _stage_check() -> CheckConstraint:
-    """CHECK that a row names a rung of the ladder and not some other word."""
+    """CHECK that a row names a rung the ladder has, or once had, and no other word."""
     return CheckConstraint(
-        f"stage IN ({_quoted(tuple(stage.value for stage in VaultPipelineStage))})",
+        f"stage IN ({_quoted(STORED_STAGES)})",
         name="ck_vaultpipelinerun_stage_valid",
     )
 

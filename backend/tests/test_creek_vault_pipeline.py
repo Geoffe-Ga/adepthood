@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -37,17 +38,20 @@ from sqlmodel import col, select
 from domain.creek_vault import (
     CreekCapability,
     CreekCapabilityUnsupportedError,
+    CreekVaultPayloadError,
     VaultClassificationMethod,
     VaultClassificationPass,
     VaultLinkStage,
     VaultPipelineJob,
     VaultPipelineStage,
 )
+from domain.vault_model_only import CreekVaultClassifierRefusedError
 from models.user import User
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_client
 from services import creek_vault_pipeline as pipeline
+from services import creek_vault_pipeline_scope as pipeline_scope
 from services.creek_vault_client import (
     _VAULT_TOTAL_DEADLINE_SECONDS as PRODUCTION_ADAPTER_DEADLINE_SECONDS,
 )
@@ -268,8 +272,13 @@ class _DurableJobRecorder:
         fail_first_classification_job: bool = False,
         lose_first_classification_job: bool = False,
         classification_method: str = "llm",
+        job_failure_codes: Mapping[str, str] | None = None,
     ) -> None:
-        """Optionally fault the first admission or first admitted job."""
+        """Optionally fault the first admission or first admitted job.
+
+        ``job_failure_codes`` names jobs that end ``failed`` with a published
+        reason, by job id.
+        """
         self.requests: list[httpx.Request] = []
         self.bodies: list[Any] = []
         self.classification_submissions = 0
@@ -278,6 +287,7 @@ class _DurableJobRecorder:
         self._lose_first_classification_job = lose_first_classification_job
         self._polls: dict[str, int] = {}
         self._classification_method = classification_method
+        self._job_failure_codes = dict(job_failure_codes or {})
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Serve the published admission, status, and synchronous response shapes."""
@@ -344,6 +354,17 @@ class _DurableJobRecorder:
             return httpx.Response(
                 200,
                 json={"status": "ok", "job_id": job_id, "state": "running", "result": None},
+            )
+        if job_id in self._job_failure_codes:
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "job_id": job_id,
+                    "state": "failed",
+                    "result": None,
+                    "failure_code": self._job_failure_codes[job_id],
+                },
             )
         if job_id == self.CLASSIFICATION_JOB:
             result = _example("pipeline", "success")
@@ -489,7 +510,7 @@ async def test_a_journal_write_converges_through_a_durable_llm_job(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A slow semantic pass lands its real counts, then temporal linking runs."""
+    """A slow semantic pass lands its real counts, and a journal save climbs nothing after it."""
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -503,69 +524,189 @@ async def test_a_journal_write_converges_through_a_durable_llm_job(
     )
     await http.aclose()
 
-    assert recorder.pipeline_bodies == [{"method": "llm"}, {"method": "temporal"}]
+    assert recorder.pipeline_bodies == [{"method": "llm"}]
     assert recorder.paths == [
         _CLASSIFICATIONS_PATH,
         f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}",
         f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}",
-        _LINKS_PATH,
     ]
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert all(row.resume_claimed_at is None for row in rows)
     assert (rows[0].fragments_seen, rows[0].fragments_touched) == (12, 10)
 
 
 @pytest.mark.asyncio
-async def test_a_durable_rules_fallback_keeps_counts_without_retrying_as_a_failure(
+async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_model(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Creek's managed fallback lands labels but has not completed semantic classification."""
+    """A managed vault's ``rules`` answer to an ``llm`` job is never progress (#3817).
+
+    The run lands ``failed`` with the closed reason, on its one admission: it
+    is not re-admitted, its counts are not kept, and the operator is told.
+    """
     monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(classification_method="rules")
+    with caplog.at_level(logging.WARNING, logger="services.creek_vault_pipeline"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
+            client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+            await client.handshake()
+            await drive_vault_pipeline(
+                db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+            )
+            await _wait_for_background_pipeline()
+
+    assert recorder.classification_submissions == 1
+    assert recorder.pipeline_bodies == [{"method": "llm"}]
+    rows = await _rows(db_session)
+    assert [(row.stage, row.outcome, row.failure_code) for row in rows] == [
+        ("classify", VaultPipelineOutcome.FAILED, "inference_unavailable"),
+    ]
+    assert rows[0].attempt_count == 1
+    assert (rows[0].fragments_seen, rows[0].fragments_touched) == (0, 0)
+    refused = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "creek vault classification was not answered by a model"
+    ]
+    assert [(record.levelno, record.__dict__["stage"]) for record in refused] == [
+        (logging.WARNING, "classify")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_classification_job_with_no_model_is_final_and_climbs_nothing(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Creek's ``inference_unavailable`` lands failed on its one admission (Creek-Vault#2152).
+
+    No resubmit gives a vault a model, so the run is not re-admitted; and with
+    no labels landed, no linker is sent.
+    """
+    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
+    recorder = _DurableJobRecorder(
+        job_failure_codes={_DurableJobRecorder.CLASSIFICATION_JOB: "inference_unavailable"}
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
         await drive_vault_pipeline(
-            db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
+            db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
         )
         await _wait_for_background_pipeline()
 
     assert recorder.classification_submissions == 1
+    assert recorder.pipeline_bodies == [{"method": "llm"}]
     rows = await _rows(db_session)
-    assert [(row.stage, row.outcome) for row in rows] == [
-        ("classify", VaultPipelineOutcome.INCOMPLETE),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
+    assert [(row.stage, row.outcome, row.failure_code, row.attempt_count) for row in rows] == [
+        ("classify", VaultPipelineOutcome.FAILED, "inference_unavailable", 1),
     ]
-    assert rows[0].attempt_count == 1
-    assert rows[0].job_id == recorder.CLASSIFICATION_JOB
-    assert (rows[0].fragments_seen, rows[0].fragments_touched) == (12, 10)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["llm", "rules"])
-async def test_a_classification_result_preserves_the_method_that_actually_ran(
-    method: str,
+async def test_an_embeddings_job_with_no_model_is_final_and_holds_the_cluster_stages_back(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same code on the linker's durable job: failed once, and eddies and threads wait."""
+    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
+    recorder = _DurableJobRecorder(
+        job_failure_codes={_DurableJobRecorder.EMBEDDING_JOB: "inference_unavailable"}
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
+        client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+        await client.handshake()
+        await drive_vault_pipeline(
+            db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+        )
+        await _wait_for_background_pipeline()
+
+    assert recorder.pipeline_bodies == [{"method": "llm"}, {"method": "embeddings"}]
+    rows = await _rows(db_session)
+    assert [(row.stage, row.outcome, row.failure_code, row.attempt_count) for row in rows] == [
+        ("classify", VaultPipelineOutcome.COMPLETED, None, 1),
+        ("embeddings", VaultPipelineOutcome.FAILED, "inference_unavailable", 1),
+        ("eddies", VaultPipelineOutcome.DEFERRED, None, 0),
+        ("threads", VaultPipelineOutcome.DEFERRED, None, 0),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["rules", "keywords", None, 7])
+async def test_a_classification_any_classifier_but_the_model_answered_is_refused(
+    method: object,
     http_clients: Callable[[_RecorderLike], httpx.AsyncClient],
     handshaken: Callable[[_RecorderLike, httpx.AsyncClient], Any],
 ) -> None:
-    """A rules floor must never be projected into a successful LLM receipt."""
+    """Only ``llm`` is admissible: nothing else is projected into a pass (#3817)."""
     body = _example("pipeline", "success")
     body["method"] = method
     recorder = _Recorder(classification=httpx.Response(200, json=body))
     client = await handshaken(recorder, http_clients(recorder))
 
+    with pytest.raises(CreekVaultClassifierRefusedError) as refused:
+        await client.classify_corpus()
+
+    assert str(refused.value) == (
+        "creek vault answered with a classifier that is not the model: creek.pipeline"
+    )
+    assert isinstance(refused.value, CreekVaultPayloadError)
+
+
+@pytest.mark.asyncio
+async def test_a_classification_the_model_answered_is_a_pass(
+    http_clients: Callable[[_RecorderLike], httpx.AsyncClient],
+    handshaken: Callable[[_RecorderLike, httpx.AsyncClient], Any],
+) -> None:
+    """The model's own answer is read as the pass it is."""
+    recorder = _Recorder()
+    client = await handshaken(recorder, http_clients(recorder))
+
     result = await client.classify_corpus()
 
     assert isinstance(result, VaultClassificationPass)
-    assert result.method is VaultClassificationMethod(method)
+    assert result.method is VaultClassificationMethod.LLM
+    assert [member.value for member in VaultClassificationMethod] == ["llm"]
     assert result.complete is True
+
+
+@pytest.mark.asyncio
+async def test_a_synchronous_keyword_sort_is_failed_for_want_of_a_model(
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The same refusal when the vault answers inside the request: failed, coded, logged."""
+    body = _example("pipeline", "success")
+    body["method"] = "rules"
+    recorder = _Recorder(classification=httpx.Response(200, json=body))
+    with caplog.at_level(logging.WARNING, logger="services.creek_vault_pipeline"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
+            client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+            await client.handshake()
+            await drive_vault_pipeline(
+                db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+            )
+            await _wait_for_background_pipeline()
+
+    rows = await _rows(db_session)
+    assert [(row.stage, row.outcome, row.failure_code) for row in rows] == [
+        ("classify", VaultPipelineOutcome.FAILED, "inference_unavailable"),
+    ]
+    assert recorder.pipeline_bodies == [{"method": "llm"}]
+    assert "creek vault classification was not answered by a model" in [
+        record.getMessage() for record in caplog.records
+    ]
 
 
 @pytest.mark.asyncio
@@ -606,7 +747,6 @@ async def test_an_accepted_job_tolerates_a_transient_status_outage(
     assert scheduled == []
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert (rows[0].fragments_seen, rows[0].fragments_touched) == (12, 10)
 
@@ -632,7 +772,6 @@ async def test_a_document_import_prepares_embeddings_and_finishes_the_whole_ladd
 
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -640,7 +779,6 @@ async def test_a_document_import_prepares_embeddings_and_finishes_the_whole_ladd
     rows = await _rows(db_session)
     assert [row.stage for row in rows] == [
         "classify",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",
@@ -674,7 +812,6 @@ async def test_failed_admission_retries_without_waiting_for_another_write(
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
 
 
@@ -704,7 +841,6 @@ async def test_a_terminal_failed_job_is_readmitted_with_bounded_backoff(
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert rows[0].attempt_count == 2
     assert (rows[0].fragments_seen, rows[0].fragments_touched) == (12, 10)
@@ -826,7 +962,6 @@ async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert rows[0].attempt_count == 2
 
@@ -877,7 +1012,6 @@ async def test_an_accepted_job_is_not_duplicated_when_its_commit_outlives_the_bu
         rows = await _rows(session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
 
 
@@ -1081,7 +1215,6 @@ async def test_a_journal_clock_expires_without_abandoning_the_accepted_job(
         landed = await _rows(session)
     assert [(row.stage, row.outcome) for row in landed] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
 
 
@@ -1160,7 +1293,6 @@ async def test_a_submit_the_vault_accepted_is_not_abandoned_when_the_budget_expi
         landed = await _rows(session)
     assert [(row.stage, row.outcome) for row in landed] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert landed[0].attempt_count == 1
 
@@ -1199,8 +1331,9 @@ async def test_an_accepted_embedding_job_is_not_abandoned_when_the_budget_expire
     - accepting the classification steps the pipeline's monotonic clock past
       the whole run budget, so the foreground always hands off at its first
       rung and the embeddings submit is always made by the continuation;
-    - the temporal rung, which the ladder runs just before embeddings, narrows
-      the background stage clock for the next rung only;
+    - the classification's terminal status, which the continuation reads just
+      before it submits embeddings, narrows the background stage clock for
+      that next rung only;
     - accepting the embeddings job then holds its answer for several of those
       clocks on the event loop. The stage timer is armed before the submit is
       sent, so the clock always expires inside the submit.
@@ -1216,9 +1349,7 @@ async def test_an_accepted_embedding_job_is_not_abandoned_when_the_budget_expire
     clock = _SteppableClock()
     monkeypatch.setattr(pipeline, "time", SimpleNamespace(monotonic=clock.monotonic))
     embeddings_index = pipeline.LADDER.index(VaultPipelineStage.EMBEDDINGS)
-    rung_before_embeddings = pipeline.LINK_STAGE_BY_PIPELINE_STAGE[
-        pipeline.LADDER[embeddings_index - 1]
-    ]
+    assert pipeline.LADDER[embeddings_index - 1] is VaultPipelineStage.CLASSIFY
     recorder = _DurableJobRecorder()
     events: list[str] = []
     embedding_accepted = asyncio.Event()
@@ -1239,7 +1370,6 @@ async def test_an_accepted_embedding_job_is_not_abandoned_when_the_budget_expire
             and response.json().get("state") == "succeeded"
         ):
             await classification_release.wait()
-        elif _is_link(request, rung_before_embeddings):
             monkeypatch.setattr(
                 pipeline, "_BACKGROUND_STAGE_BUDGET_SECONDS", _EMBEDDINGS_STAGE_CLOCK_SECONDS
             )
@@ -1324,11 +1454,11 @@ async def test_an_accepted_job_resumes_after_the_adepthood_process_restarts(
     await http.aclose()
 
     assert _CLASSIFICATIONS_PATH not in recorder.paths
-    assert recorder.paths[-1] == _LINKS_PATH
+    assert _LINKS_PATH not in recorder.paths
+    assert recorder.paths[-1] == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
-        ("temporal", VaultPipelineOutcome.COMPLETED),
     ]
     assert all(row.resume_claim_id is None and row.resume_claimed_at is None for row in rows)
 
@@ -1392,12 +1522,12 @@ async def test_a_lost_claim_race_continues_to_the_next_resumable_row(
 ) -> None:
     """Losing the oldest row to a peer is not the same as an empty queue."""
     async with concurrent_session_factory() as session:
-        for stage in (VaultPipelineStage.CLASSIFY, VaultPipelineStage.TEMPORAL):
+        for stage in (VaultPipelineStage.CLASSIFY, VaultPipelineStage.EMBEDDINGS):
             session.add(
                 VaultPipelineRun(
                     user_id=_OWNER,
                     stage=stage.value,
-                    trigger=VaultPipelineTrigger.JOURNAL_WRITE.value,
+                    trigger=VaultPipelineTrigger.DOCUMENT_IMPORT.value,
                     outcome=VaultPipelineOutcome.ATTEMPTED.value,
                     job_id=str(_DurableJobRecorder.CLASSIFICATION_JOB),
                     fragments_seen=0,
@@ -1708,7 +1838,6 @@ async def test_an_import_joins_a_journal_classification_without_losing_its_deep_
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -1717,7 +1846,6 @@ async def test_an_import_joins_a_journal_classification_without_losing_its_deep_
     assert [row.stage for row in rows] == [
         "classify",
         "classify",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",
@@ -1781,7 +1909,6 @@ async def test_a_journal_write_joining_an_import_preserves_the_import_ladder(
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -1790,7 +1917,6 @@ async def test_a_journal_write_joining_an_import_preserves_the_import_ladder(
     assert [row.stage for row in rows] == [
         "classify",
         "classify",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",
@@ -1915,7 +2041,6 @@ async def test_a_joined_write_follow_up_survives_process_restart(
     assert recorder.classification_submissions == 1
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -1924,7 +2049,6 @@ async def test_a_joined_write_follow_up_survives_process_restart(
     assert [row.stage for row in rows] == [
         VaultPipelineStage.CLASSIFY,
         VaultPipelineStage.CLASSIFY,
-        VaultPipelineStage.TEMPORAL,
         VaultPipelineStage.EMBEDDINGS,
         VaultPipelineStage.EDDIES,
         VaultPipelineStage.THREADS,
@@ -1979,7 +2103,6 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
     assert recorder.classification_submissions == 1
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -1988,7 +2111,6 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
     assert [row.stage for row in rows] == [
         VaultPipelineStage.CLASSIFY,
         VaultPipelineStage.CLASSIFY,
-        VaultPipelineStage.TEMPORAL,
         VaultPipelineStage.EMBEDDINGS,
         VaultPipelineStage.EDDIES,
         VaultPipelineStage.THREADS,
@@ -2029,7 +2151,6 @@ async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
     rows = await _rows(db_session)
     assert [(row.stage, row.trigger) for row in rows] == [
         (VaultPipelineStage.CLASSIFY, VaultPipelineTrigger.DOCUMENT_IMPORT),
-        (VaultPipelineStage.TEMPORAL, VaultPipelineTrigger.DOCUMENT_IMPORT),
         (VaultPipelineStage.EMBEDDINGS, VaultPipelineTrigger.DOCUMENT_IMPORT),
         (VaultPipelineStage.EDDIES, VaultPipelineTrigger.DOCUMENT_IMPORT),
         (VaultPipelineStage.THREADS, VaultPipelineTrigger.DOCUMENT_IMPORT),
@@ -2113,7 +2234,6 @@ async def test_a_joined_follow_up_survives_lost_status_and_background_cancellati
     assert [(row.stage, row.outcome) for row in landed] == [
         (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
-        (VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.COMPLETED),
     ]
 
 
@@ -2327,11 +2447,9 @@ async def test_an_import_runs_the_published_classify_then_link_ladder_on_its_own
         _LINKS_PATH,
         _LINKS_PATH,
         _LINKS_PATH,
-        _LINKS_PATH,
     ]
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "threads"},
@@ -2348,13 +2466,12 @@ async def test_an_import_runs_the_published_classify_then_link_ladder_on_its_own
         assert request.headers["X-Creek-Tier-Ceiling"] == "personal"
 
     budgets = [request.extensions["timeout"]["read"] for request in recorder.requests]
+    assert budgets[2] > _ORDINARY_READ_BUDGET_SECONDS
     assert budgets[3] > _ORDINARY_READ_BUDGET_SECONDS
-    assert budgets[4] > _ORDINARY_READ_BUDGET_SECONDS
 
     rows = await _rows(db_session)
     assert [row.stage for row in rows] == [
         VaultPipelineStage.CLASSIFY,
-        VaultPipelineStage.TEMPORAL,
         VaultPipelineStage.EMBEDDINGS,
         VaultPipelineStage.EDDIES,
         VaultPipelineStage.THREADS,
@@ -2379,7 +2496,7 @@ async def test_a_journal_save_never_reaches_an_embedding_stage(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
-    assert recorder.pipeline_bodies == [{"method": "llm"}, {"method": "temporal"}]
+    assert recorder.pipeline_bodies == [{"method": "llm"}]
     for request in recorder.requests:
         assert request.extensions["timeout"]["read"] <= _ORDINARY_READ_BUDGET_SECONDS
 
@@ -2439,7 +2556,7 @@ async def test_the_local_fallback_refuses_both_pipeline_calls() -> None:
     with pytest.raises(CreekCapabilityUnsupportedError):
         await client.classify_corpus()
     with pytest.raises(CreekCapabilityUnsupportedError):
-        await client.link_corpus(VaultLinkStage.TEMPORAL)
+        await client.link_corpus(VaultLinkStage.EDDIES)
 
 
 @pytest.mark.asyncio
@@ -2558,7 +2675,6 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
 
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
-        {"method": "temporal"},
         {"method": "embeddings"},
         {"method": "eddies"},
         {"method": "eddies"},
@@ -2568,7 +2684,6 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
         (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
-        (VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.COMPLETED),
         (VaultPipelineStage.EDDIES, VaultPipelineOutcome.AMBIGUOUS),
         (VaultPipelineStage.THREADS, VaultPipelineOutcome.COMPLETED),
@@ -2603,7 +2718,7 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
     await _wait_for_background_pipeline()
-    await _age_rows(db_session, only={VaultPipelineStage.CLASSIFY, VaultPipelineStage.TEMPORAL})
+    await _age_rows(db_session, only={VaultPipelineStage.CLASSIFY})
     recorder.requests.clear()
     recorder.bodies.clear()
 
@@ -2611,7 +2726,7 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
-    assert {body["method"] for body in recorder.pipeline_bodies} == {"llm", "temporal"}
+    assert {body["method"] for body in recorder.pipeline_bodies} == {"llm"}
 
 
 async def _age_rows(session: AsyncSession, *, only: set[VaultPipelineStage]) -> None:
@@ -2641,8 +2756,9 @@ async def test_an_incomplete_classification_is_not_a_failure(
     )
 
     rows = await _rows(db_session)
-    assert rows[0].outcome == VaultPipelineOutcome.INCOMPLETE
-    assert len(rows) == 2
+    assert [(row.stage, row.outcome) for row in rows] == [
+        ("classify", VaultPipelineOutcome.INCOMPLETE)
+    ]
 
 
 @pytest.mark.asyncio
@@ -2681,11 +2797,11 @@ async def test_oversized_discarded_is_recorded_as_the_data_loss_it_is(
     client = await handshaken(recorder, http_clients(recorder))
 
     await drive_vault_pipeline(
-        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
-    rows = await _rows(db_session)
-    assert rows[1].fragments_lost == 3
+    lost = {row.stage: row.fragments_lost for row in await _rows(db_session)}
+    assert lost == {"classify": 0, "embeddings": 3, "eddies": 3, "threads": 3}
 
 
 @pytest.mark.asyncio
@@ -2788,23 +2904,49 @@ async def test_a_link_response_echoing_another_stage_is_refused(
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
 ) -> None:
     """The echoed method is what correlates the answer with the stage that was asked for."""
-    recorder = _Recorder(link=lambda _stage: httpx.Response(200, json=_link_body("threads")))
+
+    def _eddies_echo_threads(stage: str) -> httpx.Response:
+        echoed = "threads" if stage == VaultLinkStage.EDDIES.value else stage
+        return httpx.Response(200, json=_link_body(echoed))
+
+    recorder = _Recorder(link=_eddies_echo_threads)
     client = await handshaken(recorder, http_clients(recorder))
 
     await drive_vault_pipeline(
-        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
-    rows = await _rows(db_session)
-    assert rows[1].outcome == VaultPipelineOutcome.FAILED
+    outcomes = {row.stage: row.outcome for row in await _rows(db_session)}
+    assert outcomes["eddies"] == VaultPipelineOutcome.FAILED
+    assert outcomes["threads"] == VaultPipelineOutcome.COMPLETED
 
 
-def test_the_link_stage_vocabulary_is_exactly_creeks() -> None:
-    """Every published linker method, including durable embeddings, is constructible."""
+def test_the_link_stage_vocabulary_is_creeks_less_the_stage_no_model_runs() -> None:
+    """Every published linker method but ``temporal`` is constructible, in Creek's order (#3817).
+
+    The vendored contract still offers ``temporal`` (Creek-Vault#2159 removes
+    it). Adepthood has no member for it, so no link request can name it.
+    """
     published = json.loads(
         (_BUNDLE / "schemas" / "LinkRequest.schema.json").read_text(encoding="utf-8")
+    )["$defs"]["LinkMethod"]["enum"]
+    assert "temporal" in published
+    assert [stage.value for stage in VaultLinkStage] == [
+        method for method in published if method != "temporal"
+    ]
+
+
+def test_no_trigger_climbs_a_rung_that_is_not_a_models_judgment() -> None:
+    """``temporal`` is in no trigger's scope, no window table and no wire table (#3817)."""
+    every_rung = {
+        stage.value for scope in pipeline_scope.STAGES_BY_TRIGGER.values() for stage in scope
+    }
+    assert every_rung == {"classify", "embeddings", "eddies", "threads"}
+    assert pipeline_scope.STAGES_BY_TRIGGER[VaultPipelineTrigger.JOURNAL_WRITE] == frozenset(
+        {VaultPipelineStage.CLASSIFY}
     )
-    assert [stage.value for stage in VaultLinkStage] == published["$defs"]["LinkMethod"]["enum"]
+    assert set(pipeline_scope._STAGE_INTERVAL) == set(pipeline.LADDER)  # noqa: SLF001
+    assert "temporal" not in {stage.value for stage in VaultPipelineStage}
 
 
 @pytest.mark.asyncio
@@ -2825,10 +2967,9 @@ async def test_no_pipeline_request_can_spell_retier(
 
 
 def test_the_stage_ladder_runs_classification_first_and_the_documented_link_order() -> None:
-    """Creek documents classify, temporal, embeddings, eddies, then threads."""
+    """Classification, then the vectors, then the two cluster stages that read them."""
     assert pipeline.LADDER == (
         VaultPipelineStage.CLASSIFY,
-        VaultPipelineStage.TEMPORAL,
         VaultPipelineStage.EMBEDDINGS,
         VaultPipelineStage.EDDIES,
         VaultPipelineStage.THREADS,
@@ -2948,19 +3089,18 @@ async def test_a_busy_journal_does_not_reopen_the_clustering_window(
             ran_at=recent,
         )
     )
-    for stage in (VaultPipelineStage.CLASSIFY, VaultPipelineStage.TEMPORAL):
-        for _ in range(6):
-            db_session.add(
-                VaultPipelineRun(
-                    user_id=_OWNER,
-                    stage=stage.value,
-                    outcome=VaultPipelineOutcome.COMPLETED.value,
-                    fragments_seen=1,
-                    fragments_touched=1,
-                    fragments_lost=0,
-                    ran_at=datetime.now(UTC) - timedelta(days=1),
-                )
+    for _ in range(12):
+        db_session.add(
+            VaultPipelineRun(
+                user_id=_OWNER,
+                stage=VaultPipelineStage.CLASSIFY.value,
+                outcome=VaultPipelineOutcome.COMPLETED.value,
+                fragments_seen=1,
+                fragments_touched=1,
+                fragments_lost=0,
+                ran_at=datetime.now(UTC) - timedelta(days=1),
             )
+        )
     await db_session.commit()
 
     await drive_vault_pipeline(
@@ -3006,54 +3146,6 @@ async def test_no_database_connection_is_held_across_a_vault_round_trip(
 
     assert in_transaction, "no pipeline call was observed"
     assert not any(in_transaction)
-
-
-@pytest.mark.asyncio
-async def test_a_journal_save_is_bounded_by_a_wall_clock_not_by_a_read_phase(
-    db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The write path's cost is bounded in elapsed time, which is the claim that matters.
-
-    httpx's ``read`` budget restarts on every socket read, so it is a floor on
-    how long a call may take rather than a ceiling -- a test that asserts on it
-    would pass unchanged while a trickling vault held somebody's journal save
-    open for minutes. Elapsed wall-clock time is the only assertion that can
-    support "the write path acquires no new latency class".
-
-    The trickling rung is temporal linking: a synchronous stage with no job
-    handle to lose, so the journal budget itself must cut it. The adapter's
-    deadline keeps production's ratio to that budget, which puts it beyond the
-    trickle -- only the stage clock can make this assertion pass.
-    """
-    budget = 0.2
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", budget)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
-    slow = _SlowRecorder(delay=_TRICKLE_SECONDS, slow_link=VaultLinkStage.TEMPORAL.value)
-    http = httpx.AsyncClient(transport=httpx.MockTransport(slow))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    monkeypatch.setattr(
-        creek_vault_client,
-        "_VAULT_TOTAL_DEADLINE_SECONDS",
-        budget * _PRODUCTION_ADAPTER_DEADLINE_TO_JOURNAL_BUDGET,
-    )
-
-    started = time.monotonic()
-    await drive_vault_pipeline(
-        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
-    )
-    elapsed = time.monotonic() - started
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert elapsed < _CUT_RUN_CEILING_SECONDS
-    # Non-vacuous: the bound cut a call short rather than declining to make one.
-    assert any(
-        request.url.path == _LINKS_PATH
-        and json.loads(request.content)["method"] == VaultLinkStage.TEMPORAL.value
-        for request in slow.requests
-    )
 
 
 @pytest.mark.asyncio
@@ -3125,7 +3217,7 @@ async def test_a_trickling_job_submit_is_bounded_by_the_adapter_deadline(
 
 
 @pytest.mark.asyncio
-async def test_a_failing_cheap_rung_does_not_starve_the_clustering_stages(
+async def test_a_failing_cluster_rung_does_not_starve_the_one_behind_it(
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
@@ -3133,22 +3225,20 @@ async def test_a_failing_cheap_rung_does_not_starve_the_clustering_stages(
 ) -> None:
     """A link stage that keeps failing must not block the ones behind it forever.
 
-    The cheap stages carry a fifteen-minute interval and the clustering stages
-    six hours, so a rung that fails on essentially every pass is due again long
-    before the stages behind it are -- and a ladder that stops at the first
-    failure would retry it first, fail again, and stop again, on every pass for
-    good. Classification is the one genuine prerequisite; the three linker
-    stages are independent of each other.
+    A ladder that stops at the first failure would retry that rung first, fail
+    again, and stop again, on every pass for good. Classification and the
+    vectors are the genuine prerequisites; eddies and threads are independent
+    of each other, so threads still runs behind an eddies stage that failed.
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
-    def _fail_temporal(stage: str) -> httpx.Response:
-        if stage == VaultLinkStage.TEMPORAL.value:
+    def _fail_eddies(stage: str) -> httpx.Response:
+        if stage == VaultLinkStage.EDDIES.value:
             return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
         return httpx.Response(200, json=_link_body(stage))
 
-    recorder = _Recorder(link=_fail_temporal)
+    recorder = _Recorder(link=_fail_eddies)
     client = await handshaken(recorder, http_clients(recorder))
 
     await drive_vault_pipeline(
@@ -3158,7 +3248,6 @@ async def test_a_failing_cheap_rung_does_not_starve_the_clustering_stages(
 
     assert {body["method"] for body in recorder.pipeline_bodies} == {
         "llm",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",

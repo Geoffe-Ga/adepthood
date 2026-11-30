@@ -85,19 +85,6 @@ async def inspect_run(session: AsyncSession, email: str, *, arrange: bool) -> di
             fragments_lost=0,
         )
         session.add(run)
-        # Keep the independent temporal interval closed: this journey owns
-        # classification admission and polling, not an unrelated linker pass.
-        session.add(
-            VaultPipelineRun(
-                user_id=owner.id,
-                stage=VaultPipelineStage.TEMPORAL.value,
-                trigger=VaultPipelineTrigger.JOURNAL_WRITE.value,
-                outcome=VaultPipelineOutcome.COMPLETED.value,
-                fragments_seen=0,
-                fragments_touched=0,
-                fragments_lost=0,
-            )
-        )
         await session.commit()
     return {
         "run_id": None if run is None else run.id,

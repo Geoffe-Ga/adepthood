@@ -40,6 +40,7 @@ from domain.creek_vault import (
     CreekVaultPayloadError,
     CreekVaultUnavailableError,
     VaultErrorCode,
+    VaultJobFailureCode,
 )
 from domain.vault_pipeline_status import (
     PIPELINE_STATUS_MAX_LIMIT,
@@ -164,7 +165,11 @@ def test_the_wire_vocabulary_is_creeks_published_one() -> None:
     schema = _json(_ROOT / "schemas" / "PipelineStatusResponse.schema.json")
     query = _json(_ROOT / "schemas" / "PipelineStatusQuery.schema.json")
     defs = schema["$defs"]
-    assert {stage.value for stage in VaultDocumentStage} == set(defs["PipelineStage"]["enum"])
+    # Adepthood's own stages are the published ones less the one no model runs (#3817).
+    assert {stage.value for stage in VaultDocumentStage} | {wire.RETIRED_DOCUMENT_STAGE} == set(
+        defs["PipelineStage"]["enum"]
+    )
+    assert wire.RETIRED_DOCUMENT_STAGE == "linked:temporal"
     assert {outcome.value for outcome in VaultStageOutcome} == set(
         defs["PipelineStageOutcome"]["enum"]
     )
@@ -178,7 +183,13 @@ def test_the_wire_vocabulary_is_creeks_published_one() -> None:
     assert set(wire.JOB_METHODS) == set(defs["ClassificationMethod"]["enum"]) | set(
         defs["LinkMethod"]["enum"]
     )
-    assert set(wire.JOB_FAILURE_CODES) == set(defs["JobFailureCode"]["enum"])
+    # The two retired methods stay readable, and are a subset of what is published.
+    assert set(wire.JOB_METHODS) >= wire.RETIRED_JOB_METHODS == {"rules", "temporal"}
+    # ``inference_unavailable`` (Creek-Vault#2152) is read ahead of the snapshot that publishes it.
+    assert set(wire.JOB_FAILURE_CODES) == set(defs["JobFailureCode"]["enum"]) | {
+        "inference_unavailable"
+    }
+    assert set(wire.JOB_FAILURE_CODES) == {code.value for code in VaultJobFailureCode}
     assert defs["PipelineFolderStatus"]["properties"]["path"]["pattern"] == wire.FOLDER_PATH_PATTERN
     fragment_path = defs["PipelineDocumentStatus"]["properties"]["fragment_path"]["anyOf"][0]
     assert fragment_path["pattern"] == _PINNED_FRAGMENT_PATH_PATTERN

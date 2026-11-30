@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
-from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineOutcome, VaultPipelineRun
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -253,6 +253,9 @@ def _resumable_run_conditions(stale_before: datetime) -> tuple[ColumnElement[boo
             )
         ),
         col(VaultPipelineRun.trigger).is_not(None),
+        # A rung the ladder no longer has (``temporal``, #3817) is never
+        # resumed: there is no stage to send it as.
+        col(VaultPipelineRun.stage).in_(LIVE_STAGES),
         _lease_available(stale_before),
     )
 

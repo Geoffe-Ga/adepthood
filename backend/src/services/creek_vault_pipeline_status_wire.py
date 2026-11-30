@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC
-from typing import Annotated, Final, Literal, Protocol
+from typing import Annotated, Final, Literal, Protocol, TypeGuard
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -116,11 +116,26 @@ FRAGMENT_PATH_PATTERN: Final = (
     "^(?:01-Fragments|11-Other-Authors)/(?:[^/\\x00-\\x1f]+/)*[^/\\x00-\\x1f]+\\.md$"
 )
 
-#: Every published job method: the classification methods, then the link methods.
+#: Every job method a vault may publish: the classification methods, then the
+#: link methods. ``rules`` and ``temporal`` are here only so the answer of a
+#: vault whose contract still offers them (before Creek-Vault#2156 and #2159)
+#: stays readable; adepthood requests neither and shows neither (#3817,
+#: :data:`RETIRED_JOB_METHODS`).
 JOB_METHODS: Final = ("rules", "llm", "temporal", "eddies", "threads", "embeddings")
 
-#: Every published job failure code.
-JOB_FAILURE_CODES: Final = ("request_key_rejected", "busy")
+#: The job methods that are not a model's judgment. A job naming one is kept on
+#: the status value -- while it is going it holds the vault's lock, which the
+#: ladder must see -- and is left off everything an owner is shown.
+RETIRED_JOB_METHODS: Final = frozenset({"rules", "temporal"})
+
+#: The document stage Creek-Vault#2159 removes. Read from a vault that still
+#: stamps it, and dropped: it never reaches the domain value.
+RETIRED_DOCUMENT_STAGE: Final = "linked:temporal"
+
+#: Every job failure code a vault may publish. ``inference_unavailable``
+#: (Creek-Vault#2152) is accepted ahead of the minor that serves it, so the
+#: day a vault says it the answer is not off-schema.
+JOB_FAILURE_CODES: Final = ("request_key_rejected", "busy", "inference_unavailable")
 
 # The published bounds (``PipelineStatusResponse.schema.json``).
 _FOLDER_PATH_MAX_LENGTH: Final = 128
@@ -129,7 +144,8 @@ _JOBS_MAX_ITEMS: Final = 10
 _EXTERNAL_ID_MAX_LENGTH: Final = 512
 _FILENAME_MAX_LENGTH: Final = 255
 _FRAGMENT_PATH_MAX_LENGTH: Final = 1024
-_STAGES_MAX_ITEMS: Final = len(VaultDocumentStage)
+# Room for the one retired stage a vault before Creek-Vault#2159 still lists.
+_STAGES_MAX_ITEMS: Final = len(VaultDocumentStage) + 1
 _MIN_ONE: Final = 1
 
 # Why totals were refused. Never surfaced: a refused answer is ``None``.
@@ -154,7 +170,8 @@ _LIMIT_MESSAGE: Final = (
 _CLOSED: Final = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 _JobMethod = Literal["rules", "llm", "temporal", "eddies", "threads", "embeddings"]
-_JobFailureCode = Literal["request_key_rejected", "busy"]
+_JobFailureCode = Literal["request_key_rejected", "busy", "inference_unavailable"]
+_WireStageName = VaultDocumentStage | Literal["linked:temporal"]
 
 
 class _WireFolder(BaseModel):
@@ -174,7 +191,7 @@ class _WireStage(BaseModel):
 
     model_config = _CLOSED
 
-    stage: VaultDocumentStage
+    stage: _WireStageName
     at: AwareDatetime
     outcome: VaultStageOutcome
 
@@ -225,15 +242,28 @@ class _WireStageTotal(BaseModel):
 
     model_config = _CLOSED
 
-    stage: VaultDocumentStage
+    stage: _WireStageName
     covered: Annotated[int, Field(ge=0)]
     partial: Annotated[int, Field(ge=0)]
     failed: Annotated[int, Field(ge=0)]
 
 
+def _live(stage: _WireStageName) -> TypeGuard[VaultDocumentStage]:
+    """Whether a wire stage is one adepthood still reads, not the retired one."""
+    return isinstance(stage, VaultDocumentStage)
+
+
 def _in_pipeline_order(stages: list[_WireStageTotal]) -> bool:
-    """Whether the rows are every published stage once, in pipeline order."""
-    return tuple(row.stage for row in stages) == PIPELINE_STAGE_ORDER
+    """Whether the rows are every live stage once, in pipeline order.
+
+    The retired stage's row is allowed, at most once, wherever a vault before
+    Creek-Vault#2159 lists it, and is equally allowed to be absent.
+    """
+    names = [row.stage for row in stages]
+    return (
+        tuple(name for name in names if _live(name)) == PIPELINE_STAGE_ORDER
+        and names.count(RETIRED_DOCUMENT_STAGE) <= 1
+    )
 
 
 def _within(stages: list[_WireStageTotal], documents: int) -> bool:
@@ -244,9 +274,11 @@ def _within(stages: list[_WireStageTotal], documents: int) -> bool:
 class _WireTotals(BaseModel):
     """``PipelineTotals``: the corpus's document count and one row per stage.
 
-    Beyond the published bounds, the rows must be the published stages in
-    pipeline order (so none is missing or repeated), and no stage may count
-    more documents than ``documents``: its three counts are disjoint.
+    Beyond the published bounds, the rows must be the live stages in pipeline
+    order (so none is missing or repeated), and no stage may count more
+    documents than ``documents``: its three counts are disjoint. Both contracts
+    are read: the one that still lists ``linked:temporal`` and the one after
+    Creek-Vault#2159 that does not.
     """
 
     model_config = _CLOSED
@@ -254,7 +286,7 @@ class _WireTotals(BaseModel):
     documents: Annotated[int, Field(ge=0)]
     stages: Annotated[
         list[_WireStageTotal],
-        Field(min_length=len(PIPELINE_STAGE_ORDER), max_length=len(PIPELINE_STAGE_ORDER)),
+        Field(min_length=len(PIPELINE_STAGE_ORDER), max_length=len(PIPELINE_STAGE_ORDER) + 1),
     ]
 
     @model_validator(mode="after")
@@ -307,9 +339,13 @@ def _folder(folder: _WireFolder) -> VaultFolderStatus:
     )
 
 
-def _stage(stage: _WireStage) -> VaultStageRecord:
-    """Project one wire stage stamp onto the domain value."""
-    return VaultStageRecord(stage=stage.stage, at=stage.at.astimezone(UTC), outcome=stage.outcome)
+def _stages(stages: list[_WireStage]) -> tuple[VaultStageRecord, ...]:
+    """Project a document's stage stamps onto the domain value, dropping the retired one."""
+    return tuple(
+        VaultStageRecord(stage=row.stage, at=row.at.astimezone(UTC), outcome=row.outcome)
+        for row in stages
+        if _live(row.stage)
+    )
 
 
 def _document(document: _WireDocument) -> VaultDocumentStatus:
@@ -319,7 +355,7 @@ def _document(document: _WireDocument) -> VaultDocumentStatus:
         filename=document.filename,
         fragment_path=document.fragment_path,
         fragment_count=document.fragment_count,
-        stages=tuple(map(_stage, document.stages)),
+        stages=_stages(document.stages),
     )
 
 
@@ -346,6 +382,7 @@ def _totals(response: _WireResponse) -> VaultStageTotals | None:
                 stage=row.stage, covered=row.covered, partial=row.partial, failed=row.failed
             )
             for row in response.totals.stages
+            if _live(row.stage)
         ),
     )
 

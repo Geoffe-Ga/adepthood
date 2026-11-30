@@ -16,8 +16,8 @@ carries that press to its end.
    batch pipeline;
 2. hands one ``bulk_import`` pass to the durable pipeline
    (:func:`services.creek_vault_pipeline.drive_vault_pipeline`): classification
-   (Creek writes Praxis pages in that same pass), then temporal, embeddings,
-   eddies and threads, every stage due whatever its window, each recorded in
+   (Creek writes Praxis pages in that same pass), then embeddings, eddies
+   and threads, every stage due whatever its window, each recorded in
    ``vaultpipelinerun``. The pipeline owns, heartbeats and resumes that pass;
    this run records that it was handed on (``dispatched_at``) so a resumed run
    never hands it on twice;

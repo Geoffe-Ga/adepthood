@@ -1245,45 +1245,34 @@ class VaultWheelAspect:
 
 
 class VaultClassificationMethod(enum.StrEnum):
-    """The classifier a whole-vault classification pass may ask for.
+    """The one classifier a classification pass may ask for, and be answered by.
 
-    Contract 0.14 serves both members and gives the long LLM pass a durable job
-    handle. Adepthood deliberately requests that semantic pass: rules alone can
-    leave a newly written fragment at ``unclassified`` even though the request
-    itself completed. Creek's router remains the authority that keeps intimate
-    material local when the configured model policy would otherwise use cloud.
+    Model-only (#3817): Creek's keyword ``rules`` method is not a member, and
+    an answer naming it is refused (:mod:`domain.vault_model_only`).
 
     Attributes:
-        RULES: Keyword classification. No model, no key, no consent, no egress.
         LLM: Semantic classification through Creek's durable job surface.
     """
 
-    RULES = "rules"
     LLM = "llm"
 
 
 class VaultLinkStage(enum.StrEnum):
-    """The linker stages a link pass may ask for, in the order Creek documents.
+    """The linker stages a link pass may ask for.
 
-    All four of Creek's published members. ``EMBEDDINGS`` is the deliberately
-    durable O(n²) pass and precedes the clustering stages so neither eddies nor
-    threads discovers a cold vector cache inside its synchronous response.
-
-    Values are the wire strings Creek reads out of ``LinkRequest.method``, which
-    is ``required`` and carries no default, so every link request names its stage
-    explicitly.
+    Creek's published members less ``temporal``, which wrote nothing and is
+    never requested (#3817, :mod:`domain.vault_model_only`). ``EMBEDDINGS`` is
+    the durable O(n²) pass and precedes the clustering stages so neither
+    discovers a cold vector cache inside its synchronous response. Values are
+    the wire strings of ``LinkRequest.method``, which carries no default.
 
     Attributes:
-        TEMPORAL: Same-window adjacency. The one genuinely cheap stage, and the
-            one that makes a freshly-seeded corpus navigable at all.
         EMBEDDINGS: Durable local vector preparation and similarity links.
         EDDIES: Topic clusters. Embeds on a cold cache.
         THREADS: Narrative currents. Embeds on a cold cache, and reads the
-            APTITUDE labels a classification pass writes -- so it is meaningless
-            before one has landed.
+            labels a classification pass writes.
     """
 
-    TEMPORAL = "temporal"
     EDDIES = "eddies"
     THREADS = "threads"
     EMBEDDINGS = "embeddings"
@@ -1293,7 +1282,7 @@ class VaultPipelineStage(enum.StrEnum):
     """One rung of the ontologization ladder adepthood drives a vault through.
 
     Adepthood's own vocabulary rather than Creek's: the wire has two routes and
-    this has five stages, because classification and each linker stage are
+    this has four stages, because classification and each linker stage are
     separately schedulable, separately debounced and separately recorded. The
     three that also name a linker stage share :class:`VaultLinkStage`'s wire
     spellings, and the mapping between the two vocabularies is a table rather
@@ -1301,12 +1290,12 @@ class VaultPipelineStage(enum.StrEnum):
     absence from that table instead of by a condition somebody could invert.
 
     Values are stored, so they are a persisted vocabulary and must not be
-    reworded without a migration.
+    reworded without a migration; a retired one moves to
+    :data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.
 
     Attributes:
         CLASSIFY: The whole-vault classification pass. First, always: the two
             cluster stages read the labels it writes.
-        TEMPORAL: The cheap linker stage.
         EMBEDDINGS: Durable vector preparation before either clustering stage.
         EDDIES: The first of the two embedding stages.
         THREADS: The second, and the one that most wants classification to have
@@ -1314,7 +1303,6 @@ class VaultPipelineStage(enum.StrEnum):
     """
 
     CLASSIFY = "classify"
-    TEMPORAL = "temporal"
     EMBEDDINGS = "embeddings"
     EDDIES = "eddies"
     THREADS = "threads"
@@ -1351,10 +1339,13 @@ class VaultJobFailureCode(enum.StrEnum):
         BUSY: Another writer held the vault content-mutation lock past its
             bounded wait, so nothing was written. Transient: the same request
             is resubmitted with backoff. Since contract 0.29.
+        INFERENCE_UNAVAILABLE: No model could run the pass (Creek-Vault#2152,
+            #3817). Final: see :mod:`domain.vault_job_failure`.
     """
 
     REQUEST_KEY_REJECTED = "request_key_rejected"
     BUSY = "busy"
+    INFERENCE_UNAVAILABLE = "inference_unavailable"
 
 
 @dataclass(frozen=True)
@@ -1410,8 +1401,7 @@ class VaultClassificationPass:
         complete: Whether every visited fragment was processed without error.
             ``False`` is not a failure -- the pass is resumable, so it means the
             honest next step is to call again.
-        method: The classifier that actually ran. A managed rules fallback can
-            finish its own work while semantic LLM classification is still due.
+        method: The classifier that ran: always the model (#3817).
     """
 
     total: int
@@ -1445,7 +1435,7 @@ class VaultLinkPass:
             correlated with the request -- a response echoing another stage is
             refused rather than recorded under the one that was asked for.
         fragment_count: Fragments loaded from the vault.
-        link_count: The stage's own count: temporal links, eddies, or threads.
+        link_count: The stage's own count: similarity links, eddies, or threads.
         largest_cluster_fragments: Members of the biggest cluster emitted.
         clusters_split: Clusters re-clustered at a tighter parameter.
         oversized_discarded: Fragments dropped to noise because their cluster

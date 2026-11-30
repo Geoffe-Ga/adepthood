@@ -39,6 +39,9 @@ _BUSY = "busy"
 _REJECTED = "request_key_rejected"
 _FAILED = "failed"
 
+#: The codes Creek had published when this revision was written.
+_CODES_AT_THIS_REVISION = (VaultJobFailureCode.REQUEST_KEY_REJECTED, VaultJobFailureCode.BUSY)
+
 _INSERT = "INSERT INTO vaultpipelinerun (id, outcome, failure_code) VALUES (:id, :outcome, :code)"
 
 
@@ -130,11 +133,16 @@ def test_the_migration_chains_from_its_authored_head(migration_config: Config) -
     assert _REVISION in {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
 
 
-@pytest.mark.parametrize("code", list(VaultJobFailureCode), ids=str)
-def test_upgrade_accepts_a_failed_row_naming_every_published_code(
+@pytest.mark.parametrize("code", _CODES_AT_THIS_REVISION, ids=str)
+def test_upgrade_accepts_a_failed_row_naming_every_code_published_by_then(
     migration_config: Config, code: VaultJobFailureCode
 ) -> None:
-    """Every member the model knows persists: a code without its migration fails here."""
+    """Every code published up to 0.29 persists at this revision.
+
+    A later code needs its own migration, and the newest one's round trip
+    (``test_migration_vault_pipeline_ai_or_nothing.py``) is where every member
+    the model knows is held to the deployed CHECK.
+    """
     command.upgrade(migration_config, _REVISION)
     db_url = _url(migration_config)
 

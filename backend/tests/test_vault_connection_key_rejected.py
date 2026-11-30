@@ -83,7 +83,7 @@ async def test_a_rejected_key_reads_true_until_a_later_run_settles(
     assert await _rejected(async_client, headers) is True
 
     await _row(
-        db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=VaultPipelineStage.TEMPORAL
+        db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=VaultPipelineStage.EMBEDDINGS
     )
     await _row(db_session, user_id, VaultPipelineOutcome.ATTEMPTED)
     assert await _rejected(async_client, headers) is True

@@ -20,7 +20,7 @@ from sqlmodel import SQLModel, col, select
 
 from domain.creek_vault import VaultPipelineStage
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
-from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineOutcome, VaultPipelineRun
 from services.advisory_lock_namespaces import CLASSIFICATION_SCHEDULER_LOCK_NAMESPACE
 from services.creek_vault_pipeline_results import StageCounts
 from services.creek_vault_pipeline_scope import (
@@ -314,12 +314,15 @@ async def pipeline_pass_in_flight(session: AsyncSession, user_id: int) -> bool:
     """Whether any rung of this account's ladder is queued or awaiting its answer.
 
     The rows the partial unique index ``ix_vaultpipelinerun_active_user_stage_unique``
-    spans. Read for the caller's own account alone, and committed before it
-    returns, so no pooled connection outlives the answer.
+    spans, less any left in flight for a rung the ladder no longer has
+    (``temporal``, #3817): nothing will ever answer one. Read for the caller's
+    own account alone, and committed before it returns, so no pooled connection
+    outlives the answer.
     """
     result = await session.execute(
         select(col(VaultPipelineRun.id))
         .where(col(VaultPipelineRun.user_id) == user_id)
+        .where(col(VaultPipelineRun.stage).in_(LIVE_STAGES))
         .where(
             col(VaultPipelineRun.outcome).in_(
                 (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)

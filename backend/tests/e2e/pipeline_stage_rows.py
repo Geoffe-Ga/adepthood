@@ -12,8 +12,8 @@ only when that stage is short of done, and a stage is short of done only after
 a pass over a real vault went wrong -- a 13,000-fragment vault that ran out of
 its deadline, in the report this table was built for. The lane's vault answers
 every pass cleanly, so the wire cannot produce those rows. ``arrange`` writes
-them: a classification that landed and then one that didn't finish, temporal
-done, embeddings not finished, eddies and threads unconfirmed. It also records
+them: a classification that landed and then one no model could run, embeddings
+not finished, eddies unconfirmed, threads done. It also records
 the lane account's uploads as drained (a completed bulk import run), because an
 earlier journey's uploads otherwise read as a Seed run still sending and every
 press is held back for it (#3855).
@@ -43,7 +43,7 @@ from sqlalchemy.pool import NullPool
 from sqlmodel import col, select
 
 from database import normalize_database_url
-from domain.creek_vault import VaultPipelineStage
+from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
 from models import User
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -56,20 +56,24 @@ CLEAR_COMMAND = "clear"
 #: The batch ids this module's drained markers carry, so ``clear`` removes its own and no other.
 DRAINED_BATCH_PREFIX = "stage-table-e2e-"
 
-#: What the finished temporal pass made, as the report this table was built
-#: for showed it: a count in the thousands, so the row proves its grouping.
-TEMPORAL_LINKS = 13_144
+#: What the finished threads pass made: a count in the thousands, as the
+#: report this table was built for showed one, so the row proves its grouping.
+THREADS_MADE = 13_144
+
+#: Why the arranged classification failed: no model could run it (#3817).
+NO_MODEL = VaultJobFailureCode.INFERENCE_UNAVAILABLE
 
 #: What the table shows after ``arrange``, oldest row first: the newest row of
 #: each stage is the one the dashboard reads. Each is a stage, how its pass
-#: ended, and what it made.
-ARRANGED_ROWS: tuple[tuple[VaultPipelineStage, VaultPipelineOutcome, int], ...] = (
-    (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED, 0),
-    (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.FAILED, 0),
-    (VaultPipelineStage.TEMPORAL, VaultPipelineOutcome.COMPLETED, TEMPORAL_LINKS),
-    (VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.FAILED, 0),
-    (VaultPipelineStage.EDDIES, VaultPipelineOutcome.AMBIGUOUS, 0),
-    (VaultPipelineStage.THREADS, VaultPipelineOutcome.AMBIGUOUS, 0),
+#: ended, what it made, and why it failed when it named a reason.
+ARRANGED_ROWS: tuple[
+    tuple[VaultPipelineStage, VaultPipelineOutcome, int, VaultJobFailureCode | None], ...
+] = (
+    (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED, 0, None),
+    (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.FAILED, 0, NO_MODEL),
+    (VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.FAILED, 0, None),
+    (VaultPipelineStage.EDDIES, VaultPipelineOutcome.AMBIGUOUS, 0, None),
+    (VaultPipelineStage.THREADS, VaultPipelineOutcome.COMPLETED, THREADS_MADE, None),
 )
 
 _GOING = (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
@@ -108,11 +112,12 @@ async def arrange(session: AsyncSession, email: str) -> dict[str, object]:
             stage=stage.value,
             trigger=VaultPipelineTrigger.BULK_IMPORT.value,
             outcome=outcome.value,
+            failure_code=None if reason is None else reason.value,
             fragments_seen=made,
             fragments_touched=made,
             fragments_lost=0,
         )
-        for stage, outcome, made in ARRANGED_ROWS
+        for stage, outcome, made, reason in ARRANGED_ROWS
     ]
     now = datetime.now(UTC)
     session.add_all(rows)

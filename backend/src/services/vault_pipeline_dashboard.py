@@ -60,7 +60,7 @@ from domain.vault_pipeline_status import (
     VaultStatusJob,
 )
 from models.upload_receipt import RECEIPT_VAULT_STATUSES, UploadReceipt
-from models.vault_pipeline_run import VaultPipelineRun
+from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineRun
 from schemas.vault_pipeline import (
     StageRunResponse,
     UploadReceiptResponse,
@@ -77,7 +77,10 @@ from schemas.vault_pipeline import (
 )
 from services.corpus_import import reaches_a_vault
 from services.creek_vault_client import HandshakeDegradeReason, HttpCreekVaultClient
-from services.creek_vault_pipeline_status_wire import pipeline_status_offered
+from services.creek_vault_pipeline_status_wire import (
+    RETIRED_JOB_METHODS,
+    pipeline_status_offered,
+)
 from services.creek_vault_read import log_read_degraded
 
 #: How many receipts one page carries when the request names no ``limit``,
@@ -145,10 +148,15 @@ async def _sent_totals(session: AsyncSession, user_id: int) -> dict[str, int]:
 
 
 async def _stage_runs(session: AsyncSession, user_id: int) -> list[VaultPipelineRun]:
-    """This account's :data:`STAGE_RUN_CAP` most recent stage runs, newest first."""
+    """This account's :data:`STAGE_RUN_CAP` most recent stage runs, newest first.
+
+    Only rungs the ladder still has: a ``temporal`` row an older build recorded
+    stays in the table and is never shown (#3817).
+    """
     result = await session.execute(
         select(VaultPipelineRun)
         .where(col(VaultPipelineRun.user_id) == user_id)
+        .where(col(VaultPipelineRun.stage).in_(LIVE_STAGES))
         .order_by(col(VaultPipelineRun.id).desc())
         .limit(STAGE_RUN_CAP)
     )
@@ -305,6 +313,15 @@ def _stage_totals(totals: VaultStageTotals | None) -> VaultStageTotalsResponse |
     )
 
 
+def _shown_jobs(status: VaultPipelineStatus) -> list[VaultJobResponse]:
+    """Creek's jobs, less any for a method that is not a model's judgment.
+
+    A vault on an older contract may still list a ``rules`` or ``temporal``
+    job. It is never shown (#3817).
+    """
+    return [_job(job) for job in status.jobs if job.method not in RETIRED_JOB_METHODS]
+
+
 def _snapshot(status: VaultPipelineStatus | None) -> VaultSnapshotResponse | None:
     """Project Creek's whole answer, or ``None`` when there is none."""
     if status is None:
@@ -313,7 +330,7 @@ def _snapshot(status: VaultPipelineStatus | None) -> VaultSnapshotResponse | Non
         folders=[_folder(folder) for folder in status.folders],
         documents=[_document(document) for document in status.documents],
         documents_withheld=status.documents_withheld,
-        jobs=[_job(job) for job in status.jobs],
+        jobs=_shown_jobs(status),
         stage_totals=_stage_totals(status.totals),
     )
 

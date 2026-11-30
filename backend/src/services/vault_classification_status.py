@@ -17,11 +17,11 @@ skipped, and the verdict stays with the pass before it.
 
 **Has the writing had its full sort?** (#3577) Read from the latest pass that
 *landed labels*: ``completed`` or ``incomplete``. A failed or ambiguous pass
-wrote nothing, so it must not mask the sort the writing really has -- a rough
-rules sort followed by a refused key is still a rough sort. A managed rules
-fallback is persisted ``incomplete`` by
-:func:`~services.creek_vault_pipeline_results.classification_outcome`, so it can
-only ever read ``incomplete`` here.
+wrote nothing, so it must not mask the sort the writing really has -- a partial
+sort followed by a refused key is still a partial sort. A classification no
+model answered is persisted ``failed`` (#3817), so it lands nothing and never
+reads as a sort here; a keyword sort an older build recorded ``incomplete``
+still does.
 
 The two can both be true at once and never contradict: one describes the work
 already done, the other why the latest attempt at more of it stopped. Each is

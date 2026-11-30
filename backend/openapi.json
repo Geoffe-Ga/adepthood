@@ -12178,7 +12178,7 @@
         "type": "string"
       },
       "VaultClassificationState": {
-        "description": "How far the account's vault sorting has got, from its latest landed pass (#3577).\n\nRead from the newest classification row that *wrote labels* -- outcome\n``completed`` or ``incomplete`` -- so a later pass that failed, came back\nambiguous, or is still in flight never hides what the writing last had done\nto it.\n\n``INCOMPLETE`` covers both of its persisted causes on purpose: a pass that\nskipped fragments, and a managed rules floor that finished its own work\nwhile the semantic sort is still due. The row does not keep which classifier\nran, and the person's next step is the same for both: none.",
+        "description": "How far the account's vault sorting has got, from its latest landed pass (#3577).\n\nRead from the newest classification row that *wrote labels* -- outcome\n``completed`` or ``incomplete`` -- so a later pass that failed, came back\nambiguous, or is still in flight never hides what the writing last had done\nto it.\n\n``INCOMPLETE`` is a pass that skipped fragments. A row written before\n#3817 may also record a keyword sort that way -- the row does not keep\nwhich classifier ran -- and the person's next step is the same for both:\nnone. Since #3817 a keyword sort is recorded ``failed`` and lands nothing.",
         "enum": [
           "complete",
           "incomplete",
@@ -12366,13 +12366,12 @@
         "type": "object"
       },
       "VaultDocumentStage": {
-        "description": "One stage a whole-vault pass may have run over an uploaded document.\n\nDeclared in pipeline order: the order Creek lists a corpus's totals in.",
+        "description": "One stage a whole-vault pass may have run over an uploaded document.\n\nDeclared in pipeline order: the order Creek lists a corpus's totals in.\n\nCreek's ``linked:temporal`` is deliberately not a member (#3817): that\nstage wrote nothing, and Creek-Vault#2159 removes it. A vault that still\nstamps it is read, and the stamp is dropped at the wire.",
         "enum": [
           "ingested",
           "classified",
           "praxis_scanned",
           "linked:embeddings",
-          "linked:temporal",
           "linked:eddies",
           "linked:threads"
         ],
@@ -12600,10 +12599,9 @@
         "type": "string"
       },
       "VaultPipelineStage": {
-        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has five stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    TEMPORAL: The cheap linker stage.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
+        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has four stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration; a retired one moves to\n:data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
         "enum": [
           "classify",
-          "temporal",
           "embeddings",
           "eddies",
           "threads"
@@ -17188,7 +17186,7 @@
     },
     "/corpus/import/complete": {
       "post": {
-        "description": "Weave a drained bulk upload into the vault's ontology, once, in the background.\n\nThe client presses this when its upload queue drains with at least one\ndocument landed, naming the run's ``upload_run`` id as ``batch_id``. The run\nis recorded and the request returns a 202 with it; a background driver\n(:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass\nto the durable pipeline -- classification (with Creek's Praxis pages), then\ntemporal, embeddings, eddies and threads, past every stage's window -- and\nthen starts or joins the corpus sweep.\n\nPressing again joins the batch's run, so the press is idempotent; a\ndifferent batch pressed while one runs is queued behind it, so at most one\nruns per account, across workers. ``batch_id`` names no row: the lookup is\nscoped to the caller's own account, so there is no other account's run to\nreach. A vault that cannot be reached is a ``stopped`` run, not an error.\n\nKeyless: a relayed provider key never rides into the background (#3437), so\nthis route reads none. Rate-limited per account at\n:data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a\nwhole clustering pass.",
+        "description": "Weave a drained bulk upload into the vault's ontology, once, in the background.\n\nThe client presses this when its upload queue drains with at least one\ndocument landed, naming the run's ``upload_run`` id as ``batch_id``. The run\nis recorded and the request returns a 202 with it; a background driver\n(:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass\nto the durable pipeline -- classification (with Creek's Praxis pages), then\nembeddings, eddies and threads, past every stage's window -- and\nthen starts or joins the corpus sweep.\n\nPressing again joins the batch's run, so the press is idempotent; a\ndifferent batch pressed while one runs is queued behind it, so at most one\nruns per account, across workers. ``batch_id`` names no row: the lookup is\nscoped to the caller's own account, so there is no other account's run to\nreach. A vault that cannot be reached is a ``stopped`` run, not an error.\n\nKeyless: a relayed provider key never rides into the background (#3437), so\nthis route reads none. Rate-limited per account at\n:data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a\nwhole clustering pass.",
         "operationId": "complete_corpus_import_corpus_import_complete_post",
         "parameters": [
           {
