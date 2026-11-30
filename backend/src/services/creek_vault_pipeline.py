@@ -35,8 +35,9 @@ successor stages continue.
 
 **Long work has a durable handle.** Contract 0.14 answers LLM classification and
 embedding preparation with a consumer-bound job id. The id is committed before
-polling, status failures retry with capped exponential backoff, and startup
-resumes every still-attempted row. Startup and normal continuations acquire an
+polling, status failures retry with capped exponential backoff, and the
+recovery loop -- at startup and every tick after -- resumes every
+still-attempted row nobody is driving (#3864). Startup and normal continuations acquire an
 atomic, heartbeated run/account lease first, so exactly one worker polls and
 climbs a chain. A foreground request may admit classification for that owner,
 but never borrows its lease. A dead worker's timestamp expires under the same
@@ -156,6 +157,7 @@ from services.creek_vault_pipeline_scope import (
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
+from services.creek_vault_pipeline_yield import yield_when_ordering_fails
 from services.creek_vault_relay import has_forwarded_provider_key, keyless_context
 from services.vault_classification_key import (
     classification_submit_key,
@@ -324,6 +326,10 @@ _JOB_RECONCILIATION_BUDGET_SECONDS = LONG_JOB_POLL_CEILING_SECONDS
 # their process is alive; the short stale horizon lets a hard-killed process's
 # work be reclaimed without waiting for the stage's fifteen-minute debounce.
 _RESUME_CLAIM_STALE_AFTER = timedelta(minutes=2)
+#: How long an unclaimed row is presumed to be a live request's (#3864). A
+#: foreground climb takes no claim and runs at most a minute, so the recovery
+#: loop, which scans on a timer in every worker, waits out this horizon first.
+VAULT_PIPELINE_UNOWNED_GRACE: Final = _RESUME_CLAIM_STALE_AFTER
 _RESUME_CLAIM_HEARTBEAT_SECONDS = 30.0
 
 # A transient failure gets two independent retries after the originating call.
@@ -1483,7 +1489,9 @@ async def _continue_owned_ladder(continuation: _Continuation, claim_id: str) -> 
     """Heartbeat and release exactly the token this chain acquired."""
     heartbeat = asyncio.create_task(_heartbeat_resume_claim(continuation.factory, claim_id))
     try:
-        await _continue_ladder_body(continuation)
+        await yield_when_ordering_fails(
+            _continue_ladder_body(continuation), user_id=continuation.user_id
+        )
     finally:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)
@@ -1732,16 +1740,6 @@ async def _continuation_lease_present(session: AsyncSession, continuation: _Cont
     )
 
 
-async def _claim_one_resumable_run(session: AsyncSession) -> VaultPipelineRun | None:
-    """Preserve the startup CAS seam and its caller-visible stale policy."""
-    return await pipeline_lease.claim_one_resumable_run(session, _RESUME_CLAIM_STALE_AFTER)
-
-
-async def _resumable_run_exists(session: AsyncSession) -> bool:
-    """Use the same stale horizon when deciding whether a CAS race has more work."""
-    return await pipeline_lease.resumable_run_exists(session, _RESUME_CLAIM_STALE_AFTER)
-
-
 async def _own_continuation(continuation: _Continuation) -> _Continuation | None:
     """Choose one actual poller/climber across workers, never borrowing a row's token."""
     async with continuation.factory() as session:
@@ -1754,18 +1752,6 @@ async def _own_continuation(continuation: _Continuation) -> _Continuation | None
             session, continuation.pending.run_id, continuation.user_id, claim_id
         )
     return replace(continuation, resume_claim_id=claim_id) if claimed else None
-
-
-async def _claim_resumable_runs(session: AsyncSession) -> list[VaultPipelineRun]:
-    """Claim resumable rows one by one so every recovery chain has one owner."""
-    runs: list[VaultPipelineRun] = []
-    while True:
-        run = await _claim_one_resumable_run(session)
-        if run is not None:
-            runs.append(run)
-            continue
-        if not await _resumable_run_exists(session):
-            return runs
 
 
 async def _materialize_orphaned_follow_ups(session: AsyncSession) -> None:
@@ -1839,7 +1825,10 @@ async def _resume_run(
     """Schedule one valid persisted run using its original trigger scope."""
     try:
         continuation = await _build_resume_continuation(factory, resolve_client, session, run)
-        _schedule_continuation(continuation)
+        if not _schedule_continuation(continuation):
+            # This process is already driving the stage; a claim kept here
+            # would only hold the row away from that task until it went stale.
+            await _release_run_claim(factory, run)
     except BaseException:
         await session.rollback()
         await _release_run_claim(factory, run)
@@ -1858,11 +1847,26 @@ async def _release_run_claims(
 async def resume_vault_pipeline_runs(
     factory: async_sessionmaker[AsyncSession],
     resolve_client: VaultClientResolver,
+    *,
+    now: datetime | None = None,
+    unowned_grace: timedelta = timedelta(0),
 ) -> None:
-    """Resume every persisted in-flight run after an Adepthood restart."""
+    """Resume every persisted in-flight run nobody is driving any more.
+
+    Run at process start and on the recovery loop's every tick (#3864), so a
+    chain whose task died while its process lived is taken back within one
+    interval of its claim going stale. ``unowned_grace`` is how long an
+    unclaimed row is left to the request that may still be driving it: the
+    loop passes :data:`VAULT_PIPELINE_UNOWNED_GRACE`; ``now`` is the scan's
+    clock, injectable so a test can step past a horizon without waiting it.
+    """
     async with factory() as session:
         await _materialize_orphaned_follow_ups(session)
-        runs = await _claim_resumable_runs(session)
+        # Read after the queues above exist, so a scan without grace takes them.
+        window = pipeline_lease.ResumeWindow.at(
+            datetime.now(UTC) if now is None else now, _RESUME_CLAIM_STALE_AFTER, unowned_grace
+        )
+        runs = await pipeline_lease.claim_resumable_runs(session, window)
         for index, run in enumerate(runs):
             try:
                 await _resume_run(factory, resolve_client, session, run)

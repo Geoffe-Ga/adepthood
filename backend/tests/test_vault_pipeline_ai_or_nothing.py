@@ -45,7 +45,11 @@ from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline_join import pipeline_pass_in_flight
-from services.creek_vault_pipeline_lease import claim_one_resumable_run, resumable_run_exists
+from services.creek_vault_pipeline_lease import (
+    ResumeWindow,
+    claim_one_resumable_run,
+    resumable_run_exists,
+)
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -59,6 +63,11 @@ _NO_MODEL: Final = "inference_unavailable"
 _OWNER: Final = 1
 _STALE_AFTER: Final = timedelta(minutes=5)
 _RETIRED: Final = "temporal"
+
+
+def _window() -> ResumeWindow:
+    """A startup scan's window: a stale claim, or no claim at all, is resumable."""
+    return ResumeWindow.at(datetime.now(UTC), _STALE_AFTER, timedelta(0))
 
 
 def _minor(text: str) -> tuple[int, ...]:
@@ -199,8 +208,8 @@ async def test_a_temporal_row_left_going_is_never_resumed_or_read_as_going(
     """Startup finds nothing to claim, and the account is not held as mid-pass."""
     await _seed(db_session, _RETIRED, outcome)
 
-    assert await resumable_run_exists(db_session, _STALE_AFTER) is False
-    assert await claim_one_resumable_run(db_session, _STALE_AFTER) is None
+    assert await resumable_run_exists(db_session, _window()) is False
+    assert await claim_one_resumable_run(db_session, _window()) is None
     assert await pipeline_pass_in_flight(db_session, _OWNER) is False
 
 
@@ -213,7 +222,7 @@ async def test_a_live_rung_left_going_still_is(
     await _seed(db_session, VaultPipelineStage.EMBEDDINGS.value, outcome)
 
     assert await pipeline_pass_in_flight(db_session, _OWNER) is True
-    assert await resumable_run_exists(db_session, _STALE_AFTER) is True
-    claimed = await claim_one_resumable_run(db_session, _STALE_AFTER)
+    assert await resumable_run_exists(db_session, _window()) is True
+    claimed = await claim_one_resumable_run(db_session, _window())
     assert claimed is not None
     assert claimed.stage == VaultPipelineStage.EMBEDDINGS.value

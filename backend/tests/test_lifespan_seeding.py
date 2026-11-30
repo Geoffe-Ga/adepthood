@@ -50,6 +50,7 @@ from seed_practices import PRESET_PRACTICES
 from services import app_links, email, journal_encryption
 from services.botmason import STUB_SEAM_ENV_VAR
 from services.content_repository import reset_content_repository_for_tests
+from services.creek_vault_pipeline import VAULT_PIPELINE_UNOWNED_GRACE
 from tests.helpers.smtp_env import SMTP_ENV_VALUES
 
 # Origin the production boot requires for the links inside a reset email.
@@ -227,25 +228,91 @@ async def test_lifespan_logs_and_continues_when_seeder_raises(
 
 
 @pytest.mark.asyncio
-async def test_lifespan_logs_and_continues_when_pipeline_recovery_cannot_connect(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Pending durable work must not turn a database outage into a boot refusal."""
-    monkeypatch.setenv("SKIP_STARTUP_SEED", "1")
+async def test_pipeline_recovery_that_cannot_connect_is_logged_and_the_loop_goes_on() -> None:
+    """Pending durable work must not turn a database outage into a dead recovery loop."""
 
-    async def _cannot_connect(*_args: object) -> None:
+    async def _cannot_connect(*_args: object, **_kwargs: object) -> None:
         raise OSError("database connection unavailable")
 
-    caplog.set_level(logging.WARNING, logger="main")
-    with patch("main.resume_vault_pipeline_runs", new=_cannot_connect):
-        async with _isolated_factory_patch(), lifespan(app):
-            pass
+    async def _stop_after_one_pass(_seconds: float) -> None:
+        raise asyncio.CancelledError
 
-    recovery_logs = [
-        record for record in caplog.records if "pipeline recovery" in record.getMessage()
+    later_step = AsyncMock()
+    with (
+        patch("main.resume_vault_activations", new=AsyncMock()),
+        patch("main.reconcile_vault_teardowns", new=AsyncMock()),
+        patch("main.resume_voice_draft_retractions", new=AsyncMock()),
+        patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_vault_pipeline_runs", new=_cannot_connect),
+        patch("main.resume_corpus_sort_runs", new=later_step),
+        patch("main.resume_bulk_import_runs", new=AsyncMock()),
+        patch("main.asyncio.sleep", new=_stop_after_one_pass),
+        patch.object(main_module.logger, "warning") as warned,
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _recover_provisioning_until_shutdown()
+
+    assert [call.args[0] for call in warned.call_args_list] == [
+        "creek vault pipeline recovery could not read its run log"
     ]
-    assert recovery_logs, "expected a warning about deferred pipeline recovery"
+    later_step.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_recovery_loop_resumes_vault_passes_whose_task_died() -> None:
+    """#3864: a pass is taken back on every tick, not only when a process starts.
+
+    The tick leaves an unclaimed row to the request that may still be driving
+    it for the stale horizon, so a timer in every worker never adopts a live
+    foreground climb.
+    """
+    seen: list[tuple[object, object, dict[str, object]]] = []
+
+    async def _recorded(factory: object, resolve: object, **kwargs: object) -> None:
+        seen.append((factory, resolve, kwargs))
+
+    async def _stop_after_one_pass(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    with (
+        patch("main.resume_vault_activations", new=AsyncMock()),
+        patch("main.reconcile_vault_teardowns", new=AsyncMock()),
+        patch("main.resume_voice_draft_retractions", new=AsyncMock()),
+        patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_vault_pipeline_runs", new=_recorded),
+        patch("main.resume_corpus_sort_runs", new=AsyncMock()),
+        patch("main.resume_bulk_import_runs", new=AsyncMock()),
+        patch("main.asyncio.sleep", new=_stop_after_one_pass),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _recover_provisioning_until_shutdown()
+
+    assert seen == [
+        (
+            main_module.async_session_factory,
+            main_module.resolve_creek_vault_client,
+            {"unowned_grace": VAULT_PIPELINE_UNOWNED_GRACE},
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_lifespan_does_not_wait_for_pipeline_recovery_before_serving(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup hands pipeline recovery to the loop rather than scanning before it serves.
+
+    The scan handshakes every resumable vault in turn; awaited ahead of the
+    lifespan's ``yield`` it could outlast the platform's health check.
+    """
+    monkeypatch.setenv("SKIP_STARTUP_SEED", "1")
+    scans = AsyncMock()
+
+    with patch("main.resume_vault_pipeline_runs", new=scans):
+        async with _isolated_factory_patch(), lifespan(app):
+            scanned_before_serving = scans.await_count
+
+    assert scanned_before_serving == 0
 
 
 @pytest.mark.asyncio

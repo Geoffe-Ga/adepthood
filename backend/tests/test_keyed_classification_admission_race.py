@@ -31,7 +31,6 @@ from services.account_egress_barrier import hold_account
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import _DETACHED_DIAL as DETACHED_DIAL
 from services.creek_vault_pipeline import _RESUME_CLAIM_STALE_AFTER as RESUME_CLAIM_STALE_AFTER
-from services.creek_vault_pipeline import _claim_one_resumable_run as claim_one_resumable_run
 from services.creek_vault_pipeline import _Continuation as Continuation
 from services.creek_vault_pipeline import _continue_ladder as continue_ladder
 from services.creek_vault_pipeline import _ordered_dial as ordered_dial
@@ -40,6 +39,7 @@ from services.creek_vault_pipeline import _RunResult as RunResult
 from services.creek_vault_pipeline import _schedule_continuation as schedule_continuation
 from services.creek_vault_pipeline import _stands_down as stands_down
 from services.creek_vault_pipeline import _start_queued_run as start_queued_run
+from services.creek_vault_pipeline_lease import ResumeWindow, claim_one_resumable_run
 from services.creek_vault_relay import (
     PROVIDER_KEY_HEADER,
     forwarding_provider_key,
@@ -554,7 +554,10 @@ async def _transfer_expired_lease(
         run.resume_claimed_at = datetime.now(UTC) - RESUME_CLAIM_STALE_AFTER - timedelta(seconds=1)
         session.add(run)
         await session.commit()
-        replacement = await claim_one_resumable_run(session)
+        replacement = await claim_one_resumable_run(
+            session,
+            ResumeWindow.at(datetime.now(UTC), RESUME_CLAIM_STALE_AFTER, timedelta(0)),
+        )
         assert replacement is not None
         assert replacement.id == run_id
         assert replacement.resume_claim_id is not None

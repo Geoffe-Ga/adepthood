@@ -120,6 +120,7 @@ from services.creek_vault_client import (
     unusable_creek_vault_url,
 )
 from services.creek_vault_pipeline import (
+    VAULT_PIPELINE_UNOWNED_GRACE,
     close_vault_pipeline_tasks,
     resume_vault_pipeline_runs,
 )
@@ -185,6 +186,19 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             resume_detached_withdrawal_notes(async_session_factory, detached_vaults()),
             "detached withdrawal note recovery could not read its durable state",
+        )
+        # A vault pass whose task died while this process lived is taken back
+        # here too (#3864), not only at the next process start. Connection
+        # setup errors are not consistently wrapped by SQLAlchemy (an async
+        # driver can surface OSError directly), and the durable rows stay
+        # attempted for the next tick either way.
+        await _recover_step(
+            resume_vault_pipeline_runs(
+                async_session_factory,
+                resolve_creek_vault_client,
+                unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE,
+            ),
+            "creek vault pipeline recovery could not read its run log",
         )
         # A sort whose driver died (a deploy, a crash) goes stale and is
         # finished here, without anybody pressing Sort again.
@@ -1190,17 +1204,9 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # them across workers.
     _log_egress_barrier_rollout()
 
-    try:
-        await resume_vault_pipeline_runs(async_session_factory, resolve_creek_vault_client)
-    except (OSError, RuntimeError, SQLAlchemyError):
-        # Recovery is best-effort. Connection setup errors are not consistently
-        # wrapped by SQLAlchemy (an async driver can surface OSError directly),
-        # and the durable rows remain attempted for the next healthy lifespan.
-        # Refusing all traffic here would therefore make the recovery mechanism
-        # less reliable rather than more. Cancellation remains unsuppressed
-        # because asyncio.CancelledError is a BaseException.
-        logger.warning("creek vault pipeline recovery could not read its run log")
-
+    # Vault pass recovery is no longer awaited here (#3864): it is the recovery
+    # loop's first step, so it still runs at startup but cannot hold the boot
+    # behind one vault handshake per resumable pass.
     provisioning_recovery = asyncio.create_task(
         _recover_provisioning_until_shutdown(),
         name="creek-provisioning-recovery",
@@ -1213,7 +1219,7 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         await provisioning_recovery
 
     # A cancelled continuation keeps its durable ``attempted`` row and job id;
-    # the next lifespan resumes it before traffic. Stop those coroutines before
+    # the next lifespan's recovery loop resumes it. Stop those coroutines before
     # closing the shared HTTP pool they use.
     await close_vault_pipeline_tasks()
     # Sort drivers too: cancelled rather than failed, so their rows stay
