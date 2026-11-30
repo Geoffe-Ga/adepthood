@@ -246,3 +246,52 @@ the launch service. This section states exactly what changes.
 
 Nothing here is a public claim. Each claim waits for B24
 ([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
+
+## Amended by ADR 0011 (2026-11-30)
+
+On 2026-11-30 the owner decided what a managed vault is for and how large
+it is. [ADR 0011](0011-vault-use-case-and-capacity.md)
+([#3877](https://github.com/Geoffe-Ga/adepthood/issues/3877)) records the
+decisions. The text above, including the 2026-10-07 amendment, stays as
+written. This section states exactly what changes and what does not.
+
+- **The word "confidential" in this record's file name is historical.** The
+  file keeps its name, because links depend on it. Creek-Vault ADR-0013's
+  "Consumer counterpart" header line still cites this record by its earlier
+  title, "Confidential
+  vaults are provisioned on demand, not at signup". A managed vault is not
+  confidential compute, is not end-to-end encrypted and is not
+  operator-blind.
+- **Decision 4 and the 2026-10-07 amendment's first bullet.** For a person
+  who has activated a managed vault, ADR 0011 decision 5 keeps a working
+  plaintext copy in the vault so its passes run unattended. The 2026-10-07
+  target of ciphertext under the person's key is withdrawn for the managed
+  vault, and Decision 4's `provider_managed`, operator-readable custody
+  keeps describing and governing that content, under the safeguards of epic
+  [#3885](https://github.com/Geoffe-Ga/adepthood/issues/3885). ADR 0009's
+  "Amendment 2026-11-30" section records the exception and lists the
+  safeguards. Provider-managed custody is still not operator-blind.
+- **Decision 1, against ADR 0011 decision 3 (an opt-in depth).** Unchanged
+  and restated: the journal floor never depends on a vault, as here and in
+  [ADR 0005](0005-operator-side-ontologization.md). ADR 0011 records as open
+  the gap that, since ADR 0009 phase (a), an account with no vault and no key
+  gets no classification (`DEPLOYMENT.md:949`;
+  [#3880](https://github.com/Geoffe-Ga/adepthood/issues/3880)).
+- **Decision 3, against ADR 0011 decision 7.** The reference Machine
+  (`shared-cpu-1x`, 1 GB RAM) is kept: the owner's answer is "stay small, go
+  incremental". The Machine is not resized for heavy passes; they stay long
+  and paced.
+- **Decision 7, against ADR 0011 decision 4.** The design target is about
+  100 activated vaults. The review triggers (500 activated vaults, 1,000
+  provisioned volumes, a material change in confidential-compute
+  availability, or three months over the approved budget) stay. The pilot
+  allowlist ceiling of 1 to 100 account ids
+  ([`docs/managed-vault-pilot.md`](../managed-vault-pilot.md), lines 15-16
+  and 128) already matches.
+- **INTIMATE is unchanged.** Decision 6 stands: a managed vault does not
+  receive INTIMATE content.
+- **Decisions 2, 5 and 8** (the control plane, the cost floor and server
+  gating) are unchanged.
+
+Nothing here is a public claim. Each claim waits for B24
+([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
