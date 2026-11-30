@@ -5,7 +5,7 @@
  * Seed row may honestly say it landed in.
  */
 import type { PassState, PassSummary } from './vaultDashboardCopy';
-import { receiptLanded } from './vaultDashboardCopy';
+import { PRAXIS_STAGE, receiptLanded } from './vaultDashboardCopy';
 
 import type {
   StageRun,
@@ -165,18 +165,35 @@ export function isLadderStage(stage: string): stage is VaultPipelineStage {
 }
 
 /**
+ * What the newest classification read for praxis (#3814), as the row that
+ * follows Classified -- or null when that pass kept no count. ``runs`` arrive
+ * newest first. A pass keeps a count only when the model gave it; one still
+ * going, or one whose count may have come from keywords, keeps none, and an
+ * older pass's count is never shown in its place.
+ */
+export function praxisPass(runs: readonly StageRun[]): PassSummary | null {
+  const newest = runs.find((run) => run.stage === 'classify');
+  if (newest === undefined || newest.praxis_marked === null) return null;
+  return { stage: PRAXIS_STAGE, state: 'done', emitted: newest.praxis_marked, failureCode: null };
+}
+
+/**
  * The stage table's rows: every stage of the ladder in order, a stage no pass
  * is recorded for standing as ``unrun``, then any stage this app has no name
- * for. Empty while no pass is recorded at all -- the screen says that in a
- * sentence rather than as five rows of nothing.
+ * for. ``praxis``, when there is one, follows Classified. Empty while no pass is
+ * recorded at all -- the screen says that in a sentence rather than as five
+ * rows of nothing.
  */
-export function passTableRows(passes: readonly PassSummary[]): PassSummary[] {
+export function passTableRows(
+  passes: readonly PassSummary[],
+  praxis: PassSummary | null = null,
+): PassSummary[] {
   if (passes.length === 0) return [];
   const recorded = new Map(passes.map((pass) => [pass.stage, pass]));
-  const ladder = LADDER_STAGES.map(
-    (stage): PassSummary =>
-      recorded.get(stage) ?? { stage, state: 'unrun', emitted: 0, failureCode: null },
-  );
+  const ladder = LADDER_STAGES.flatMap((stage): PassSummary[] => {
+    const row = recorded.get(stage) ?? { stage, state: 'unrun', emitted: 0, failureCode: null };
+    return stage === 'classify' && praxis !== null ? [row, praxis] : [row];
+  });
   return [...ladder, ...passes.filter((pass) => !isLadderStage(pass.stage))];
 }
 

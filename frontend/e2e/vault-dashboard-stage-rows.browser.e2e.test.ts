@@ -22,6 +22,12 @@ import { lane, loginVaultOwner, vaultLedger } from './seedBrowserSupport';
  * only the screen's guess. One request is held in the browser for a moment --
  * continued unaltered -- so the row can be read between the press and its
  * answer.
+ *
+ * The arranged classification kept no praxis count, so no "Read for praxis"
+ * row stands at first. The lane vault lists contract 0.43 with its pipeline --
+ * its `praxis_marked` is the model's alone (#3814) -- and marks one fragment,
+ * so once the pressed classification lands, the server keeps that count and
+ * the row follows Classified, with no button of its own.
  */
 
 const STAGE_ROWS_HELPER = 'tests.e2e.pipeline_stage_rows';
@@ -41,6 +47,10 @@ const ONE_LINE_MAX = 1.5;
 /** Generous: a going pass is re-read every ten seconds. */
 const STAGE_SETTLE_MS = 45_000;
 const LADDER = ['classify', 'embeddings', 'eddies', 'threads'] as const;
+/** The rows once a classification kept the model's praxis count, in order. */
+const WITH_PRAXIS = ['classify', 'praxis', 'embeddings', 'eddies', 'threads'] as const;
+/** What the lane vault's classification marked for praxis, as the row says it. */
+const PRAXIS_STATUS = '1 marked';
 /** What a stage waiting for AI needs, as the screen says it once under the table. */
 const WAITING_FOR_AI =
   'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
@@ -108,9 +118,9 @@ async function fitsOneLine(page: Page, testId: string): Promise<void> {
 }
 
 /** Every row is one line tall: names and statuses whole, and all rows the same height. */
-async function expectSingleLineRows(page: Page): Promise<void> {
+async function expectSingleLineRows(page: Page, stages: readonly string[] = LADDER): Promise<void> {
   const heights: number[] = [];
-  for (const stage of LADDER) {
+  for (const stage of stages) {
     await fitsOneLine(page, `vault-pass-name-${stage}`);
     await fitsOneLine(page, `vault-pass-status-${stage}`);
     const row = await page.getByTestId(`vault-pass-${stage}`).boundingBox();
@@ -261,6 +271,27 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   await expect(statusOf(page, 'embeddings')).toHaveText("Didn't finish");
   expect((await passesAsked(page)).slice(before)).toHaveLength(1);
 
+  // What the model read for praxis follows Classified: the count it gave, no button.
+  const praxis = page.getByTestId('vault-pass-status-praxis');
+  await expect(praxis).toHaveText(PRAXIS_STATUS);
+  await expect(praxis).toHaveAttribute('aria-label', `Read for praxis ✓ · ${PRAXIS_STATUS}`);
+  await expect(table.getByTestId(/^vault-pass-name-/u)).toHaveText([
+    'Classified',
+    'Read for praxis',
+    'Linked by meaning',
+    'Eddies',
+    'Threads',
+  ]);
+  await expect(page.getByTestId('vault-pass-action-praxis')).toHaveCount(0);
+  await expectSingleLineRows(page, WITH_PRAXIS);
+  await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-390-praxis.png') });
+  await page.setViewportSize(DESKTOP);
+  await expect.poll(() => captionSizeOf(praxis)).toBeGreaterThan(phoneType);
+  await expectSingleLineRows(page, WITH_PRAXIS);
+  await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-1280-praxis.png') });
+  await page.setViewportSize(PHONE);
+  await expect.poll(() => captionSizeOf(praxis)).toBe(phoneType);
+
   // Retry on Linked by meaning, then Complete on Eddies, which now has what it reads.
   for (const stage of ['embeddings', 'eddies'] as const) {
     await expect(actionOf(page, stage)).toBeEnabled({ timeout: STAGE_SETTLE_MS });
@@ -286,6 +317,6 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
 
   // A smaller phone: still one line a row, nothing cut.
   await page.setViewportSize(SMALL_PHONE);
-  await expectSingleLineRows(page);
+  await expectSingleLineRows(page, WITH_PRAXIS);
   await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-360.png') });
 });

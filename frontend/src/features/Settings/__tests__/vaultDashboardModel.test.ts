@@ -43,6 +43,7 @@ function run(overrides: Partial<StageRun> = {}): StageRun {
     fragments_seen: 10,
     emitted: 10,
     fragments_lost: 0,
+    praxis_marked: null,
     ran_at: '2026-11-20T17:04:00Z',
     ...overrides,
   };

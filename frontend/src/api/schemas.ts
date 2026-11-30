@@ -1954,7 +1954,10 @@ export type UploadReceiptT = z.infer<typeof uploadReceiptSchema>;
  * One ontologization pass adepthood drove on this account's vault (mirrors
  * ``StageRunResponse``). ``stage``, ``outcome`` and ``trigger`` are open
  * strings on the wire; the screen words the ones it knows and says something
- * plain for any other, never the token.
+ * plain for any other, never the token. ``praxis_marked`` is how many fragments
+ * a classification pass raised to praxis, as the model judged it (#3814):
+ * ``null`` on every other run, and on a pass whose count may have come from
+ * keywords, which is never shown.
  */
 export const stageRunSchema = z.object({
   trigger: z.string().nullable(),
@@ -1964,6 +1967,7 @@ export const stageRunSchema = z.object({
   fragments_seen: z.number().int().nonnegative(),
   emitted: z.number().int().nonnegative(),
   fragments_lost: z.number().int().nonnegative(),
+  praxis_marked: z.number().int().nonnegative().nullable(),
   ran_at: isoDateTime,
 });
 

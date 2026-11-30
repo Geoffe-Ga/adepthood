@@ -7,6 +7,7 @@ import {
   passLine,
   passStageLabel,
   passStatusLabel,
+  PRAXIS_STAGE,
   STAGE_RUN_ALREADY_GOING,
   STAGE_RUN_CANNOT,
   STAGE_RUN_FAILED,
@@ -18,7 +19,7 @@ import {
   type PassState,
   type PassSummary,
 } from '../vaultDashboardCopy';
-import { isLadderStage, passSummary, passTableRows } from '../vaultDashboardModel';
+import { isLadderStage, passSummary, passTableRows, praxisPass } from '../vaultDashboardModel';
 
 import { VAULT_PIPELINE_STAGES } from '@/api/schemas';
 import { stageRun } from '@/testing/vaultPipelineFixtures';
@@ -265,5 +266,67 @@ describe('the table’s rows', () => {
     expect(rows.map((row) => row.stage)).toEqual([...VAULT_PIPELINE_STAGES, 'brand_new']);
     expect(isLadderStage('brand_new')).toBe(false);
     expect(isLadderStage('threads')).toBe(true);
+  });
+});
+
+describe('what the model read for praxis (#3814)', () => {
+  const classified = (praxis_marked: number | null, outcome = 'completed') =>
+    stageRun({ stage: 'classify', outcome, emitted: 412, praxis_marked });
+
+  test('is a row when the newest classification kept its count', () => {
+    expect(praxisPass([classified(9), stageRun({ stage: 'eddies' })])).toEqual({
+      stage: PRAXIS_STAGE,
+      state: 'done',
+      emitted: 9,
+      failureCode: null,
+    });
+  });
+
+  test('is a row for zero too: the model read the writing and marked nothing new', () => {
+    expect(praxisPass([classified(0)])?.emitted).toBe(0);
+  });
+
+  test('is no row when the newest classification kept no count, whatever an older one did', () => {
+    // No count: a pass whose count may have come from keywords, or one still going.
+    expect(praxisPass([classified(null), classified(9)])).toBeNull();
+    expect(praxisPass([classified(null, 'attempted'), classified(9)])).toBeNull();
+    expect(praxisPass([stageRun({ stage: 'eddies', praxis_marked: null })])).toBeNull();
+    expect(praxisPass([])).toBeNull();
+  });
+
+  test('follows Classified, ahead of the linkers', () => {
+    const runs = [stageRun({ stage: 'eddies', outcome: 'completed' }), classified(9)];
+    const rows = passTableRows(passSummary(runs, []), praxisPass(runs));
+
+    expect(rows.map((row) => row.stage)).toEqual([
+      'classify',
+      PRAXIS_STAGE,
+      'embeddings',
+      'eddies',
+      'threads',
+    ]);
+  });
+
+  test('is named in words, and is never a stage a button may run', () => {
+    expect(passStageLabel(PRAXIS_STAGE)).toBe('Read for praxis');
+    expect(isLadderStage(PRAXIS_STAGE)).toBe(false);
+    expect(passAction('done')).toBeNull();
+  });
+
+  test('reads how many fragments it marked, short enough for the status column', () => {
+    const marked = (count: number) => passStatusLabel(pass('done', count, PRAXIS_STAGE));
+
+    expect(marked(9)).toBe('9 marked');
+    expect(marked(0)).toBe('Nothing new');
+    expect(marked(A_BIG_COUNT)).toBe('13,144 marked');
+    for (const label of [marked(9), marked(0), marked(A_BIG_COUNT)]) {
+      expect(label.length).toBeLessThanOrEqual(STATUS_MAX_CHARS);
+      expect(label).not.toMatch(TOKEN_SHAPE);
+    }
+  });
+
+  test('keeps the whole sentence as its spoken name', () => {
+    expect(passLine(pass('done', 9, PRAXIS_STAGE))).toBe('Read for praxis ✓ · 9 marked');
+    expect(passLine(pass('done', 0, PRAXIS_STAGE))).toBe('Read for praxis ✓ · nothing new');
   });
 });
