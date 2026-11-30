@@ -99,7 +99,7 @@ from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.account_egress_barrier import account_is_live, hold_account
-from services.creek_vault_pipeline_hold import defer_stages, linker_may_go, refused_busy
+from services.creek_vault_pipeline_hold import defer_stages, linker_may_go, vault_clears
 from services.creek_vault_pipeline_join import NOTHING_REACHED as _NOTHING_REACHED
 from services.creek_vault_pipeline_join import StageContext as _StageContext
 from services.creek_vault_pipeline_join import active_classification as _active_classification
@@ -147,6 +147,23 @@ from services.creek_vault_pipeline_results import (
     poll_needs_reconciliation as _poll_needs_reconciliation,
 )
 from services.creek_vault_pipeline_results import refusal_counts as _refusal_counts
+from services.creek_vault_pipeline_retry_state import JOB_ADMITTING_STAGES as _JOB_ADMITTING_STAGES
+from services.creek_vault_pipeline_retry_state import OutlivedDeadline as _OutlivedDeadline
+from services.creek_vault_pipeline_retry_state import Reconciliation as _Reconciliation
+from services.creek_vault_pipeline_retry_state import RefusedBusy as _RefusedBusy
+from services.creek_vault_pipeline_retry_state import RunResult as _RunResult
+from services.creek_vault_pipeline_retry_state import after_failed_poll as _after_failed_poll
+from services.creek_vault_pipeline_retry_state import answered_busy as _answered_busy
+from services.creek_vault_pipeline_retry_state import (
+    continue_after_retry as _continue_after_retry,
+)
+from services.creek_vault_pipeline_retry_state import (
+    first_reconciliation as _first_reconciliation,
+)
+from services.creek_vault_pipeline_retry_state import outlived as _outlived
+from services.creek_vault_pipeline_retry_state import (
+    unanswered_or_busy as _unanswered_or_busy,
+)
 from services.creek_vault_pipeline_scope import (
     LADDER,
     LONG_JOB_POLL_CEILING_SECONDS,
@@ -287,17 +304,6 @@ LINK_STAGE_BY_PIPELINE_STAGE: Mapping[VaultPipelineStage, VaultLinkStage] = {
     VaultPipelineStage.THREADS: VaultLinkStage.THREADS,
 }
 
-
-#: The rungs whose submit Creek answers with a durable job handle under contract
-#: 0.14: the LLM classification pass and explicit embedding preparation. Creek
-#: creates that job *before* it answers, so a submit cancelled mid-flight may
-#: already have been accepted, and its handle is then lost for good (#2933).
-#: Only these submits outlive the stage clock. Every other rung is synchronous,
-#: has no handle to lose, and stays under the clock so a trickling linker cannot
-#: stretch a foreground request to the adapter's much longer deadline.
-_JOB_ADMITTING_STAGES: frozenset[VaultPipelineStage] = frozenset(
-    {VaultPipelineStage.CLASSIFY, VaultPipelineStage.EMBEDDINGS}
-)
 
 # A keyed request admitting an existing queue waits only for submission and the
 # durable handle commit. Polling belongs to the keyless continuation. As with
@@ -502,17 +508,6 @@ async def _await_job(
 ) -> tuple[VaultPipelineOutcome, _StageCounts]:
     """Translate the shared status-polling result under the caller's clock."""
     return _counts_from_result(await _poll_statuses(client, job))
-
-
-@dataclass(frozen=True)
-class _RunResult:
-    """The persisted identity and current outcome of one logical stage run."""
-
-    run_id: int
-    outcome: VaultPipelineOutcome
-    #: The attempt left in flight was refused ``busy``: Creek answered, and
-    #: wrote nothing, so the run is not ambiguous for it.
-    busy: bool = False
 
 
 def _finish_run(
@@ -846,21 +841,6 @@ _DEFINITIVE_REFUSALS: tuple[type[Exception], ...] = (
 )
 
 
-def _answered_busy(exc: BaseException, stage: VaultPipelineStage) -> bool:
-    """Whether a synchronous rung's refusal was a busy answer, not a lost one.
-
-    Only a synchronous linker: a job-admitting submit (:data:`_JOB_ADMITTING_STAGES`)
-    may have created its job before any answer, so its refusal stays
-    unanswered -- an earlier admission may have landed labels.
-    """
-    return stage not in _JOB_ADMITTING_STAGES and refused_busy(exc)
-
-
-def _unanswered_or_busy(exc: BaseException, stage: VaultPipelineStage) -> _RefusedBusy | None:
-    """A resubmit that raised: answered ``busy`` (:data:`_REFUSED_BUSY`), or unanswered."""
-    return _REFUSED_BUSY if _answered_busy(exc, stage) else None
-
-
 def _refusal_event(exc: Exception) -> str:
     """The log event for a definitive refusal, naming an operator suspension apart."""
     if isinstance(exc, VaultSendSuspendedError):
@@ -907,7 +887,10 @@ async def _attempt_committed_run(
             extra={"stage": stage.value},
         )
         return _RunResult(
-            run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED, busy=_answered_busy(exc, stage)
+            run_id=run.id,
+            outcome=VaultPipelineOutcome.ATTEMPTED,
+            busy=_answered_busy(exc, stage),
+            timed_out=_outlived(exc, stage),
         )
     if _poll_needs_reconciliation(run, outcome, counts):
         return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED)
@@ -1045,7 +1028,9 @@ def _retry_delay_seconds(attempt_count: int, *, lost: bool) -> float:
     return min(_RETRY_INITIAL_SECONDS * exponent, _RETRY_MAX_SECONDS)
 
 
-async def _back_off(run: VaultPipelineRun, *, lost: bool = False) -> None:
+async def _back_off(
+    run: VaultPipelineRun, client: CreekVaultPipelineClient, state: _Reconciliation
+) -> None:
     """Leave the account available during retry delay, skipping exhausted work.
 
     Runs only off-request, inside a continuation whose resume claim is kept
@@ -1053,9 +1038,17 @@ async def _back_off(run: VaultPipelineRun, *, lost: bool = False) -> None:
     cooldown of minutes costs the account nothing but the wait. Its row stays
     ``attempted`` throughout, which is what makes every other trigger join it
     rather than admit a second pass meanwhile.
+
+    A linker that outlived its deadline (#3866) waits the lost-job cooldown,
+    and then for the vault to report no pass going -- the #3850 hold --
+    whichever is later, since the first call may still be running there.
     """
-    if run.attempt_count < _MAX_STAGE_ATTEMPTS:
-        await asyncio.sleep(_retry_delay_seconds(run.attempt_count, lost=lost))
+    if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
+        return
+    lost = state.lost or state.timed_out
+    await asyncio.sleep(_retry_delay_seconds(run.attempt_count, lost=lost))
+    if state.timed_out:
+        await vault_clears(client, wait=True, dial=_ordered_dial)
 
 
 async def _retry_once(
@@ -1074,7 +1067,7 @@ async def _retry_once(
     A resubmit the vault refuses ``busy`` answers :data:`_REFUSED_BUSY` rather
     than ``None``: it was answered, so it adds no doubt about what landed.
     """
-    await _back_off(run, lost=state.lost)
+    await _back_off(run, client, state)
     async with _ordered_dial():
         await _refresh_owned_run(session, run)
         if run.outcome != VaultPipelineOutcome.ATTEMPTED.value:
@@ -1116,30 +1109,12 @@ async def _land_result(
     return outcome
 
 
-@dataclass(frozen=True)
-class _Reconciliation:
-    """The mutable facts carried between bounded reconciliation attempts."""
-
-    job: VaultPipelineJob | None
-    ambiguous: bool
-    #: The latest answer -- a failed job or a refused resubmit -- said ``busy``.
-    busy: bool = False
-    #: The latest answer was an admitted job that came back failed with no
-    #: reason -- how a job lost to a dead worker reads (#3854).
-    lost: bool = False
-
-
-class _RefusedBusy:
-    """The marker a resubmit the vault refused ``busy`` answers with."""
-
-
-_REFUSED_BUSY: Final = _RefusedBusy()
-
 _RetryResult = (
     tuple[VaultPipelineOutcome, _StageCounts]
     | VaultPipelineJob
     | VaultPipelineOutcome
     | _RefusedBusy
+    | _OutlivedDeadline
     | None
 )
 
@@ -1173,20 +1148,6 @@ async def _finish_exhausted_run(
     return VaultPipelineOutcome.FAILED
 
 
-def _continue_after_retry(
-    retried: tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob | _RefusedBusy | None,
-    state: _Reconciliation,
-) -> VaultPipelineOutcome | _Reconciliation:
-    """Advance after the retry already published its handle or terminal answer."""
-    if retried is None:
-        return _Reconciliation(job=None, ambiguous=True)
-    if isinstance(retried, _RefusedBusy):
-        return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=True)
-    if isinstance(retried, VaultPipelineJob):
-        return _Reconciliation(job=retried, ambiguous=state.ambiguous)
-    return retried[0]
-
-
 async def _reconcile_existing_job(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -1210,21 +1171,6 @@ async def _reconcile_existing_job(
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
     return _after_failed_poll(polled, state)
-
-
-def _after_failed_poll(
-    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob, state: _Reconciliation
-) -> _Reconciliation:
-    """What the retry carries forward from a job that came back failed.
-
-    ``busy`` when the vault named lock contention. ``lost`` when it named
-    nothing, which is how a job lost to a dead worker reads, and that earns the
-    long cooldown before the same pass is resubmitted (#3854).
-    """
-    failed_job = polled if isinstance(polled, VaultPipelineJob) else None
-    busy = failed_job is not None and failed_job.failure_code is VaultJobFailureCode.BUSY
-    lost = failed_job is not None and failed_job.failure_code is None
-    return _Reconciliation(job=None, ambiguous=state.ambiguous, busy=busy, lost=lost)
 
 
 async def _reconciliation_step(
@@ -1276,23 +1222,19 @@ async def _prepare_reconciliation(
     return run
 
 
-def _first_reconciliation(job: VaultPipelineJob | None, *, busy: bool) -> _Reconciliation:
-    """Where reconciliation starts: a lost answer is ambiguous; a busy refusal was an answer."""
-    return _Reconciliation(job=job, ambiguous=job is None and not busy, busy=busy)
-
-
 async def _reconcile_run(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
     run_id: int,
     stage: VaultPipelineStage,
     *,
-    busy: bool = False,
+    left_in_flight: _RunResult | None = None,
 ) -> VaultPipelineOutcome | None:
     """Poll or retry one in-flight row until counts land or retries exhaust.
 
-    ``busy`` says the attempt left in flight was refused busy: answered, so it
-    does not make the run ambiguous the way a lost answer does.
+    ``left_in_flight`` is how the attempt being followed ended: refused busy --
+    answered, so the run is not ambiguous the way a lost answer makes it -- or
+    a linker that timed out, whose resubmit waits for the vault (#3866).
     """
     run = await session.get(VaultPipelineRun, run_id)
     if run is None:
@@ -1305,7 +1247,7 @@ async def _reconcile_run(
         return prepared
     await session.commit()
     job = _job_from_run(run, stage)
-    state: VaultPipelineOutcome | _Reconciliation = _first_reconciliation(job, busy=busy)
+    state: VaultPipelineOutcome | _Reconciliation = _first_reconciliation(job, left_in_flight)
     while isinstance(state, _Reconciliation):
         state = await _reconciliation_step(session, client, run, stage, state)
     return state
@@ -1463,7 +1405,7 @@ async def _continue_stage(
     outcome = started.outcome
     if outcome is VaultPipelineOutcome.ATTEMPTED:
         reconciled = await _reconcile_run(
-            session, client, started.run_id, context.stage, busy=started.busy
+            session, client, started.run_id, context.stage, left_in_flight=started
         )
         if reconciled is None:
             return False
@@ -1513,7 +1455,7 @@ async def _reconcile_pending(
         continuation.client,
         continuation.pending.run_id,
         continuation.stage,
-        busy=continuation.pending.busy,
+        left_in_flight=continuation.pending,
     )
 
 
