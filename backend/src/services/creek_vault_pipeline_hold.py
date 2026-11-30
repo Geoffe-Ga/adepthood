@@ -38,6 +38,7 @@ from domain.vault_pipeline_status import PIPELINE_STATUS_MIN_LIMIT, VaultStatusJ
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline_join import StageContext, record
 from services.creek_vault_pipeline_scope import LONG_JOB_POLL_CEILING_SECONDS
+from services.creek_vault_telemetry import VaultCallTimedOutError
 
 #: How long a detached climb waits out a pass the vault reports going: the same
 #: multi-hour ceiling the pipeline polls its own durable job for.
@@ -72,6 +73,18 @@ def refused_busy(exc: BaseException) -> bool:
         and not isinstance(exc, (CreekVaultRateLimitedError, VaultSendSuspendedError))
         and exc.code is VaultErrorCode.TEMPORARILY_UNAVAILABLE
     )
+
+
+def outlived_its_deadline(exc: BaseException) -> bool:
+    """Whether a synchronous linker call ran out of time rather than being answered (#3866).
+
+    Creek does not stop a link pass when its caller goes away -- it is a write
+    with no deadline of its own -- so the vault may still be computing it. A
+    resubmit seconds later lands on a vault doing the same whole-vault pass,
+    which is why such a call waits out a whole-stage cooldown and an idle
+    vault before it is sent again, where a named refusal keeps its short retry.
+    """
+    return isinstance(exc, (TimeoutError, VaultCallTimedOutError))
 
 
 async def vault_reports_a_pass_going(client: CreekVaultPipelineClient, dial: Dial) -> bool:
