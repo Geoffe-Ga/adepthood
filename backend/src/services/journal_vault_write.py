@@ -29,6 +29,17 @@ replication carries on off-request: :func:`_replicate_off_request` takes the
 account barrier and the entry's lock again, reloads the entry, and sends it
 exactly as a save would. The ingest is idempotent by entry id, so a send the
 budget cut short and its continuation address one fragment.
+
+**An ingest once dialled is never abandoned (#3905).** Cancelling the client
+side of a request does not stop Creek from applying it, and Creek orders
+nothing between an ingest and a later withdrawal of the same entry. So a budget
+that runs out *during* the ingest no longer cancels it: the dial is handed to
+the continuation, which waits for its answer before it takes the locks again.
+Only then does it reconcile: it adopts the answer when the entry would still
+send the same thing, sends again when it would not, and, for an entry that is
+Intimate or deleted by then, withdraws the copy once more
+(:mod:`services.journal_vault_late_copy`) -- a withdrawal now ordered after the
+landing. A budget that runs out before the dial still cancels: nothing was sent.
 """
 
 from __future__ import annotations
@@ -36,7 +47,8 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
-from collections.abc import Coroutine
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Final
 
 from fastapi import HTTPException
@@ -46,14 +58,21 @@ from sqlmodel import col, select
 
 from dependencies.creek_vault import resolved_vault_destination
 from domain.creek_vault import CreekVaultClient, VaultTierCeiling, tier_ceiling_for
+from domain.privacy_tier import admits_egress
 from models.journal_entry import JournalEntry
 from services.account_egress_barrier import account_is_live, hold_account
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_relay import keyless_context
 from services.creek_vault_withdraw import is_pre_binding_copy
-from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus, store_and_classify
+from services.creek_vault_write import (
+    VaultWriteOutcome,
+    VaultWriteStatus,
+    prepare_ingest,
+    send_ingest,
+)
 from services.folded_quote_privacy import egress_body
 from services.journal_finish_classify import classify_finished_entry
+from services.journal_vault_late_copy import withdraw_late_copy
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import journal_vault_mutations
 
@@ -67,6 +86,15 @@ JOURNAL_FOREGROUND_REPLICATION_SECONDS: Final = 5.0
 
 #: The off-request continuations still running, so shutdown and tests can await them.
 _DEFERRED: set[asyncio.Task[None]] = set()
+
+#: Ingests dialled under a foreground budget, held so none is collected mid-flight.
+_DIALLED: set[asyncio.Task[VaultWriteOutcome]] = set()
+
+#: What a dialled ingest that failed outside the seam's own errors is taken to be:
+#: a write that may have landed.
+_UNKNOWN_LANDING: Final = VaultWriteOutcome(
+    status=VaultWriteStatus.DEGRADED, vault_ref=None, tags=()
+)
 
 _DEFERRED_EVENT: Final = "journal_vault_write_deferred"
 _DEFERRED_FAULT_EVENT: Final = "journal_vault_write_deferred_fault"
@@ -151,31 +179,36 @@ async def record_vault_outcome(
         return None
     # A passage folded in from a quote of an Intimate source never reaches the
     # vault inside this entry (#3059, owner decision R5-2).
-    body = await egress_body(session, entry, entry.message)
-    await session.commit()
-    outcome = await _send_within(
-        store_and_classify(
-            vault_client,
-            entry_id=entry.id,
-            body=body,
-            classification=entry.classification,
-            created_at=entry.timestamp,
-        ),
-        foreground_budget,
+    sent = _Sent(
+        entry_id=entry.id,
+        body=await egress_body(session, entry, entry.message),
+        classification=entry.classification,
+        destination=entry.vault_destination,
     )
-    if outcome is None:
+    await session.commit()
+    outcome = await _send_within(vault_client, sent, entry.timestamp, foreground_budget)
+    if isinstance(outcome, _CutShort):
         # Nothing is reconciled here: a destination this write staged stays
-        # staged, because the cut-short ingest may already have landed, and the
+        # staged, because the cut-short ingest may yet land, and the
         # continuation owns the outcome.
-        _defer_replication(session, entry, vault_client, finished=finished)
+        _defer_replication(
+            session, entry, vault_client, _Continuation(finished=finished, cut=outcome)
+        )
         return None
+    await _record_answer(session, entry, outcome, binding)
+    await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
+    return outcome
+
+
+async def _record_answer(
+    session: AsyncSession, entry: JournalEntry, outcome: VaultWriteOutcome, binding: _Binding
+) -> None:
+    """Reconcile the entry's vault columns to one answered write, committing only a change."""
     # Bitwise ``|``, not ``or``: both helpers mutate ``entry`` and must both run.
     if _apply_vault_outcome(entry, outcome) | _unbind_if_nothing_sent(entry, binding, outcome):
         session.add(entry)
         await session.commit()
         await session.refresh(entry)
-    await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
-    return outcome
 
 
 async def _after_vault_write(
@@ -293,29 +326,92 @@ def _unbind_if_nothing_sent(
     return True
 
 
+@dataclass(frozen=True)
+class _Sent:
+    """What one write offered the vault, and the destination it was bound to then."""
+
+    entry_id: int
+    body: str
+    classification: str
+    destination: str | None
+
+
+@dataclass(frozen=True)
+class _CutShort:
+    """A send the foreground budget outlasted.
+
+    ``ingest`` is the dial still in flight, or ``None`` when the budget ran out
+    before the body was dialled and so nothing was sent.
+    """
+
+    sent: _Sent
+    ingest: asyncio.Task[VaultWriteOutcome] | None
+
+
+@dataclass(frozen=True)
+class _Continuation:
+    """What an off-request continuation finishes: a Finish or not, and any cut-short send."""
+
+    finished: bool
+    cut: _CutShort | None = None
+
+
+class _Dial:
+    """Send one prepared write, keeping a budgeted ingest's dial so it can be handed on."""
+
+    def __init__(self) -> None:
+        """Nothing dialled yet."""
+        self.ingest: asyncio.Task[VaultWriteOutcome] | None = None
+
+    async def offer(
+        self, client: CreekVaultClient, sent: _Sent, created_at: datetime, *, shielded: bool
+    ) -> VaultWriteOutcome:
+        """Prepare, then dial; a ``shielded`` dial outlives a deadline that cancels its caller."""
+        prepared = await prepare_ingest(
+            client,
+            entry_id=sent.entry_id,
+            body=sent.body,
+            classification=sent.classification,
+            created_at=created_at,
+        )
+        if isinstance(prepared, VaultWriteOutcome):
+            return prepared
+        if not shielded:
+            return await send_ingest(client, prepared)
+        self.ingest = asyncio.ensure_future(send_ingest(client, prepared))
+        _DIALLED.add(self.ingest)
+        self.ingest.add_done_callback(_DIALLED.discard)
+        return await asyncio.shield(self.ingest)
+
+
 async def _send_within(
-    sending: Coroutine[object, object, VaultWriteOutcome], budget: float | None
-) -> VaultWriteOutcome | None:
-    """Await one send, or ``None`` once ``budget`` seconds pass first (``None``: no bound)."""
+    client: CreekVaultClient, sent: _Sent, created_at: datetime, budget: float | None
+) -> VaultWriteOutcome | _CutShort:
+    """Send ``sent``, or hand it on as :class:`_CutShort` once ``budget`` seconds pass first.
+
+    ``None``: no bound. Under a bound, a dialled ingest is shielded, never
+    cancelled (#3905): Creek would apply it anyway, unordered against later
+    requests, so only waiting for its answer keeps those requests after it.
+    """
+    dial = _Dial()
     if budget is None:
-        return await sending
+        return await dial.offer(client, sent, created_at, shielded=False)
     try:
         async with asyncio.timeout(budget):
-            return await sending
+            return await dial.offer(client, sent, created_at, shielded=True)
     except TimeoutError:
-        return None
+        return _CutShort(sent=sent, ingest=dial.ingest)
 
 
 def _defer_replication(
     session: AsyncSession,
     entry: JournalEntry,
     vault_client: CreekVaultClient,
-    *,
-    finished: bool,
+    continuation: _Continuation,
 ) -> None:
     """Carry one save's cut-short replication on off-request (#3856).
 
-    ``finished`` rides along, so a Finish whose replication ran long still
+    ``continuation.finished`` rides along, so a Finish whose replication ran long still
     classifies its entry once the continuation lands it, and an autosave's
     continuation still classifies nothing (#3859).
 
@@ -329,7 +425,11 @@ def _defer_replication(
     logger.info(_DEFERRED_EVENT, extra={"entry_id": entry.id})
     task = asyncio.create_task(
         _replicate_off_request(
-            factory, vault_client, user_id=entry.user_id, entry_id=entry.id, finished=finished
+            factory,
+            vault_client,
+            user_id=entry.user_id,
+            entry_id=entry.id,
+            continuation=continuation,
         ),
         context=keyless_context(),
     )
@@ -343,9 +443,12 @@ async def _replicate_off_request(
     *,
     user_id: int,
     entry_id: int,
-    finished: bool,
+    continuation: _Continuation,
 ) -> None:
     """Send one entry exactly as a save does, under the save's own two locks.
+
+    An ingest the save had already dialled (``continuation.cut``) is answered first,
+    outside the locks, so everything below is ordered after Creek applied it.
 
     The account barrier outermost and the entry's serializer innermost, the
     fixed nesting everywhere the two meet. The entry is reloaded inside them, so
@@ -355,6 +458,7 @@ async def _replicate_off_request(
     database fault is logged content-free, and the entry stays saved, as any
     degraded write leaves it.
     """
+    landed = await _landed(continuation.cut)
     try:
         async with (
             factory() as session,
@@ -363,22 +467,101 @@ async def _replicate_off_request(
         ):
             if not await account_is_live(session, user_id):
                 return
-            entry = await _live_entry(session, user_id=user_id, entry_id=entry_id)
+            entry = await _entry_row(session, user_id=user_id, entry_id=entry_id)
             if entry is not None:
-                await record_vault_outcome(session, entry, vault_client, finished=finished)
+                await _carry_on(
+                    session, entry, vault_client, landed, finished=continuation.finished
+                )
     except (SQLAlchemyError, HTTPException, OSError):
         # The barrier refusing (503), the database or its connection failing:
         # the entry stays saved, exactly as a degraded write leaves it.
         logger.warning(_DEFERRED_FAULT_EVENT, extra={"entry_id": entry_id})
 
 
-async def _live_entry(session: AsyncSession, *, user_id: int, entry_id: int) -> JournalEntry | None:
-    """The account's own entry if it still exists and is not deleted."""
+@dataclass(frozen=True)
+class _Landed:
+    """An ingest the save dialled, with the answer it finally got."""
+
+    sent: _Sent
+    answer: VaultWriteOutcome
+
+
+async def _landed(cut: _CutShort | None) -> _Landed | None:
+    """Wait for a cut-short save's dialled ingest; ``None`` when nothing was dialled."""
+    if cut is None or cut.ingest is None:
+        return None
+    (answer,) = await asyncio.gather(cut.ingest, return_exceptions=True)
+    if not isinstance(answer, VaultWriteOutcome):
+        answer = _UNKNOWN_LANDING
+    return _Landed(sent=cut.sent, answer=answer)
+
+
+async def _carry_on(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault_client: CreekVaultClient,
+    landed: _Landed | None,
+    *,
+    finished: bool,
+) -> None:
+    """Finish a cut-short save for ``entry``, as it stands now under its locks."""
+    if landed is None:
+        await _send_if_live(session, entry, vault_client, finished=finished)
+        return
+    if entry.deleted_at is None and admits_egress(entry.classification):
+        await _adopt_or_resend(session, entry, vault_client, landed, finished=finished)
+    elif landed.answer.status not in _NOTHING_SENT:
+        await withdraw_late_copy(
+            session,
+            entry,
+            vault_client,
+            sent_to=landed.sent.destination,
+            current=await resolved_vault_destination(session, entry.user_id),
+        )
+
+
+async def _send_if_live(
+    session: AsyncSession, entry: JournalEntry, vault_client: CreekVaultClient, *, finished: bool
+) -> None:
+    """Send an entry whose save dialled nothing, unless it was deleted meanwhile."""
+    if entry.deleted_at is None:
+        await record_vault_outcome(session, entry, vault_client, finished=finished)
+
+
+async def _adopt_or_resend(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault_client: CreekVaultClient,
+    landed: _Landed,
+    *,
+    finished: bool,
+) -> None:
+    """Record the landed ingest if the entry would send the same now; send again if not.
+
+    Sending again also overwrites an older body that landed after a newer one.
+    """
+    if landed.answer.status is VaultWriteStatus.INGESTED and await _sends_the_same(
+        session, entry, landed.sent
+    ):
+        await _record_answer(session, entry, landed.answer, _Binding.UNCHANGED)
+        await _after_vault_write(session, entry, vault_client, landed.answer, finished=finished)
+        return
+    await record_vault_outcome(session, entry, vault_client, finished=finished)
+
+
+async def _sends_the_same(session: AsyncSession, entry: JournalEntry, sent: _Sent) -> bool:
+    """Whether a send of ``entry`` now would offer what ``sent`` offered, to the same vault."""
+    if (entry.classification, entry.vault_destination) != (sent.classification, sent.destination):
+        return False
+    return await egress_body(session, entry, entry.message) == sent.body
+
+
+async def _entry_row(session: AsyncSession, *, user_id: int, entry_id: int) -> JournalEntry | None:
+    """The account's own entry if its row still exists, deleted or not."""
     result = await session.execute(
         select(JournalEntry).where(
             col(JournalEntry.id) == entry_id,
             col(JournalEntry.user_id) == user_id,
-            col(JournalEntry.deleted_at).is_(None),
         )
     )
     return result.scalars().first()
