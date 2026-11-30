@@ -438,7 +438,11 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
     async with _evidence(worker) as evidence, _worker_database(worker.url) as factory:
 
         async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
-            """Reached only by the worker holding the run's claim; hold it, then stand down."""
+            """Reached only by the worker holding the run's claim; hold it, then fail.
+
+            Since #3897 the pipeline sets such a run aside rather than letting
+            the failure escape, so this worker records RETURNED, not STOOD_DOWN.
+            """
             await evidence.record(CLAIMED)
             await asyncio.sleep(hold_seconds)
             raise StandDownError

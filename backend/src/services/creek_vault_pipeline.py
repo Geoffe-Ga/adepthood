@@ -174,6 +174,11 @@ from services.creek_vault_pipeline_scope import (
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
+from services.creek_vault_pipeline_unresolved import (
+    RunClientUnresolvedError,
+    log_unresolved,
+    resolve_run_client,
+)
 from services.creek_vault_pipeline_yield import yield_when_ordering_fails
 from services.creek_vault_relay import has_forwarded_provider_key, keyless_context
 from services.vault_classification_key import (
@@ -1730,7 +1735,7 @@ async def _build_resume_continuation(
         raise RuntimeError("claimed vault pipeline run has no durable identity")
     stage = VaultPipelineStage(run.stage)
     trigger = VaultPipelineTrigger(run.trigger)
-    client = await resolve_client(session, run.user_id)
+    client = await resolve_run_client(resolve_client, session, run_id=run.id, user_id=run.user_id)
     await session.commit()
     await client.handshake()
     permitted = _STAGES_BY_TRIGGER[trigger]
@@ -1771,6 +1776,11 @@ async def _resume_run(
             # This process is already driving the stage; a claim kept here
             # would only hold the row away from that task until it went stale.
             await _release_run_claim(factory, run)
+    except RunClientUnresolvedError as unresolved:
+        # Set aside, not released: the claim this scan stamped goes stale
+        # unbeaten, so the row comes back once per horizon, not every tick.
+        await session.rollback()
+        log_unresolved(unresolved)
     except BaseException:
         await session.rollback()
         await _release_run_claim(factory, run)
@@ -1797,7 +1807,9 @@ async def resume_vault_pipeline_runs(
 
     Run at process start and on the recovery loop's every tick (#3864), so a
     chain whose task died while its process lived is taken back within one
-    interval of its claim going stale. ``unowned_grace`` is how long an
+    interval of its claim going stale. A run whose vault client cannot be
+    resolved is set aside on its own (#3897) and the scan carries on with the
+    rest. ``unowned_grace`` is how long an
     unclaimed row is left to the request that may still be driving it: the
     loop passes :data:`VAULT_PIPELINE_UNOWNED_GRACE`; ``now`` is the scan's
     clock, injectable so a test can step past a horizon without waiting it.
