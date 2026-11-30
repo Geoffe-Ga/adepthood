@@ -174,6 +174,7 @@ from services.creek_vault_pipeline_scope import (
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
+from services.creek_vault_pipeline_unheard import resume_waits_for_vault
 from services.creek_vault_pipeline_unresolved import (
     RunClientUnresolvedError,
     log_unresolved,
@@ -1724,13 +1725,28 @@ async def _materialize_orphaned_follow_ups(session: AsyncSession) -> None:
         await session.commit()
 
 
+def _rungs_after(
+    stage: VaultPipelineStage, trigger: VaultPipelineTrigger
+) -> tuple[VaultPipelineStage, ...]:
+    """The rungs above ``stage`` that ``trigger`` permits, in ladder order."""
+    permitted = _STAGES_BY_TRIGGER[trigger]
+    return tuple(
+        candidate for candidate in LADDER[LADDER.index(stage) + 1 :] if candidate in permitted
+    )
+
+
 async def _build_resume_continuation(
     factory: async_sessionmaker[AsyncSession],
     resolve_client: VaultClientResolver,
     session: AsyncSession,
     run: VaultPipelineRun,
-) -> _Continuation:
-    """Build one claimed continuation, releasing its resolver's transaction."""
+) -> _Continuation | None:
+    """Build one claimed continuation, releasing its resolver's transaction.
+
+    ``None`` sets the run back a tick: it holds a job the vault has not yet
+    answered a handshake about, and polling it now would be refused locally
+    and read as a lost job (#3900).
+    """
     if run.id is None or run.trigger is None:
         raise RuntimeError("claimed vault pipeline run has no durable identity")
     stage = VaultPipelineStage(run.stage)
@@ -1738,10 +1754,8 @@ async def _build_resume_continuation(
     client = await resolve_run_client(resolve_client, session, run_id=run.id, user_id=run.user_id)
     await session.commit()
     await client.handshake()
-    permitted = _STAGES_BY_TRIGGER[trigger]
-    remaining = tuple(
-        candidate for candidate in LADDER[LADDER.index(stage) + 1 :] if candidate in permitted
-    )
+    if resume_waits_for_vault(client, run_id=run.id, user_id=run.user_id, job_id=run.job_id):
+        return None
     return _Continuation(
         factory=factory,
         client=client,
@@ -1749,7 +1763,7 @@ async def _build_resume_continuation(
         trigger=trigger,
         pending=_RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED),
         stage=stage,
-        remaining=remaining,
+        remaining=_rungs_after(stage, trigger),
         resume_claim_id=run.resume_claim_id,
     )
 
@@ -1772,9 +1786,10 @@ async def _resume_run(
     """Schedule one valid persisted run using its original trigger scope."""
     try:
         continuation = await _build_resume_continuation(factory, resolve_client, session, run)
-        if not _schedule_continuation(continuation):
-            # This process is already driving the stage; a claim kept here
-            # would only hold the row away from that task until it went stale.
+        if continuation is None or not _schedule_continuation(continuation):
+            # Set back until the vault answers, or already driven by this
+            # process: either way a claim kept here would only hold the row
+            # away from the next taker until it went stale.
             await _release_run_claim(factory, run)
     except RunClientUnresolvedError as unresolved:
         # Set aside, not released: the claim this scan stamped goes stale

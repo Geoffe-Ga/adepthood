@@ -10,12 +10,17 @@ cooled down, and sent the whole-corpus pass again beside the one still running.
 A degraded handshake is evidence about reachability, not about what the vault
 can do. Only an answer the vault gives -- the job's own terminal state, or a
 handshake that succeeds without the pipeline -- ends the wait.
+
+That holds on the resume path too (#3900). A process that has just started, or
+a recovery tick that resolved a fresh client, has no answered handshake yet, so
+a resume whose first probe is not heard is set back for the next tick with its
+job id kept, rather than polled into a local refusal read as a lost job.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -28,6 +33,7 @@ from sqlmodel import col, select
 
 from domain.creek_vault import (
     CreekCapabilityUnsupportedError,
+    CreekVaultPipelineClient,
     VaultPipelineJob,
     VaultPipelineJobState,
     VaultPipelineStage,
@@ -35,7 +41,10 @@ from domain.creek_vault import (
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
-from services.creek_vault_client import HttpCreekVaultClient
+from services.creek_vault_client import (
+    HttpCreekVaultClient,
+    LocalFallbackCreekVaultClient,
+)
 from services.creek_vault_pipeline import VaultPipelineTrigger, resume_vault_pipeline_runs
 
 _OWNER = 1
@@ -71,6 +80,11 @@ def _unreachable() -> httpx.Response:
     return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
 
 
+def _timed_out() -> httpx.TimeoutException:
+    """What a vault too slow to answer inside the probe's budget raises."""
+    return httpx.ReadTimeout("the vault did not answer in time")
+
+
 def _job_succeeded() -> httpx.Response:
     """The admitted job's own terminal answer."""
     result = _example("pipeline", "success")
@@ -83,7 +97,12 @@ def _job_succeeded() -> httpx.Response:
 class _ScriptedVault:
     """A vault answering each route from its own script, then its default."""
 
-    def __init__(self, *, handshakes: list[httpx.Response], polls: list[httpx.Response]) -> None:
+    def __init__(
+        self,
+        *,
+        handshakes: list[httpx.Response | httpx.TimeoutException],
+        polls: list[httpx.Response],
+    ) -> None:
         """Queue the answers in the order the routes are called."""
         self._handshakes = handshakes
         self._polls = polls
@@ -94,7 +113,10 @@ class _ScriptedVault:
         path = request.url.path
         self.paths.append(path)
         if path == _CAPABILITIES:
-            return self._handshakes.pop(0) if self._handshakes else _capabilities()
+            answer = self._handshakes.pop(0) if self._handshakes else _capabilities()
+            if isinstance(answer, httpx.TimeoutException):
+                raise answer
+            return answer
         if path.startswith(_JOBS_PREFIX):
             return self._polls.pop(0) if self._polls else _job_succeeded()
         assert path == _CLASSIFICATIONS
@@ -127,8 +149,8 @@ async def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[None, N
         await pipeline.close_vault_pipeline_tasks()
 
 
-async def _resume_against(db_session: AsyncSession, vault: _ScriptedVault) -> VaultPipelineRun:
-    """Resume one admitted classification against ``vault`` and return its settled row."""
+async def _admitted_run(db_session: AsyncSession) -> int:
+    """Persist one classification the vault already admitted as a job; return its id."""
     run = VaultPipelineRun(
         user_id=_OWNER,
         stage=VaultPipelineStage.CLASSIFY.value,
@@ -142,26 +164,50 @@ async def _resume_against(db_session: AsyncSession, vault: _ScriptedVault) -> Va
     )
     db_session.add(run)
     await db_session.commit()
-    run_id = run.id
-    http = httpx.AsyncClient(transport=httpx.MockTransport(vault))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+    assert run.id is not None
+    return run.id
 
-    async def _resolve(_session: AsyncSession, _user_id: int) -> HttpCreekVaultClient:
+
+async def _tick(
+    db_session: AsyncSession, run_id: int, client: CreekVaultPipelineClient
+) -> VaultPipelineRun:
+    """Run one recovery scan against ``client``, wait it out, and reread the row.
+
+    Each scan resolves the client afresh, as the recovery loop does, so a
+    client built here has never heard the vault before this scan.
+    """
+
+    async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
         return client
 
     assert db_session.bind is not None
     factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
-    try:
-        await resume_vault_pipeline_runs(factory, _resolve)
-        await pipeline.wait_for_vault_pipeline_tasks()
-    finally:
-        await http.aclose()
+    await resume_vault_pipeline_runs(factory, _resolve)
+    await pipeline.wait_for_vault_pipeline_tasks()
     db_session.expire_all()
     settled = await db_session.scalar(
         select(VaultPipelineRun).where(col(VaultPipelineRun.id) == run_id)
     )
     assert settled is not None
     return settled
+
+
+async def _tick_against(
+    db_session: AsyncSession, run_id: int, vault: _ScriptedVault
+) -> VaultPipelineRun:
+    """Run one recovery scan through a fresh HTTP client reaching ``vault``."""
+    http = httpx.AsyncClient(transport=httpx.MockTransport(vault))
+    try:
+        return await _tick(
+            db_session, run_id, HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+        )
+    finally:
+        await http.aclose()
+
+
+async def _resume_against(db_session: AsyncSession, vault: _ScriptedVault) -> VaultPipelineRun:
+    """Resume one admitted classification against ``vault`` and return its settled row."""
+    return await _tick_against(db_session, await _admitted_run(db_session), vault)
 
 
 @pytest.mark.asyncio
@@ -200,18 +246,19 @@ async def test_a_vault_that_answers_without_the_pipeline_still_ends_the_pass(
 
     settled = await _resume_against(db_session, vault)
 
-    assert settled.outcome not in {
-        VaultPipelineOutcome.ATTEMPTED.value,
-        VaultPipelineOutcome.QUEUED.value,
-        VaultPipelineOutcome.COMPLETED.value,
-    }
+    assert settled.outcome == VaultPipelineOutcome.FAILED.value
     assert vault.count(_CLASSIFICATIONS) == 0
     assert vault.count(f"{_JOBS_PREFIX}{_JOB}") == 1
 
 
 @pytest.mark.asyncio
 async def test_a_client_that_never_reached_the_vault_still_refuses_a_poll_locally() -> None:
-    """No answered handshake, no pipeline: the gate refuses without dialling."""
+    """No answered handshake, no pipeline: the gate refuses without dialling.
+
+    Still true of the adapter itself. The resume path no longer reaches this
+    refusal on an unheard first probe -- it sets the run back a tick before
+    polling (#3900) -- but any other caller of a never-answered client does.
+    """
     vault = _ScriptedVault(handshakes=[_unreachable()], polls=[])
     http = httpx.AsyncClient(transport=httpx.MockTransport(vault))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -229,3 +276,62 @@ async def test_a_client_that_never_reached_the_vault_still_refuses_a_poll_locall
         await http.aclose()
 
     assert vault.paths == [_CAPABILITIES]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unheard", [_timed_out, _unreachable], ids=["timed-out", "unreachable"])
+async def test_a_resume_whose_first_handshake_goes_unheard_keeps_the_job_for_the_next_tick(
+    db_session: AsyncSession,
+    unheard: Callable[[], httpx.Response | httpx.TimeoutException],
+) -> None:
+    """Restart, an unheard first probe, then a tick that hears the vault polls the same job."""
+    run_id = await _admitted_run(db_session)
+    silent = _ScriptedVault(handshakes=[unheard()], polls=[])
+
+    deferred = await _tick_against(db_session, run_id, silent)
+
+    # Nothing but the probe was sent: no poll refused locally, no second pass.
+    assert silent.paths == [_CAPABILITIES]
+    assert (
+        deferred.outcome,
+        deferred.job_id,
+        deferred.attempt_count,
+        deferred.resume_claim_id,
+    ) == (VaultPipelineOutcome.ATTEMPTED.value, _JOB, 1, None)
+
+    answering = _ScriptedVault(handshakes=[_capabilities()], polls=[_job_succeeded()])
+
+    settled = await _tick_against(db_session, run_id, answering)
+
+    assert answering.paths == [_CAPABILITIES, f"{_JOBS_PREFIX}{_JOB}"]
+    assert (settled.outcome, settled.job_id, settled.attempt_count) == (
+        VaultPipelineOutcome.COMPLETED.value,
+        _JOB,
+        1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_resume_whose_first_handshake_answers_without_the_pipeline_is_not_set_back(
+    db_session: AsyncSession,
+) -> None:
+    """An answered probe without the pipeline is evidence, so the pass ends on it."""
+    vault = _ScriptedVault(handshakes=[_capabilities(pipeline_offered=False)] * 9, polls=[])
+
+    settled = await _resume_against(db_session, vault)
+
+    assert settled.outcome == VaultPipelineOutcome.FAILED.value
+    assert vault.count(_CLASSIFICATIONS) == 0
+    assert vault.count(f"{_JOBS_PREFIX}{_JOB}") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_resume_with_no_vault_behind_its_client_is_not_set_back(
+    db_session: AsyncSession,
+) -> None:
+    """The no-vault client never answers, and waiting a tick would not change that."""
+    settled = await _tick(
+        db_session, await _admitted_run(db_session), LocalFallbackCreekVaultClient()
+    )
+
+    assert settled.outcome == VaultPipelineOutcome.FAILED.value
