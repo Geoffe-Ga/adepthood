@@ -417,3 +417,49 @@ describe('trying again', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the owner's key consent (#3815)", () => {
+  test('is announced with the run it was given for, and defaults to no', async () => {
+    mockFetch.mockImplementation(() => reply('accepted'));
+    const events: UploadQueueDrain[] = [];
+    const stop = onUploadQueueDrained((event) => events.push(event));
+
+    await useUploadQueueStore.getState().enqueue([note('a.md')], 'personal', true);
+    await useUploadQueueStore.getState().enqueue([note('b.md')], 'personal');
+    stop();
+
+    expect(events.map((event) => event.useKey)).toEqual([true, false]);
+    expect(events[0]?.runId).not.toBe(events[1]?.runId);
+  });
+
+  test('a batch that joins a running run keeps the run its own answer', async () => {
+    const first = held();
+    mockFetch.mockReturnValueOnce(first.reply).mockImplementation(() => reply('accepted'));
+    const events: UploadQueueDrain[] = [];
+    const stop = onUploadQueueDrained((event) => events.push(event));
+    const store = useUploadQueueStore.getState();
+
+    const one = store.enqueue([note('a.md')], 'personal', true);
+    await flush();
+    const two = store.enqueue([note('b.md')], 'personal', false);
+    first.release();
+    await Promise.all([one, two]);
+    stop();
+
+    expect(events).toHaveLength(1);
+    expect(events[0]?.useKey).toBe(true);
+  });
+
+  test('is forgotten on sign-out', async () => {
+    mockFetch.mockImplementation(() => reply('degraded'));
+    const events: UploadQueueDrain[] = [];
+    const stop = onUploadQueueDrained((event) => events.push(event));
+    await useUploadQueueStore.getState().enqueue([note('a.md')], 'personal', true);
+
+    resetAllStores();
+    await useUploadQueueStore.getState().enqueue([note('a.md')], 'personal');
+    stop();
+
+    expect(events.map((event) => event.useKey)).toEqual([true, false]);
+  });
+});

@@ -58,6 +58,7 @@ import { SeedFolderReview } from './SeedFolderReview';
 import { SEED_JSON_EXPORT_NOTE, seedStatusLine } from './seedJsonExport';
 import type { SeedItem } from './seedRun';
 import { SeedRowLanding, SeedVaultReceiptsLink } from './SeedVaultReceipts';
+import { useKeyConsent } from './useKeyConsent';
 import { useSeedFolder, type SeedFolderController } from './useSeedFolder';
 import { useSeedRun, type SeedBatchView, type SeedRunController } from './useSeedRun';
 
@@ -392,7 +393,9 @@ const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): Re
 
 /** The corpus-seeding screen. */
 function SeedCorpusScreen(): React.JSX.Element {
-  const run = useSeedRun();
+  // Asked once before a new upload run starts, when a saved key could pay (#3815).
+  const keyConsent = useKeyConsent('upload');
+  const run = useSeedRun({ askKeyConsent: keyConsent.ask });
   const folder = useSeedFolder(run.sendDocuments);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const openConsent = useCallback(() => navigation.navigate('CorpusConsent'), [navigation]);
@@ -405,6 +408,7 @@ function SeedCorpusScreen(): React.JSX.Element {
       ) : (
         <SeedCorpusBody run={run} folder={folder} onOpenConsent={openConsent} />
       )}
+      {keyConsent.dialog}
     </ScreenScaffold>
   );
 }

@@ -745,6 +745,41 @@ function documentKeyVendors(token?: string): Promise<readonly VaultKeyVendor[] |
   return vaultRequestKeys.get(token).catch(() => null);
 }
 
+/**
+ * The saved key's vendor when this account's vault would spend it, else null
+ * (#3815). What the upload consent dialog names, and the one condition under
+ * which it is shown: a key is saved, and a fresh vendor read lists its vendor.
+ * Asks nothing without a saved key; a failed read is null, so no older answer
+ * decides that a key may go.
+ */
+export async function uploadKeyVendor(token?: string): Promise<VaultKeyVendor | null> {
+  const vendor = vaultKeyVendorFor(llmApiKeyGetter?.() ?? null);
+  if (vendor === null) return null;
+  const vendors = await documentKeyVendors(token);
+  return vendors?.includes(vendor) === true ? vendor : null;
+}
+
+/** Whether a press the owner said yes to may carry their key (#3815). */
+export interface KeyConsent {
+  /** The owner's answer to the consent dialog for this press; false when not asked. */
+  useKey?: boolean;
+}
+
+/**
+ * The key header for a press the owner agreed to (#3815): an upload run's
+ * ``/corpus/import/complete`` or a classification row's Retry. Only after a
+ * yes, from a fresh vendor read, and only within the session that read it, so
+ * a sign-out meanwhile sends nothing.
+ */
+async function consentedKeyHeaders(useKey: boolean, token?: string): Promise<KeyHeaders> {
+  if (!useKey) return undefined;
+  const scope = captureAuthScope();
+  const epoch = vaultKeyEpoch;
+  const vendors = await documentKeyVendors(token);
+  if (vendors === null || epoch !== vaultKeyEpoch || !isAuthScopeCurrent(scope)) return undefined;
+  return onboardingKeyHeaders(vendors);
+}
+
 /** How a successful response body is read. */
 type ResponseType = 'json' | 'text';
 
@@ -2426,7 +2461,9 @@ export const corpus = {
     const scope = captureAuthScope();
     const epoch = vaultKeyEpoch;
     try {
-      const vendors = await documentKeyVendors(token);
+      // A document of an upload run drives no pass of its own (#3773), so it
+      // never carries the key: only the run's press does, after a yes (#3815).
+      const vendors = runId === undefined ? await documentKeyVendors(token) : null;
       if (epoch !== vaultKeyEpoch || !isAuthScopeCurrent(scope)) {
         throw new DocumentUploadError('unknown', null);
       }
@@ -2517,14 +2554,20 @@ export const corpus = {
    * ``202`` with the run as soon as it is recorded; the pass itself goes on in
    * the server's background whether or not this app stays open. Pressing again
    * joins the same run, so a lost response is safe to repeat.
+   *
+   * ``useKey`` is the owner's yes to their own key for this upload (#3815):
+   * the press then carries it, and the server spends it on the run's
+   * classification inside this request. Without a yes, nothing is sent.
    */
-  completeImport(
-    { batchId, landed }: { batchId: string; landed: number },
+  async completeImport(
+    { batchId, landed, useKey = false }: { batchId: string; landed: number } & KeyConsent,
     token?: string,
   ): Promise<BulkImportCompletion> {
+    const headers = await consentedKeyHeaders(useKey, token);
     return request<BulkImportCompletion>('/corpus/import/complete', {
       method: 'POST',
       body: { batch_id: batchId, landed },
+      headers,
       token,
       schema: bulkImportCompletionSchema,
     });
@@ -4909,11 +4952,18 @@ export const vault = {
    * Another stage going is a 409 ``pipeline_already_running``; a stage that
    * reads what an earlier one has not finished is a 409
    * ``stage_waiting_on_earlier``. Not retried, for the reason
-   * :meth:`runPipeline` is not.
+   * :meth:`runPipeline` is not. ``useKey`` is the owner's yes to their own key
+   * for this press (#3815); the server spends it on a classification only.
    */
-  runPipelineStage(stage: VaultPipelineStage, token?: string): Promise<VaultPipelineStageRun> {
+  async runPipelineStage(
+    stage: VaultPipelineStage,
+    token?: string,
+    { useKey = false }: KeyConsent = {},
+  ): Promise<VaultPipelineStageRun> {
+    const headers = await consentedKeyHeaders(useKey, token);
     return request<VaultPipelineStageRun>(`/vault/pipeline/stages/${stage}/run`, {
       method: 'POST',
+      headers,
       token,
       schema: vaultPipelineStageRunSchema,
       retry: false,

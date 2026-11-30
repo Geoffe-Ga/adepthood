@@ -89,6 +89,7 @@ from models.user_vault_config import UserVaultConfig
 from models.vault_activation import VaultActivationState
 from routers.auth import get_current_user
 from schemas.vault_config import VaultConnectionSource
+from services.botmason import LLM_API_KEY_MAX_LENGTH
 from services.creek_provisioning import load_vault_activation
 from services.creek_vault_client import (
     LocalFallbackCreekVaultClient,
@@ -513,3 +514,35 @@ def get_onboarding_vault(
 ) -> OnboardingVault:
     """Bundle the caller's vault client with the key its onboarding pass may relay."""
     return OnboardingVault(client=client, relay_key=relayable_key(x_llm_api_key))
+
+
+@dataclass(frozen=True)
+class PressVault:
+    """The vault a press starts a pass on, and the owner's key for that one press (#3815).
+
+    For the presses that start a pass on the owner's say-so -- an upload run's
+    ``POST /corpus/import/complete`` and a dashboard row's Retry -- after they
+    agreed, for that press, to their own key. ``relay_key`` is spent inside the
+    request that carried it and never retained.
+    """
+
+    client: CreekVaultPipelineClient
+    relay_key: VaultProviderKey | None = field(default=None, repr=False)
+
+
+def get_press_vault(
+    client: Annotated[CreekVaultPipelineClient, Depends(get_creek_vault_client)],
+    x_llm_api_key: Annotated[
+        str | None, Header(alias="X-LLM-API-Key", max_length=LLM_API_KEY_MAX_LENGTH)
+    ] = None,
+) -> PressVault:
+    """Bundle the caller's vault client with the key their press may spend.
+
+    Held to the reading routes' header limit, so an over-long header is refused
+    (422) rather than silently dropped: nothing was stored on this request that
+    a refusal could cost. An unknown vendor relays nothing
+    (:func:`relayable_key`), and whether the key leaves at all is still the
+    vault client's send-time decision, from the vendors the vault's handshake
+    advertised.
+    """
+    return PressVault(client=client, relay_key=relayable_key(x_llm_api_key))

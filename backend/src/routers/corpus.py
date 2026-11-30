@@ -88,8 +88,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_session
 from dependencies.creek_vault import (
     OnboardingVault,
+    PressVault,
     get_creek_vault_client,
     get_onboarding_vault,
+    get_press_vault,
     resolve_reflection_boundary,
 )
 from dependencies.document_payload import guard_document_payload
@@ -158,6 +160,7 @@ from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
 from services.upload_receipts import record_upload_receipt
+from services.vault_bulk_import_run import BulkImportPress
 from services.vault_bulk_import_run import find_run as find_bulk_import_run
 from services.vault_bulk_import_run import start_or_join as start_or_join_bulk_import
 from services.voice_readiness import VoiceReadiness, load_voice_readiness
@@ -633,7 +636,7 @@ async def complete_corpus_import(
     payload: BulkImportCompleteRequest,
     user_id: Annotated[int, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    vault_client: Annotated[CreekVaultPipelineClient, Depends(get_creek_vault_client)],
+    vault: Annotated[PressVault, Depends(get_press_vault)],
 ) -> BulkImportCompleteResponse:
     """Weave a drained bulk upload into the vault's ontology, once, in the background.
 
@@ -651,18 +654,25 @@ async def complete_corpus_import(
     scoped to the caller's own account, so there is no other account's run to
     reach. A vault that cannot be reached is a ``stopped`` run, not an error.
 
-    Keyless: a relayed provider key never rides into the background (#3437), so
-    this route reads none. Rate-limited per account at
+    The optional ``X-LLM-API-Key`` is the owner's own key, sent only when they
+    agreed to it for this upload (#3815). A press that starts the run spends it
+    here, inside this request: the classification job is admitted with it and
+    only the job's id is recorded. It never rides into the background (#3437),
+    is never retained, and is never on the run's row or in a log; the driver
+    that follows only polls. Creek takes a key on classification only today --
+    the linkers join once it advertises keyed links
+    (Geoffe-Ga/Creek-Vault#2154). An over-long header is a 422, as on the
+    reading routes. Rate-limited per account at
     :data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a
     whole clustering pass.
     """
-    run = await start_or_join_bulk_import(
-        session,
+    press = BulkImportPress(
         user_id=user_id,
         batch_id=payload.batch_id,
         landed=payload.landed,
-        client=vault_client,
+        relay_key=vault.relay_key,
     )
+    run = await start_or_join_bulk_import(session, press, vault.client)
     return BulkImportCompleteResponse(run=_bulk_run_response(run))
 
 

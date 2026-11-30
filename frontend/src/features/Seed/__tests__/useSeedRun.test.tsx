@@ -623,3 +623,79 @@ describe('queueing another pick while one is going over (#3772)', () => {
     expect(result.current.batches[1]?.remaining).toBe(0);
   });
 });
+
+describe("asking about the owner's key (#3815)", () => {
+  test('asks before a pick starts a run, and the run carries the answer', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(true);
+  });
+
+  test('never asks for Intimate writing, which is never sent to a model', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    act(() => {
+      result.current.chooseClassification('intimate');
+    });
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).not.toHaveBeenCalled();
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+
+  test('a pick that joins the run going is not asked again', async () => {
+    const first = heldVaultReply();
+    mockFetch.mockReturnValueOnce(first.reply).mockReturnValue(vaultReply('accepted'));
+    getDocumentAsync
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('one.md')] })
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('two.md')] });
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    let one: Promise<void> = Promise.resolve();
+    await act(async () => {
+      one = result.current.choose();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(useUploadQueueStore.getState().isSending).toBe(true));
+    let two: Promise<void> = Promise.resolve();
+    await act(async () => {
+      two = result.current.choose();
+      await Promise.resolve();
+    });
+    first.release();
+    await act(async () => {
+      await Promise.all([one, two]);
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(true);
+  });
+
+  test('a "Not now" starts the run without the key', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+});

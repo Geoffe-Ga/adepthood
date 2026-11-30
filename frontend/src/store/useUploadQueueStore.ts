@@ -26,9 +26,14 @@
  * documents again under the run's own id -- and each end is announced once, as {@link UploadQueueDrain}, to
  * {@link onUploadQueueDrained} listeners and as `lastDrain`.
  *
+ * **The owner's key, per run (#3815).** A run that starts with the owner's yes
+ * to their own AI key is announced with `useKey`, so its one press may carry
+ * the key; a batch that joins a run going keeps that run's answer. The answer
+ * is held in the module's runtime, in memory, and never persisted.
+ *
  * **Signing out** empties the queue through the store registry, aborts the
- * request in flight, and announces nothing: that run belonged to an account
- * that has gone.
+ * request in flight, forgets every run's key answer, and announces nothing:
+ * that run belonged to an account that has gone.
  *
  * PRIVACY: the state holds ids, names and statuses only. The picked handles a
  * send or a retry needs are held in the module's runtime, never in the state,
@@ -85,6 +90,8 @@ export interface UploadQueueDrain {
   sent: number;
   /** How many of those landed. */
   landed: number;
+  /** Whether the owner said yes to their own key for this run (#3815). */
+  useKey?: boolean;
 }
 
 /** What the queue holds and offers. */
@@ -101,8 +108,16 @@ export interface UploadQueueState {
   runId: string | null;
   /** The last queue run's end, for a reader that was not listening. */
   lastDrain: UploadQueueDrain | null;
-  /** Queue documents as a new batch at `tier`; resolves when all of them settle. */
-  enqueue: (_documents: readonly PickedDocument[], _tier: JournalClassification) => Promise<void>;
+  /**
+   * Queue documents as a new batch at `tier`; resolves when all of them settle.
+   * `useKey` is the owner's answer about their key, for a batch that starts a
+   * new run; a batch that joins the run going keeps that run's answer.
+   */
+  enqueue: (
+    _documents: readonly PickedDocument[],
+    _tier: JournalClassification,
+    _useKey?: boolean,
+  ) => Promise<void>;
   /** Send again the held documents among `ids`; nothing while the queue is going. */
   retry: (_ids: readonly string[]) => Promise<void>;
   /** Stop one batch: what it has not sent settles as `cancelled`. */
@@ -138,6 +153,8 @@ interface QueueRuntime {
   sentThisRun: Set<string>;
   /** The id of the latest queue run, which a retry of it is sent under. */
   lastRunId: string | null;
+  /** Each run's answer about the owner's key (#3815), by run id; memory only. */
+  keyConsent: Map<string, boolean>;
 }
 
 function freshRuntime(): QueueRuntime {
@@ -153,6 +170,7 @@ function freshRuntime(): QueueRuntime {
     current: null,
     sentThisRun: new Set(),
     lastRunId: null,
+    keyConsent: new Map(),
   };
 }
 
@@ -268,7 +286,12 @@ function finishRun(rt: QueueRuntime, run: SeedRunState, runId: string): void {
     const status = run.items[id]?.status;
     if (status !== undefined && isLandedSeedStatus(status)) landed += 1;
   }
-  const drain: UploadQueueDrain = { runId, sent: rt.sentThisRun.size, landed };
+  const drain: UploadQueueDrain = {
+    runId,
+    sent: rt.sentThisRun.size,
+    landed,
+    useKey: rt.keyConsent.get(runId) === true,
+  };
   rt.pumping = false;
   rt.sentThisRun = new Set();
   set({ run, heldIds: new Set(rt.held.keys()), isSending: false, runId: null, lastDrain: drain });
@@ -308,13 +331,17 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
   return null;
 }
 
-/** Start a queue run if none is going and something waits to be sent. */
-function startRun(runId: string): void {
+/**
+ * Start a queue run if none is going and something waits to be sent. A run
+ * started with `useKey` keeps that answer; a retry passes none and keeps its own.
+ */
+function startRun(runId: string, useKey?: boolean): void {
   const rt = runtime;
   const first = rt.pumping ? null : selectNextQueued(get().run);
   if (first === null) return;
   rt.pumping = true;
   rt.lastRunId = runId;
+  if (useKey !== undefined) rt.keyConsent.set(runId, useKey);
   // Each run reads its vault afresh: a pause the last one ended in, or a gap it
   // widened, says nothing about the vault an hour later (#3853).
   rt.backpressure.reset();
@@ -345,6 +372,7 @@ function cancelIds(ids: readonly string[]): void {
 async function enqueueDocuments(
   documents: readonly PickedDocument[],
   tier: JournalClassification,
+  useKey = false,
 ): Promise<void> {
   if (documents.length === 0) return;
   const rt = runtime;
@@ -365,7 +393,7 @@ async function enqueueDocuments(
     batches: [...state.batches, batch],
   }));
   // A batch queued into a running queue joins its run; into an idle one, it starts a new run.
-  startRun(mintSeedRunId());
+  startRun(mintSeedRunId(), useKey);
   await whenSettled(ids);
 }
 
@@ -388,6 +416,7 @@ function resetQueue(): void {
   previous.session.abort();
   previous.current?.stop.abort();
   previous.held.clear();
+  previous.keyConsent.clear();
   set({ ...INITIAL_STATE });
 }
 

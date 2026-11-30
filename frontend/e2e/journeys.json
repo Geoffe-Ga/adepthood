@@ -1835,6 +1835,27 @@
     "coveredBy": "frontend/e2e/seed-settle-after-drain.browser.e2e.test.ts"
   },
   {
+    "id": "seed.upload-run-own-key",
+    "description": "Someone with their own AI key saved brings in a folder and is asked once, before the upload run starts, whether this upload may use that key (#3815). The question is asked only when a key is saved and GET /user/vault-key-vendors lists its vendor -- the storage that keeps the Corpus would spend it -- and never for writing kept at the Intimate tier. It names the vendor, says the writing in this upload goes there to be sorted and Intimate writing never does, and that the key pays, not BotMason messages; its buttons are 'Use my key' and 'Not now'. The answer is held in memory with the queue run (frontend/src/store/useUploadQueueStore.ts), never persisted, and forgotten on sign-out. The run's documents never carry the key either way. On 'Use my key' the run's one press, POST /corpus/import/complete, carries X-LLM-API-Key; the server (backend/src/services/vault_bulk_import_run.py) hands the pass on inside that request, so the classification job is admitted with the key and only its job id is committed on vaultpipelinerun; the key is relayed without being retained (forwarding_provider_key(retain=False)), is on no row and in no log, and the background driver only polls. A press that joins a run, a queued run and a run resumed by recovery spend no key. Linking takes no key until Creek advertises keyed links (Geoffe-Ga/Creek-Vault#2154). On 'Not now' nothing carries the key and a managed vault's keyword answer is refused (#3817), so the Corpus dashboard shows classification as 'Awaiting AI', never as done; that row's Retry asks again ('Use your own ... key to sort your writing?') and on a yes POST /vault/pipeline/stages/classify/run carries the key for that one classification. Pinned below the seam by backend/tests/test_corpus_import_complete_keyed.py (keyed admission inside the press, no key in any row, retained copy or log with encryption configured, keyless joins/resumes, 422 on an over-long header, the keyed classification Retry) and by the uploadRunKey, KeyConsentDialog, SeedCorpusScreenKeyConsent, useSeedRun, useUploadQueueStore, useVaultSettleStore and VaultPipelineTable suites. Covered across the seam by frontend/e2e/seed-upload-own-key.browser.e2e.test.ts: the lane owner saves an Anthropic key, the lane vault advertises request keys and its batch pipeline with jobs held; the dialog appears before anything is sent, fits 390x844 and 1280x720 with 44pt buttons; on 'Use my key' the vault's keyed ledger shows the key's digest on POST /v1/classifications and nothing else, the import went keyless and the one press carried the key. On 'Not now' with keyword sorting on, no request carries a key, the dashboard reads 'Awaiting AI' with the waiting line, Retry asks again and a yes delivers the key on one classification.",
+    "crosses": {
+      "screen": "frontend/src/features/Seed/SeedCorpusScreen.tsx",
+      "client": ["auth", "setTokenGetter", "corpus", "vault", "vaultRequestKeys"],
+      "routes": [
+        "POST /auth/login",
+        "GET /vault/connection",
+        "GET /user/vault-key-vendors",
+        "POST /corpus/import",
+        "POST /corpus/import/complete",
+        "GET /corpus/import/complete/{batch_id}",
+        "GET /vault/pipeline",
+        "POST /vault/pipeline/stages/{stage}/run"
+      ],
+      "tables": ["user", "vaultbulkimportrun", "vaultpipelinerun"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/seed-upload-own-key.browser.e2e.test.ts"
+  },
+  {
     "id": "corpus.bring-in-your-writing-needs-a-vault-first",
     "description": "A corpus lives in a vault (owner ruling on #3015), and since #3016 the server keeps nothing a vault-less account sends, so 'Bring in your writing' waits for a place to keep what comes in (#3017). In Settings the Your corpus group now leads with Where your writing lives; for an account GET /vault/connection says has nothing attached, the seed row keeps its name and icon but says where that place is set up, and opens Where your writing lives rather than the picker. Unknown -- a read still out, a read that failed, or a provider-managed vault answered with no address -- is never read as none and keeps the picker, with the server's vault_required as the backstop. The spec drives this unstubbed on a fresh lane account, which has no vault of its own and is not the deployment binding's owner. The Journal band (CTA 'Give your writing a place to live'), the Journal drawer's Corpus upload door and the seeding screen's own invitation take the same rule and are pinned in their component suites (VoiceReadinessBand, JournalEntryScreenDrawer, JournalShelfScreenDrawer, SeedCorpusScreen). The deployment binding's single owner has no connection row but is answered connected from the deployment source since #3608, so they keep the picker; that rule is pinned in vaultConnectionState and SeedCorpusScreen, and crossed at the seam by seed-folder-import.browser.e2e.test.ts, which drives that owner to the picker on the real answer.",
     "crosses": {

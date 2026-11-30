@@ -39,7 +39,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
+from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage, VaultProviderKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.creek_vault_pipeline import (
@@ -49,6 +49,7 @@ from services.creek_vault_pipeline import (
 )
 from services.creek_vault_pipeline_hold import vault_clears
 from services.creek_vault_pipeline_single import linker_prerequisites_met, queue_linker_alone
+from services.creek_vault_relay import forwarding_provider_key
 from services.vault_pipeline_run_now import RunNowRefusal, vault_cannot_take_a_pass
 
 
@@ -109,17 +110,25 @@ async def _start_stage(
     client: CreekVaultPipelineClient,
     user_id: int,
     stage: VaultPipelineStage,
+    relay_key: VaultProviderKey | None,
 ) -> RunNowRefusal | StageNowState:
-    """Queue ``stage`` for a vault that can take a pass, or say why not."""
+    """Queue ``stage`` for a vault that can take a pass, or say why not.
+
+    Only classification may spend ``relay_key``: it is admitted with the key
+    inside this request and relayed without being retained (#3815). A linker
+    never carries one, until Creek advertises keyed links
+    (Geoffe-Ga/Creek-Vault#2154).
+    """
     if await _stage_going(session, user_id, stage):
         return StageNowState.ALREADY_RUNNING
     if await pipeline_pass_in_flight(session, user_id):
         return RunNowRefusal.ALREADY_RUNNING
     if stage is not VaultPipelineStage.CLASSIFY:
         return await _start_linker(session, client, user_id, stage)
-    await drive_vault_pipeline(
-        session, client, user_id=user_id, trigger=VaultPipelineTrigger.ON_DEMAND_STAGE
-    )
+    with forwarding_provider_key(relay_key, retain=False):
+        await drive_vault_pipeline(
+            session, client, user_id=user_id, trigger=VaultPipelineTrigger.ON_DEMAND_STAGE
+        )
     return StageNowState.STARTED
 
 
@@ -128,16 +137,18 @@ async def run_vault_stage_now(
     client: CreekVaultPipelineClient,
     user_id: int,
     stage: VaultPipelineStage,
+    relay_key: VaultProviderKey | None = None,
 ) -> RunNowRefusal | StageNowState:
     """Queue ``stage`` alone for ``user_id``'s own vault, or say why not.
 
     A :class:`StageNowState` means the stage is going -- queued by this press
-    or already. Keyless: no relayed provider key is read here, so none rides
-    into the background.
+    or already. ``relay_key`` is the owner's key, when they agreed to it for
+    this press (#3815): a classification is admitted with it here, and only
+    its job id outlives the request. No key rides into the background.
     """
     async with hold_account(session, user_id):
         await ensure_account_live(session, user_id)
         cannot = await vault_cannot_take_a_pass(session, client, user_id)
         if cannot is not None:
             return cannot
-        return await _start_stage(session, client, user_id, stage)
+        return await _start_stage(session, client, user_id, stage, relay_key)

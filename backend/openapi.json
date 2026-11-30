@@ -17186,7 +17186,7 @@
     },
     "/corpus/import/complete": {
       "post": {
-        "description": "Weave a drained bulk upload into the vault's ontology, once, in the background.\n\nThe client presses this when its upload queue drains with at least one\ndocument landed, naming the run's ``upload_run`` id as ``batch_id``. The run\nis recorded and the request returns a 202 with it; a background driver\n(:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass\nto the durable pipeline -- classification (with Creek's Praxis pages), then\nembeddings, eddies and threads, past every stage's window -- and\nthen starts or joins the corpus sweep.\n\nPressing again joins the batch's run, so the press is idempotent; a\ndifferent batch pressed while one runs is queued behind it, so at most one\nruns per account, across workers. ``batch_id`` names no row: the lookup is\nscoped to the caller's own account, so there is no other account's run to\nreach. A vault that cannot be reached is a ``stopped`` run, not an error.\n\nKeyless: a relayed provider key never rides into the background (#3437), so\nthis route reads none. Rate-limited per account at\n:data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a\nwhole clustering pass.",
+        "description": "Weave a drained bulk upload into the vault's ontology, once, in the background.\n\nThe client presses this when its upload queue drains with at least one\ndocument landed, naming the run's ``upload_run`` id as ``batch_id``. The run\nis recorded and the request returns a 202 with it; a background driver\n(:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass\nto the durable pipeline -- classification (with Creek's Praxis pages), then\nembeddings, eddies and threads, past every stage's window -- and\nthen starts or joins the corpus sweep.\n\nPressing again joins the batch's run, so the press is idempotent; a\ndifferent batch pressed while one runs is queued behind it, so at most one\nruns per account, across workers. ``batch_id`` names no row: the lookup is\nscoped to the caller's own account, so there is no other account's run to\nreach. A vault that cannot be reached is a ``stopped`` run, not an error.\n\nThe optional ``X-LLM-API-Key`` is the owner's own key, sent only when they\nagreed to it for this upload (#3815). A press that starts the run spends it\nhere, inside this request: the classification job is admitted with it and\nonly the job's id is recorded. It never rides into the background (#3437),\nis never retained, and is never on the run's row or in a log; the driver\nthat follows only polls. Creek takes a key on classification only today --\nthe linkers join once it advertises keyed links\n(Geoffe-Ga/Creek-Vault#2154). An over-long header is a 422, as on the\nreading routes. Rate-limited per account at\n:data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a\nwhole clustering pass.",
         "operationId": "complete_corpus_import_corpus_import_complete_post",
         "parameters": [
           {
@@ -17203,6 +17203,23 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LLM-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Llm-Api-Key"
             }
           }
         ],
@@ -37281,7 +37298,7 @@
     },
     "/vault/pipeline/stages/{stage}/run": {
       "post": {
-        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.",
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification spends it,\ninside this request, and it is never retained.",
         "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
         "parameters": [
           {
@@ -37306,6 +37323,23 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LLM-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Llm-Api-Key"
             }
           }
         ],
