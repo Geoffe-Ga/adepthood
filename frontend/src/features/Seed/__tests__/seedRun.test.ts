@@ -378,6 +378,26 @@ describe('sending the ones that did not go again (#3556)', () => {
   });
 });
 
+describe('a run held for its connection or a session (#3868)', () => {
+  function started(): SeedRunState {
+    return seedRunReducer(withThreeQueued(), { type: 'start', id: 'a' });
+  }
+
+  test.each([
+    ['connection', 'connection_waiting'],
+    ['session', 'session_waiting'],
+  ] as const)('a %s hold holds the run, is still to go, and can go again', (cause, status) => {
+    const held = seedRunReducer(started(), { type: 'wait', id: 'a', cause });
+
+    expect(held.items.a?.status).toBe(status);
+    expect(selectNextQueued(held)).toBeNull();
+    expect(seedRunTally(held).remaining).toBe(3);
+    expect(isRetryableSeedStatus(status)).toBe(false);
+    expect(seedRunReducer(held, { type: 'start', id: 'a' }).items.a?.status).toBe('uploading');
+    expect(seedRunReducer(held, { type: 'cancel' }).items.a?.status).toBe('cancelled');
+  });
+});
+
 describe('a document waiting out a busy vault (#3770)', () => {
   function started(): SeedRunState {
     return seedRunReducer(withThreeQueued(), { type: 'start', id: 'a' });

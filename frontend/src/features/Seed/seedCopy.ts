@@ -38,6 +38,14 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   vault_catching_up:
     'Your Corpus is catching up, so this one is giving it a little room. It goes over ' +
     'by itself once your Corpus is answering again.',
+  // The run is paused for its connection (#3868): the device is offline, or
+  // nothing answered the last few documents. Not this document's doing, and it
+  // goes by itself once the connection is back.
+  connection_waiting:
+    "Waiting for your connection. This one goes over by itself as soon as it's back.",
+  // The session ended mid-run (#3868). Nothing of this one was kept, and it
+  // goes again once the person has signed back in.
+  session_waiting: 'Waiting for you to sign in again. This one goes over by itself once you have.',
   uploading: 'Going over now…',
   ingested: 'In your Corpus. It will show up in reflections from here on.',
   vault_unavailable:
@@ -284,6 +292,29 @@ export function seedUnconfirmedLine(tally: SeedRunTally): string | null {
 }
 
 /**
+ * The progress line for a run that is holding its next document, or null when
+ * it is not. The whole run's holds come first (#3868), then the vault's, then
+ * the pace's.
+ */
+function heldProgressLine(
+  paused: boolean,
+  waitingOnVault: boolean,
+  catchingUp: boolean,
+  waitingOn: SeedRunHold | null,
+): string | null {
+  if (waitingOn !== null) {
+    return waitingOn === 'session' ? SEED_SESSION_PROGRESS_LINE : SEED_CONNECTION_PROGRESS_LINE;
+  }
+  if (catchingUp) {
+    return SEED_CATCHING_UP_PROGRESS_LINE;
+  }
+  if (waitingOnVault) {
+    return SEED_VAULT_BUSY_PROGRESS_LINE;
+  }
+  return paused ? SEED_PAUSED_PROGRESS_LINE : null;
+}
+
+/**
  * How far along a run is while documents are still going over. Null once
  * nothing is waiting, because a finished run has {@link seedSummaryLine} to
  * say what became of it.
@@ -298,18 +329,14 @@ export function seedProgressLine(
   paused = false,
   waitingOnVault = false,
   catchingUp = false,
+  waitingOn: SeedRunHold | null = null,
 ): string | null {
   if (tally.remaining === 0) {
     return null;
   }
-  if (catchingUp) {
-    return SEED_CATCHING_UP_PROGRESS_LINE;
-  }
-  if (waitingOnVault) {
-    return SEED_VAULT_BUSY_PROGRESS_LINE;
-  }
-  if (paused) {
-    return SEED_PAUSED_PROGRESS_LINE;
+  const held = heldProgressLine(paused, waitingOnVault, catchingUp, waitingOn);
+  if (held !== null) {
+    return held;
   }
   // Skipped files were never going to be sent, so the position counts only
   // what is sent or was meant to be (#3771).
@@ -317,6 +344,21 @@ export function seedProgressLine(
   const settled = sendable - tally.remaining;
   return `Sending ${settled + 1} of ${sendable}…`;
 }
+
+/** What the whole run is held for, beyond the vault and the pace (#3868). */
+export type SeedRunHold = 'connection' | 'session';
+
+/**
+ * The progress line while the run waits for its connection (#3868): the device
+ * is offline or the relay stopped answering. Nothing failed, and the run
+ * carries on by itself.
+ */
+export const SEED_CONNECTION_PROGRESS_LINE =
+  "Waiting for your connection. The rest go over by themselves once it's back…";
+
+/** The progress line while the run waits for the person to sign back in (#3868). */
+export const SEED_SESSION_PROGRESS_LINE =
+  'Waiting for you to sign in again. The rest go over by themselves once you have…';
 
 /**
  * The progress line while the next document is held for a moment (#3556), so

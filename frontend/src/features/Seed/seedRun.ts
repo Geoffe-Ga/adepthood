@@ -151,15 +151,27 @@ export type SettledSeedStatus = VaultSeedStatus | CorpusSeedStatus | LocalSeedSt
  * lengthening pause before sending the same document again, or the whole run
  * has paused until a cheap check finds the vault answering again. Nothing of
  * it is in flight, and nothing about it has failed.
+ *
+ * `connection_waiting` and `session_waiting` hold the whole run (#3868): the
+ * device is offline or the relay stopped answering, or the session ended and
+ * the person has not signed back in. The document goes, by itself, once that
+ * clears, and every document behind it stays `queued`.
  */
 export type SeedItemStatus =
-  'queued' | 'waiting' | 'vault_waiting' | 'vault_catching_up' | 'uploading' | SettledSeedStatus;
+  | 'queued'
+  | 'waiting'
+  | 'vault_waiting'
+  | 'vault_catching_up'
+  | 'connection_waiting'
+  | 'session_waiting'
+  | 'uploading'
+  | SettledSeedStatus;
 
 /**
- * What a held document is waiting on: the upload pace, a busy vault (#3770), or
- * a vault that is catching up (#3852).
+ * What a held document is waiting on: the upload pace, a busy vault (#3770), a
+ * vault that is catching up (#3852), its connection, or a session (#3868).
  */
-export type SeedWaitCause = 'pace' | 'vault' | 'catching_up';
+export type SeedWaitCause = 'pace' | 'vault' | 'catching_up' | 'connection' | 'session';
 
 /** The per-document working record. */
 export interface SeedItem {
@@ -303,11 +315,19 @@ const UNSETTLED_STATUSES: readonly SeedItemStatus[] = [
   'waiting',
   'vault_waiting',
   'vault_catching_up',
+  'connection_waiting',
+  'session_waiting',
   'uploading',
 ];
 
 /** The holds a document can sit in between attempts. */
-const HELD_STATUSES: readonly SeedItemStatus[] = ['waiting', 'vault_waiting', 'vault_catching_up'];
+const HELD_STATUSES: readonly SeedItemStatus[] = [
+  'waiting',
+  'vault_waiting',
+  'vault_catching_up',
+  'connection_waiting',
+  'session_waiting',
+];
 
 /** Whether a document is held between attempts: on the pace, a busy vault, or one catching up. */
 function isHeld(status: SeedItemStatus | undefined): boolean {
@@ -319,6 +339,8 @@ const HELD_STATUS_BY_CAUSE: Readonly<Record<SeedWaitCause, SeedItemStatus>> = {
   pace: 'waiting',
   vault: 'vault_waiting',
   catching_up: 'vault_catching_up',
+  connection: 'connection_waiting',
+  session: 'session_waiting',
 };
 
 /** Whether a status is terminal — nothing further will happen to the document. */
