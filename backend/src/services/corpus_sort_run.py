@@ -70,6 +70,7 @@ from services import corpus_backfill, corpus_vault_sort
 from services.corpus_backfill import BackfillOutcome
 from services.corpus_consent import load_consent, standing_consent_change
 from services.corpus_ingest import INGEST_SOURCE
+from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import keyless_context
 from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus
 from services.privacy_suspension import external_ai_suspended
@@ -110,6 +111,9 @@ FAULT_EVENT: Final[str] = "corpus_sort_run_fault"
 #: Written when the account barrier refused to order a run's egress (its lock
 #: connection would not open), naming the run it ended (#3675).
 ORDERING_REFUSED_EVENT: Final[str] = "corpus_sort_run_ordering_refused"
+#: Written when recovery set a run aside because its account's vault client
+#: could not be resolved, naming the run and the error class only (#3904).
+UNRESOLVED_EVENT: Final[str] = "corpus_sort_run_set_aside_unresolved"
 
 #: Builds a vault client for an account, for a run resumed off any request.
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultClient]]
@@ -345,15 +349,16 @@ def _is_live(run: CorpusSortRun, now: datetime) -> bool:
     return run.heartbeat_at is not None and ensure_aware(run.heartbeat_at) > now - STALE_AFTER
 
 
-async def _claim(session: AsyncSession, run_id: int) -> str | None:
+async def _claim(session: AsyncSession, run_id: int, now: datetime | None = None) -> str | None:
     """Take over a running row whose lease is free or stale; the new token, or ``None``.
 
     A compare-and-swap, so two claimants racing for one orphan cannot both win.
     The staleness test runs in SQL only: the ORM's default "evaluate" sync would
     re-run it in Python against loaded rows, and SQLite reads them back naive.
+    ``now`` is the claimant's clock, the wall clock unless one is injected.
     """
     owner = _new_owner()
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) if now is None else now
     result = await session.execute(
         update(CorpusSortRun)
         .where(
@@ -667,43 +672,56 @@ async def _drive(
 
 
 async def resume_corpus_sort_runs(
-    factory: async_sessionmaker[AsyncSession], resolve_client: VaultClientResolver
+    factory: async_sessionmaker[AsyncSession],
+    resolve_client: VaultClientResolver,
+    *,
+    now: datetime | None = None,
 ) -> None:
     """Claim and restart every running row whose driver has gone stale.
 
     Called on the recovery loop, so a run a deploy interrupted finishes without
     anybody pressing Sort again. A row another worker is still driving has a
     fresh heartbeat and is left alone; two workers racing for one orphan meet in
-    :func:`_claim`'s compare-and-swap, and only one starts a driver.
+    :func:`_claim`'s compare-and-swap, and only one starts a driver. ``now`` is
+    the tick's clock, the wall clock unless one is injected.
+
+    A run whose account's vault client cannot be resolved is set aside alone
+    (#3904): the rest of the batch still starts this tick, and the lease just
+    stamped on it, which no driver beats, keeps it out of recovery until it goes
+    stale again.
     """
+    tick = datetime.now(UTC) if now is None else now
     async with factory() as session:
         result = await session.execute(
-            select(CorpusSortRun).where(
+            select(col(CorpusSortRun.id), col(CorpusSortRun.user_id)).where(
                 col(CorpusSortRun.state) == SortRunState.RUNNING.value,
                 or_(
                     col(CorpusSortRun.heartbeat_at).is_(None),
-                    col(CorpusSortRun.heartbeat_at) <= datetime.now(UTC) - STALE_AFTER,
+                    col(CorpusSortRun.heartbeat_at) <= tick - STALE_AFTER,
                 ),
             )
         )
-        for run in result.scalars().all():
-            await _resume_one(session, factory, run, resolve_client)
+        for run_id, user_id in result.all():
+            await _resume_one(session, factory, resolve_client, (run_id, user_id), tick)
 
 
 async def _resume_one(
     session: AsyncSession,
     factory: async_sessionmaker[AsyncSession],
-    run: CorpusSortRun,
     resolve_client: VaultClientResolver,
+    run: tuple[int, int],
+    now: datetime,
 ) -> None:
-    """Claim one stale run and start its driver, if this worker wins the claim."""
-    if run.id is None:
-        return
-    owner = await _claim(session, run.id)
+    """Claim one stale run, by id and account, and start its driver if this worker wins."""
+    run_id, user_id = run
+    owner = await _claim(session, run_id, now)
     if owner is None:
         return
-    client = await resolve_client(session, run.user_id)
-    _spawn(factory, run.id, owner, client)
+    client = await resolve_or_set_aside(
+        resolve_client, session, run_id=run_id, user_id=user_id, event=UNRESOLVED_EVENT
+    )
+    if client is not None:
+        _spawn(factory, run_id, owner, client)
 
 
 async def wait_for_corpus_sort_tasks() -> None:

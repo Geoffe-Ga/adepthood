@@ -18,18 +18,29 @@ The run keeps the claim the scan just stamped on it. Nobody heartbeats that
 claim, so it goes stale after the scan's own horizon and the row is offered
 again then -- a retry every stale horizon rather than every tick, with no
 schema of its own and nothing to clean up once the account's vault is fixed.
+
+The corpus-sort and bulk-import recovery loops had the same shape and take the
+same containment (#3904): :func:`unresolved_run_client` wraps whichever resolver
+they hold, and each loop logs its own event through :func:`log_unresolved`. A
+run they set aside keeps the lease the loop just stamped, which nobody beats,
+so it too comes back once per stale horizon. The resolver's error is named by
+:func:`telemetry_safety.exception_type_name`, module-qualified as a traceback
+would print it.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from telemetry_safety import exception_type_name
+
 if TYPE_CHECKING:
-    from domain.creek_vault import CreekVaultPipelineClient
+    from domain.creek_vault import CreekVaultClient, CreekVaultPipelineClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +59,17 @@ class RunClientUnresolvedError(Exception):
         self.error = error
 
 
+@contextmanager
+def unresolved_run_client(*, run_id: int, user_id: int) -> Iterator[None]:
+    """Turn a failure resolving ``user_id``'s client for ``run_id`` into one naming the run."""
+    try:
+        yield
+    except Exception as failure:
+        raise RunClientUnresolvedError(
+            run_id=run_id, user_id=user_id, error=exception_type_name(failure)
+        ) from failure
+
+
 async def resolve_run_client(
     resolve: Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]],
     session: AsyncSession,
@@ -56,18 +78,37 @@ async def resolve_run_client(
     user_id: int,
 ) -> CreekVaultPipelineClient:
     """Resolve ``user_id``'s client for ``run_id``; any failure names only the run."""
-    try:
+    with unresolved_run_client(run_id=run_id, user_id=user_id):
         return await resolve(session, user_id)
-    except Exception as failure:
-        raise RunClientUnresolvedError(
-            run_id=run_id, user_id=user_id, error=type(failure).__name__
-        ) from failure
 
 
-def log_unresolved(unresolved: RunClientUnresolvedError) -> None:
-    """Say, by id, which run was set aside and what kind of error held it back."""
+async def resolve_or_set_aside(
+    resolve: Callable[[AsyncSession, int], Awaitable[CreekVaultClient]],
+    session: AsyncSession,
+    *,
+    run_id: int,
+    user_id: int,
+    event: str,
+) -> CreekVaultClient | None:
+    """Resolve a recovered run's client, or set the run aside as ``event`` and answer ``None``.
+
+    The recovery loops' own door (#3904): a failure rolls back whatever the
+    resolver left open on ``session``, so the loop can go on to its next run,
+    and is logged by id only.
+    """
+    try:
+        with unresolved_run_client(run_id=run_id, user_id=user_id):
+            return await resolve(session, user_id)
+    except RunClientUnresolvedError as unresolved:
+        await session.rollback()
+        log_unresolved(unresolved, event)
+        return None
+
+
+def log_unresolved(unresolved: RunClientUnresolvedError, event: str = UNRESOLVED_EVENT) -> None:
+    """Say, as ``event`` and by id, which run was set aside and what kind of error held it back."""
     _LOGGER.warning(
-        UNRESOLVED_EVENT,
+        event,
         extra={
             "run_id": unresolved.run_id,
             "user_id": unresolved.user_id,
