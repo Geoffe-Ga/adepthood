@@ -232,6 +232,14 @@ export function canTryToFix(answer: VaultPipeline): boolean {
 }
 
 /**
+ * The name a receipt keeps for a Seed row: the file's own, never the folder
+ * path the row is named by within a folder import.
+ */
+export function receiptFilenameOf(rowName: string): string {
+  return rowName.slice(rowName.lastIndexOf('/') + 1);
+}
+
+/**
  * The folder a Seed row's file landed in, or null when it cannot honestly be said.
  *
  * A row is named by its file, or by its path within a folder import; a receipt
@@ -244,7 +252,7 @@ export function landedFolderFor(
   receipts: readonly UploadReceipt[],
   rowName: string,
 ): string | null {
-  const filename = rowName.slice(rowName.lastIndexOf('/') + 1);
+  const filename = receiptFilenameOf(rowName);
   const folders = new Set<string>();
   for (const receipt of receipts) {
     if (receipt.filename !== filename || !receiptLanded(receipt)) continue;

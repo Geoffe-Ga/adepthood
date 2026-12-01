@@ -12662,7 +12662,7 @@
       },
       "VaultPipelineTotalsResponse": {
         "additionalProperties": false,
-        "description": "Whole-account counts that no page of ``recent_uploads`` can give (#3795).\n\n``sent`` maps every outcome a receipt may carry (``accepted`` and the ways\na file was not) to how many of the account's receipts carry it, zeros\nincluded. It does not depend on ``limit`` or ``before``.",
+        "description": "Whole-account counts that no page of ``recent_uploads`` can give (#3795).\n\n``sent`` maps every outcome a receipt may carry (``accepted`` and the ways\na file was not) to how many of the account's documents stand at it, zeros\nincluded. A document sent more than once counts once, by its newest\nreceipt (#3883). It does not depend on ``limit`` or ``before``.",
         "properties": {
           "sent": {
             "additionalProperties": {

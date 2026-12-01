@@ -20,7 +20,8 @@ error and not an outage.
 
 **Whole-corpus totals (#3795).** Receipts come a page at a time and Creek's
 documents are clamped to its newest 200, so neither list can count a corpus.
-``totals.sent`` is one grouped query over every receipt of the account, and
+``totals.sent`` is one grouped query over every document of the account --
+each counted once, by its newest receipt (#3883) -- and
 ``vault.stage_totals`` is Creek's own per-stage count, which contract 0.37
 adds to the same read. 0.37 is declared the way 0.34 is -- on this call only,
 to a vault whose handshake lists it -- and a vault that lists only 0.34 is
@@ -42,6 +43,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
+from sqlmodel.sql.expression import Select
 
 from domain.creek_vault import (
     CreekCapability,
@@ -134,17 +136,35 @@ async def _receipts(session: AsyncSession, user_id: int, page: ReceiptPage) -> l
     return list(result.scalars().all())
 
 
-async def _sent_totals(session: AsyncSession, user_id: int) -> dict[str, int]:
-    """How many receipts this account has per outcome, over all of them, zeros included.
+def sent_totals_statement(user_id: int) -> Select[tuple[str, int]]:
+    """How many of the account's documents stand at each outcome, by their newest receipt.
 
-    One grouped query scoped to ``user_id``; no page bounds it.
+    A receipt is written for every settled attempt and never updated (#3883),
+    so one document re-imported or resent has several. Its ``external_id`` is
+    the document; the receipt with the highest id among those is where it
+    stands now. Both steps read this account's slice of
+    :data:`~models.upload_receipt.ACCOUNT_RECEIPTS_INDEX`, never the whole table.
     """
-    result = await session.execute(
-        select(col(UploadReceipt.vault_status), func.count().label("receipts"))
+    newest = (
+        select(func.max(col(UploadReceipt.id)))
         .where(col(UploadReceipt.user_id) == user_id)
+        .group_by(col(UploadReceipt.external_id))
+    )
+    return (
+        select(col(UploadReceipt.vault_status), func.count().label("documents"))
+        .where(col(UploadReceipt.user_id) == user_id)
+        .where(col(UploadReceipt.id).in_(newest))
         .group_by(col(UploadReceipt.vault_status))
     )
-    counted: dict[str, int] = {row.vault_status: row.receipts for row in result.all()}
+
+
+async def _sent_totals(session: AsyncSession, user_id: int) -> dict[str, int]:
+    """How many documents this account sent per outcome, over all of them, zeros included.
+
+    Scoped to ``user_id``; no page bounds it.
+    """
+    result = await session.execute(sent_totals_statement(user_id))
+    counted: dict[str, int] = {row.vault_status: row.documents for row in result.all()}
     return {status: counted.get(status, 0) for status in RECEIPT_VAULT_STATUSES}
 
 

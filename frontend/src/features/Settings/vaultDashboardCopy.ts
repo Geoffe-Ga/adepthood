@@ -34,6 +34,10 @@ export const VAULT_DASHBOARD_NOT_CONNECTED =
 export const VAULT_DASHBOARD_OPEN_SETTINGS = 'Where your writing lives';
 export const VAULT_DASHBOARD_NOTHING_YET =
   'Nothing has come in yet. When you bring in writing you already have, each file will show here with where it landed.';
+/** Under "What came in" while older files remain: the next page, on request (#3883). */
+export const VAULT_UPLOADS_SHOW_EARLIER = 'Show earlier files';
+export const VAULT_UPLOADS_EARLIER_FAILED =
+  "Earlier files didn't load just now. Try again in a moment.";
 export const VAULT_DASHBOARD_NO_PASSES = 'No passes over your Corpus are recorded here yet.';
 export const VAULT_DASHBOARD_READ_FAILURE =
   "The page for your Corpus didn't load just now. Your writing is safe; try again in a moment.";
@@ -519,7 +523,7 @@ export function filesOfLine(count: number, outOf: number): string {
   return `${grouped(count)} of ${grouped(outOf)} ${outOf === 1 ? 'file' : 'files'}`;
 }
 
-/** "1,240 of 1,243 files landed", over every file the account sent. */
+/** "1,240 of 1,243 files landed", over every document the account sent, each counted once. */
 export function sentLandedLine(landed: number, total: number): string {
   return `${filesOfLine(landed, total)} landed`;
 }

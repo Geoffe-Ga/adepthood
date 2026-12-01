@@ -204,8 +204,9 @@ class VaultPipelineTotalsResponse(BaseModel):
     """Whole-account counts that no page of ``recent_uploads`` can give (#3795).
 
     ``sent`` maps every outcome a receipt may carry (``accepted`` and the ways
-    a file was not) to how many of the account's receipts carry it, zeros
-    included. It does not depend on ``limit`` or ``before``.
+    a file was not) to how many of the account's documents stand at it, zeros
+    included. A document sent more than once counts once, by its newest
+    receipt (#3883). It does not depend on ``limit`` or ``before``.
     """
 
     model_config = _CLOSED

@@ -1,12 +1,12 @@
 /* eslint-env jest */
 /* global describe, test, expect, afterEach, beforeEach, jest */
 
-const mockPipeline = jest.fn<Promise<VaultPipeline>, []>();
+const mockPipeline = jest.fn<Promise<VaultPipeline>, [VaultPipelineQuery?]>();
 let mockFocused = true;
 
 jest.mock('@/api', () => {
   const actual = jest.requireActual<Record<string, unknown>>('@/api');
-  return { ...actual, vault: { pipeline: () => mockPipeline() } };
+  return { ...actual, vault: { pipeline: (query?: VaultPipelineQuery) => mockPipeline(query) } };
 });
 
 jest.mock('@react-navigation/native', () => {
@@ -34,11 +34,13 @@ import {
   VAULT_DASHBOARD_TITLE,
   VAULT_DASHBOARD_UNREACHABLE,
   VAULT_UPDATE_NEEDED,
+  VAULT_UPLOADS_EARLIER_FAILED,
+  VAULT_UPLOADS_SHOW_EARLIER,
   WRITERLESS_LINE,
 } from '../vaultDashboardCopy';
 import VaultDashboardScreen, { VAULT_DASHBOARD_POLL_INTERVAL_MS } from '../VaultDashboardScreen';
 
-import type { VaultPipeline } from '@/api';
+import type { VaultPipeline, VaultPipelineQuery } from '@/api';
 import { touchTarget } from '@/design/tokens';
 import { setActiveUser } from '@/storage/userScope';
 import { resetAllStores } from '@/store/registry';
@@ -628,5 +630,61 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     );
     expect(within(screen.getByTestId('corpus-stage-done-1')).UNSAFE_getByType(Check)).toBeTruthy();
     expect(screen.queryByTestId('corpus-stage-left-1')).toBeNull();
+  });
+});
+
+describe('VaultDashboardScreen every receipt (#3883)', () => {
+  const newest = pipelineAnswer({
+    recent_uploads: [receipt({ id: 7, filename: 'newest.md' })],
+    next_before: 7,
+  });
+  const earlier = pipelineAnswer({
+    recent_uploads: [receipt({ id: 3, filename: 'earlier.md' })],
+    next_before: null,
+  });
+
+  test('"Show earlier files" reads the next page into the list, and goes once none are left', async () => {
+    mockPipeline.mockImplementation((query) =>
+      Promise.resolve(query?.before === undefined ? newest : earlier),
+    );
+    const screen = await renderScreen();
+    await screen.findByText('newest.md');
+    expect(screen.queryByText('earlier.md')).toBeNull();
+
+    const more = screen.getByTestId('vault-uploads-show-earlier');
+    expect(more).toHaveTextContent(VAULT_UPLOADS_SHOW_EARLIER);
+    fireEvent.press(more);
+
+    await screen.findByText('earlier.md');
+    expect(mockPipeline).toHaveBeenLastCalledWith({ before: 7 });
+    expect(screen.getByText('newest.md')).toBeTruthy();
+    expect(screen.queryByTestId('vault-uploads-show-earlier')).toBeNull();
+  });
+
+  test('offers nothing more when the newest page is every receipt there is', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer());
+    const screen = await renderScreen();
+    await screen.findByTestId('vault-dashboard-uploads');
+
+    expect(screen.queryByTestId('vault-uploads-show-earlier')).toBeNull();
+  });
+
+  test('an earlier page that fails says so, and the button asks again', async () => {
+    mockPipeline.mockImplementation((query) =>
+      query?.before === undefined ? Promise.resolve(newest) : Promise.reject(new Error('offline')),
+    );
+    const screen = await renderScreen();
+    fireEvent.press(await screen.findByTestId('vault-uploads-show-earlier'));
+
+    expect(await screen.findByTestId('vault-uploads-earlier-failed')).toHaveTextContent(
+      VAULT_UPLOADS_EARLIER_FAILED,
+    );
+    mockPipeline.mockImplementation((query) =>
+      Promise.resolve(query?.before === undefined ? newest : earlier),
+    );
+    fireEvent.press(screen.getByTestId('vault-uploads-show-earlier'));
+
+    await screen.findByText('earlier.md');
+    expect(screen.queryByTestId('vault-uploads-earlier-failed')).toBeNull();
   });
 });
