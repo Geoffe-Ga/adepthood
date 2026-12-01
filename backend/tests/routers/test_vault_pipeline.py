@@ -45,6 +45,7 @@ from sqlmodel import col, select
 
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
+from domain.vault_model_only import PRAXIS_BY_MODEL_SINCE_MINOR
 from main import app
 from models.upload_receipt import UploadReceipt
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -751,12 +752,17 @@ async def test_a_refused_file_types_receipt_reads_back_on_the_dashboard(
 # --- whole-corpus totals (#3795) --------------------------------------------
 
 
-def _totalled_creek() -> _Creek:
-    """A Creek on contract 0.37: it lists the minor and answers with totals."""
-    return _Creek(
-        _read(_TOTALLED_SLICE / "pipeline-status" / "success.json"),
-        handshake=_read(_TOTALLED_SLICE / "examples" / "capabilities" / "success.json"),
-    )
+def _totalled_creek(*, praxis_by_model: bool = True) -> _Creek:
+    """A Creek that lists 0.37 and answers with totals.
+
+    By default it also lists :data:`PRAXIS_BY_MODEL_SINCE_MINOR`, as a vault
+    whose praxis is the model's alone does; ``praxis_by_model=False`` is the
+    published 0.37 handshake as it stands, whose ``praxis_scanned`` is keyword-made.
+    """
+    handshake = _read(_TOTALLED_SLICE / "examples" / "capabilities" / "success.json")
+    if praxis_by_model:
+        handshake["supported_contract_minors"].insert(0, PRAXIS_BY_MODEL_SINCE_MINOR)
+    return _Creek(_read(_TOTALLED_SLICE / "pipeline-status" / "success.json"), handshake=handshake)
 
 
 @pytest.mark.asyncio
@@ -903,11 +909,64 @@ async def test_a_vault_listing_0_37_is_asked_at_0_37_and_answers_stage_totals(
         "partial": _PUBLISHED_DOCUMENTS,
         "failed": 0,
     }
+    assert stage_totals["stages"][2] == {
+        "stage": "praxis_scanned",
+        "covered": _PUBLISHED_DOCUMENTS,
+        "partial": 0,
+        "failed": 0,
+    }
     assert len(body["vault"]["folders"]) > 0
-    assert len(body["vault"]["documents"]) == 1
+    (document,) = body["vault"]["documents"]
+    assert "praxis_scanned" in [stage["stage"] for stage in document["stages"]]
     (status_call,) = creek.status_calls()
     assert status_call.headers["X-Creek-Contract-Version"] == _TOTALS_MINOR
     assert creek.non_reads() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("totalled", [True, False], ids=["0.37", "0.34"])
+async def test_a_vault_whose_praxis_is_keyword_made_never_shows_praxis_as_done(
+    async_client: AsyncClient, serve: Callable[[_Creek], None], *, totalled: bool
+) -> None:
+    """Below 0.43 ``praxis_scanned`` is Creek's keyword detector: off the trail and the totals.
+
+    The wire stamps the document's praxis stage ok and counts it over every
+    document; neither reaches the answer, and every other stage does (#3895).
+    """
+    headers, _user_id = await signup(async_client, f"pipeline_keyword_praxis_{totalled}")
+    creek = _totalled_creek(praxis_by_model=False) if totalled else _Creek()
+    assert isinstance(creek.body, dict)
+    (wire_document,) = creek.body["documents"]
+    assert {"outcome": "ok", "stage": "praxis_scanned"} in [
+        {"outcome": stage["outcome"], "stage": stage["stage"]} for stage in wire_document["stages"]
+    ]
+    minors = creek.handshake["supported_contract_minors"]
+    assert isinstance(minors, list)
+    assert PRAXIS_BY_MODEL_SINCE_MINOR not in minors
+    serve(creek)
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    vault = response.json()["vault"]
+    (document,) = vault["documents"]
+    assert [stage["stage"] for stage in document["stages"]] == [
+        "ingested",
+        "classified",
+        "linked:eddies",
+    ]
+    if totalled:
+        assert [row["stage"] for row in vault["stage_totals"]["stages"]] == [
+            "ingested",
+            "classified",
+            "linked:embeddings",
+            "linked:eddies",
+            "linked:threads",
+        ]
+    else:
+        assert vault["stage_totals"] is None
+    assert "praxis_scanned" not in response.text
 
 
 @pytest.mark.asyncio

@@ -199,8 +199,10 @@ class VaultStageTotals:
 
     ``documents`` counts every upload document, whatever its tier and whatever
     limit the read named. ``stages`` holds one row per
-    :class:`VaultDocumentStage`, in pipeline order, zero rows included. Counts
-    only: no filename, id or path.
+    :class:`VaultDocumentStage`, in pipeline order, zero rows included -- less
+    ``praxis_scanned`` when the read is from a vault whose praxis is
+    keyword-made, where the dashboard drops that stage (#3895). Counts only: no
+    filename, id or path.
     """
 
     documents: int
