@@ -308,7 +308,8 @@ async def _start_if_its_turn(
 
 
 #: What joining a batch's run does, by the state it is in. A finished run is
-#: simply answered.
+#: simply answered: a repeated press of one drain is that drain's press. A
+#: retry that landed more is pressed as a drain of its own, a new batch (#3870).
 _JOINERS: Final = {
     BulkImportRunState.RUNNING.value: _take_over,
     BulkImportRunState.QUEUED.value: _start_if_its_turn,
