@@ -37,6 +37,7 @@ import {
 import { CORPUS_GROUP_TITLE } from './corpusConsentCopy';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
 import { refreshVaultPipeline, useVaultPipeline } from './useVaultPipeline';
+import { refreshVaultPraxis } from './useVaultPraxis';
 import {
   batchCountsLine,
   batchHeading,
@@ -87,6 +88,7 @@ import {
   type VaultArea,
 } from './vaultDashboardModel';
 import { PassTable } from './VaultPipelineTable';
+import { VaultPraxisSection } from './VaultPraxisSection';
 
 import type { VaultDocument, VaultFolder, VaultPipeline } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
@@ -117,7 +119,11 @@ import { detectDeviceTimezone } from '@/utils/dateUtils';
 export const VAULT_DASHBOARD_POLL_INTERVAL_MS = 10_000;
 
 interface DashboardNavigation {
-  navigate?: (_screen: keyof RootStackParamList) => void;
+  navigate?: <Screen extends keyof RootStackParamList>(
+    ..._args: undefined extends RootStackParamList[Screen]
+      ? [Screen] | [Screen, RootStackParamList[Screen]]
+      : [Screen, RootStackParamList[Screen]]
+  ) => void;
 }
 
 /** A ref that reads ``true`` while the component is mounted. */
@@ -138,6 +144,7 @@ function useFocusRead(): { reading: boolean; read: () => void } {
   const mounted = useMounted();
   const read = useCallback(() => {
     setReading(true);
+    void refreshVaultPraxis();
     void refreshVaultPipeline().then(() => {
       if (mounted.current) setReading(false);
     });
@@ -696,6 +703,9 @@ const DashboardBody = ({
   <>
     <VaultReachNotice answer={answer} navigation={navigation} waking={waking} />
     <CreekSection answer={answer} />
+    <VaultPraxisSection
+      onOpen={(praxisId) => navigation?.navigate?.('VaultPraxisPage', { praxisId })}
+    />
     <CorpusTotalsSection answer={answer} />
     <UploadsSection answer={answer} navigation={navigation} />
     <DocumentsSection answer={answer} />

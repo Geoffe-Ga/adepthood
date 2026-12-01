@@ -96,6 +96,12 @@ jest.mock('@/features/Settings/VaultDashboardScreen', () => {
   const { Text } = require('react-native');
   return () => <Text>VaultDashboardScreen</Text>;
 });
+// One Praxis page (#3908) reads its id from ``route.params``, which this
+// pass-through navigator does not supply.
+jest.mock('@/features/Settings/VaultPraxisPageScreen', () => {
+  const { Text } = require('react-native');
+  return () => <Text>VaultPraxisPageScreen</Text>;
+});
 jest.mock('@/navigation/BottomTabs', () => {
   const { Text } = require('react-native');
   return () => <Text>BottomTabs</Text>;

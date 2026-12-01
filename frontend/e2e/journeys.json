@@ -1793,6 +1793,26 @@
     "coveredBy": "frontend/e2e/vault-dashboard-stage-rows.browser.e2e.test.ts"
   },
   {
+    "id": "vault.dashboard-praxis-pages",
+    "description": "A writer opens \"Your Corpus\" and, under What has been done with your Corpus, reads Praxis in your Corpus (#3908): every Praxis page their Corpus admits, grouped by cadence (Daily, Seasonal, Situational, in that order, an empty cadence left out), each row a touch target at least 44px tall naming the page's title, its kind and lifecycle in words (Habit · Proposed), its excerpt, and -- on a page where either judgment (whether its source is a practice, or how often it is reviewed) is not provably the model's -- the label 'Found by keyword matching, not by the model'. One summary line counts the pages and, apart, how many a keyword table made ('2 pages · 1 found by keyword matching, not by the model'), so nothing keyword-made is presented as the model's. Pressing a row opens the page: its kind, the keyword label when it applies, its markdown, and what it was drawn from, where a source that is one of the writer's own live journal entries opens that entry and any other source is shown by its title alone. The server reads Creek's GET /v1/praxis and GET /v1/praxis/{praxis_id} (contract 0.49) through the caller's own resolved vault, declaring 0.49 and the personal ceiling only to a vault whose handshake advertises praxis and lists 0.49; a source's journal-entry link is kept only when the server finds that id among the caller's own live entries. Covered across the seam by frontend/e2e/vault-dashboard-praxis.browser.e2e.test.ts: the lane vault is armed with POST /__lane/advertise-praxis and serves Creek's vendored 0.49 praxis success cell, its model-made page's source re-addressed to the journal entry the spec writes through POST /journal/ and PATCH /journal/{entry_id}; the spec reads the GET /vault/praxis answer the screen itself read, the groups, the summary, the keyword label on the keyword page only, the row heights, the ledger's 0.49 and personal declaration, opens the model-made page to its markdown, follows its source to the entry, and reads 404 praxis_not_available for an id the vault refuses. With the read withdrawn, the same screen shows no Praxis list, the stage table stands as before, and the vault is asked nothing. Below the seam: backend/tests/test_creek_contract_0_49_praxis.py (vendored snapshot, gate, strict parse, refusals), backend/tests/routers/test_vault_praxis.py (states, links, refusals), the cross-tenant test in backend/tests/security/test_idor.py, and VaultPraxisSection.test.tsx, VaultPraxisPageScreen.test.tsx, vaultPraxisModel.test.ts and vaultPraxis-api.test.ts. The page screen's not-available, unreachable and failed states are pinned by VaultPraxisPageScreen.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/VaultPraxisSection.tsx",
+      "client": ["auth", "setTokenGetter", "vault"],
+      "routes": [
+        "POST /auth/login",
+        "GET /vault/connection",
+        "GET /vault/pipeline",
+        "GET /vault/praxis",
+        "GET /vault/praxis/{praxis_id}",
+        "POST /journal/",
+        "PATCH /journal/{entry_id}"
+      ],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/vault-dashboard-praxis.browser.e2e.test.ts"
+  },
+  {
     "id": "journal.drawer-opens-the-dashboard",
     "description": "A writer opens the dashboard from the Journal's side drawer instead of going through Settings (#3794). The row sits directly under Corpus upload with an icon like its neighbours, carries no count, and is named by the dashboard's own title constant, so the spec reads the row's label and finds the same words as the screen's heading rather than spelling either. It is shown to every account and asks nothing first: the spec drives a fresh account with no vault, from the Journal shelf and again from an open entry, and each time the drawer closes and the dashboard's own answer to the live GET /vault/pipeline (vault_status not_connected) says nothing is connected. What the dashboard shows for an account with a vault is vault.dashboard-shows-where-uploads-landed; the row's place, icon and in-place navigation from both drawer hosts are also pinned in JournalDrawer.test.tsx, JournalShelfScreenDrawer.test.tsx and JournalEntryScreenDrawer.test.tsx.",
     "crosses": {

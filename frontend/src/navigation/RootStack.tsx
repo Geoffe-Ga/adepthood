@@ -28,6 +28,8 @@ import TimezoneSettingsScreen from '../features/Settings/TimezoneSettingsScreen'
 import { VAULT_ACTIVATION_TITLE } from '../features/Settings/vaultCopy';
 import { VAULT_DASHBOARD_TITLE } from '../features/Settings/vaultDashboardCopy';
 import VaultDashboardScreen from '../features/Settings/VaultDashboardScreen';
+import { PRAXIS_PAGE_EYEBROW } from '../features/Settings/vaultPraxisCopy';
+import VaultPraxisPageScreen from '../features/Settings/VaultPraxisPageScreen';
 import VaultSettingsScreen from '../features/Settings/VaultSettingsScreen';
 
 import type { RootTabParamList } from './BottomTabs';
@@ -67,6 +69,8 @@ export type RootStackParamList = {
   VaultSettings: undefined;
   /** "Your vault" (#3776): what landed, what Creek did with it, the vault's shape. */
   VaultDashboard: undefined;
+  /** One Praxis page from Your Corpus (#3908), by the id its listing gave. */
+  VaultPraxisPage: { praxisId: string };
   VaultActivation: undefined;
   SharePreview: { token: string };
   PracticeDetail: { practiceId: number; assignError?: string };
@@ -324,6 +328,11 @@ const RootStack = (): React.JSX.Element => (
       name="VaultDashboard"
       component={VaultDashboardScreen}
       options={{ title: VAULT_DASHBOARD_TITLE }}
+    />
+    <Stack.Screen
+      name="VaultPraxisPage"
+      component={VaultPraxisPageScreen}
+      options={{ title: PRAXIS_PAGE_EYEBROW }}
     />
     <Stack.Screen
       name="VaultActivation"

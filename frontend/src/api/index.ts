@@ -63,6 +63,8 @@ import {
   vaultConnectionResponseSchema,
   vaultReachabilityResponseSchema,
   vaultPipelineSchema,
+  vaultPraxisDetailSchema,
+  vaultPraxisListSchema,
   vaultPipelineRunResponseSchema,
   vaultPipelineStageRunResponseSchema,
   connectedAgentSchema,
@@ -138,6 +140,9 @@ import {
   type VaultConnectionT,
   type VaultReachabilityT,
   type VaultPipelineT,
+  type VaultPraxisDetailT,
+  type VaultPraxisListT,
+  type VaultPraxisPageT,
   type VaultPipelineRunT,
   type VaultPipelineStageRunT,
   type UploadReceiptT,
@@ -4850,6 +4855,18 @@ export type VaultPipelineStageRun = VaultPipelineStageRunT;
 const vaultPipelineStageRunSchema =
   vaultPipelineStageRunResponseSchema as unknown as z.ZodType<VaultPipelineStageRun>;
 
+/** Your Corpus's Praxis pages (``GET /vault/praxis``, #3908). */
+export type VaultPraxisList = VaultPraxisListT;
+/** One Praxis page's listing fields. */
+export type VaultPraxisPage = VaultPraxisPageT;
+/** One Praxis page and its markdown (``GET /vault/praxis/{praxis_id}``). */
+export type VaultPraxisDetail = VaultPraxisDetailT;
+
+const vaultPraxisListResponseSchema =
+  vaultPraxisListSchema as unknown as z.ZodType<VaultPraxisList>;
+const vaultPraxisDetailResponseSchema =
+  vaultPraxisDetailSchema as unknown as z.ZodType<VaultPraxisDetail>;
+
 const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodType<
   ConnectedAgentT[]
 >;
@@ -4969,6 +4986,28 @@ export const vault = {
       token,
       schema: vaultPipelineStageRunSchema,
       retry: false,
+    });
+  },
+  /**
+   * Every Praxis page this account's own vault admits (#3908), each saying who
+   * made its two judgments. Always a 200: ``vault_status`` says why there is no
+   * list when there is none. Read-only; no trailing slash.
+   */
+  praxis(token?: string): Promise<VaultPraxisList> {
+    return request<VaultPraxisList>('/vault/praxis', {
+      token,
+      schema: vaultPraxisListResponseSchema,
+    });
+  },
+  /**
+   * One Praxis page and its markdown. A 404 ``praxis_not_available`` is a page
+   * the vault will not serve -- not a deleted one; a 503 ``vault_unavailable``
+   * is a vault that could not be reached.
+   */
+  praxisPage(praxisId: string, token?: string): Promise<VaultPraxisDetail> {
+    return request<VaultPraxisDetail>(`/vault/praxis/${encodeURIComponent(praxisId)}`, {
+      token,
+      schema: vaultPraxisDetailResponseSchema,
     });
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */
