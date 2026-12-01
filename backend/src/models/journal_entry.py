@@ -2,7 +2,10 @@ import enum
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, String, and_
+from sqlalchemy import CheckConstraint, Column, DateTime, Index, Integer, String, and_, event, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Mapper
+from sqlalchemy.orm.attributes import get_history
 from sqlmodel import Field, Relationship, SQLModel
 
 from domain.constants import TOTAL_STAGES
@@ -291,6 +294,21 @@ class JournalEntry(SQLModel, table=True):
         max_length=VAULT_DESTINATION_WIDTH,
         nullable=True,
     )
+    # Which text the vault holds (#3881). ``content_version`` is bumped each
+    # time what a vault copy is made of -- the message or the tier -- changes
+    # (:func:`_bump_content_version`), and ``vault_ingested_version`` records
+    # the version the vault last ingested, written with ``vault_ref`` on a
+    # landed send. An entry is owed a send when it has no ``vault_ref`` or its
+    # ingested version is behind (:func:`services.corpus_vault_sort.vault_copy_owed`),
+    # so a failed re-send after an edit is recorded rather than lost. A title
+    # is not part of the copy and bumps nothing.
+    content_version: int = Field(
+        default=1,
+        sa_column=Column(Integer, nullable=False, server_default=text("1")),
+    )
+    vault_ingested_version: int | None = Field(
+        default=None, sa_column=Column(Integer, nullable=True)
+    )
     # When the consent backfill last *offered* this entry to the corpus writer,
     # whatever came of it. NULL means never offered. Not a record of success --
     # the fragment's own existence is that -- but of attention, and the sweep
@@ -347,3 +365,26 @@ class JournalEntry(SQLModel, table=True):
             "foreign_keys": "PromotedQuote.source_entry_id",
         },
     )
+
+
+#: The columns a vault copy is made of: a change to either makes the copy stale.
+_VAULT_COPY_FIELDS = ("message", "classification")
+
+
+def _changed(entry: JournalEntry, field: str) -> bool:
+    """Whether ``field`` holds a different value than the row did when loaded."""
+    history = get_history(entry, field)
+    return bool(history.added) and list(history.added) != list(history.deleted)
+
+
+@event.listens_for(JournalEntry, "before_update")
+def _bump_content_version(
+    _mapper: Mapper[JournalEntry], _connection: Connection, entry: JournalEntry
+) -> None:
+    """Bump the entry's text version when its message or tier changes (#3881).
+
+    In the ORM flush, so every writer of the text -- the journal routes, a
+    folded quote, a photograph appended -- bumps it without remembering to.
+    """
+    if any(_changed(entry, field) for field in _VAULT_COPY_FIELDS):
+        entry.content_version = (entry.content_version or 1) + 1

@@ -23,8 +23,10 @@ Two implementations of :class:`~domain.creek_vault.CreekVaultClient` live here:
   entry's own URL, a parameterless ``GET`` of the whole-corpus aggregate, and a
   ``POST`` of the reflections collection; classify alone still refuses, because
   guessing an unratified wire format is worse than staying local. A failed
-  ingest is *dropped*, not queued -- there is no retry and no backlog today, and
-  the local Postgres row stays the system of record either way.
+  ingest is not retried here; the entry's row records that its vault copy is
+  owed (#3881), the recovery loop re-sends it
+  (:mod:`services.journal_vault_resend`), and the local Postgres row stays the
+  system of record either way.
 * :class:`LocalFallbackCreekVaultClient` -- the no-vault path. Handshake reports
   unavailable, nothing is supported, ingest is a silent no-op (operator Postgres
   stays the system of record), and the read/compute capabilities raise

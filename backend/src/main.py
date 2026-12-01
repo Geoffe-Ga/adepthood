@@ -127,6 +127,7 @@ from services.creek_vault_pipeline import (
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
 from services.journal_vault_landing_recovery import resume_journal_vault_landings
+from services.journal_vault_resend import resend_owed_journal_entries
 from services.journal_vault_write import close_deferred_journal_writes
 from services.journal_withdrawal_note import resume_detached_withdrawal_notes
 from services.managed_vault_rollout import (
@@ -219,6 +220,13 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             resume_bulk_import_runs(async_session_factory, resolve_creek_vault_client),
             "bulk import recovery could not read its durable state",
+        )
+        # A journal entry whose vault copy is missing or holds older text --
+        # a send or an edit's re-send that did not land -- is re-sent here, a
+        # small batch per account, with nobody pressing Sort (#3881).
+        await _recover_step(
+            resend_owed_journal_entries(async_session_factory, resolve_creek_vault_client),
+            "journal vault re-send could not read its durable state",
         )
         await asyncio.sleep(_PROVISIONING_RECOVERY_INTERVAL_SECONDS)
 

@@ -15,8 +15,9 @@ the journal save's own path, :func:`services.journal_vault_write.record_vault_ou
 so binding, masking, ref reconciliation and the pipeline nudge that has the
 vault classify what it received are the save's, not a second copy of them.
 
-**What is pending.** A live, human-written, non-intimate entry with no vault
-copy, that is not owed to a *different* vault than the one connected now --
+**What is pending.** A live, human-written, non-intimate entry whose vault
+copy is missing or holds older text (:func:`vault_copy_owed`, #3881), that is
+not owed to a *different* vault than the one connected now --
 the save path withholds those (#3095), so counting them would quote a
 remainder no pass could move. Intimate writing never leaves the deployment, so
 it is never pending either.
@@ -61,6 +62,37 @@ _HUMAN_SENDER: Final[str] = "user"
 _SENDABLE_TIER_VALUES: Final = tuple(tier.value for tier in RETRIEVABLE_TIERS)
 
 
+def vault_copy_owed() -> ColumnElement[bool]:
+    """SQL: the entry's vault copy is missing, or holds older text than the entry (#3881).
+
+    No ``vault_ref``: never landed. An ingested version that is unrecorded --
+    a copy made before versions were kept -- or behind ``content_version``: an
+    edit's re-send that never landed. The one predicate the sort and the
+    recovery loop's re-send (:mod:`services.journal_vault_resend`) both walk.
+    """
+    ingested = col(JournalEntry.vault_ingested_version)
+    return or_(
+        col(JournalEntry.vault_ref).is_(None),
+        ingested.is_(None),
+        ingested < col(JournalEntry.content_version),
+    )
+
+
+def owed_anywhere_conditions() -> list[ColumnElement[bool]]:
+    """An entry that some vault still lacks, whoever it belongs to and wherever it is bound.
+
+    Every account-free half of :func:`_pending_conditions`: what the recovery
+    loop asks to find the accounts it has work for.
+    """
+    return [
+        col(JournalEntry.deleted_at).is_(None),
+        ~deletion_in_progress_clause(col(JournalEntry.id)),
+        col(JournalEntry.sender) == _HUMAN_SENDER,
+        col(JournalEntry.classification).in_(_SENDABLE_TIER_VALUES),
+        vault_copy_owed(),
+    ]
+
+
 def _pending_conditions(user_id: int, destination: str | None) -> list[ColumnElement[bool]]:
     """Everything that makes an entry one this account's vault still lacks.
 
@@ -74,11 +106,7 @@ def _pending_conditions(user_id: int, destination: str | None) -> list[ColumnEle
         )
     return [
         col(JournalEntry.user_id) == user_id,
-        col(JournalEntry.deleted_at).is_(None),
-        ~deletion_in_progress_clause(col(JournalEntry.id)),
-        col(JournalEntry.sender) == _HUMAN_SENDER,
-        col(JournalEntry.classification).in_(_SENDABLE_TIER_VALUES),
-        col(JournalEntry.vault_ref).is_(None),
+        *owed_anywhere_conditions(),
         sendable_destination,
     ]
 

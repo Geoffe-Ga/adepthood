@@ -112,13 +112,17 @@ _DEFERRED_EVENT: Final = "journal_vault_write_deferred"
 _DEFERRED_FAULT_EVENT: Final = "journal_vault_write_deferred_fault"
 
 
-def _apply_vault_outcome(entry: JournalEntry, outcome: VaultWriteOutcome) -> bool:
+def _apply_vault_outcome(
+    entry: JournalEntry, outcome: VaultWriteOutcome, sent_version: int
+) -> bool:
     """Reconcile an entry's ``vault_ref`` / ``vault_tags`` columns to a write outcome.
 
     Returns whether a column actually changed, so the caller commits only then:
 
     - ``INGESTED`` writes the new ref + tags (a re-ingest overwrites any prior
-      ref; tags are empty while per-entry vault classification is deferred).
+      ref; tags are empty while per-entry vault classification is deferred),
+      and the text version that send carried (#3881). An edit that landed
+      while the send was in flight leaves the row behind, so it is owed again.
     - ``SKIPPED_INTIMATE`` leaves a prior ref untouched. That ref is the durable
       proof that a remote copy still needs withdrawal; only Creek's confirmed,
       content-free destructive inverse may clear it.
@@ -129,6 +133,7 @@ def _apply_vault_outcome(entry: JournalEntry, outcome: VaultWriteOutcome) -> boo
     if outcome.status is VaultWriteStatus.INGESTED:
         entry.vault_ref = outcome.vault_ref
         entry.vault_tags = list(outcome.tags)
+        entry.vault_ingested_version = sent_version
         return True
     return False
 
@@ -196,6 +201,7 @@ async def record_vault_outcome(
         body=await egress_body(session, entry, entry.message),
         classification=entry.classification,
         destination=entry.vault_destination,
+        version=entry.content_version,
     )
     landing = _stamp_landing(session, entry, vault_client, foreground_budget)
     await session.commit()
@@ -211,7 +217,7 @@ async def record_vault_outcome(
             _Continuation(finished=finished, cut=outcome, landing=landing),
         )
         return None
-    await _record_answer(session, entry, outcome, binding, landing=landing)
+    await _record_answer(session, entry, _Answered(outcome, sent.version, landing=landing), binding)
     await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
 
@@ -235,24 +241,30 @@ def _stamp_landing(
     return token
 
 
-async def _record_answer(
-    session: AsyncSession,
-    entry: JournalEntry,
-    outcome: VaultWriteOutcome,
-    binding: _Binding,
-    *,
-    landing: datetime | None = None,
-) -> None:
-    """Reconcile the entry's vault columns to one answered write, committing only a change.
+@dataclass(frozen=True)
+class _Answered:
+    """One write's answer and what reconciling it records or clears.
 
-    ``landing`` is the stamp this write made before dialling; the answer is now
-    reconciled, so it is cleared with the rest.
+    ``version`` is the content version the write carried, recorded as the
+    ingested one when it landed (#3881). ``landing`` is the stamp the write made
+    before dialling, cleared now that its answer is reconciled (#3918 review).
     """
+
+    outcome: VaultWriteOutcome
+    version: int
+    landing: datetime | None = None
+
+
+async def _record_answer(
+    session: AsyncSession, entry: JournalEntry, answered: _Answered, binding: _Binding
+) -> None:
+    """Reconcile the entry's vault columns to one answered write, committing only a change."""
+    outcome = answered.outcome
     # Bitwise ``|``, not ``or``: every helper mutates ``entry`` and must run.
     if (
-        _apply_vault_outcome(entry, outcome)
+        _apply_vault_outcome(entry, outcome, answered.version)
         | _unbind_if_nothing_sent(entry, binding, outcome)
-        | settle_landing(entry, landing)
+        | settle_landing(entry, answered.landing)
     ):
         session.add(entry)
         await session.commit()
@@ -382,6 +394,7 @@ class _Sent:
     body: str
     classification: str
     destination: str | None
+    version: int
 
 
 @dataclass(frozen=True)
@@ -620,6 +633,9 @@ async def reconcile_unanswered_landing(
         body="",
         classification=entry.classification,
         destination=entry.vault_landing_destination,
+        # Never recorded: an unknown answer is not adopted, and a re-send
+        # builds its own write at the version current then.
+        version=entry.content_version,
     )
     landed = _Landed(sent=sent, answer=_UNKNOWN_LANDING)
     await _carry_on(session, entry, vault_client, landed, finished=False)
@@ -649,7 +665,9 @@ async def _adopt_or_resend(
     if landed.answer.status is VaultWriteStatus.INGESTED and await _sends_the_same(
         session, entry, landed.sent
     ):
-        await _record_answer(session, entry, landed.answer, _Binding.UNCHANGED)
+        await _record_answer(
+            session, entry, _Answered(landed.answer, landed.sent.version), _Binding.UNCHANGED
+        )
         await _after_vault_write(session, entry, vault_client, landed.answer, finished=finished)
         return
     await record_vault_outcome(session, entry, vault_client, finished=finished)
