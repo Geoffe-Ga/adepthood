@@ -952,7 +952,8 @@ def _job_status_departures(handshake: HandshakeResult) -> _CallDepartures:
     Creek refuses any minor its ``supported_contract_minors`` does not name, and
     the deployed managed vaults run older images, so an older vault keeps
     hearing a minor it serves and answers its own body, whose failed job carries
-    fewer codes or none. Read from the latest handshake on every poll.
+    fewer codes or none. Read on every poll from the last handshake the vault
+    answered (#3865), so a probe that timed out does not narrow the declaration.
     """
     for minor, departures in _JOB_POLLS_NEWEST_FIRST:
         if handshake.serves_minor(minor):
