@@ -12678,6 +12678,64 @@
         "title": "VaultPipelineTotalsResponse",
         "type": "object"
       },
+      "VaultPraxisCadence": {
+        "description": "The ``04-Praxis`` folder a page sits in: how often it is reviewed.",
+        "enum": [
+          "Daily",
+          "Seasonal",
+          "Situational"
+        ],
+        "title": "VaultPraxisCadence",
+        "type": "string"
+      },
+      "VaultPraxisDerivation": {
+        "description": "Who made one of a page's two judgments: the model, or a keyword table.",
+        "enum": [
+          "model",
+          "keyword"
+        ],
+        "title": "VaultPraxisDerivation",
+        "type": "string"
+      },
+      "VaultPraxisDerivationResponse": {
+        "additionalProperties": false,
+        "description": "Who made each of a page's two judgments.",
+        "properties": {
+          "cadence": {
+            "$ref": "#/components/schemas/VaultPraxisDerivation",
+            "description": "Who chose how often it is reviewed."
+          },
+          "potential": {
+            "$ref": "#/components/schemas/VaultPraxisDerivation",
+            "description": "Who judged the source a practice."
+          }
+        },
+        "required": [
+          "potential",
+          "cadence"
+        ],
+        "title": "VaultPraxisDerivationResponse",
+        "type": "object"
+      },
+      "VaultPraxisDetailResponse": {
+        "additionalProperties": false,
+        "description": "One Praxis page and its markdown body.",
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "page": {
+            "$ref": "#/components/schemas/VaultPraxisPageResponse"
+          }
+        },
+        "required": [
+          "page",
+          "markdown"
+        ],
+        "title": "VaultPraxisDetailResponse",
+        "type": "object"
+      },
       "VaultPraxisKind": {
         "description": "The five kinds a praxis page may be, spelled Creek's way.\n\nCreek's vocabulary rather than one adepthood invented, for the reason\n:class:`VaultReflectionStatus` is: these are wire strings a payload is\nmatched against, and a member spelled our way would never match anything a\nvault sent. Unlike a margin note's kind there is no projection onto an\nadepthood word, because adepthood has no praxis vocabulary of its own to\nproject onto -- a praxis page is the writer's own, named by their vault.",
         "enum": [
@@ -12689,6 +12747,122 @@
         ],
         "title": "VaultPraxisKind",
         "type": "string"
+      },
+      "VaultPraxisListResponse": {
+        "additionalProperties": false,
+        "description": "Every Praxis page the caller's vault admits, or why there is no list.",
+        "properties": {
+          "keyword_derived": {
+            "description": "Listed pages not provably the model's.",
+            "minimum": 0.0,
+            "title": "Keyword Derived",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/VaultPraxisPageResponse"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "vault_status": {
+            "$ref": "#/components/schemas/VaultStatusReach"
+          },
+          "vault_unreachable": {
+            "title": "Vault Unreachable",
+            "type": "boolean"
+          },
+          "vault_waking": {
+            "title": "Vault Waking",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "vault_status",
+          "vault_unreachable",
+          "vault_waking",
+          "pages",
+          "keyword_derived"
+        ],
+        "title": "VaultPraxisListResponse",
+        "type": "object"
+      },
+      "VaultPraxisPageResponse": {
+        "additionalProperties": false,
+        "description": "One Praxis page's listing fields.",
+        "properties": {
+          "cadence": {
+            "$ref": "#/components/schemas/VaultPraxisCadence"
+          },
+          "derivation": {
+            "$ref": "#/components/schemas/VaultPraxisDerivationResponse"
+          },
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "praxis_id": {
+            "title": "Praxis Id",
+            "type": "string"
+          },
+          "praxis_type": {
+            "$ref": "#/components/schemas/VaultPraxisKind"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/VaultPraxisSourceResponse"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VaultPraxisStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "praxis_id",
+          "cadence",
+          "praxis_type",
+          "status",
+          "title",
+          "excerpt",
+          "sources",
+          "derivation"
+        ],
+        "title": "VaultPraxisPageResponse",
+        "type": "object"
+      },
+      "VaultPraxisSourceResponse": {
+        "additionalProperties": false,
+        "description": "One writing a page was drawn from: its title, and a link only to the caller's own entry.",
+        "properties": {
+          "journal_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own live journal entry this source is, or null.",
+            "title": "Journal Entry Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "journal_entry_id"
+        ],
+        "title": "VaultPraxisSourceResponse",
+        "type": "object"
       },
       "VaultPraxisStatus": {
         "description": "Where a praxis page sits in its lifecycle, spelled Creek's way.\n\nA closed set for the same reason :class:`VaultPraxisKind` is: a status\noutside it describes a lifecycle this app cannot render, and rendering a\nreleased practice as an active one would tell the writer they are still\nkeeping a promise they deliberately let go.",
@@ -37460,6 +37634,258 @@
           }
         },
         "summary": "Run Vault Pipeline Stage",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/praxis": {
+      "get": {
+        "description": "Every Praxis page this account's own vault admits, grouped by the client by cadence.",
+        "operationId": "list_vault_praxis_vault_praxis_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPraxisListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "List Vault Praxis",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/vault/praxis/{praxis_id}": {
+      "get": {
+        "description": "One Praxis page from this account's own vault, and its markdown.",
+        "operationId": "read_vault_praxis_page_vault_praxis__praxis_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "praxis_id",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f/]+$",
+              "title": "Praxis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPraxisDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Read Vault Praxis Page",
         "tags": [
           "vault"
         ]

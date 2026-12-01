@@ -149,6 +149,17 @@ EXCLUSIONS: Mapping[_Route, str] = {
         "and transmits no stored adepthood content, so a late call after erasure "
         "exposes nothing"
     ),
+    ("GET", "/vault/praxis"): (
+        "read-only dial: read_praxis_pages asks the caller's own vault to list "
+        "its Praxis pages (#3908) with no body and no parameter, and transmits "
+        "no stored adepthood content, so a late call after erasure exposes nothing"
+    ),
+    ("GET", "/vault/praxis/{praxis_id}"): (
+        "read-only dial: open_praxis_page asks the caller's own vault for one "
+        "page (#3908) by an id that vault itself listed, with no body, and "
+        "transmits no stored adepthood content, so a late call after erasure "
+        "exposes nothing"
+    ),
     ("GET", "/users/me/export/vault"): (
         "read-only dial: open_vault_export and stream_vault_export ask the "
         "caller's own vault for pages of its owner export (#3579) with no body "

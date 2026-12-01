@@ -170,18 +170,19 @@ def test_tier_ceiling_keys_match_journal_classification_enum() -> None:
 class TestCreekCapability:
     """Fifteen capability members, thirteen with published wire names."""
 
-    def test_has_fifteen_members(self) -> None:
-        """Exactly fifteen capabilities are defined.
+    def test_has_sixteen_members(self) -> None:
+        """Exactly sixteen capabilities are defined.
 
-        Thirteen of them are Creek's published wire names
-        (``reading-recommendations`` joined at 0.25, ``export`` at 0.27);
+        Fourteen of them are Creek's published wire names
+        (``reading-recommendations`` joined at 0.25, ``export`` at 0.27,
+        ``praxis`` at 0.49);
         ``SAVE`` and ``CLASSIFY`` are adepthood-side concepts Creek does not
         advertise. The count is easy to misread: this enum held
         seven members while Creek published five, and later held nine while
         Creek published seven. The count is deliberately independent of the
         published capability count.
         """
-        assert len(CreekCapability) == 15
+        assert len(CreekCapability) == 16
         assert CreekCapability.READING_RECOMMENDATIONS.value == "creek.reading_recommendations"
         assert CreekCapability.EXPORT.value == "creek.export"
 

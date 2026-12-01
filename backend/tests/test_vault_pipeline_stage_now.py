@@ -29,6 +29,7 @@ from sqlmodel import col, select
 
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import (
+    CreekCapabilityUnsupportedError,
     CreekVaultPipelineClient,
     HandshakeResult,
     VaultLinkStage,
@@ -40,6 +41,7 @@ from domain.vault_pipeline_status import (
     VaultStatusJobKind,
     VaultStatusJobState,
 )
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -111,6 +113,14 @@ class _BusyVault(_PipelineVaultDouble):
                 ),
             ),
         )
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
 
 
 def _serve(double: _PipelineVaultDouble | LocalFallbackCreekVaultClient) -> None:

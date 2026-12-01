@@ -47,6 +47,11 @@ from uuid import UUID
 
 from domain.vault_export import VaultExportPage
 from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import (
+    CreekVaultPraxisClient,
+    VaultPraxisKind,
+    VaultPraxisStatus,
+)
 from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 
 # Semantic contract version adepthood presents at handshake and compares against
@@ -114,6 +119,11 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    declares 0.37 instead -- whose answer adds whole-corpus stage `totals`
 #    (Creek-Vault#2147, #3795, `PIPELINE_TOTALS_SINCE_MINOR`) -- to a vault
 #    listing 0.37; `tests/test_creek_contract_0_37_pipeline_totals.py` pins it.
+#    The two praxis reads (`GET /v1/praxis` and `/v1/praxis/{praxis_id}`,
+#    Creek-Vault#2184, #3908) declare 0.49 only to a vault that advertises
+#    `praxis` and lists 0.49 (`PRAXIS_PAGES_SINCE_MINOR`); any other vault is
+#    asked nothing and Your Corpus keeps its praxis count alone.
+#    `tests/test_creek_contract_0_49_praxis.py` pins it.
 CONTRACT_VERSION = "0.22.0"
 
 
@@ -152,6 +162,8 @@ class CreekCapability(enum.StrEnum):
     admitted -- never an argument and never a result. ``EXPORT`` (contract
     0.27) is the owner's paged export of everything the vault holds of theirs,
     which "Export my data" hands back to a managed-vault writer (#3579).
+    ``PRAXIS`` (contract 0.49) is the writer's ``04-Praxis`` pages, listed and
+    opened on Your Corpus (#3908).
     """
 
     HANDSHAKE = "creek.handshake"
@@ -169,6 +181,7 @@ class CreekCapability(enum.StrEnum):
     AGENT_ACTIVITY = "creek.agent_activity"
     READING_RECOMMENDATIONS = "creek.reading_recommendations"
     EXPORT = "creek.export"
+    PRAXIS = "creek.praxis"
 
 
 class VaultTierCeiling(enum.StrEnum):
@@ -1115,39 +1128,6 @@ class VaultReflectionNote:
     note: str
 
 
-class VaultPraxisKind(enum.StrEnum):
-    """The five kinds a praxis page may be, spelled Creek's way.
-
-    Creek's vocabulary rather than one adepthood invented, for the reason
-    :class:`VaultReflectionStatus` is: these are wire strings a payload is
-    matched against, and a member spelled our way would never match anything a
-    vault sent. Unlike a margin note's kind there is no projection onto an
-    adepthood word, because adepthood has no praxis vocabulary of its own to
-    project onto -- a praxis page is the writer's own, named by their vault.
-    """
-
-    COMMITMENT = "commitment"
-    FRAMEWORK = "framework"
-    HABIT = "habit"
-    INSIGHT = "insight"
-    PRACTICE = "practice"
-
-
-class VaultPraxisStatus(enum.StrEnum):
-    """Where a praxis page sits in its lifecycle, spelled Creek's way.
-
-    A closed set for the same reason :class:`VaultPraxisKind` is: a status
-    outside it describes a lifecycle this app cannot render, and rendering a
-    released practice as an active one would tell the writer they are still
-    keeping a promise they deliberately let go.
-    """
-
-    ACTIVE = "active"
-    INTEGRATED = "integrated"
-    PROPOSED = "proposed"
-    RELEASED = "released"
-
-
 @dataclass(frozen=True)
 class VaultRelatedPraxis:
     """One praxis page the reflected entry contributed to.
@@ -1751,6 +1731,7 @@ class CreekVaultPipelineClient(
     CreekVaultAgentActivityClient,
     CreekVaultExportClient,
     CreekVaultPipelineStatusClient,
+    CreekVaultPraxisClient,
     Protocol,
 ):
     """The whole per-request surface: every narrower client, plus pipeline polling.

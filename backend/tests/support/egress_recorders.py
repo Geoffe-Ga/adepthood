@@ -53,11 +53,13 @@ from sqlmodel import select
 from domain.creek_vault import (
     CONTRACT_VERSION,
     CreekCapability,
+    CreekVaultContractError,
     CreekVaultUnavailableError,
     HandshakeResult,
     VaultAgentActivity,
     VaultClassification,
     VaultClassificationPass,
+    VaultErrorCode,
     VaultIngestAction,
     VaultIngestRequest,
     VaultIngestResult,
@@ -79,6 +81,7 @@ from domain.creek_vault import (
 )
 from domain.vault_export import VaultExportPage
 from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from models.corpus_fragment import CorpusFragment
 from services import botmason, frequency_classification
 
@@ -348,6 +351,18 @@ class RecordingVault:
         """Record the content-free status read; an empty vault has nothing to show."""
         await self._dial("pipeline_status", "")
         return VaultPipelineStatus(folders=(), documents=(), documents_withheld=0, jobs=())
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Record the content-free listing; an empty vault has no Praxis pages."""
+        await self._dial("list_praxis", "")
+        return VaultPraxisList(pages=(), keyword_derived=0)
+
+    async def get_praxis(self, praxis_id: str, /) -> VaultPraxisRead:
+        """Record the page read; an empty vault holds no page by that id."""
+        await self._dial("get_praxis", praxis_id)
+        raise CreekVaultContractError(
+            "praxis page not admitted", code=VaultErrorCode.PRIVACY_REFUSED
+        )
 
     async def upsert_voice_draft(self, request: VaultVoiceDraftRequest, /) -> VaultVoiceDraftResult:
         """Record the AI-authored draft and keep it remotely."""

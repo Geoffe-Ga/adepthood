@@ -115,6 +115,12 @@ path     = "/vault/pipeline/stages/{stage}/run"
 category = "not_object_scoped"
 reason   = "stage names a member of the VaultPipelineStage enum (a rung of the ladder), not a row; the stage is queued for the caller's own vault, and tests/test_vault_pipeline_stage_now.py pins that another account's rows neither block nor satisfy the press"
 
+[[route]]
+method   = "GET"
+path     = "/vault/praxis/{praxis_id}"
+category = "not_object_scoped"
+reason   = "praxis_id names a page inside the caller's own vault, not an adepthood row: the vault dialled is resolved from the bearer alone, so another account's page id is an id the caller's vault does not hold (404 praxis_not_available), and a source's journal link is kept only for the caller's own entry (#3908, tests/security/test_idor.py)"
+
 # --- Capability tokens ------------------------------------------------------
 # The path carries an unguessable share token rather than a row id: holding the
 # token is the authorization, so reaching the resource with it is the feature.

@@ -166,5 +166,7 @@
   "/vault/pipeline",
   "/vault/pipeline/run",
   "/vault/pipeline/stages/{stage}/run",
+  "/vault/praxis",
+  "/vault/praxis/{praxis_id}",
   "/webhooks/gumroad/ping"
 ]

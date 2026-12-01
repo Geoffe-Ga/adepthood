@@ -45,6 +45,7 @@ from domain.creek_vault import (
     VaultUploadResult,
 )
 from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome
@@ -176,6 +177,14 @@ class PausedContinuationVaultClient(SequencedVaultClient):
         """Refuse, as a vault predating contract 0.34's status read does."""
         raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
 
+    async def list_praxis(self) -> VaultPraxisList:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record the linker rung this continuation climbed."""
         self.order.append(f"link-corpus-{stage.value}")
@@ -288,6 +297,14 @@ class _CountingPipelineClient(SequencedVaultClient):
     async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
         """Refuse, as a vault predating contract 0.34's status read does."""
         raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record a linker rung that found nothing to link."""
