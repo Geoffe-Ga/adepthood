@@ -118,10 +118,12 @@ def model_praxis_status(
     return replace(
         status,
         documents=tuple(
-            replace(document, stages=_without_praxis(document.stages))
+            replace(document, stages=tuple(row for row in document.stages if _kept(row)))
             for document in status.documents
         ),
-        totals=None if totals is None else replace(totals, stages=_without_praxis(totals.stages)),
+        totals=None
+        if totals is None
+        else replace(totals, stages=tuple(row for row in totals.stages if _kept(row))),
     )
 
 
@@ -133,6 +135,6 @@ class _Staged(Protocol):
         """The stage this row is about."""
 
 
-def _without_praxis[RowT: _Staged](rows: tuple[RowT, ...]) -> tuple[RowT, ...]:
-    """``rows`` less any about Creek's praxis stage, in their order."""
-    return tuple(row for row in rows if row.stage is not VaultDocumentStage.PRAXIS_SCANNED)
+def _kept(row: _Staged) -> bool:
+    """Whether ``row`` survives the praxis filter: it is about any stage but praxis."""
+    return row.stage is not VaultDocumentStage.PRAXIS_SCANNED
