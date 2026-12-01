@@ -22,7 +22,12 @@ from dataclasses import dataclass, fields, replace
 from typing import Final, Protocol
 
 from domain.creek_vault import CreekVaultPayloadError, HandshakeResult, VaultClassificationPass
-from domain.vault_pipeline_status import VaultDocumentStage, VaultPipelineStatus
+from domain.vault_pipeline_status import (
+    VaultDocumentStage,
+    VaultDocumentStatus,
+    VaultPipelineStatus,
+    VaultStageTotals,
+)
 
 
 class CreekVaultClassifierRefusedError(CreekVaultPayloadError):
@@ -114,17 +119,23 @@ def model_praxis_status(
     """
     if handshake.serves_minor(PRAXIS_BY_MODEL_SINCE_MINOR):
         return status
-    totals = status.totals
     return replace(
         status,
-        documents=tuple(
-            replace(document, stages=tuple(row for row in document.stages if _kept(row)))
-            for document in status.documents
-        ),
-        totals=None
-        if totals is None
-        else replace(totals, stages=tuple(row for row in totals.stages if _kept(row))),
+        documents=tuple(_document_without_praxis(document) for document in status.documents),
+        totals=_totals_without_praxis(status.totals),
     )
+
+
+def _document_without_praxis(document: VaultDocumentStatus) -> VaultDocumentStatus:
+    """``document`` less any stamp about Creek's praxis stage, its order kept."""
+    return replace(document, stages=tuple(row for row in document.stages if _kept(row)))
+
+
+def _totals_without_praxis(totals: VaultStageTotals | None) -> VaultStageTotals | None:
+    """``totals`` less the praxis stage's count; no totals stay none."""
+    if totals is None:
+        return None
+    return replace(totals, stages=tuple(row for row in totals.stages if _kept(row)))
 
 
 class _Staged(Protocol):
