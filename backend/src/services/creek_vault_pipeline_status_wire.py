@@ -256,8 +256,23 @@ def _live(stage: _WireStageName) -> TypeGuard[VaultDocumentStage]:
 def _in_pipeline_order(stages: list[_WireStageTotal]) -> bool:
     """Whether the rows are every live stage once, in pipeline order.
 
-    The retired stage's row is allowed, at most once, wherever a vault before
-    Creek-Vault#2159 lists it, and is equally allowed to be absent.
+    The retired stage's row is allowed, at most once, in any position, and is
+    equally allowed to be absent. That is looser than "the stages are the
+    published list, in order", and on purpose (#3893):
+
+    - A vault before Creek-Vault#2159 lists ``linked:temporal`` in its
+      historical slot, between ``linked:embeddings`` and ``linked:eddies``; a
+      vault after it omits the row. Both contracts must read.
+    - The row is discarded before projection whatever its position
+      (:func:`_totals`), so where it sits can change nothing an owner is shown.
+      Pinning it to its slot would only refuse an answer whose every live count
+      is in order, over a row adepthood throws away.
+    - The order that matters -- every live stage, once, in pipeline order -- is
+      still checked in full, with the retired row filtered out first.
+
+    Tightening this to the historical slot, or loosening the live check, is a
+    contract change: ``test_creek_contract_0_37_pipeline_totals.py`` pins both
+    halves.
     """
     names = [row.stage for row in stages]
     return (
