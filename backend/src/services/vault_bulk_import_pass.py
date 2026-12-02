@@ -27,6 +27,11 @@ the newest of its rows for every stage of the ladder completed. A rung that
 was deferred, incomplete, failed or ambiguous, or never recorded, is a pass
 that did not settle; the vault dashboard is where that is shown and acted on.
 
+**How long is it waited for?** At most :data:`MAX_PASS_WAIT` from when the
+pass was handed on (#3914). A stage that never resolves would otherwise hold
+the run, and every run queued behind it on the account, for ever. Past the
+bound the wait gives up and names the stages still open.
+
 Reads only, ids and outcomes only, and each committed before it returns so no
 pooled connection outlives the answer.
 """
@@ -35,7 +40,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Final
 
 from sqlalchemy import func
@@ -44,12 +50,26 @@ from sqlmodel import col, select
 
 from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VAULT_PIPELINE_UNOWNED_GRACE, pipeline_pass_in_flight
-from services.creek_vault_pipeline_scope import LADDER, VaultPipelineTrigger
+from services.creek_vault_pipeline_scope import (
+    LADDER,
+    LONG_JOB_POLL_CEILING_SECONDS,
+    VaultPipelineTrigger,
+)
 
 #: How long the driver waits between reads of a pass it does not hold, in
 #: seconds. A pass is minutes on a cold vault, and the driver's own heartbeat
 #: is refreshed on every read, well inside its stale horizon.
 PASS_POLL_SECONDS: Final[float] = 15.0
+
+#: The longest a run waits for its pass to end, counted from its hand-on (#3914).
+#: Every rung is itself bounded by the pipeline's long-job ceiling, past which
+#: it is recorded ``ambiguous``, and a linker may first wait out a foreign pass
+#: for as long again: so a pass that keeps its own bounds ends within one
+#: ceiling per ladder stage plus one. A pass still going past that has lost
+#: track of itself, and holding the account's queue for it helps nobody.
+MAX_PASS_WAIT: Final[timedelta] = timedelta(seconds=LONG_JOB_POLL_CEILING_SECONDS) * (
+    len(LADDER) + 1
+)
 
 #: The outcomes that mean a rung is still to be answered.
 _IN_FLIGHT: Final[tuple[str, ...]] = (
@@ -59,6 +79,14 @@ _IN_FLIGHT: Final[tuple[str, ...]] = (
 
 #: How the driver pauses between reads; replaced in tests, which never sleep.
 _pause: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+#: The wait's clock; replaced in tests, which move it by hand.
+_clock: Callable[[], datetime] = partial(datetime.now, UTC)
+
+
+def read_clock() -> datetime:
+    """The time on the wait's clock."""
+    return _clock()
 
 
 async def pass_floor(session: AsyncSession, user_id: int) -> int:
@@ -126,14 +154,43 @@ async def pass_settled(session: AsyncSession, user_id: int, floor: int) -> bool:
     )
 
 
+async def open_stages(session: AsyncSession, user_id: int, *, now: datetime) -> list[str]:
+    """The ladder stages of this account still queued, awaiting an answer, or claimed."""
+    result = await session.execute(
+        select(col(VaultPipelineRun.stage))
+        .where(
+            col(VaultPipelineRun.user_id) == user_id,
+            col(VaultPipelineRun.stage).in_(LIVE_STAGES),
+            col(VaultPipelineRun.outcome).in_(_IN_FLIGHT)
+            | (
+                col(VaultPipelineRun.resume_claim_id).is_not(None)
+                & (col(VaultPipelineRun.resume_claimed_at) > now - VAULT_PIPELINE_UNOWNED_GRACE)
+            ),
+        )
+        .distinct()
+        .order_by(col(VaultPipelineRun.stage))
+    )
+    stages = list(result.scalars().all())
+    await session.commit()
+    return stages
+
+
 async def wait_for_pass_end(
-    session: AsyncSession, user_id: int, *, still_held: Callable[[], Awaitable[None]]
-) -> None:
-    """Return once this account's pass has ended, proving the run still held between reads.
+    session: AsyncSession,
+    user_id: int,
+    *,
+    still_held: Callable[[], Awaitable[None]],
+    deadline: datetime,
+) -> bool:
+    """Whether this account's pass ended by ``deadline``, proving the run still held between reads.
 
     ``still_held`` refreshes the driver's own lease and raises once it is lost,
-    which ends the wait with it: another driver has the run.
+    which ends the wait with it: another driver has the run. ``False`` once the
+    clock reaches ``deadline`` with the pass still going.
     """
-    while not await pass_has_ended(session, user_id, now=datetime.now(UTC)):
+    while not await pass_has_ended(session, user_id, now=read_clock()):
+        if read_clock() >= deadline:
+            return False
         await still_held()
         await _pause(PASS_POLL_SECONDS)
+    return True
