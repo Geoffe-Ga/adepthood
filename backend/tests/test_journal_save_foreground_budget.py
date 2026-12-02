@@ -32,6 +32,7 @@ from models.journal_entry import JournalEntry
 from routers import journal as journal_router
 from services.journal_vault_write import (
     JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+    _Continuation,
     _replicate_off_request,
     wait_for_deferred_journal_writes,
 )
@@ -139,7 +140,11 @@ async def test_an_entry_deleted_before_the_continuation_runs_is_never_sent(
     sent_before = len(vault.ingest_calls)
 
     await _replicate_off_request(
-        _factory_for(db_session), vault, user_id=row.user_id, entry_id=entry_id, finished=False
+        _factory_for(db_session),
+        vault,
+        user_id=row.user_id,
+        entry_id=entry_id,
+        continuation=_Continuation(finished=False),
     )
 
     assert len(vault.ingest_calls) == sent_before

@@ -335,6 +335,33 @@ async def store_and_classify(
     raises :class:`~domain.creek_vault.CreekVaultError`: the caller can persist
     the entry unconditionally and only records vault metadata on INGESTED.
     """
+    prepared = await prepare_ingest(
+        client,
+        entry_id=entry_id,
+        body=body,
+        classification=classification,
+        created_at=created_at,
+    )
+    if isinstance(prepared, VaultWriteOutcome):
+        return prepared
+    return await send_ingest(client, prepared)
+
+
+async def prepare_ingest(
+    client: CreekVaultClient,
+    *,
+    entry_id: int,
+    body: str,
+    classification: str,
+    created_at: datetime,
+) -> VaultIngestRequest | VaultWriteOutcome:
+    """Steps 1-3 of :func:`store_and_classify`: everything before the body leaves.
+
+    Returns the ingest to dial, or the outcome of a write that sends nothing (an
+    Intimate skip, an unavailable vault). Split out so a caller can tell a send
+    cut short before its dial, which sent nothing, from one cut short during it,
+    whose body may yet be applied (#3905).
+    """
     if not admits_egress(classification):
         return _SKIPPED_INTIMATE_OUTCOME
     tier_ceiling = tier_ceiling_for(classification)
@@ -343,11 +370,18 @@ async def store_and_classify(
     await client.handshake()
     if not _ingest_ready(client):
         return _UNAVAILABLE_OUTCOME
-    request = VaultIngestRequest(
+    return VaultIngestRequest(
         entry_id=entry_id,
         body=body,
         tier=tier_ceiling,
         tier_ceiling=tier_ceiling,
         created_at=created_at,
     )
+
+
+async def send_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> VaultWriteOutcome:
+    """Steps 4-5 of :func:`store_and_classify`: dial one prepared ingest.
+
+    Never raises a vault error.
+    """
     return await _try_ingest(client, request)

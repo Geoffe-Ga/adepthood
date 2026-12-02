@@ -243,6 +243,7 @@ async def test_pipeline_recovery_that_cannot_connect_is_logged_and_the_loop_goes
         patch("main.reconcile_vault_teardowns", new=AsyncMock()),
         patch("main.resume_voice_draft_retractions", new=AsyncMock()),
         patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_journal_vault_landings", new=AsyncMock()),
         patch("main.resume_vault_pipeline_runs", new=_cannot_connect),
         patch("main.resume_corpus_sort_runs", new=later_step),
         patch("main.resume_bulk_import_runs", new=AsyncMock()),
@@ -279,6 +280,7 @@ async def test_the_recovery_loop_resumes_vault_passes_whose_task_died() -> None:
         patch("main.reconcile_vault_teardowns", new=AsyncMock()),
         patch("main.resume_voice_draft_retractions", new=AsyncMock()),
         patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_journal_vault_landings", new=AsyncMock()),
         patch("main.resume_vault_pipeline_runs", new=_recorded),
         patch("main.resume_corpus_sort_runs", new=AsyncMock()),
         patch("main.resume_bulk_import_runs", new=AsyncMock()),
@@ -294,6 +296,34 @@ async def test_the_recovery_loop_resumes_vault_passes_whose_task_died() -> None:
             {"unowned_grace": VAULT_PIPELINE_UNOWNED_GRACE},
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_recovery_loop_reconciles_journal_landings_a_shutdown_left() -> None:
+    """#3918 review: a dial whose continuation a shutdown cancelled is reconciled every tick."""
+    seen: list[tuple[object, object]] = []
+
+    async def _recorded(factory: object, resolve: object) -> None:
+        seen.append((factory, resolve))
+
+    async def _stop_after_one_pass(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    with (
+        patch("main.resume_vault_activations", new=AsyncMock()),
+        patch("main.reconcile_vault_teardowns", new=AsyncMock()),
+        patch("main.resume_voice_draft_retractions", new=AsyncMock()),
+        patch("main.resume_journal_vault_landings", new=_recorded),
+        patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_vault_pipeline_runs", new=AsyncMock()),
+        patch("main.resume_corpus_sort_runs", new=AsyncMock()),
+        patch("main.resume_bulk_import_runs", new=AsyncMock()),
+        patch("main.asyncio.sleep", new=_stop_after_one_pass),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _recover_provisioning_until_shutdown()
+
+    assert seen == [(main_module.async_session_factory, main_module.resolve_creek_vault_client)]
 
 
 @pytest.mark.asyncio
@@ -752,6 +782,7 @@ async def test_the_recovery_loop_resumes_abandoned_corpus_sorts() -> None:
         patch("main.reconcile_vault_teardowns", new=AsyncMock()),
         patch("main.resume_voice_draft_retractions", new=AsyncMock()),
         patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_journal_vault_landings", new=AsyncMock()),
         patch("main.resume_corpus_sort_runs", new=_recorded),
         patch("main.asyncio.sleep", new=_stop_after_one_pass),
         pytest.raises(asyncio.CancelledError),

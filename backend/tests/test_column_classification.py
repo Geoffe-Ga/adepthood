@@ -58,6 +58,7 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "gumroadsale.product_id",
             "journalentry.idem_key",
             "journalentry.vault_destination",
+            "journalentry.vault_landing_destination",
             "journalentry.vault_ref",
             "uploadreceipt.batch",
             "uploadreceipt.external_id",

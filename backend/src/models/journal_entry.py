@@ -165,6 +165,7 @@ class JournalEntry(SQLModel, table=True):
     # the indexes as drift and fails CI.
     __table_args__ = (
         Index("ix_journalentry_deleted_at", "deleted_at"),
+        Index("ix_journalentry_vault_landing_at", "vault_landing_at"),
         Index("ix_journalentry_user_sender_deleted", "user_id", "sender", "deleted_at"),
         Index("ix_journalentry_user_timestamp_id", "user_id", "timestamp", "id"),
         _classification_check(),
@@ -266,6 +267,26 @@ class JournalEntry(SQLModel, table=True):
     # withdrawn" proves nothing about the vault that actually holds the copy.
     # NULL for legacy rows and for entries never offered to a dialable vault.
     vault_destination: str | None = Field(
+        default=None,
+        max_length=VAULT_DESTINATION_WIDTH,
+        nullable=True,
+    )
+    # A dialled ingest whose landing may still be in flight (#3905, #3918
+    # review). Stamped under the entry's lock and committed *before* a save
+    # dials an ingest its foreground budget may cut short; cleared once the save,
+    # or the off-request continuation it hands the dial to, has reconciled the
+    # answer. A stamp that outlives both -- a shutdown cancelled the
+    # continuation and the process exited -- is worked by
+    # :mod:`services.journal_vault_landing_recovery`. The stamp is also the
+    # token a continuation clears only if no later dial replaced it.
+    # ``vault_landing_destination`` is the vault that dial went to, kept apart
+    # from ``vault_destination`` because a withdrawal confirmed meanwhile clears
+    # that one. Content-free: a timestamp and an opaque fingerprint.
+    vault_landing_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    vault_landing_destination: str | None = Field(
         default=None,
         max_length=VAULT_DESTINATION_WIDTH,
         nullable=True,
