@@ -1926,6 +1926,74 @@ export const agentActivityResponseSchema = z
 export type AgentActivityT = z.infer<typeof agentActivityResponseSchema>;
 
 // ---------------------------------------------------------------------------
+// "Who has read your Corpus" (``GET /vault/access-log``, #3886)
+// ---------------------------------------------------------------------------
+
+const ACCESS_OUTCOMES = ['admitted', 'refused', 'accepted', 'completed'] as const;
+const OPERATOR_REASONS = [
+  'owner_requested_support',
+  'security_incident',
+  'owner_data_recovery',
+] as const;
+
+/**
+ * One read of the writer's Corpus, in the server's plain words (mirrors
+ * ``AccessLogRowResponse``). ``.strict()``: the list's content-free promise is
+ * that nothing beyond these fields reaches it.
+ */
+export const accessLogRowSchema = z
+  .object({
+    seq: z.number().int(),
+    at: isoDateTime,
+    who: z.string(),
+    tool_label: z.string(),
+    outcome: z.enum(ACCESS_OUTCOMES),
+    operator_reason: z.enum(OPERATOR_REASONS).nullable(),
+    reason_label: z.string().nullable(),
+    not_started_by_you: z.boolean(),
+  })
+  .strict();
+
+/** One stored row in exactly the fields Creek hashes; the device re-hashes it. */
+export const accessChainRowSchema = z
+  .object({
+    seq: z.number().int(),
+    at: z.string(),
+    consumer: z.string(),
+    tool: z.string(),
+    outcome: z.enum(ACCESS_OUTCOMES),
+    returns_content: z.boolean(),
+    on_behalf_of: z.string().nullable(),
+    prev: z.string(),
+    operator_reason: z.enum(OPERATOR_REASONS).nullable(),
+  })
+  .strict();
+
+/** The head's own row and the rows after it, for the device's check. */
+export const accessChainCheckSchema = z
+  .object({
+    since: z.number().int(),
+    link: accessChainRowSchema.nullable(),
+    tail: z.array(accessChainRowSchema),
+    complete: z.boolean(),
+  })
+  .strict();
+
+/** What ``GET /vault/access-log`` answers. */
+export const accessLogResponseSchema = z
+  .object({
+    status: z.enum(['ok', 'unavailable']),
+    vault: z.string().nullable(),
+    rows: z.array(accessLogRowSchema),
+    next_before: z.number().int().nullable(),
+    chain_broken_at: isoDateTime.nullable(),
+    check: accessChainCheckSchema.nullable(),
+  })
+  .strict();
+
+export type AccessLogT = z.infer<typeof accessLogResponseSchema>;
+
+// ---------------------------------------------------------------------------
 // "Your vault" dashboard (``GET /vault/pipeline``, #3775 / #3776)
 // ---------------------------------------------------------------------------
 

@@ -321,54 +321,71 @@ describe('vault.agents', () => {
   });
 });
 
-describe('vault.agentActivity', () => {
+describe('vault.accessLog', () => {
   const ROW = {
-    agent: 'OpenClaw on my Mac mini',
-    tool_label: 'Drafted an essay',
-    at: '2026-10-24T18:02:11Z',
+    seq: 4,
+    at: '2026-11-30T14:40:09Z',
+    who: 'Adepthood support, with your permission',
+    tool_label: 'Looked at the balance of your writing',
     outcome: 'admitted',
+    operator_reason: 'owner_requested_support',
+    reason_label: 'You asked for help',
+    not_started_by_you: false,
   };
-  const ACTIVITY_LIMIT = 20;
+  const CHAIN_ROW = {
+    seq: 4,
+    at: '2026-11-30T14:40:09Z',
+    consumer: 'operator-grant:g_41c9e2',
+    tool: 'creek.wheel',
+    outcome: 'admitted',
+    returns_content: true,
+    on_behalf_of: null,
+    prev: 'b'.repeat(64),
+    operator_reason: 'owner_requested_support',
+  };
+  const BODY = {
+    status: 'ok',
+    vault: 'f'.repeat(64),
+    rows: [ROW],
+    next_before: 4,
+    chain_broken_at: null,
+    check: { since: 3, link: null, tail: [CHAIN_ROW], complete: true },
+  };
 
-  test('GETs /vault/agents/activity with the limit and hands back the rows as sent', async () => {
-    mockFetch.mockReturnValueOnce(jsonResponse({ status: 'ok', rows: [ROW] }));
+  test('GETs /vault/access-log with the page and the remembered head', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(BODY));
 
-    const activity = await vault.agentActivity(ACTIVITY_LIMIT, 'tok');
+    const log = await vault.accessLog({ limit: 20, before: 9, since: 3 }, 'tok');
 
     const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe(`${AGENTS_URL}/activity?limit=${ACTIVITY_LIMIT}`);
+    expect(url).toBe(`http://test/vault/access-log?limit=20&before=9&since=3`);
     expect(init?.method ?? 'GET').toBe('GET');
     expect(init?.body).toBeUndefined();
-    expect(activity).toEqual({ status: 'ok', rows: [ROW] });
+    expect(log).toEqual(BODY);
   });
 
-  test('reads an unavailable vault as an answer, not an error', async () => {
-    mockFetch.mockReturnValueOnce(jsonResponse({ status: 'unavailable', rows: [] }));
-
-    await expect(vault.agentActivity(ACTIVITY_LIMIT, 'tok')).resolves.toEqual({
-      status: 'unavailable',
-      rows: [],
-    });
-  });
-
-  test('refuses a row carrying anything beyond its four fields', async () => {
+  test('sends only the limit when there is no page or head yet', async () => {
     mockFetch.mockReturnValueOnce(
-      jsonResponse({ status: 'ok', rows: [{ ...ROW, args: 'draft me an essay' }] }),
+      jsonResponse({ ...BODY, status: 'unavailable', vault: null, rows: [], check: null }),
     );
 
-    await expect(vault.agentActivity(ACTIVITY_LIMIT, 'tok')).rejects.toBeInstanceOf(
-      ApiValidationError,
-    );
+    await vault.accessLog({ limit: 20 }, 'tok');
+
+    expect(mockFetch.mock.calls[0][0]).toBe(`http://test/vault/access-log?limit=20`);
   });
 
-  test('refuses an outcome outside admitted and refused', async () => {
+  test('refuses a row carrying anything beyond its fields', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ ...BODY, rows: [{ ...ROW, path: '/a.md' }] }));
+
+    await expect(vault.accessLog({ limit: 20 }, 'tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+
+  test('refuses a grant reason outside the closed set', async () => {
     mockFetch.mockReturnValueOnce(
-      jsonResponse({ status: 'ok', rows: [{ ...ROW, outcome: true }] }),
+      jsonResponse({ ...BODY, rows: [{ ...ROW, operator_reason: 'curious' }] }),
     );
 
-    await expect(vault.agentActivity(ACTIVITY_LIMIT, 'tok')).rejects.toBeInstanceOf(
-      ApiValidationError,
-    );
+    await expect(vault.accessLog({ limit: 20 }, 'tok')).rejects.toBeInstanceOf(ApiValidationError);
   });
 });
 

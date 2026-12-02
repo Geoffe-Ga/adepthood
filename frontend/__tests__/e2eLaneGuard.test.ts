@@ -195,6 +195,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'settings-gain-copy.browser.e2e.test.ts',
   'text-order.browser.e2e.test.ts',
   'vault-dashboard-every-receipt.browser.e2e.test.ts',
+  'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
   'vault-dashboard.browser.e2e.test.ts',

@@ -153,6 +153,8 @@ import {
   type VaultFolderT,
   type VaultDocumentT,
   type ConnectedAgentT,
+  accessLogResponseSchema,
+  type AccessLogT,
   agentActivityResponseSchema,
   type AgentActivityT,
   type VaultActivationT,
@@ -4997,6 +4999,7 @@ const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodT
 >;
 
 const agentActivitySchema = agentActivityResponseSchema as unknown as z.ZodType<AgentActivityT>;
+const accessLogSchema = accessLogResponseSchema as unknown as z.ZodType<AccessLogT>;
 
 /**
  * The vault resource all three verbs address, named once instead of spelled
@@ -5156,8 +5159,10 @@ export const vault = {
   },
   /**
    * What agents asked this account's vault for, newest first, at most
-   * ``limit`` calls (#3535). Always a 200: a vault that could not be read is
-   * ``status: 'unavailable'`` with no rows, never an error to recognise.
+   * ``limit`` calls (#3535), read live from the vault. Always a 200: a vault
+   * that could not be read is ``status: 'unavailable'`` with no rows. Settings
+   * now shows "Who has read your Corpus" (``accessLog``) in its place; this
+   * read stays for the live-vault journey that pins the route.
    */
   agentActivity(limit: number, token?: string): Promise<AgentActivity> {
     return request<AgentActivity>(`/vault/agents/activity?limit=${limit}`, {
@@ -5165,16 +5170,41 @@ export const vault = {
       schema: agentActivitySchema,
     });
   },
+  /**
+   * Who has read this account's Corpus, newest first, from the app's own
+   * append-only copy of the vault's access log (#3886). ``before`` pages back;
+   * ``since`` is the ``seq`` of the head this device remembers, and asks for
+   * that head's row and the rows after it, for the device's own check.
+   */
+  accessLog(query: AccessLogQuery, token?: string): Promise<AccessLog> {
+    const params = new URLSearchParams({ limit: String(query.limit) });
+    if (query.before !== undefined) params.set('before', String(query.before));
+    if (query.since !== undefined) params.set('since', String(query.since));
+    return request<AccessLog>(`/vault/access-log?${params.toString()}`, {
+      token,
+      schema: accessLogSchema,
+    });
+  },
 };
+
+/** A page of "Who has read your Corpus" and where the device's head is. */
+export interface AccessLogQuery {
+  readonly limit: number;
+  readonly before?: number;
+  readonly since?: number;
+}
 
 /** One agent that may read this account's vault, as Settings lists it. */
 export type ConnectedAgent = ConnectedAgentT;
 
-/** What agents asked this account's vault for, as Settings lists it. */
+/** What agents asked this account's vault for, read live. */
 export type AgentActivity = AgentActivityT;
 
-/** One call in that list. */
-export type AgentActivityRow = AgentActivity['rows'][number];
+/** Who has read this account's Corpus, and the chain to check it. */
+export type AccessLog = AccessLogT;
+
+/** One read in that list. */
+export type AccessLogRow = AccessLog['rows'][number];
 
 /** Secret-free state returned by Adepthood's Creek activation proxy. */
 export type VaultActivation = VaultActivationT;

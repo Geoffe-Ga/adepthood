@@ -109,7 +109,16 @@ jest.mock('@/api', () => {
       connect: jest.fn(),
       disconnect: jest.fn(),
       agents: jest.fn(() => Promise.resolve([])),
-      agentActivity: jest.fn(() => Promise.resolve({ status: 'ok', rows: [] })),
+      accessLog: jest.fn(() =>
+        Promise.resolve({
+          status: 'ok',
+          vault: 'v'.repeat(64),
+          rows: [],
+          next_before: null,
+          chain_broken_at: null,
+          check: null,
+        }),
+      ),
       revokeAgent: jest.fn(),
       checkReachability: jest.fn(),
     },
@@ -1293,6 +1302,21 @@ describe('VaultSettingsScreen — the fold is remembered for this visit only', (
 // ---------------------------------------------------------------------------
 // Agents that may read your vault (#3534)
 // ---------------------------------------------------------------------------
+
+describe('VaultSettingsScreen — who has read your Corpus (#3886)', () => {
+  test('shows the list for an account whose writing goes to a vault', async () => {
+    const view = await renderVault(DEPLOYMENT_VAULT);
+
+    expect(await view.findByTestId('corpus-readers')).toBeTruthy();
+    await view.findByTestId('corpus-readers-empty');
+  });
+
+  test('shows no list for an account with no vault', async () => {
+    const view = await renderVault(NOT_CONNECTED);
+
+    expect(view.queryByTestId('corpus-readers', HIDDEN_TOO)).toBeNull();
+  });
+});
 
 describe('VaultSettingsScreen — agents that may read your vault', () => {
   const mockAgents = vault.agents as jest.MockedFunction<typeof vault.agents>;

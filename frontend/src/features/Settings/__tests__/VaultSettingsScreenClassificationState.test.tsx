@@ -28,7 +28,16 @@ jest.mock('@/api', () => {
       connect: jest.fn(),
       disconnect: jest.fn(),
       agents: jest.fn(() => Promise.resolve([])),
-      agentActivity: jest.fn(() => Promise.resolve({ status: 'ok', rows: [] })),
+      accessLog: jest.fn(() =>
+        Promise.resolve({
+          status: 'ok',
+          vault: 'v'.repeat(64),
+          rows: [],
+          next_before: null,
+          chain_broken_at: null,
+          check: null,
+        }),
+      ),
       revokeAgent: jest.fn(),
     },
     vaultActivation: { status: jest.fn() },
