@@ -115,6 +115,14 @@ const SKIPPED_ROUTES: readonly { name: string; reason: string }[] = [
       'the walking account has none -- the screen is opened by the vault owner in ' +
       'vault-dashboard.browser.e2e.test.ts and pinned by VaultDashboardScreen.test.tsx',
   },
+  {
+    name: 'VaultPraxisPage',
+    reason:
+      'it opens only from a Praxis row on the Your Corpus dashboard, which needs a vault ' +
+      'advertising praxis at contract 0.49 (#3908); the walking account has no vault -- the ' +
+      'screen is opened in vault-dashboard-praxis.browser.e2e.test.ts and pinned by ' +
+      'VaultPraxisPageScreen.test.tsx',
+  },
 ];
 
 /**
