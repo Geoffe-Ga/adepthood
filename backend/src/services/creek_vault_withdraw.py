@@ -91,9 +91,10 @@ async def withdraw_journal_from_vault(
     body, title, vault ref, tag, or user-selected prose enters this signature.
     ``revision`` must already be durable -- committed under the entry's lock, or
     :data:`~domain.vault_journal_revision.FINAL_JOURNAL_REVISION` for an entry
-    whose row is gone -- so a later write can never reuse it. Every failure is collapsed to
-    ``False`` after a content-free record so the caller can preserve its durable
-    retry marker and return a stable 503 rather than leaking a transport detail.
+    whose row is gone -- so a later write can never reuse it. Every failure is
+    collapsed to ``False`` after a content-free record so the caller can preserve
+    its durable retry marker and return a stable 503 rather than leaking a
+    transport detail.
     """
     if not await _withdrawal_is_supported(client, entry_id):
         return False

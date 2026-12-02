@@ -793,11 +793,7 @@ class HandshakeResult:
     #: optional field declares that minor only to a vault that serves it. Empty
     #: on every degraded handshake.
     supported_contract_minors: frozenset[str] = frozenset()
-    #: Whether the vault said ``journal_revisions: true`` (Creek contract 0.52):
-    #: its journal writes and withdrawals honour a per-entry revision. ``False``
-    #: for an older vault and every degraded handshake. Read through
-    #: :func:`domain.vault_journal_revision.orders_journal_revisions`, which also
-    #: requires 0.52 to be listed.
+    #: Creek 0.52's ``journal_revisions: true``; see ``domain.vault_journal_revision``.
     journal_revisions: bool = False
 
     def serves_minor(self, minor: str) -> bool:
@@ -848,9 +844,7 @@ class VaultIngestRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
-    #: The entry's per-entry revision for this write (Creek contract 0.52), sent
-    #: only to a vault that honours revisions. ``None`` only where no entry row
-    #: holds a counter; a revisioned vault refuses such a write locally.
+    #: The entry's revision for this write (Creek 0.52), sent only to a vault that orders them.
     revision: int | None = None
 
 
@@ -1538,11 +1532,7 @@ class CreekVaultClient(Protocol):
     async def withdraw_journal_entry(
         self, entry_id: int, revision: int, /
     ) -> VaultJournalWithdrawResult:
-        """Retract one stable journal identity without sending its content.
-
-        ``revision`` is the entry's per-entry revision for this withdrawal
-        (Creek contract 0.52), sent only to a vault that honours revisions.
-        """
+        """Retract one stable journal identity without sending its content."""
 
     async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
         """Hand one user-supplied document to the vault for its ingestors to parse.
