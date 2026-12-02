@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select, update
 
 from content_config import content_ref
+from dependencies.creek_vault import vault_destination_fingerprint
 from domain.frequencies import Frequency
 from models.agent_grant import AgentGrant
 from models.completion_suggestion import (
@@ -85,6 +86,7 @@ from models.user import User
 from models.user_practice import UserPractice
 from models.user_ui_flags import UserUiFlags
 from models.user_vault_config import UserVaultConfig
+from models.vault_access_row import VaultAccessRow
 from models.vault_activation import VaultActivation, VaultActivationState
 from models.vault_bulk_import_run import VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineRun
@@ -3897,3 +3899,96 @@ async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_the
         await db_session.execute(select(func.count()).select_from(JournalEntry))
     ).scalar_one()
     assert entries_after == entries_before
+
+
+_ACCESS_LOG_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_access_log_v054"
+
+
+@pytest.mark.asyncio
+async def test_idor_vault_access_log_reads_and_copies_only_the_callers_own_log(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's "Who has read your Corpus" is his vault's log, copied into his rows only (#3886).
+
+    ``GET /vault/access-log`` takes no account or vault id; ``before`` and
+    ``since`` are positions in the caller's own log. So Bob naming Alice's id,
+    or a ``since`` that is a position in Alice's copy, reaches only Bob's vault
+    under Bob's key, copies its rows into Bob's account, and answers Bob's rows
+    and Bob's chain. Alice's copied rows are neither returned nor changed.
+    """
+    alice_key = "alice-access-key-0123456789"  # pragma: allowlist secret
+    bob_key = "bob-access-key-9876543210"  # pragma: allowlist secret
+    _alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_access")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_access")
+    await _ready_managed_vault(db_session, alice_id, "alice-access", alice_key)
+    await _ready_managed_vault(db_session, bob_id, "bob-access", bob_key)
+    alice_destination = await vault_destination_fingerprint(db_session, alice_id)
+    assert alice_destination is not None
+    db_session.add(
+        VaultAccessRow(
+            user_id=alice_id,
+            destination=alice_destination,
+            seq=1,
+            at=datetime(2026, 11, 30, 9, tzinfo=UTC),
+            consumer="adepthood",
+            tool="creek.wheel",
+            outcome="admitted",
+            returns_content=True,
+            on_behalf_of="background",
+            prev="0" * 64,
+            hash="a" * 64,
+        )
+    )
+    await db_session.commit()
+    capabilities = json.loads(
+        (_ACCESS_LOG_SLICE / "examples" / "capabilities" / "success.json").read_bytes()
+    )
+    bobs_log = json.loads(
+        (_ACCESS_LOG_SLICE / "examples" / "access-log" / "success.json").read_bytes()
+    )
+    dialled: list[tuple[str, str | None]] = []
+
+    def _vault(request: httpx.Request) -> httpx.Response:
+        dialled.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path.endswith("/capabilities"):
+            return httpx.Response(HTTPStatus.OK, json=capabilities)
+        return httpx.Response(HTTPStatus.OK, json=bobs_log)
+
+    def _build(url: str, api_key: str, *, managed: bool) -> HttpCreekVaultClient:
+        return HttpCreekVaultClient(
+            url,
+            api_key,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_vault)),
+            managed=managed,
+        )
+
+    async def _dialable(_session: AsyncSession, _vault_url: str) -> bool:
+        return False
+
+    monkeypatch.setattr("services.creek_vault_stored_client.build_connected_vault_client", _build)
+    monkeypatch.setattr("services.creek_vault_stored_client.stored_host_is_undialable", _dialable)
+
+    response = await async_client.get(
+        "/vault/access-log", params={"user_id": alice_id, "since": 1}, headers=bob_headers
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert [row["seq"] for row in body["rows"]] == [4, 1]
+    assert body["vault"] != alice_destination
+    assert body["check"]["link"]["tool"] == "creek.reflect"
+    assert set(dialled) == {("v-bob-access.vaults.example", f"Bearer {bob_key}")}
+    owners = await db_session.execute(
+        select(VaultAccessRow.user_id, func.count()).group_by(col(VaultAccessRow.user_id))
+    )
+    assert {(owner, count) for owner, count in owners.all()} == {(alice_id, 1), (bob_id, 4)}
+    alice_row = (
+        await db_session.execute(
+            select(VaultAccessRow)
+            .where(col(VaultAccessRow.user_id) == alice_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert alice_row.tool == "creek.wheel"

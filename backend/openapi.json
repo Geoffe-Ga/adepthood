@@ -24,6 +24,254 @@
         "title": "AcceptSuggestionResponse",
         "type": "object"
       },
+      "AccessChainCheckResponse": {
+        "additionalProperties": false,
+        "description": "The chain after the head the device remembers: the head's own row, and what follows.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessChainRowResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "title": "Since",
+            "type": "integer"
+          },
+          "tail": {
+            "items": {
+              "$ref": "#/components/schemas/AccessChainRowResponse"
+            },
+            "title": "Tail",
+            "type": "array"
+          }
+        },
+        "required": [
+          "since",
+          "link",
+          "tail",
+          "complete"
+        ],
+        "title": "AccessChainCheckResponse",
+        "type": "object"
+      },
+      "AccessChainRowResponse": {
+        "additionalProperties": false,
+        "description": "One stored row in exactly the fields Creek hashes; ``at`` in its published spelling.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "consumer": {
+            "title": "Consumer",
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Behalf Of"
+          },
+          "operator_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultOperatorReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/VaultAccessOutcome"
+          },
+          "prev": {
+            "title": "Prev",
+            "type": "string"
+          },
+          "returns_content": {
+            "title": "Returns Content",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "consumer",
+          "tool",
+          "outcome",
+          "returns_content",
+          "on_behalf_of",
+          "prev",
+          "operator_reason"
+        ],
+        "title": "AccessChainRowResponse",
+        "type": "object"
+      },
+      "AccessLogResponse": {
+        "additionalProperties": false,
+        "description": "A page of the list, the cursor to the next, and the device's chain check.",
+        "properties": {
+          "chain_broken_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chain Broken At"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessChainCheckResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AccessLogRowResponse"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccessLogStatus"
+          },
+          "vault": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault"
+          }
+        },
+        "required": [
+          "status",
+          "vault",
+          "rows",
+          "next_before",
+          "chain_broken_at",
+          "check"
+        ],
+        "title": "AccessLogResponse",
+        "type": "object"
+      },
+      "AccessLogRowResponse": {
+        "additionalProperties": false,
+        "description": "One read of the writer's Corpus, in plain words.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "not_started_by_you": {
+            "title": "Not Started By You",
+            "type": "boolean"
+          },
+          "operator_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultOperatorReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/VaultAccessOutcome"
+          },
+          "reason_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Label"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "tool_label": {
+            "title": "Tool Label",
+            "type": "string"
+          },
+          "who": {
+            "title": "Who",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "who",
+          "tool_label",
+          "outcome",
+          "operator_reason",
+          "reason_label",
+          "not_started_by_you"
+        ],
+        "title": "AccessLogRowResponse",
+        "type": "object"
+      },
+      "AccessLogStatus": {
+        "description": "Whether this account has a vault whose log the app keeps.",
+        "enum": [
+          "ok",
+          "unavailable"
+        ],
+        "title": "AccessLogStatus",
+        "type": "string"
+      },
       "AccountDeletionReceipt": {
         "description": "What the erasure reached, stated plainly enough to show a user.\n\n``erased`` / ``anonymised`` / ``retained`` are the table names the policy\nclassified, not row contents. They are returned so the client can render an\nhonest \"here is what happens\" panel from the server's own policy instead of\nfrom prose that drifts away from it.",
         "properties": {
@@ -12173,6 +12421,17 @@
         "title": "ValidationErrorResponse",
         "type": "object"
       },
+      "VaultAccessOutcome": {
+        "description": "How an audited call ended, as far as the vault records it (closed, Creek's spelling).",
+        "enum": [
+          "admitted",
+          "refused",
+          "accepted",
+          "completed"
+        ],
+        "title": "VaultAccessOutcome",
+        "type": "string"
+      },
       "VaultActivationResponse": {
         "description": "Everything the frontend may learn about managed-vault progress.",
         "properties": {
@@ -12610,6 +12869,16 @@
         },
         "title": "VaultKeyVendorsResponse",
         "type": "object"
+      },
+      "VaultOperatorReason": {
+        "description": "Why an operator grant was opened: Creek's closed ``AccessLogOperatorReason``.",
+        "enum": [
+          "owner_requested_support",
+          "security_incident",
+          "owner_data_recovery"
+        ],
+        "title": "VaultOperatorReason",
+        "type": "string"
       },
       "VaultPipelineResponse": {
         "additionalProperties": false,
@@ -36305,6 +36574,154 @@
         "summary": "Create Plan",
         "tags": [
           "energy"
+        ]
+      }
+    },
+    "/vault/access-log": {
+      "get": {
+        "description": "Every read of this account's Corpus, newest first, from the app's own copy.\n\nAlways a ``200``. ``status: \"unavailable\"`` means the account has no vault.\n``before`` pages back; ``since`` is the ``seq`` of the head the device\nremembers, and asks for the rows after it plus that head's own row.",
+        "operationId": "read_vault_access_log_vault_access_log_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Read Vault Access Log",
+        "tags": [
+          "vault"
         ]
       }
     },

@@ -40,10 +40,11 @@ def test_extension_pin_matches_producer_manifest_and_capability_table() -> None:
         if name != "manifest.json":
             assert upstream[name] == digest
     capabilities = json.loads((_ROOT / "examples/capabilities/success.json").read_bytes())
-    # ``export`` joined at 0.27 (#3579) and ``praxis`` at 0.49 (#3908);
+    # ``export`` joined at 0.27 (#3579), ``praxis`` at 0.49 (#3908) and
+    # ``access-log`` at 0.53 (#3886);
     # tests/test_creek_contract_0_27_export.py holds the whole table to the
     # later documents.
-    later = {"export", "praxis"}
+    later = {"export", "praxis", "access-log"}
     assert set(_CAPABILITY_BY_WIRE_NAME) - later == set(capabilities["capabilities"])
 
 

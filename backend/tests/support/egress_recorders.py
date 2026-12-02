@@ -79,6 +79,7 @@ from domain.creek_vault import (
     VaultVoiceDraftResult,
     VaultWheelBalance,
 )
+from domain.vault_access_log import VaultAccessHead, VaultAccessPage
 from domain.vault_export import VaultExportPage
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
@@ -365,6 +366,11 @@ class RecordingVault:
         raise CreekVaultContractError(
             "praxis page not admitted", code=VaultErrorCode.PRIVACY_REFUSED
         )
+
+    async def access_log(self, after: int, limit: int, /) -> VaultAccessPage:
+        """Record the read; an empty vault's log has no rows and a genesis head."""
+        await self._dial("access_log", f"{after}:{limit}")
+        return VaultAccessPage(rows=(), head=VaultAccessHead.genesis())
 
     async def upsert_voice_draft(self, request: VaultVoiceDraftRequest, /) -> VaultVoiceDraftResult:
         """Record the AI-authored draft and keep it remotely."""

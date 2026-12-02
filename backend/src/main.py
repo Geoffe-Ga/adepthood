@@ -87,6 +87,7 @@ from routers.transcription import router as transcription_router
 from routers.ui_flags import router as ui_flags_router
 from routers.user_practices import router as user_practices_router
 from routers.users import router as users_router
+from routers.vault_access_log import router as vault_access_log_router
 from routers.vault_activation import router as vault_activation_router
 from routers.vault_agents import router as vault_agents_router
 from routers.vault_config import router as vault_config_router
@@ -136,6 +137,7 @@ from services.managed_vault_rollout import (
 )
 from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
+from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
 
 logger = logging.getLogger(__name__)
@@ -227,6 +229,12 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             resend_owed_journal_entries(async_session_factory, resolve_creek_vault_client),
             "journal vault re-send could not read its durable state",
+        )
+        # Each vault-bound account's vault access log is copied into the app's
+        # append-only table, chain-checked, a few accounts a tick (#3886).
+        await _recover_step(
+            ingest_vault_access_logs(async_session_factory, resolve_creek_vault_client),
+            "vault access log copy could not read its durable state",
         )
         await asyncio.sleep(_PROVISIONING_RECOVERY_INTERVAL_SECONDS)
 
@@ -1385,6 +1393,7 @@ app.include_router(vault_config_router)
 app.include_router(vault_agents_router)
 app.include_router(vault_pipeline_router)
 app.include_router(vault_praxis_router)
+app.include_router(vault_access_log_router)
 app.include_router(vault_activation_router)
 app.include_router(vault_provisioning_internal_router)
 app.include_router(corpus_router)

@@ -97,6 +97,7 @@ _CAPABILITY_BY_WIRE_NAME: Mapping[str, CreekCapability] = MappingProxyType(
         "agent-activity": CreekCapability.AGENT_ACTIVITY,
         "export": CreekCapability.EXPORT,
         "praxis": CreekCapability.PRAXIS,
+        "access-log": CreekCapability.ACCESS_LOG,
     }
 )
 

@@ -57,6 +57,7 @@ from models.feedback import FeedbackReport
 from models.user import User
 from services.feedback_triage import detach_from_doomed_reports
 from services.journal_withdrawal_note import detach_open_obligations
+from services.vault_access_erasure import as_vault_access_eraser
 
 logger = logging.getLogger(__name__)
 
@@ -193,10 +194,11 @@ async def _erase_rows(session: AsyncSession, table: Table, account: Account) -> 
     rather than reaching for the attribute and hoping.
     """
     policy = POLICY[table.name]
-    result = cast(
-        "CursorResult[Any]",
-        await session.execute(delete(table).where(_owner_predicate(table, policy, account))),
-    )
+    async with as_vault_access_eraser(session, table.name):
+        result = cast(
+            "CursorResult[Any]",
+            await session.execute(delete(table).where(_owner_predicate(table, policy, account))),
+        )
     return result.rowcount or 0
 
 

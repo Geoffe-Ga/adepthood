@@ -441,6 +441,19 @@ POLICY: Mapping[str, TablePolicy] = {
         "classification pass after an in-flight snapshot. It has no meaning "
         "once the account and vault connection are gone.",
     ),
+    "vaultaccesschainbreak": _erase(
+        "user_id",
+        "Content-free notes that a batch of the account's vault access log did "
+        "not continue the stored chain: the vault's fingerprint, a sequence "
+        "number and an instant. A record about nobody once the account is gone.",
+    ),
+    "vaultaccessrow": _erase(
+        "user_id",
+        "The app's append-only copy of the account's vault access log: who "
+        "reached the account's vault, when, and with what tool, never what was "
+        "read. It exists for the account's owner, so it goes with the account -- "
+        "the one sanctioned removal, made as the vault_access_eraser role.",
+    ),
     "vaultpipelinerun": _erase(
         "user_id",
         "When each stage of the account's vault ontologization last ran, and "

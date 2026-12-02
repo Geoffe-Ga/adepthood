@@ -52,6 +52,7 @@ from schemas.password_reset import (
     PasswordResetRequest,
 )
 from services.app_links import web_base_url
+from services.creek_vault_on_behalf_of import bind_request_session
 from services.email import (
     EmailDeliveryError,
     EmailMessagePayload,
@@ -1130,6 +1131,8 @@ async def get_current_user(
     await _check_token_not_revoked(session, payload)
     user_id = _coerce_sub(payload)
     await _check_user_active(session, user_id, _coerce_iat_to_datetime(payload))
+    jti = payload.get("jti")
+    bind_request_session(user_id, jti if isinstance(jti, str) and jti else None, _get_secret_key())
     return user_id
 
 

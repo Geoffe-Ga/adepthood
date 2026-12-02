@@ -160,6 +160,12 @@ EXCLUSIONS: Mapping[_Route, str] = {
         "transmits no stored adepthood content, so a late call after erasure "
         "exposes nothing"
     ),
+    ("GET", "/vault/access-log"): (
+        "read-only dial: read_access_log asks the caller's own vault for the "
+        "content-free access-log rows after the copy's head (#3886) with no "
+        "body, and transmits no stored adepthood content, so a late call after "
+        "erasure exposes nothing"
+    ),
     ("GET", "/users/me/export/vault"): (
         "read-only dial: open_vault_export and stream_vault_export ask the "
         "caller's own vault for pages of its owner export (#3579) with no body "
