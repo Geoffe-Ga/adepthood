@@ -1778,6 +1778,11 @@ describe('PracticeScreen in-place tab cross-fade', () => {
       storyFixture({ total_sessions: 3, total_minutes: 30 }),
     );
     jest.spyOn(reducedMotion, 'useReducedMotion').mockReturnValue(false);
+    // The hook's floor is a plain setTimeout (TAB_CROSSFADE_LIFETIME_MS). On
+    // real timers it fires whenever that much wall time passes, so on a loaded
+    // machine it could settle a fade before a test read the mid-fade state.
+    // Fake timers make the floor fire only when a test advances to it.
+    jest.useFakeTimers();
   });
 
   afterEach(() => {
@@ -1904,7 +1909,6 @@ describe('PracticeScreen in-place tab cross-fade', () => {
   });
 
   it('stops the fade when the screen unmounts mid-fade', async () => {
-    jest.useFakeTimers();
     const view = await renderPlayer();
     const timings = captureTimings();
     await pressTab(view, 'catalog');
@@ -1919,7 +1923,6 @@ describe('PracticeScreen in-place tab cross-fade', () => {
   });
 
   it('fails open: a fade whose driver never reports is settled by the floor', async () => {
-    jest.useFakeTimers();
     const view = await renderPlayer();
     const timings = captureTimings();
     await pressTab(view, 'catalog');

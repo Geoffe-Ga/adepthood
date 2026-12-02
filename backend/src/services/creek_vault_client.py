@@ -154,6 +154,7 @@ from domain.vault_job_failure import (
 )
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
 from services.creek_vault_call_errors import (
@@ -202,6 +203,7 @@ from services.creek_vault_pipeline_status_wire import (
     pipeline_status_minor,
     read_pipeline_status,
 )
+from services.creek_vault_praxis_wire import praxis_offered, read_praxis_list, read_praxis_page
 from services.creek_vault_readings import recommend_from_vault
 from services.creek_vault_relay import relay_headers
 from services.creek_vault_retry_after import read_retry_after_seconds
@@ -917,6 +919,9 @@ _READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
 _EXPORT_CALL = _CallDepartures(
     contract_minor=VAULT_EXPORT_SINCE_MINOR, deadline=EXPORT_DEADLINE_SECONDS
 )
+
+# The two praxis reads (#3908): 0.49, on those calls alone.
+_PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
 
 # The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
 # answer carries whole-corpus totals, to a vault listing it, else 0.34.
@@ -2769,6 +2774,24 @@ class HttpCreekVaultClient:
                 send, self._url, limit, minor=minor, read_failure=_read_failure
             )
 
+    async def list_praxis(self) -> VaultPraxisList:
+        """List the admitted Praxis pages (0.49, #3908); see the praxis wire module."""
+        send = partial(self._authorized_request, departures=_PRAXIS_CALL)
+        supported = praxis_offered(self._last_handshake)
+        with _CountingOutcome(CreekCapability.PRAXIS):
+            return await read_praxis_list(
+                send, self._url, supported=supported, read_failure=_read_failure
+            )
+
+    async def get_praxis(self, praxis_id: str, /) -> VaultPraxisRead:
+        """Open one admitted Praxis page by its id (0.49, #3908); see the praxis wire module."""
+        send = partial(self._authorized_request, departures=_PRAXIS_CALL)
+        supported = praxis_offered(self._last_handshake)
+        with _CountingOutcome(CreekCapability.PRAXIS):
+            return await read_praxis_page(
+                send, self._url, praxis_id, supported=supported, read_failure=_read_failure
+            )
+
 
 class LocalFallbackCreekVaultClient:
     """The no-vault :class:`CreekVaultClient`: local pipeline stays authoritative.
@@ -2891,6 +2914,16 @@ class LocalFallbackCreekVaultClient:
         """Raise: there is no vault whose folders and uploads could be read."""
         record_vault_outcome(self._outcome, CreekCapability.PIPELINE)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PIPELINE))
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Raise: there is no vault whose Praxis pages could be listed (#3908)."""
+        record_vault_outcome(self._outcome, CreekCapability.PRAXIS)
+        raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PRAXIS))
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Raise: there is no vault whose Praxis page could be opened (#3908)."""
+        record_vault_outcome(self._outcome, CreekCapability.PRAXIS)
+        raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PRAXIS))
 
     async def classify_journal_entries(
         self, _entry_ids: Sequence[int], /

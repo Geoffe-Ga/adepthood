@@ -38,6 +38,7 @@ from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import jwt
@@ -3763,3 +3764,91 @@ async def test_idor_vault_pipeline_shows_only_the_callers_receipts_runs_and_vaul
     assert _ALICE_RECEIPT_NAME not in response.text
     assert set(dialled) == {("v-bob-pipeline.vaults.example", f"Bearer {bob_key}")}
     assert await _counts() == before_counts
+
+
+_PRAXIS_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_praxis_v049"
+
+
+@pytest.mark.asyncio
+async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_their_entries(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's Praxis pages are his vault's, and never link to Alice's journal (#3908).
+
+    ``GET /vault/praxis`` takes no account or vault id, and the one id
+    ``GET /vault/praxis/{praxis_id}`` carries names a page *in the caller's own
+    vault*. So Alice's page id, asked for by Bob, reaches only Bob's vault --
+    which refuses it as any unknown id -- and is ``404 praxis_not_available``.
+    Even a vault that attributes one of Alice's journal-entry ids to a source
+    on Bob's page gets no link out of it: the id is checked against Bob's own
+    rows, the denial is audited, and the source is shown by its title alone.
+    Only Bob's vault is dialled, under Bob's key, and no row is written.
+    """
+    alice_key = "alice-praxis-key-0123456789"  # pragma: allowlist secret
+    bob_key = "bob-praxis-key-9876543210"  # pragma: allowlist secret
+    _alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_praxis")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_praxis")
+    await _ready_managed_vault(db_session, alice_id, "alice-praxis", alice_key)
+    await _ready_managed_vault(db_session, bob_id, "bob-praxis", bob_key)
+    alice_entry = JournalEntry(sender="user", user_id=alice_id, message="alice's morning sit")
+    db_session.add(alice_entry)
+    await db_session.commit()
+    await db_session.refresh(alice_entry)
+    assert alice_entry.id is not None
+    capabilities = json.loads(
+        (_PRAXIS_SLICE / "examples" / "capabilities" / "success.json").read_bytes()
+    )
+    listing = json.loads((_PRAXIS_SLICE / "examples" / "praxis" / "success.json").read_bytes())
+    first, second = listing["pages"]
+    stolen = first["sources"][0] | {"external_id": str(alice_entry.id)}
+    listing["pages"] = [first | {"sources": [stolen]}, second]
+    refusal = json.loads((_PRAXIS_SLICE / "examples" / "praxis" / "refusal.json").read_bytes())
+    dialled: list[tuple[str, str | None]] = []
+
+    def _vault(request: httpx.Request) -> httpx.Response:
+        dialled.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path.endswith("/capabilities"):
+            return httpx.Response(HTTPStatus.OK, json=capabilities)
+        if request.url.path == "/v1/praxis":
+            return httpx.Response(HTTPStatus.OK, json=listing)
+        return httpx.Response(HTTPStatus.FORBIDDEN, json=refusal)
+
+    def _build(url: str, api_key: str, *, managed: bool) -> HttpCreekVaultClient:
+        return HttpCreekVaultClient(
+            url,
+            api_key,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_vault)),
+            managed=managed,
+        )
+
+    async def _dialable(_session: AsyncSession, _vault_url: str) -> bool:
+        return False
+
+    monkeypatch.setattr("services.creek_vault_stored_client.build_connected_vault_client", _build)
+    monkeypatch.setattr("services.creek_vault_stored_client.stored_host_is_undialable", _dialable)
+    entries_before = (
+        await db_session.execute(select(func.count()).select_from(JournalEntry))
+    ).scalar_one()
+
+    with patch("services.vault_praxis_pages.log_ownership_denied") as denied:
+        listed = await async_client.get(
+            "/vault/praxis", params={"user_id": alice_id}, headers=bob_headers
+        )
+    opened = await async_client.get(
+        "/vault/praxis/praxis-alice", params={"user_id": alice_id}, headers=bob_headers
+    )
+
+    assert listed.status_code == HTTPStatus.OK
+    assert listed.json()["pages"][0]["sources"] == [
+        {"title": stolen["title"], "journal_entry_id": None}
+    ]
+    denied.assert_called_once_with("journal_entry", alice_entry.id, bob_id)
+    assert opened.status_code == HTTPStatus.NOT_FOUND
+    assert opened.json()["detail"] == "praxis_not_available"
+    assert set(dialled) == {("v-bob-praxis.vaults.example", f"Bearer {bob_key}")}
+    entries_after = (
+        await db_session.execute(select(func.count()).select_from(JournalEntry))
+    ).scalar_one()
+    assert entries_after == entries_before

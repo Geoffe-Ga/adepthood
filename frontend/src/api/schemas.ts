@@ -2124,6 +2124,74 @@ export const vaultPipelineStageRunResponseSchema = z.object({
 
 export type VaultPipelineStageRunT = z.infer<typeof vaultPipelineStageRunResponseSchema>;
 
+/** The ``04-Praxis`` folders a page may sit in (``VaultPraxisCadence``), in Creek's order. */
+export const VAULT_PRAXIS_CADENCES = ['Daily', 'Seasonal', 'Situational'] as const;
+
+/** The vault's five praxis types (``VaultPraxisKind``). */
+export const VAULT_PRAXIS_KINDS = [
+  'commitment',
+  'framework',
+  'habit',
+  'insight',
+  'practice',
+] as const;
+
+/** Where a page sits in its lifecycle (``VaultPraxisLifecycle``). */
+export const VAULT_PRAXIS_LIFECYCLES = ['active', 'integrated', 'proposed', 'released'] as const;
+
+/** Who made one of a page's two judgments (``VaultPraxisDerivation``). */
+export const VAULT_PRAXIS_DERIVATIONS = ['model', 'keyword'] as const;
+
+/**
+ * One writing a Praxis page was drawn from (``VaultPraxisSourceResponse``).
+ * ``journal_entry_id`` is set only when the server checked it is one of the
+ * reader's own live entries.
+ */
+export const vaultPraxisSourceSchema = z.object({
+  title: z.string(),
+  journal_entry_id: z.number().int().positive().nullable(),
+});
+
+/** One Praxis page's listing fields (``VaultPraxisPageResponse``). */
+export const vaultPraxisPageSchema = z.object({
+  praxis_id: z.string().min(1),
+  cadence: z.enum(VAULT_PRAXIS_CADENCES),
+  praxis_type: z.enum(VAULT_PRAXIS_KINDS),
+  status: z.enum(VAULT_PRAXIS_LIFECYCLES),
+  title: z.string(),
+  excerpt: z.string(),
+  sources: z.array(vaultPraxisSourceSchema),
+  derivation: z.object({
+    potential: z.enum(VAULT_PRAXIS_DERIVATIONS),
+    cadence: z.enum(VAULT_PRAXIS_DERIVATIONS),
+  }),
+});
+
+export type VaultPraxisPageT = z.infer<typeof vaultPraxisPageSchema>;
+
+/**
+ * ``GET /vault/praxis`` (``VaultPraxisListResponse``, #3908). Always a 200:
+ * ``pages`` is empty and ``vault_status`` says why whenever the vault gave no
+ * listing; ``update_needed`` means the list is absent, not empty.
+ */
+export const vaultPraxisListSchema = z.object({
+  vault_status: z.enum(VAULT_STATUS_REACHES),
+  vault_unreachable: z.boolean(),
+  vault_waking: z.boolean(),
+  pages: z.array(vaultPraxisPageSchema),
+  keyword_derived: z.number().int().nonnegative(),
+});
+
+export type VaultPraxisListT = z.infer<typeof vaultPraxisListSchema>;
+
+/** ``GET /vault/praxis/{praxis_id}`` (``VaultPraxisDetailResponse``): one page and its body. */
+export const vaultPraxisDetailSchema = z.object({
+  page: vaultPraxisPageSchema,
+  markdown: z.string(),
+});
+
+export type VaultPraxisDetailT = z.infer<typeof vaultPraxisDetailSchema>;
+
 /** Durable, secret-free progress for an explicitly requested Creek allocation. */
 export const vaultActivationResponseSchema = z
   .object({

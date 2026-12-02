@@ -1,0 +1,22 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "232aa0ba0ef8644f375b2032947e94c7d2a5eafd",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.49.0",
+  "files": {
+    "examples/capabilities/success.json": "e804da0868784446576c229df595d0009d3a56d18bd4a918d42823fcca7795ec",
+    "examples/praxis/care-escalation.json": "a284f5f1745565cb2e8d7c7537c298ad82b6c06d638f69c02e41ae8251030c06",
+    "examples/praxis/empty.json": "cdbf2ac0e9c980f80c3de2c33c88f90df46389381b4966fdfd66aea825ab0da6",
+    "examples/praxis/incompatible-version.json": "2d6e182344c40b8be36860a5e67727facdf601a4c49ded732beba711c6cd615a",
+    "examples/praxis/malformed-input.json": "3f048d0e15905a6c2860031d696edafe9085b1c2706a81aa40b390d42b686e0f",
+    "examples/praxis/refusal.json": "9832868336bc40ae675a2a4328d95ede23a1eb9437e8864199e5bc2b59a0b36b",
+    "examples/praxis/success.json": "6b39fe636bb54f70e665c0f057fc371dc5b4c9aefa6bd49d935f50f7fb3a8cc9",
+    "examples/praxis/unavailable-service.json": "c275cca489c57c5f3a499a3f88733a23eca5fc96f406c1642fa392677c8610e1",
+    "manifest.json": "98017842e39ac6aba1c990746d17ae40e25fe2460cba3f5f30d74d43d5ebfaae",
+    "schemas/PraxisListResponse.schema.json": "c7cf59eaa66d168477e6a4a2f320df1db389b9ebf28f2717e7638e3950034d1b",
+    "schemas/PraxisPageResponse.schema.json": "84f3cb12392bfb5d7c130e8239a1a84ce5f5ad010556542904dee5bc0bc4d5b2",
+    "schemas/PraxisSourceRef.schema.json": "92d383a486d441aeb910abd10b3ed062e3107088073e74f4769e2f192124e1c1",
+    "schemas/PraxisSummary.schema.json": "774f6c4a0e0f4d497c5784c53d5721fbb5f137856db6e544b1e2c82697f2cc81",
+    "schemas/PraxisWireDerivation.schema.json": "96d8bdb0f44960c51c5b7d7ec7358ce009dd121bac1778150af8223400577812"
+  }
+}

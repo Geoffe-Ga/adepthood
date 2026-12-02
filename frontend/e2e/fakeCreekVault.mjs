@@ -145,6 +145,19 @@ import { fileURLToPath } from 'node:url';
  * `POST /__lane/withdraw-own-voice` restores the default. A call declaring 0.36
  * to a vault not listing it is a 409.
  *
+ * `GET /v1/praxis` and `GET /v1/praxis/{praxis_id}` (contract 0.49,
+ * Creek-Vault#2184, #3908) are opt-in the same way: by default neither
+ * `praxis` is advertised nor 0.49 listed, and Your Corpus shows no Praxis
+ * list. `POST /__lane/advertise-praxis` names `praxis` and lists 0.49; the
+ * listing then answers Creek's published `praxis` success cell (read verbatim
+ * from the vendored 0.49 slice) -- one model-made Daily page and one
+ * keyword-made Situational page -- with the model-made page's source
+ * re-addressed to the newest journal entry this vault holds, as Creek names a
+ * source by the external id the caller upserted it under. A page read answers
+ * that page with a lane-sentinel markdown body; any other id is Creek's
+ * published `403 privacy_refused` cell. A read declaring any other minor is a
+ * 409. `POST /__lane/withdraw-praxis` restores the default.
+ *
  * `POST /__lane/refuse-journal-ingest` makes every journal PUT answer `503
  * temporarily_unavailable` and store nothing (the ledger records it with action
  * `refused`) until `POST /__lane/accept-journal-ingest`; the vault-bound sort
@@ -173,6 +186,7 @@ const HTTP_OK = 200;
 const HTTP_ACCEPTED = 202;
 const HTTP_BAD_REQUEST = 400;
 const HTTP_UNAUTHORIZED = 401;
+const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
 const HTTP_INCOMPATIBLE_VERSION = 409;
 const HTTP_UNSUPPORTED_MEDIA_TYPE = 415;
@@ -239,6 +253,10 @@ let pipelineStatusServed = false;
 const OWN_VOICE_MINOR = '0.36';
 /** Whether this vault lists 0.36 and answers its reflections and letters in the owner's voice. */
 let ownVoiceServed = false;
+/** The minor of Creek's praxis reads (contract 0.49, Creek-Vault#2184, #3908). */
+const PRAXIS_MINOR = '0.49';
+/** Whether this vault names `praxis`, lists 0.49 and answers `GET /v1/praxis`. */
+let praxisServed = false;
 const CONTRACT_HEADER = 'x-creek-contract-version';
 const CEILING_HEADER = 'x-creek-tier-ceiling';
 
@@ -313,6 +331,25 @@ const RELATED_PAGES = {
   related_eddies: REFLECTION_SUCCESS.related_eddies,
   related_praxis: REFLECTION_SUCCESS.related_praxis,
 };
+/** Read one `praxis` cell of Creek's vendored 0.49 slice (#3908), verbatim. */
+function praxisCell(name) {
+  return JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL(
+          `../../backend/tests/fixtures/creek_praxis_v049/examples/praxis/${name}.json`,
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    ),
+  );
+}
+const PRAXIS_SUCCESS = praxisCell('success');
+const PRAXIS_REFUSAL = praxisCell('refusal');
+/** The body a page read answers; a lane sentinel, so no writer prose is ever held here. */
+const LANE_PRAXIS_MARKDOWN =
+  'The lane vault keeps this practice.\n\n- Sit for ten minutes\n- Before the phone\n';
 /** Read one cell of Creek's vendored 0.36 slice (#3778), verbatim. */
 function ownVoiceCell(name) {
   return JSON.parse(
@@ -654,12 +691,14 @@ function capabilities(response) {
     .concat(exportMinors())
     .concat(pipelineStatusServed ? [PIPELINE_STATUS_MINOR, PIPELINE_TOTALS_MINOR] : [])
     .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR, PRAXIS_BY_MODEL_MINOR] : [])
-    .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : []);
+    .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
+    .concat(praxisServed ? [PRAXIS_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
       .concat(pipelineAdvertised ? ['pipeline'] : [])
       .concat(readingsAdvertised ? ['reading-recommendations'] : [])
-      .concat(exportMode === 'absent' ? [] : ['export']),
+      .concat(exportMode === 'absent' ? [] : ['export'])
+      .concat(praxisServed ? ['praxis'] : []),
     contract_minor: readingsAdvertised ? READING_MINOR : CONTRACT_MINOR,
     contract_version: readingsAdvertised ? '0.25.0' : CONTRACT_VERSION,
     ...(readingsAdvertised ? { keyless_inference: true } : {}),
@@ -1519,6 +1558,61 @@ function pipelineStatusRead(request, response) {
   send(response, HTTP_OK, { ...cell, documents, ...totals });
 }
 
+/** The external id of the newest journal entry this vault holds, or null for none. */
+function newestJournalExternalId() {
+  const journals = [...fragments.values()].filter((fragment) => fragment.kind === 'journal');
+  return journals.at(-1)?.externalId ?? null;
+}
+
+/** The published pages, the model-made one's source re-addressed to the newest journal entry. */
+function praxisPages() {
+  const externalId = newestJournalExternalId();
+  return PRAXIS_SUCCESS.pages.map((page, index) =>
+    index === 0
+      ? { ...page, sources: page.sources.map((source) => ({ ...source, external_id: externalId })) }
+      : page,
+  );
+}
+
+/**
+ * `GET /v1/praxis` and `GET /v1/praxis/{praxis_id}` (0.49): the published
+ * listing, or one of its pages with the lane's markdown, or the published
+ * refusal for any other id. Only a call declaring 0.49 to a vault serving it is
+ * answered; anything else is the `409 incompatible_version` Creek gives.
+ */
+function praxisRead(request, response, praxisId) {
+  request.resume();
+  const declared = request.headers[CONTRACT_HEADER] ?? null;
+  received.push({
+    method: 'GET',
+    path: praxisId === null ? '/v1/praxis' : '/v1/praxis/{praxis_id}',
+    externalId: praxisId,
+    tier: null,
+    declared,
+    ceiling: request.headers[CEILING_HEADER] ?? null,
+  });
+  if (!praxisServed || declared !== PRAXIS_MINOR) {
+    refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
+    return;
+  }
+  const pages = praxisPages();
+  if (praxisId === null) {
+    send(response, HTTP_OK, { ...PRAXIS_SUCCESS, pages });
+    return;
+  }
+  const page = pages.find((candidate) => candidate.praxis_id === praxisId);
+  if (page === undefined) {
+    send(response, HTTP_FORBIDDEN, PRAXIS_REFUSAL);
+    return;
+  }
+  send(response, HTTP_OK, {
+    status: 'ok',
+    tier_ceiling: PRAXIS_SUCCESS.tier_ceiling,
+    page,
+    markdown: LANE_PRAXIS_MARKDOWN,
+  });
+}
+
 /** Serve one authorised `/v1` call, or say this vault has no such route. */
 async function capability(request, response, pathname) {
   if (request.method === 'POST' && pathname === '/v1/reading-recommendations') {
@@ -1537,6 +1631,15 @@ async function capability(request, response, pathname) {
   }
   if (request.method === 'GET' && pathname === '/v1/pipeline/status') {
     pipelineStatusRead(request, response);
+    return;
+  }
+  const praxisMatch = /^\/v1\/praxis(?:\/([^/]+))?$/u.exec(pathname);
+  if (request.method === 'GET' && praxisMatch !== null) {
+    praxisRead(
+      request,
+      response,
+      praxisMatch[1] === undefined ? null : decodeURIComponent(praxisMatch[1]),
+    );
     return;
   }
   if (request.method === 'GET' && pathname === '/v1/agent-activity') {
@@ -1671,6 +1774,15 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       pipelineStatusServed = pathname === '/__lane/advertise-pipeline-status';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-praxis', '/__lane/withdraw-praxis'].includes(pathname)
+    ) {
+      request.resume();
+      praxisServed = pathname === '/__lane/advertise-praxis';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

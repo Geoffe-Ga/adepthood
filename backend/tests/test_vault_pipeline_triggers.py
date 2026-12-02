@@ -48,6 +48,7 @@ from domain.creek_vault import (
     VaultWheelBalance,
 )
 from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.journal_entry import JournalEntry
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -169,6 +170,14 @@ class _PipelineVaultDouble:
     async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
         """Refuse, as a vault predating contract 0.34's status read does."""
         raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
 
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record the stage, then fail or report a clean pass."""

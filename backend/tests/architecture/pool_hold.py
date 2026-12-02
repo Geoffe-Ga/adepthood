@@ -161,6 +161,8 @@ DIAL_METHODS: Mapping[str, str] = {
     "link_corpus": "domain.creek_vault.CreekVaultClient",
     "pipeline_job": "domain.creek_vault.CreekVaultPipelineClient",
     "export_page": "domain.creek_vault.CreekVaultExportClient",
+    "list_praxis": "domain.vault_praxis.CreekVaultPraxisClient",
+    "get_praxis": "domain.vault_praxis.CreekVaultPraxisClient",
     "reflect": "domain.creek_vault.CreekVaultClient",
     "recommend_reading": "domain.reading_recommendations.ReadingRecommendationClient",
     "wheel": "domain.creek_vault.CreekVaultClient",
