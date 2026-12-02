@@ -161,7 +161,8 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
     'Skipped · a list of who received or opened a post, so it stays on this device and ' +
     'was never sent.',
   // The managed vault's request ceiling (#3051), checked on the server before a
-  // byte of the document left it, so "nothing was stored" is a fact. The same
+  // byte of the document left it, or on the device from its size before it was
+  // read at all (#3872), so "nothing was stored" is a fact either way. The same
   // file can never fit, so this offers a smaller file rather than another go.
   managed_too_large:
     'Too large for where your Corpus is kept, so nothing was stored. It takes single files up ' +

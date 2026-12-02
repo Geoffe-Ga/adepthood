@@ -1,6 +1,11 @@
 /* eslint-env jest */
 /* global describe, test, expect */
-import { MAX_SEED_DOCUMENT_BYTES } from '../readSeedDocument';
+import {
+  MANAGED_REQUEST_CEILING_BYTES,
+  MANAGED_SEED_DOCUMENT_LABEL,
+  MANAGED_SEED_DOCUMENT_MAX_BYTES,
+  MAX_SEED_DOCUMENT_BYTES,
+} from '../readSeedDocument';
 import { EXPORT_PART_MAX_BYTES } from '../splitSeedExport';
 
 import { readBackendSource } from '@/testing/backendSource';
@@ -26,6 +31,14 @@ const ENVELOPE_ALLOWANCE_BYTES = 64 * 1024;
 const BASE64_CHARS_PER_GROUP = 4;
 const BASE64_BYTES_PER_GROUP = 3;
 
+/** The base64 length of `bytes` bytes. */
+function encodedLength(bytes: number): number {
+  return BASE64_CHARS_PER_GROUP * Math.ceil(bytes / BASE64_BYTES_PER_GROUP);
+}
+
+/** The number a `NNN KB` label names, in bytes. */
+const BYTES_PER_KB = 1000;
+
 function managedRequestCeiling(): number {
   const match = MANAGED_UPLOAD_BODY_BYTES.exec(readBackendSource(...BACKEND_LIMITS));
   if (match === null) {
@@ -44,5 +57,34 @@ describe('the size of one part of a large export', () => {
 
   test('is below the single-file ceiling, so a part is never skipped as too large', () => {
     expect(EXPORT_PART_MAX_BYTES).toBeLessThan(MAX_SEED_DOCUMENT_BYTES);
+  });
+});
+
+/**
+ * The largest document the device sends a managed Corpus (#3872). Past it the
+ * base64 alone overflows the request ceiling, so the device refuses it before
+ * reading a byte. The server stays the judge of everything at or below it.
+ */
+describe('the largest document sent to a managed Corpus', () => {
+  test('is measured against the same ceiling the server enforces', () => {
+    expect(MANAGED_REQUEST_CEILING_BYTES).toBe(managedRequestCeiling());
+  });
+
+  test('is the largest document whose base64 alone still fits the ceiling', () => {
+    expect(encodedLength(MANAGED_SEED_DOCUMENT_MAX_BYTES)).toBeLessThanOrEqual(
+      MANAGED_REQUEST_CEILING_BYTES,
+    );
+    expect(encodedLength(MANAGED_SEED_DOCUMENT_MAX_BYTES + 1)).toBeGreaterThan(
+      MANAGED_REQUEST_CEILING_BYTES,
+    );
+  });
+
+  test('is above a part of a large export, so no part is refused on the device', () => {
+    expect(EXPORT_PART_MAX_BYTES).toBeLessThan(MANAGED_SEED_DOCUMENT_MAX_BYTES);
+  });
+
+  test('is above the size the refusal tells a person to aim under', () => {
+    const labelled = Number.parseInt(MANAGED_SEED_DOCUMENT_LABEL, 10) * BYTES_PER_KB;
+    expect(labelled).toBeLessThan(MANAGED_SEED_DOCUMENT_MAX_BYTES);
   });
 });

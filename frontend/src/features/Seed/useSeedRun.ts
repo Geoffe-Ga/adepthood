@@ -142,6 +142,22 @@ function runHold(items: readonly SeedItem[]): SeedRunHold | null {
   return null;
 }
 
+/** What the run's rows say about it as a whole: what it waits on, and what it asks. */
+function runFlags(
+  items: readonly SeedItem[],
+): Pick<
+  SeedRunController,
+  'isPaused' | 'isWaitingOnVault' | 'isCatchingUp' | 'waitingOn' | 'needsConsent'
+> {
+  return {
+    isPaused: items.some((item) => item.status === 'waiting'),
+    isWaitingOnVault: items.some((item) => item.status === 'vault_waiting'),
+    isCatchingUp: items.some((item) => item.status === 'vault_catching_up'),
+    waitingOn: runHold(items),
+    needsConsent: items.some((item) => item.status === 'consent_required'),
+  };
+}
+
 /** The run's items in queue order, for rendering. */
 function orderedItems(run: SeedRunState): SeedItem[] {
   const ordered: SeedItem[] = [];
@@ -210,6 +226,12 @@ export interface SeedRunOptions {
    * their answer, or false at once when there is nothing to ask about.
    */
   askKeyConsent?: () => Promise<boolean>;
+  /**
+   * Whether the account's vault is a managed one (#3872), which takes far
+   * smaller documents than the app's own cap. False when it is kept elsewhere
+   * or not yet known, and the server then judges each document alone.
+   */
+  managedVault?: boolean;
 }
 
 /** The tier never sent to a model, so never asked about a key. */
@@ -229,7 +251,10 @@ async function keyAnswerFor(
 }
 
 /** The seeding screen's view of the upload queue, plus the actions it offers. */
-export function useSeedRun({ askKeyConsent }: SeedRunOptions = {}): SeedRunController {
+export function useSeedRun({
+  askKeyConsent,
+  managedVault = false,
+}: SeedRunOptions = {}): SeedRunController {
   const { items, batches, retryableIds, run } = useQueueView();
   const isSending = useUploadQueueStore((state) => state.isSending);
   const enqueue = useUploadQueueStore((state) => state.enqueue);
@@ -247,9 +272,9 @@ export function useSeedRun({ askKeyConsent }: SeedRunOptions = {}): SeedRunContr
       // everything else is queued exactly as it was chosen.
       const expanded = await expandSeedExports(documents, setNotice);
       const useKey = await keyAnswerFor(classification, expanded.length, askKeyConsent);
-      await enqueue(expanded, classification, useKey);
+      await enqueue(expanded, classification, useKey, managedVault);
     },
-    [enqueue, classification, askKeyConsent],
+    [enqueue, classification, askKeyConsent, managedVault],
   );
 
   const choose = useCallback(async () => {
@@ -278,10 +303,6 @@ export function useSeedRun({ askKeyConsent }: SeedRunOptions = {}): SeedRunContr
     cancelBatch,
     notice,
     isSending,
-    isPaused: items.some((item) => item.status === 'waiting'),
-    isWaitingOnVault: items.some((item) => item.status === 'vault_waiting'),
-    isCatchingUp: items.some((item) => item.status === 'vault_catching_up'),
-    waitingOn: runHold(items),
-    needsConsent: items.some((item) => item.status === 'consent_required'),
+    ...runFlags(items),
   };
 }

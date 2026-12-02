@@ -39,7 +39,7 @@
  */
 import { attemptSeedDocument, decidedOnDevice, type SeedAttempt } from './importSeedDocument';
 import type { PickedDocument } from './pickSeedDocuments';
-import { MAX_SEED_DOCUMENT_BYTES } from './readSeedDocument';
+import { MANAGED_SEED_DOCUMENT_MAX_BYTES, MAX_SEED_DOCUMENT_BYTES } from './readSeedDocument';
 import {
   HEALTHY_PROBE_MS,
   MAX_VAULT_PAUSE_MS,
@@ -116,11 +116,18 @@ export async function probeVaultRecovered(clock: () => number = Date.now): Promi
  * Where a document enters the run: already settled as skipped when the device
  * can tell from its name and size alone that it will not go (#3771), so it is
  * counted at once and never reaches a request; otherwise queued.
+ *
+ * A managed vault takes far less than the app's own cap (#3872). A document
+ * past {@link MANAGED_SEED_DOCUMENT_MAX_BYTES} settles as `managed_too_large`
+ * at once rather than being read, encoded and sent whole to earn the server's
+ * 413. That limit binds first, so it is the one named.
  */
-function startingStatus(document: PickedDocument): SeedEntry['status'] {
+function startingStatus(document: PickedDocument, managedVault: boolean): SeedEntry['status'] {
   if (document.skipped !== undefined) return document.skipped;
   if (!document.seedable) return 'unsupported_format';
-  if (document.size !== null && document.size > MAX_SEED_DOCUMENT_BYTES) return 'too_large';
+  if (document.size === null) return 'queued';
+  if (managedVault && document.size > MANAGED_SEED_DOCUMENT_MAX_BYTES) return 'managed_too_large';
+  if (document.size > MAX_SEED_DOCUMENT_BYTES) return 'too_large';
   return 'queued';
 }
 
@@ -129,13 +136,14 @@ export function toQueuedDocuments(
   documents: readonly PickedDocument[],
   from: number,
   tier: JournalClassification,
+  managedVault = false,
 ): QueuedDocument[] {
   return documents.map((document, index) => ({
     entry: {
       id: `seed-${from + index}`,
       // A folder document is named by its path, so two `Index.md` rows differ.
       name: document.source?.relativePath ?? document.name,
-      status: startingStatus(document),
+      status: startingStatus(document, managedVault),
     },
     document,
     tier,
