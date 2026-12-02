@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { bearer } from './journalHabitsBrowserSupport';
+import { bearer, frontendUrl } from './journalHabitsBrowserSupport';
 import {
   chooseFolder,
   digestOf,
@@ -33,7 +33,10 @@ import {
  * can prove is that a real folder's uploads reach the lane's Creek vault with
  * no classification among them, that exactly one classification and every
  * linker stage follow once the run drains, and that the screen says
- * "Settling what you've sent…" while it goes and that it settled after.
+ * that a large import usually takes until tomorrow and the app can be closed
+ * while it goes (#3878), and that it settled after. Then Prompts holds the one
+ * notice the server left when the run ended: it counts the documents, opens
+ * the Corpus dashboard, and once set aside it stays gone across a reload.
  *
  * The lane's vault does not advertise the batch pipeline by default; the spec
  * switches it on through the vault's own lane control, with its durable jobs
@@ -48,7 +51,10 @@ const { writeFolder } = registerSeedSpec('adepthood-seed-settle-');
 const CLASSIFY_PATH = '/v1/classifications';
 const LINKS_PATH = '/v1/links';
 const COMPLETE_ROUTE = '/corpus/import/complete';
-const SETTLING = "Settling what you've sent…";
+const SETTLING =
+  'Your Corpus is working through what you sent. A large import usually takes until ' +
+  "tomorrow. You can close the app; you'll find a note in Prompts when it's done.";
+const NOTICES_ROUTE = '/corpus/import/notices';
 const SETTLED = "What you've sent has settled into your Corpus.";
 /** Generous: the app's reads back off to thirty seconds while the pass runs. */
 const SETTLE_TIMEOUT_MS = 90_000;
@@ -82,7 +88,7 @@ test.afterEach(async () => {
   await control('disable-pipeline');
 });
 
-test('a drained folder is woven into the vault once: one classification, every link stage, then settled', async ({
+test('a drained folder is woven into the vault once: one classification, every link stage, then settled and noticed', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -157,6 +163,36 @@ test('a drained folder is woven into the vault once: one classification, every l
 
   // Then the screen: the queue's own line is gone; only the settled line stays.
   await expect(page.getByTestId('upload-queue-indicator')).toHaveCount(0);
+
+  // The notice the server left when the run ended waits in Prompts (#3878):
+  // one, for this run, counting what landed, and it opens the Corpus dashboard.
+  const batchId = String([...runs][0]);
+  await page.goto(`${frontendUrl()}/prompts`);
+  const stack = page.getByTestId('import-notice-stack');
+  await expect(page.getByTestId(`import-notice-${batchId}`)).toHaveText(
+    /^Your Corpus has worked through the 2 documents you sent on /u,
+  );
+  await expect(stack.getByText(/^Your Corpus (has worked through|stopped before)/u)).toHaveCount(1);
+  await page.getByTestId('import-notice-open').click();
+  await expect(page.getByTestId('vault-dashboard-screen')).toBeVisible();
+
+  // Set aside on the server, up to the instant shown: gone, and still gone after a reload.
+  await page.goto(`${frontendUrl()}/prompts`);
+  await expect(page.getByTestId(`import-notice-${batchId}`)).toBeVisible();
+  const dismissed = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `${NOTICES_ROUTE}/dismiss` &&
+      response.request().method() === 'POST',
+  );
+  await page.getByTestId('import-notice-dismiss').click();
+  expect((await dismissed).status()).toBe(204);
+  await expect(stack).toHaveCount(0);
+  const reread = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === NOTICES_ROUTE,
+  );
+  await page.reload();
+  expect(await (await reread).json()).toEqual({ notices: [] });
+  await expect(stack).toHaveCount(0);
 });
 
 test("a retry's documents get a pass of their own, and the line follows it rather than saying settled at once (#3870)", async ({

@@ -16,6 +16,7 @@ import {
   corpusConsentSchema,
   corpusInvitationSchema,
   bulkImportCompleteSchema,
+  bulkImportNoticeListSchema,
   corpusSweepEstimateSchema,
   corpusSweepSchema,
   acceptSuggestionResultSchema,
@@ -92,6 +93,8 @@ import {
   type CorpusConsentT,
   type CorpusInvitationT,
   type BulkImportCompleteT,
+  type BulkImportNoticeListT,
+  type BulkImportNoticeT,
   type CorpusSortRunT,
   type CorpusSweepEstimateT,
   type CorpusSweepT,
@@ -2482,6 +2485,11 @@ const corpusSweepResponseSchema = corpusSweepSchema as unknown as z.ZodType<Corp
 export type BulkImportCompletion = BulkImportCompleteT;
 const bulkImportCompletionSchema =
   bulkImportCompleteSchema as unknown as z.ZodType<BulkImportCompletion>;
+/** The notice a finished upload run left (``/corpus/import/notices``, #3878). */
+export type BulkImportNotice = BulkImportNoticeT;
+type BulkImportNoticeList = BulkImportNoticeListT;
+const bulkImportNoticeListResponseSchema =
+  bulkImportNoticeListSchema as unknown as z.ZodType<BulkImportNoticeList>;
 
 export const corpus = {
   /**
@@ -2623,6 +2631,31 @@ export const corpus = {
     return request<BulkImportCompletion>(`/corpus/import/complete/${encodeURIComponent(batchId)}`, {
       token,
       schema: bulkImportCompletionSchema,
+    });
+  },
+
+  /**
+   * The notices finished upload runs left, not yet set aside, newest first
+   * (#3878). The server leaves one when a run ends, open app or not.
+   */
+  async importNotices(token?: string): Promise<BulkImportNotice[]> {
+    const body = await request<BulkImportNoticeList>('/corpus/import/notices', {
+      token,
+      schema: bulkImportNoticeListResponseSchema,
+    });
+    return body.notices;
+  },
+
+  /**
+   * Set aside the notices the writer was shown: every one left at or before
+   * ``through``, the newest ``finished_at`` among them, so a notice that
+   * arrived after the screen read its list stays waiting. A repeat is harmless.
+   */
+  dismissImportNotices(through: string, token?: string): Promise<void> {
+    return request<void>('/corpus/import/notices/dismiss', {
+      method: 'POST',
+      body: { through },
+      token,
     });
   },
 };

@@ -221,6 +221,10 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   // A date in the letter's modal header; the close control beside it is the
   // tappable thing and carries the action face.
   'features/Journal/VoiceDraftsShelf.styles.ts::letterDate',
+  // Audited (#3878): the eyebrow over the import notices, read and never
+  // itself tapped. Like the voice band below, its tap targets are the CTA, at
+  // editorialType.action, and the ReflectionDismiss control.
+  'features/Journal/ImportNoticeStack.tsx::label',
   // Audited: the eyebrow naming what the band is about, read and never
   // itself tapped. The band's two tap targets are the CTA, which sits at
   // editorialType.action, and the ReflectionDismiss control — matching the

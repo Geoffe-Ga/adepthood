@@ -7,7 +7,9 @@ import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
 import { resetAllStores } from '@/store/registry';
 import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 import {
+  SETTLE_FOLLOW_MAX_MS,
   SETTLE_POLL_INITIAL_MS,
+  SETTLE_POLL_MAX_MS,
   SETTLED_VISIBLE_MS,
   settleDrainedRun,
   useVaultSettleStore,
@@ -95,6 +97,12 @@ function presses(): unknown[] {
   return mockFetch.mock.calls
     .filter(([url, init]) => String(url).endsWith(COMPLETE_PATH) && init?.method === 'POST')
     .map(([, init]) => JSON.parse(init.body));
+}
+
+function reads(): number {
+  return mockFetch.mock.calls.filter(
+    ([url, init]) => String(url).includes(`${COMPLETE_PATH}/`) && init?.method !== 'POST',
+  ).length;
 }
 
 function phase(): string {
@@ -199,6 +207,26 @@ describe('following the pass', () => {
     await flush(SETTLE_POLL_INITIAL_MS);
 
     expect(phase()).toBe('unfinished');
+  });
+
+  test('stops following after a bounded time and leaves the rest to the notice (#3878)', async () => {
+    serve(['running']);
+
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2 });
+    await flush(SETTLE_FOLLOW_MAX_MS - SETTLE_POLL_MAX_MS);
+    expect(phase()).toBe('settling');
+
+    await flush(SETTLE_POLL_MAX_MS * 2);
+    expect(phase()).toBe('idle');
+    const readsWhenStopped = reads();
+    expect(readsWhenStopped).toBeGreaterThan(0);
+
+    await flush(SETTLE_FOLLOW_MAX_MS);
+    expect(reads()).toBe(readsWhenStopped);
+  });
+
+  test('the bound is long enough for a small import to settle on screen', () => {
+    expect(SETTLE_FOLLOW_MAX_MS).toBeGreaterThan(SETTLE_POLL_MAX_MS * 4);
   });
 
   test('a press the server refuses leaves nothing on screen', async () => {

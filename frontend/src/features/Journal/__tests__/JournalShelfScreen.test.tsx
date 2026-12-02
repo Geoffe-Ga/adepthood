@@ -74,6 +74,8 @@ jest.mock('@react-navigation/native', () => {
 // The Notification Center's count reads five sources of its own; it has its
 // own suite, so the shelf's suites pin only the number it shows.
 let mockNotificationCount = 0;
+// The import notices read their own route; this screen's tests are not about them (#3878).
+jest.mock('../ImportNoticeStack', () => ({ __esModule: true, default: () => null }));
 jest.mock('../useNotificationCount', () => ({
   useNotificationCount: () => mockNotificationCount,
   useFocusRefreshKey: () => 0,

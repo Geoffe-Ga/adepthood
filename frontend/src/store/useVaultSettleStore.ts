@@ -30,6 +30,11 @@
  * for what the retry landed. The retry's drain is its own batch, so it gets a
  * pass of its own and the line says "Settling…" until that pass ends.
  *
+ * **Followed for a while, then left to the notice (#3878).** The line tells
+ * the writer a large import usually takes until tomorrow and that they can
+ * close the app. The follower stops after {@link SETTLE_FOLLOW_MAX_MS}; the
+ * server leaves one notice in Prompts when the run ends, open app or not.
+ *
  * **One run followed at a time.** A newer drain takes over from the one being
  * followed -- its pass is the one still to come -- and signing out stops the
  * following, through the store registry.
@@ -46,6 +51,15 @@ export const SETTLE_POLL_INITIAL_MS = 2_000;
 
 /** The longest wait between reads, in ms: a pass can take many minutes. */
 export const SETTLE_POLL_MAX_MS = 30_000;
+
+/**
+ * How long the app follows a pass before it stops asking, in ms (#3878). A
+ * large import takes until tomorrow, and the line has already told the writer
+ * they can close the app; from here on the notice the server leaves in Prompts
+ * when the run ends is what tells them. Long enough for a small import to say
+ * "settled" on screen.
+ */
+export const SETTLE_FOLLOW_MAX_MS = 10 * 60_000;
 
 /** How long "settled" stays on screen before the line goes quiet, in ms. */
 export const SETTLED_VISIBLE_MS = 8_000;
@@ -131,11 +145,16 @@ function phaseOf(answer: BulkImportCompletion): VaultSettlePhase | null {
   return null;
 }
 
-/** Read the run until it ends, backing off between reads; the phase to end on. */
+/**
+ * Read the run until it ends, backing off between reads; the phase to end on.
+ * Quiet once {@link SETTLE_FOLLOW_MAX_MS} has passed: the notice takes over.
+ */
 async function follow(batchId: string, mine: number): Promise<VaultSettlePhase> {
   let delay = SETTLE_POLL_INITIAL_MS;
   let failures = 0;
-  while (await wait(delay, mine)) {
+  let followed = 0;
+  while (followed < SETTLE_FOLLOW_MAX_MS && (await wait(delay, mine))) {
+    followed += delay;
     try {
       const ended = phaseOf(await corpus.importCompletion(batchId));
       if (ended !== null) return ended;

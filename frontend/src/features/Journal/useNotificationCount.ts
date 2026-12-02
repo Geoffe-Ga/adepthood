@@ -1,7 +1,8 @@
 /**
  * ``useNotificationCount`` (#3142) — how many items wait in the Notification
  * Center: the Return card (0/1), the invitations still on offer in rings the
- * writer kept, the stage prompts not set aside, and the voice band (0/1).
+ * writer kept, the stage prompts not set aside, the voice band (0/1), and the
+ * notices finished upload runs left (#3878).
  *
  * A count of items, nothing more (NORTH-STAR §3): no badge, no streak, no
  * colour. The stat tiles are counters, not items, and never count.
@@ -22,6 +23,7 @@ import {
 } from './StagePromptSection';
 import { useDueReview } from './useDueReview';
 import { useEarlyReviewDismissal } from './useEarlyReviewDismissal';
+import { useImportNotices } from './useImportNotices';
 import { useVoiceReadinessState } from './VoiceReadinessBand';
 
 import { useAuth } from '@/context/AuthContext';
@@ -44,6 +46,8 @@ export interface NotificationTally {
   voiceBand: boolean;
   writingPrompt?: boolean;
   earlyReviewPrompt?: boolean;
+  /** Notices finished upload runs left, not yet set aside (#3878). */
+  importNotices?: number;
 }
 
 /** The items waiting, summed: each card is one, however it got there. */
@@ -54,7 +58,8 @@ export function countNotifications(tally: NotificationTally): number {
     tally.stagePrompts +
     Number(tally.voiceBand) +
     Number(tally.writingPrompt === true) +
-    Number(tally.earlyReviewPrompt === true)
+    Number(tally.earlyReviewPrompt === true) +
+    (tally.importNotices ?? 0)
   );
 }
 
@@ -93,6 +98,7 @@ export function useNotificationCount(): number {
   const { week, stage } = useStagePromptPlace();
   const band = useStagePrompts(stage, week);
   const { band: voice } = useVoiceReadinessState(refreshKey);
+  const { notices: importNotices } = useImportNotices(refreshKey);
   return countNotifications({
     returnDue: habitsOn && returnSurfaceVisible(returnState),
     invitations: visibleInvitations(invitations, rings).length,
@@ -100,5 +106,6 @@ export function useNotificationCount(): number {
     voiceBand: voice !== null,
     writingPrompt: due.status === 'settled' && (due.review !== null || morningShown),
     earlyReviewPrompt: earlyReviewDismissed === false,
+    importNotices: importNotices.length,
   });
 }
