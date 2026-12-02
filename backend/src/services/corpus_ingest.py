@@ -451,8 +451,10 @@ async def ingest_content(
     :class:`IngestRequest` because it is a fact about *this caller's patience*,
     not about the writing: one payload offered by a request somebody is waiting
     on and by a sweep with a deadline is the same payload with two different
-    budgets. ``None`` -- the default -- leaves the provider layer's own timeout
-    and retry budget in charge, which is what every interactive write wants.
+    budgets. ``None`` -- the default, and what every interactive write passes --
+    takes the classifier's own interactive budget,
+    :data:`services.frequency_classification.PROVIDER_CLASSIFICATION_DEADLINE_SECONDS`
+    (#3920).
     """
     reserved = await _refusal_before_classifying(
         session,
