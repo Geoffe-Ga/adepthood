@@ -639,6 +639,15 @@ RETENTION: Mapping[str, RetentionRule] = {
     "vaultaccesschainbreak": until_account_deletion(
         "Content-free notes that the vault's access log stopped continuing the app's copy."
     ),
+    "vaultoperatorgrantevent": until_account_deletion(
+        "The append-only lifecycle of operator access to the account's vault."
+    ),
+    "vaultoperatorgrantnote": until_account_deletion(
+        "An operator's encrypted note to the owner on one request."
+    ),
+    "vaultoperatorgrantnotice": until_account_deletion(
+        "The owner's notices that operator access was asked for or opened."
+    ),
     "vaultaccessrow": until_account_deletion(
         "The append-only copy of the account's vault access log, kept for its owner."
     ),

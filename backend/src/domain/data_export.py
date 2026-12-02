@@ -603,6 +603,17 @@ MANIFEST: Mapping[str, ExportRule] = {
         "stamps, tool names and digests, never writing. The owner reads it in "
         "Settings under Who has read your Corpus.",
     ),
+    "vaultoperatorgrantevent": Omitted(
+        "When support access to your Corpus was asked for, opened and ended, "
+        "and why. You see it in Settings under Support access; it holds no writing.",
+    ),
+    "vaultoperatorgrantnote": Omitted(
+        "A note support wrote to you when asking to look at your Corpus. You read "
+        "it in Settings under Support access.",
+    ),
+    "vaultoperatorgrantnotice": Omitted(
+        "Bookkeeping that you were told when support access was asked for or opened.",
+    ),
     "vaultpipelinefollowup": Omitted(
         "Content-free scheduling state saying newer writing in the Corpus needs one "
         "post-snapshot classification pass. It is application housekeeping, "

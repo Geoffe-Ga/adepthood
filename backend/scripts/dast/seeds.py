@@ -385,6 +385,17 @@ SEED_REGISTRY: Mapping[str, SeedSpec] = MappingProxyType(
             id_pointer=(0, "id"),
             depends_on=("agent_approval",),
         ),
+        # The owner's own support-access grant (#3887): opened at once, for two
+        # hours, on the vault the agent seed connected. The owner's control
+        # call (stop) runs last in each cell, so the next cell's grant is not
+        # refused as a second one standing.
+        "grant_id": SeedSpec(
+            create_method="POST",
+            create_path="/vault/operator-grants",
+            payload={"hours": 2},
+            id_pointer=("grant_id",),
+            depends_on=("agent_vault",),
+        ),
         "practice_session_id": SeedSpec(
             create_method="POST",
             create_path="/practice-sessions/",

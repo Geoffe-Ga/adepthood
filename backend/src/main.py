@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from typing import Annotated, Final
 from urllib.parse import urlparse
 
@@ -54,6 +55,7 @@ from rate_limit import declared_limit_retry_after, limiter, rate_limit_exceeded_
 from request_host import ALLOWED_HOSTS_ENV_VAR, allowed_hosts, unusable_host_entries
 from routers.admin import router as admin_router
 from routers.admin_feedback import router as admin_feedback_router
+from routers.admin_vault_operator_grants import router as admin_vault_operator_grants_router
 from routers.auth import router as auth_router
 from routers.botmason import router as botmason_router
 from routers.corpus import router as corpus_router
@@ -91,6 +93,7 @@ from routers.vault_access_log import router as vault_access_log_router
 from routers.vault_activation import router as vault_activation_router
 from routers.vault_agents import router as vault_agents_router
 from routers.vault_config import router as vault_config_router
+from routers.vault_operator_grants import router as vault_operator_grants_router
 from routers.vault_pipeline import router as vault_pipeline_router
 from routers.vault_praxis import router as vault_praxis_router
 from routers.vault_provisioning_internal import router as vault_provisioning_internal_router
@@ -139,6 +142,7 @@ from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
 from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
+from services.vault_operator_grants import GrantMailer, advance_operator_grants
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +239,16 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             ingest_vault_access_logs(async_session_factory, resolve_creek_vault_client),
             "vault access log copy could not read its durable state",
+        )
+        # An operator's request opens 24 hours after it was made unless its
+        # owner answered, and an open grant ends at its end time (#3887).
+        await _recover_step(
+            advance_operator_grants(
+                async_session_factory,
+                GrantMailer(sender=email.get_email_sender()),
+                clock=lambda: datetime.now(UTC),
+            ),
+            "operator grant clock could not read its durable state",
         )
         await asyncio.sleep(_PROVISIONING_RECOVERY_INTERVAL_SECONDS)
 
@@ -1394,6 +1408,8 @@ app.include_router(vault_agents_router)
 app.include_router(vault_pipeline_router)
 app.include_router(vault_praxis_router)
 app.include_router(vault_access_log_router)
+app.include_router(vault_operator_grants_router)
+app.include_router(admin_vault_operator_grants_router)
 app.include_router(vault_activation_router)
 app.include_router(vault_provisioning_internal_router)
 app.include_router(corpus_router)

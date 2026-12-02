@@ -162,6 +162,9 @@ _ENCRYPTED_COLUMNS = frozenset(
         "promptresponse.response",
         "uservaultconfig.api_key",
         "vaultclassificationkey.api_key",
+        # An operator's note to the writer on a request to read their vault
+        # (#3887): prose about the account, encrypted like a triage note.
+        "vaultoperatorgrantnote.note",
     }
 )
 

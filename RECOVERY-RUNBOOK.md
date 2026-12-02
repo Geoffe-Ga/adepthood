@@ -227,3 +227,64 @@ the DB once a week.
   to URL fragments (`#token=...`) is not viable for mobile deep
   links; promoting to a POST-only confirmation form behind a
   one-time landing page is the long-term fix.
+
+## Reading a writer's vault
+
+There is exactly one permitted way for anyone at Adepthood to read a writer's
+vault content: a time-boxed, read-only **operator grant** (#3887, epic #3885).
+No shell, database console, snapshot restore or ad-hoc token is a sanctioned
+substitute. A legal demand is outside this tool: it is handled by the owner of
+the service, and this tool is never the way to answer one quietly.
+
+1. **Ask, with a reason and a note.** As an admin:
+
+   ```http
+   POST /admin/vault-operator-grants
+   {"user_id": 123, "reason": "owner_data_recovery", "hours": 2,
+    "note": "You asked us to find your March entries."}
+   ```
+
+   `reason` is one of `owner_requested_support`, `owner_data_recovery`,
+   `security_incident`; `hours` is 2, 8 or 24. The note is stored encrypted
+   and shown to the writer verbatim; write it for them. It never appears in a
+   log, an email or this route's response. The route refuses an account with
+   no vault and an account that already has a grant pending or open (`409`).
+2. **The writer is told at once**, in the app (Settings, Where your writing
+   lives, Support access, and the notification centre) and by email. There is
+   no option to suppress this.
+3. **It opens** when the writer approves, or 24 hours after the request,
+   unless they decline -- declining ends it. `security_incident` opens at
+   once, and the writer is still told at once.
+4. **Read through the token, and only while it is open.**
+   `POST /admin/vault-operator-grants/{grant_id}/token` returns the Creek
+   operator-grant token (`client_id` `operator-grant:<grant id>`, the reason
+   claim, scope `vault:read`), valid no later than the grant's end. The vault
+   checks it on every call; the writer's "Stop now" or the end time withdraws
+   it at once. Every read under it appears in the writer's Who has read your
+   Corpus, marked as Adepthood support (or a security incident) with the
+   reason.
+
+### Monthly count for the transparency report
+
+Content-free: grants by reason and how each ended, for one calendar month.
+Run read-only against the production database:
+
+```sql
+SELECT r.reason,
+       COUNT(*) AS requested,
+       COUNT(*) FILTER (WHERE r.requester_id IS NULL) AS given_by_the_writer,
+       COUNT(o.id) AS opened,
+       COUNT(d.id) AS declined
+FROM vaultoperatorgrantevent r
+LEFT JOIN vaultoperatorgrantevent o ON o.grant_id = r.grant_id AND o.event = 'opened'
+LEFT JOIN vaultoperatorgrantevent d ON d.grant_id = r.grant_id AND d.event = 'declined'
+WHERE r.event = 'requested'
+  AND r.at >= date_trunc('month', DATE :'month')
+  AND r.at < date_trunc('month', DATE :'month') + INTERVAL '1 month'
+GROUP BY r.reason
+ORDER BY r.reason;
+```
+
+The table is append-only in the database (`vault_access_eraser` alone may
+delete, and only account deletion assumes it), so the count cannot be edited
+after the fact by the app.

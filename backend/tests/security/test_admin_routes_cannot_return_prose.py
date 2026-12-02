@@ -47,9 +47,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import SQLModel, select
 from starlette.responses import Response
 
+from domain.vault_access_log import VaultOperatorReason
 from models.journal_entry import JournalEntry
 from models.stage_progress import StageProgress
 from services import journal_encryption
+from services.email import RecordingEmailSender
+from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
+from services.vault_operator_grants import GrantMailer, GrantRequest, start_grant
+from tests.helpers import oauth as oauth_flow
 from tests.helpers.feedback_triage import make_account, seed_report
 from tests.helpers.openapi_errors import route_index
 
@@ -150,7 +155,11 @@ def prose_fields(response_model: object) -> list[str]:
 def test_the_walk_finds_the_admin_surface() -> None:
     """An empty walk would pass everything: both admin routers are found."""
     modules = {route.endpoint.__module__ for route in admin_routes()}
-    assert modules == {"routers.admin", "routers.admin_feedback"}
+    assert modules == {
+        "routers.admin",
+        "routers.admin_feedback",
+        "routers.admin_vault_operator_grants",
+    }
 
 
 def test_every_admin_route_declares_a_response_model() -> None:
@@ -247,6 +256,7 @@ class _Seeded:
 
     target_id: int
     entitlement_id: int
+    grant_id: str = "g_" + "0" * 32
 
 
 def _driven(seeded: _Seeded) -> dict[tuple[str, str], _Call]:
@@ -290,6 +300,16 @@ def _driven(seeded: _Seeded) -> dict[tuple[str, str], _Call]:
         ("GET", "/admin/users/{user_id}/summary"): _Call("GET", f"/admin/users/{user}/summary"),
         ("GET", "/admin/privacy-suspensions"): _Call("GET", "/admin/privacy-suspensions"),
         ("GET", "/admin/capabilities"): _Call("GET", "/admin/capabilities"),
+        # Break-glass (#3887): asking writes the note encrypted and reads none
+        # back; the token is signed from the grant's lifecycle alone.
+        ("POST", "/admin/vault-operator-grants"): _Call(
+            "POST",
+            "/admin/vault-operator-grants",
+            json={"user_id": user, "reason": "security_incident", "note": "incident 3887"},
+        ),
+        ("POST", "/admin/vault-operator-grants/{grant_id}/token"): _Call(
+            "POST", f"/admin/vault-operator-grants/{seeded.grant_id}/token"
+        ),
     }
 
 
@@ -365,15 +385,43 @@ async def _granted(client: AsyncClient, headers: dict[str, str], user_id: int) -
     return entitlement_id
 
 
+async def _open_grant(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> str:
+    """An open operator grant on a second writer's vault, with signing configured; its id."""
+    oauth_flow.install_signing_keys(monkeypatch)
+    monkeypatch.setenv(OAUTH_ISSUER_ENV_VAR, "https://issuer.example")
+    grantee = await make_account(session, "grantee@example.com")
+    await oauth_flow.connect_vault(session, grantee.user_id, "admin-prose-grantee")
+    await session.commit()
+    view = await start_grant(
+        session,
+        GrantRequest(
+            user_id=grantee.user_id,
+            reason=VaultOperatorReason.SECURITY_INCIDENT,
+            hours=2,
+            requester_id=grantee.user_id,
+        ),
+        now=datetime.now(UTC),
+        mailer=GrantMailer(sender=RecordingEmailSender()),
+    )
+    return view.grant_id
+
+
 @pytest.mark.asyncio
 async def test_no_admin_route_decrypts_writing_or_dials_a_vault(
-    async_client: AsyncClient, db_session: AsyncSession, spies: _Spies
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    spies: _Spies,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every non-exempt admin route, driven over seeded writing: no decrypt, no request out."""
     admin = await make_account(db_session, "operator@example.com", admin=True)
     target = await make_account(db_session, "writer@example.com")
     await _seed_writing(db_session, target.user_id)
-    seeded = _Seeded(target.user_id, await _granted(async_client, admin.headers, target.user_id))
+    await oauth_flow.connect_vault(db_session, target.user_id, "admin-prose-target")
+    grant_id = await _open_grant(db_session, monkeypatch)
+    seeded = _Seeded(
+        target.user_id, await _granted(async_client, admin.headers, target.user_id), grant_id
+    )
 
     spies.armed = True
     answered: dict[tuple[str, str], int] = {}

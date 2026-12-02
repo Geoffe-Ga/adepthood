@@ -454,6 +454,23 @@ POLICY: Mapping[str, TablePolicy] = {
         "read. It exists for the account's owner, so it goes with the account -- "
         "the one sanctioned removal, made as the vault_access_eraser role.",
     ),
+    "vaultoperatorgrantevent": _erase(
+        "user_id",
+        "The lifecycle of operator access to the account's vault: when it was "
+        "asked for, opened and ended, and why, from a closed set. It exists for "
+        "the account's owner, so it goes with the account -- made as the "
+        "vault_access_eraser role, the one sanctioned removal.",
+    ),
+    "vaultoperatorgrantnote": _erase(
+        "user_id",
+        "An operator's note to the account's owner on a request to read their "
+        "vault, stored encrypted. Written for that owner alone.",
+    ),
+    "vaultoperatorgrantnotice": _erase(
+        "user_id",
+        "The owner's in-app notices that operator access was asked for or "
+        "opened. A record about nobody once the account is gone.",
+    ),
     "vaultpipelinerun": _erase(
         "user_id",
         "When each stage of the account's vault ontologization last ran, and "

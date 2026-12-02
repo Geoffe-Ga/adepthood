@@ -215,6 +215,19 @@ reason   = "gated on the admin role rather than on ownership; both identities ar
 
 [[route]]
 method   = "POST"
+path     = "/admin/vault-operator-grants"
+category = "admin_only"
+field    = "user_id"
+reason   = "the admin role is the control: an operator asks to read one writer's vault by naming them, the writer is told at once and decides; tests/test_vault_operator_grants.py denies a non-admin and writes nothing (#3887)"
+
+[[route]]
+method   = "POST"
+path     = "/admin/vault-operator-grants/{grant_id}/token"
+category = "admin_only"
+reason   = "gated on the admin role rather than on ownership; a non-admin is denied (tests/test_vault_operator_grants.py, #3887)"
+
+[[route]]
+method   = "POST"
 path     = "/admin/users/{user_id}/tokens"
 category = "admin_only"
 reason   = "gated on the admin role rather than on ownership; both identities are denied"

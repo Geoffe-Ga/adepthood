@@ -185,7 +185,8 @@
       "feedbackreport.intent",
       "feedbackreport.summary",
       "uservaultconfig.api_key",
-      "vaultclassificationkey.api_key"
+      "vaultclassificationkey.api_key",
+      "vaultoperatorgrantnote.note"
     ]
   },
   "phases": [

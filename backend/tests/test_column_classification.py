@@ -115,6 +115,10 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "vaultaccessrow.hash",
             "vaultaccessrow.on_behalf_of",
             "vaultaccessrow.prev",
+            # Operator grants (#3887): an opaque grant id on each table.
+            "vaultoperatorgrantevent.grant_id",
+            "vaultoperatorgrantnote.grant_id",
+            "vaultoperatorgrantnotice.grant_id",
         }
     ),
     # Enum states and other closed vocabularies the code chooses from. Reading
@@ -204,6 +208,10 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "vaultaccessrow.operator_reason",
             "vaultaccessrow.outcome",
             "vaultaccessrow.tool",
+            # An operator grant's closed lifecycle and reason (#3887).
+            "vaultoperatorgrantevent.event",
+            "vaultoperatorgrantevent.reason",
+            "vaultoperatorgrantnotice.event",
             "walletaudit.bucket",
             "walletaudit.reason",
         }

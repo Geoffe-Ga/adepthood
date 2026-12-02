@@ -249,6 +249,7 @@ async def test_pipeline_recovery_that_cannot_connect_is_logged_and_the_loop_goes
         patch("main.resume_bulk_import_runs", new=AsyncMock()),
         patch("main.resend_owed_journal_entries", new=AsyncMock()),
         patch("main.ingest_vault_access_logs", new=AsyncMock()),
+        patch("main.advance_operator_grants", new=AsyncMock()),
         patch("main.asyncio.sleep", new=_stop_after_one_pass),
         patch.object(main_module.logger, "warning") as warned,
         pytest.raises(asyncio.CancelledError),
