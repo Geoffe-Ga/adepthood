@@ -64,6 +64,12 @@ RECEIPT_VAULT_STATUSES: Final = tuple(
 )
 
 
+#: The account's receipts in id order: both reads of the table walk it -- the
+#: paged list, newest first before a cursor, and the whole-account totals,
+#: which take each document's newest receipt from it (#3883).
+ACCOUNT_RECEIPTS_INDEX: Final = "ix_uploadreceipt_user_id_id"
+
+
 def _quoted(values: tuple[str, ...]) -> str:
     """Render enum values as the quoted SQL literal list a CHECK reads."""
     return ", ".join(f"'{value}'" for value in values)
@@ -74,11 +80,12 @@ class UploadReceipt(SQLModel, table=True):
 
     __tablename__ = "uploadreceipt"
 
-    # The only read is "this account's receipts, newest first, before a cursor",
-    # so the composite carries the filter and the ordering key; ``user_id`` gets
-    # no index of its own because the composite serves it as a prefix.
+    # Both reads are "this account's receipts" -- newest first before a cursor,
+    # or every one for the totals -- so the composite carries the filter and
+    # the ordering key; ``user_id`` gets no index of its own because the
+    # composite serves it as a prefix.
     __table_args__ = (
-        Index("ix_uploadreceipt_user_id_id", "user_id", "id"),
+        Index(ACCOUNT_RECEIPTS_INDEX, "user_id", "id"),
         CheckConstraint(
             f"destination IN ({_quoted(tuple(d.value for d in ImportDestination))})",
             name="ck_uploadreceipt_destination_valid",

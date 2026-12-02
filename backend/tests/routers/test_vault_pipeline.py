@@ -40,6 +40,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
+from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -47,11 +48,12 @@ from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage
 from domain.vault_model_only import PRAXIS_BY_MODEL_SINCE_MINOR
 from main import app
-from models.upload_receipt import UploadReceipt
+from models.upload_receipt import ACCOUNT_RECEIPTS_INDEX, UploadReceipt
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_client import HttpCreekVaultClient, LocalFallbackCreekVaultClient
 from services.creek_vault_upload import FolderSource, upload_external_id
 from services.upload_receipts import batch_digest
+from services.vault_pipeline_dashboard import sent_totals_statement
 from tests.helpers.oauth import signup
 from tests.helpers.openapi_errors import declared_response_schema, live_document, response_validator
 from tests.test_document_upload_to_a_vault import ScriptedUploadClient
@@ -87,6 +89,16 @@ _VAULT_URL: Final = "https://vault.example.test"
 _VAULT_API_KEY: Final = "creek-pipeline-receipt-key"  # pragma: allowlist secret
 _PAGE_OF_TWO: Final = 2
 _EDDIES_EMITTED: Final = 9
+#: Two documents sent twice each.
+_REIMPORTED_RECEIPTS: Final = 4
+#: 10,000 receipts: 4,000 documents sent twice (degraded, then accepted) and
+#: 2,000 sent once and left degraded.
+_LARGE_RESENT: Final = 4000
+_LARGE_ONCE: Final = 2000
+_RESENT_ATTEMPTS: Final = ("degraded", "accepted")
+_LARGE_RECEIPTS: Final = 10_000
+#: Two accounts' receipts written alternately, five of each.
+_INTERLEAVED: Final = 5
 _DOCUMENT: Final = base64.b64encode(b"<p>a page about attention</p>").decode("ascii")
 
 
@@ -868,6 +880,158 @@ async def test_sent_totals_are_answered_when_the_vault_is_unreachable(
     assert body["vault_status"] == "unreachable"
     assert body["vault"] is None
     assert body["totals"] == {"sent": _NOTHING_SENT | {"accepted": 1, "vault_unavailable": 1}}
+
+
+async def _resend(db_session: AsyncSession, user_id: int, filename: str, *statuses: str) -> None:
+    """Persist one receipt per settled attempt at sending one document, oldest first."""
+    for vault_status in statuses:
+        await _receipt(db_session, user_id, filename, vault_status=vault_status)
+
+
+@pytest.mark.asyncio
+async def test_sent_totals_count_a_reimported_document_once(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """A folder sent twice is its documents once: "2 of 2", never "4 of 4" (#3883)."""
+    headers, user_id = await signup(async_client, "pipeline_totals_reimport")
+    for _attempt in range(2):
+        for name in ("one.md", "two.md"):
+            await _receipt(db_session, user_id, name)
+    serve(_Creek())
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.json()["totals"] == {"sent": _NOTHING_SENT | {"accepted": 2}}
+    assert len(response.json()["recent_uploads"]) == _REIMPORTED_RECEIPTS
+
+
+@pytest.mark.asyncio
+async def test_a_document_sent_again_successfully_is_no_longer_unconfirmed(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """Each document counts by its newest receipt, whatever earlier attempts said (#3883)."""
+    headers, user_id = await signup(async_client, "pipeline_totals_newest_wins")
+    await _resend(db_session, user_id, "fixed.md", "degraded", "vault_unavailable", "accepted")
+    await _resend(db_session, user_id, "broke.md", "accepted", "degraded")
+    serve(_Creek())
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.json()["totals"] == {"sent": _NOTHING_SENT | {"accepted": 1, "degraded": 1}}
+
+
+@pytest.mark.asyncio
+async def test_sent_totals_hold_at_ten_thousand_receipts_for_one_account(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """A whole digital life, re-imported: every document once, by its newest receipt."""
+    headers, user_id = await signup(async_client, "pipeline_totals_ten_thousand")
+    rows: list[dict[str, Any]] = []
+    for index in range(_LARGE_RESENT):
+        external_id = upload_external_id(user_id, f"resent-{index}.md")
+        rows.extend(_receipt_row(user_id, external_id, status) for status in _RESENT_ATTEMPTS)
+    for index in range(_LARGE_ONCE):
+        external_id = upload_external_id(user_id, f"once-{index}.md")
+        rows.append(_receipt_row(user_id, external_id, "degraded"))
+    assert len(rows) == _LARGE_RECEIPTS
+    await db_session.execute(insert(UploadReceipt), rows)
+    await db_session.commit()
+    serve(_Creek())
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    body = response.json()
+    assert body["totals"] == {
+        "sent": _NOTHING_SENT | {"accepted": _LARGE_RESENT, "degraded": _LARGE_ONCE}
+    }
+    assert len(body["recent_uploads"]) == _RECEIPT_PAGE
+
+
+@pytest.mark.asyncio
+async def test_the_totals_query_reads_the_newest_receipt_per_document_through_an_index(
+    db_session: AsyncSession,
+) -> None:
+    """Both steps read one account's slice of an index, never a scan of the table."""
+    connection = await db_session.connection()
+    compiled = sent_totals_statement(1).compile(
+        dialect=connection.dialect, compile_kwargs={"literal_binds": True}
+    )
+
+    plan = await db_session.execute(text(f"EXPLAIN QUERY PLAN {compiled}"))
+
+    details = [str(row[-1]) for row in plan.all()]
+    assert any(ACCOUNT_RECEIPTS_INDEX in detail for detail in details), details
+    assert not any(detail == "SCAN uploadreceipt" for detail in details), details
+
+
+@pytest.mark.asyncio
+async def test_sent_totals_take_each_documents_newest_receipt_from_the_callers_own(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """Another account's newer receipt under the same id never stands in for mine (#3883)."""
+    headers, user_id = await signup(async_client, "pipeline_newest_mine")
+    _other_headers, other_id = await signup(async_client, "pipeline_newest_theirs")
+    shared = upload_external_id(user_id, _FILENAME)
+    db_session.add(UploadReceipt(**_receipt_row(user_id, shared, "accepted")))
+    await db_session.commit()
+    db_session.add(UploadReceipt(**_receipt_row(other_id, shared, "degraded")))
+    await db_session.commit()
+    serve(_Creek())
+
+    mine = await async_client.get(_PIPELINE, headers=headers)
+    theirs = await async_client.get(_PIPELINE, headers=_other_headers)
+
+    assert mine.json()["totals"] == {"sent": _NOTHING_SENT | {"accepted": 1}}
+    assert theirs.json()["totals"] == {"sent": _NOTHING_SENT | {"degraded": 1}}
+
+
+@pytest.mark.asyncio
+async def test_paging_to_the_end_walks_only_the_callers_receipts(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+) -> None:
+    """Every page of mine, each cursor taken from the last: none of theirs, interleaved or not."""
+    headers, user_id = await signup(async_client, "pipeline_pages_mine")
+    _other_headers, other_id = await signup(async_client, "pipeline_pages_theirs")
+    mine = [f"mine-{n}.md" for n in range(_INTERLEAVED)]
+    for name in mine:
+        await _receipt(db_session, user_id, name)
+        await _receipt(db_session, other_id, f"theirs-{name}")
+    serve(_Creek())
+
+    walked: list[str] = []
+    params: dict[str, int] = {"limit": _PAGE_OF_TWO}
+    for _page in range(_INTERLEAVED):
+        body = (await async_client.get(_PIPELINE, params=params, headers=headers)).json()
+        walked.extend(upload["filename"] for upload in body["recent_uploads"])
+        if body["next_before"] is None:
+            break
+        params = {"limit": _PAGE_OF_TWO, "before": body["next_before"]}
+
+    assert walked == list(reversed(mine))
+
+
+def _receipt_row(user_id: int, external_id: str, vault_status: str) -> dict[str, Any]:
+    """One receipt's columns, for a bulk insert."""
+    return {
+        "user_id": user_id,
+        "filename": "bulk.md",
+        "batch": None,
+        "external_id": external_id,
+        "vault_ref": None,
+        "destination": "vault",
+        "vault_status": vault_status,
+        "created_at": datetime.now(UTC),
+    }
 
 
 @pytest.mark.asyncio

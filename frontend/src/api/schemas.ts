@@ -2062,7 +2062,8 @@ export type VaultSnapshotT = z.infer<typeof vaultSnapshotSchema>;
 /**
  * Whole-account counts no page of ``recent_uploads`` can give
  * (``VaultPipelineTotalsResponse``): ``sent`` maps each receipt outcome to how
- * many of the account's receipts carry it, zeros included.
+ * many of the account's documents stand at it, zeros included -- a document
+ * sent more than once counted once, by its newest receipt (#3883).
  */
 export const vaultPipelineTotalsSchema = z.object({
   sent: z.record(z.string(), z.number().int().nonnegative()),

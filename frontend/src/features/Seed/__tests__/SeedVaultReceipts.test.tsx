@@ -1,12 +1,12 @@
 /* eslint-env jest */
 /* global describe, test, expect, afterEach, beforeEach, jest */
 
-const mockPipeline = jest.fn<Promise<VaultPipeline>, []>();
+const mockPipeline = jest.fn<Promise<VaultPipeline>, [VaultPipelineQuery?]>();
 const mockNavigate = jest.fn();
 
 jest.mock('@/api', () => {
   const actual = jest.requireActual<Record<string, unknown>>('@/api');
-  return { ...actual, vault: { pipeline: () => mockPipeline() } };
+  return { ...actual, vault: { pipeline: (query?: VaultPipelineQuery) => mockPipeline(query) } };
 });
 
 jest.mock('@react-navigation/native', () => ({
@@ -19,7 +19,7 @@ import React from 'react';
 import type { SeedItem } from '../seedRun';
 import { SeedRowLanding, SeedVaultReceiptsLink } from '../SeedVaultReceipts';
 
-import type { VaultPipeline } from '@/api';
+import type { VaultPipeline, VaultPipelineQuery } from '@/api';
 import { setActiveUser } from '@/storage/userScope';
 import { resetAllStores } from '@/store/registry';
 import { pipelineAnswer, receipt } from '@/testing/vaultPipelineFixtures';
@@ -98,5 +98,23 @@ describe('a Seed run’s receipts', () => {
     screen.rerender(<Run items={[LANDED, second]} isSending={false} />);
 
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
+  });
+
+  test('a landed row whose receipt is past the newest page is still placed (#3883)', async () => {
+    const newest = pipelineAnswer({
+      recent_uploads: [receipt({ id: 9, filename: 'later.md', landed_in: null })],
+      next_before: 9,
+    });
+    const older = pipelineAnswer({ recent_uploads: [receipt({ id: 2 })], next_before: 1 });
+    mockPipeline.mockImplementation((query) =>
+      Promise.resolve(query?.before === undefined ? newest : older),
+    );
+    const screen = render(<Run items={[LANDED]} isSending={false} />);
+
+    expect(await screen.findByTestId('seed-item-landed-seed-0')).toHaveTextContent(
+      'Landed in Writing · Substack',
+    );
+    expect(mockPipeline).toHaveBeenLastCalledWith({ before: 9 });
+    expect(mockPipeline).toHaveBeenCalledTimes(2);
   });
 });

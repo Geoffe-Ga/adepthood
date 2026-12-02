@@ -14,13 +14,17 @@
  */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 
 import type { SeedItem } from './seedRun';
 
 import { accent, ink, SPACING, touchTarget } from '@/design/tokens';
-import { refreshVaultPipeline, useVaultPipeline } from '@/features/Settings/useVaultPipeline';
+import {
+  loadVaultReceiptsFor,
+  refreshVaultPipeline,
+  useVaultPipeline,
+} from '@/features/Settings/useVaultPipeline';
 import { landedInLine, SEED_SEE_WHERE_LABEL } from '@/features/Settings/vaultDashboardCopy';
 import { landedFolderFor } from '@/features/Settings/vaultDashboardModel';
 import type { RootStackParamList } from '@/navigation/RootStack';
@@ -44,7 +48,9 @@ export const SeedRowLanding = ({ item }: { item: SeedItem }): React.JSX.Element 
 /**
  * Once a run has finished with something in the vault: read the receipts (so
  * the rows above can say where each landed) and offer the dashboard. Read again
- * whenever more have landed, never while documents are still going over.
+ * whenever more have landed, never while documents are still going over. A run
+ * longer than the newest page reads back far enough to hold a receipt for each
+ * of its landed rows (#3883).
  */
 export const SeedVaultReceiptsLink = ({
   items,
@@ -54,10 +60,16 @@ export const SeedVaultReceiptsLink = ({
   isSending: boolean;
 }): React.JSX.Element | null => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const landed = items.filter((item) => item.status === VAULT_LANDED).length;
+  const landedItems = items.filter((item) => item.status === VAULT_LANDED);
+  const landed = landedItems.length;
+  const landedNames = useRef<string[]>([]);
+  landedNames.current = landedItems.map((item) => item.name);
   const finished = !isSending && landed > 0;
   useEffect(() => {
-    if (finished) void refreshVaultPipeline();
+    if (!finished) return;
+    void refreshVaultPipeline().then((read) =>
+      read ? loadVaultReceiptsFor(landedNames.current) : undefined,
+    );
   }, [finished, landed]);
   if (!finished) return null;
   return (

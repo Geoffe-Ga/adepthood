@@ -36,7 +36,12 @@ import {
 
 import { CORPUS_GROUP_TITLE } from './corpusConsentCopy';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
-import { refreshVaultPipeline, useVaultPipeline } from './useVaultPipeline';
+import {
+  loadOlderVaultReceipts,
+  refreshVaultPipeline,
+  useOlderVaultReceipts,
+  useVaultPipeline,
+} from './useVaultPipeline';
 import { refreshVaultPraxis } from './useVaultPraxis';
 import {
   batchCountsLine,
@@ -74,7 +79,9 @@ import {
   VAULT_DOCUMENTS_HEADING,
   VAULT_SHAPE_HEADING,
   VAULT_UPDATE_NEEDED,
+  VAULT_UPLOADS_EARLIER_FAILED,
   VAULT_UPLOADS_HEADING,
+  VAULT_UPLOADS_SHOW_EARLIER,
   withheldLine,
 } from './vaultDashboardCopy';
 import { FixPassesNow, ResendUnconfirmed } from './VaultDashboardFixNow';
@@ -465,7 +472,36 @@ const UploadsSection = ({
       ) : (
         groups.map((group) => <ReceiptGroupCard key={group.key} group={group} />)
       )}
+      {answer.next_before === null ? null : <ShowEarlierUploads />}
     </EditorialSection>
+  );
+};
+
+/** The next page of receipts, on request, and one line when it didn't load. */
+const ShowEarlierUploads = (): React.JSX.Element => {
+  const { width } = useWindowDimensions();
+  const t = typeRamp(width);
+  const { loading, failed } = useOlderVaultReceipts();
+  return (
+    <View style={styles.earlier}>
+      <Button
+        label={VAULT_UPLOADS_SHOW_EARLIER}
+        variant="secondary"
+        busy={loading}
+        onPress={() => void loadOlderVaultReceipts()}
+        testID="vault-uploads-show-earlier"
+        style={styles.noticeButton}
+      />
+      {failed ? (
+        <Text
+          style={[t.caption, styles.soft, styles.earlierNote]}
+          accessibilityLiveRegion="polite"
+          testID="vault-uploads-earlier-failed"
+        >
+          {VAULT_UPLOADS_EARLIER_FAILED}
+        </Text>
+      ) : null}
+    </View>
   );
 };
 
@@ -875,6 +911,12 @@ const styles = StyleSheet.create({
   loading: {
     alignItems: 'center',
     paddingVertical: rhythm.sectionGap,
+  },
+  earlier: {
+    marginBottom: rhythm.blockGap,
+  },
+  earlierNote: {
+    marginTop: SPACING.sm,
   },
 });
 
