@@ -27,6 +27,8 @@ import {
   seedRetryLabel,
   seedSummaryLine,
   seedUnconfirmedLine,
+  seedShowSkippedLabel,
+  seedSkippedFoldLine,
 } from '../seedCopy';
 import type { SeedItemStatus, SeedRunTally } from '../seedRun';
 
@@ -651,5 +653,29 @@ describe('the two size lines', () => {
         unconfirmed: 0,
       }),
     ).toBe('0 landed · 0 failed · 0 remaining · 1 skipped');
+  });
+});
+
+describe('the line a batch’s skipped files fold into (#3882)', () => {
+  test('counts each reason in a fixed order, and says nothing when none were skipped', () => {
+    expect(seedSkippedFoldLine({ ingested: 4 })).toBeNull();
+    expect(
+      seedSkippedFoldLine({
+        subscriber_data: 1,
+        too_large: 2,
+        unsafe_name: 1,
+        name_collision: 1,
+        ingested: 9,
+      }),
+    ).toBe(
+      `5 skipped before sending: 2 larger than ${MAX_SEED_DOCUMENT_LABEL}, 1 with a name that ` +
+        "can't be sent, 1 spelled two ways that would overwrite each other, 1 listing who " +
+        'received or opened a post.',
+    );
+  });
+
+  test('offers one file as itself and many by their count', () => {
+    expect(seedShowSkippedLabel(1)).toBe('Show the skipped file');
+    expect(seedShowSkippedLabel(12)).toBe('Show the 12 skipped files');
   });
 });

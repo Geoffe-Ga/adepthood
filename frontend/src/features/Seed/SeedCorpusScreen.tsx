@@ -28,14 +28,7 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback } from 'react';
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
   SEED_BACKGROUND_NOTE,
@@ -44,10 +37,8 @@ import {
   SEED_CONSENT_PROMPT,
   SEED_EMPTY_INVITATION,
   SEED_STOP_ALL_LABEL,
-  SEED_STOP_BATCH_LABEL,
   SEED_VAULT_INVITATION,
   SEED_VAULT_INVITATION_LINK_LABEL,
-  seedBatchHeaderLine,
   seedProgressLine,
   seedRetryLabel,
   seedSummaryLine,
@@ -55,13 +46,14 @@ import {
 } from './seedCopy';
 import { SEED_CHOOSE_FOLDER_LABEL } from './seedFolderCopy';
 import { SeedFolderReview } from './SeedFolderReview';
-import { SEED_JSON_EXPORT_NOTE, seedStatusLine } from './seedJsonExport';
-import type { SeedItem } from './seedRun';
-import { SeedRowLanding, SeedVaultReceiptsLink } from './SeedVaultReceipts';
+import { SEED_JSON_EXPORT_NOTE } from './seedJsonExport';
+import { SeedRunList } from './SeedRunList';
+import { SeedVaultReceiptsLink } from './SeedVaultReceipts';
 import { useKeyConsent } from './useKeyConsent';
 import { useSeedFolder, type SeedFolderController } from './useSeedFolder';
-import { useSeedRun, type SeedBatchView, type SeedRunController } from './useSeedRun';
+import { useSeedRun, type SeedRunController } from './useSeedRun';
 
+import { BottomFade } from '@/components/layout/BottomFade';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
@@ -73,22 +65,6 @@ import type { RootStackParamList } from '@/navigation/RootStack';
 
 /** Sits above the tier control, so the choice reads as a choice. */
 const TIER_PROMPT = 'Everything you choose now is kept at the privacy level you pick here.';
-
-/** One document's row: its own name, and the one true thing about it. */
-const SeedItemRow = ({ item }: { item: SeedItem }): React.JSX.Element => {
-  const { width } = useWindowDimensions();
-  return (
-    <View style={styles.row} testID={`seed-item-${item.id}`}>
-      <Text style={[styles.rowName, { maxWidth: width }]} numberOfLines={1}>
-        {item.name}
-      </Text>
-      <Text style={styles.rowStatus} testID={`seed-item-status-${item.id}`}>
-        {seedStatusLine(item)}
-      </Text>
-      <SeedRowLanding item={item} />
-    </View>
-  );
-};
 
 /** A picker or action button; pickers stay open while a batch goes over (#3772). */
 const ChooseButton = ({
@@ -248,58 +224,6 @@ const RetryButton = ({ run }: { run: SeedRunController }): React.JSX.Element | n
   );
 };
 
-/** One batch's header row: where it stands, and the way to stop it while it has more to send. */
-const SeedBatchHeaderRow = ({
-  batch,
-  onStop,
-}: {
-  batch: SeedBatchView;
-  onStop: (_batchId: string) => void;
-}): React.JSX.Element => (
-  <View style={styles.batchHeader}>
-    <Text style={styles.batchHeaderText} testID={`seed-batch-header-${batch.id}`}>
-      {seedBatchHeaderLine({
-        name: batch.name,
-        state: batch.state,
-        total: batch.items.length,
-        remaining: batch.remaining,
-      })}
-    </Text>
-    <Text style={styles.batchCounts} testID={`seed-batch-counts-${batch.id}`}>
-      {seedSummaryLine(batch.tally)}
-    </Text>
-    {batch.remaining > 0 ? (
-      <TouchableOpacity
-        onPress={() => onStop(batch.id)}
-        accessibilityRole="button"
-        accessibilityLabel={SEED_STOP_BATCH_LABEL}
-        testID={`seed-batch-stop-${batch.id}`}
-      >
-        <Text style={styles.stop}>{SEED_STOP_BATCH_LABEL}</Text>
-      </TouchableOpacity>
-    ) : null}
-  </View>
-);
-
-/** The chosen documents, batch by batch, and how far each one got. */
-const SeedRunList = ({ run }: { run: SeedRunController }): React.JSX.Element | null => {
-  if (run.batches.length === 0) {
-    return null;
-  }
-  return (
-    <EditorialSection title="What you've brought" testID="seed-run-list">
-      {run.batches.map((batch) => (
-        <View key={batch.id} testID={`seed-batch-${batch.id}`}>
-          <SeedBatchHeaderRow batch={batch} onStop={run.cancelBatch} />
-          {batch.items.map((item) => (
-            <SeedItemRow key={item.id} item={item} />
-          ))}
-        </View>
-      ))}
-    </EditorialSection>
-  );
-};
-
 interface SeedCorpusBodyProps {
   run: SeedRunController;
   folder: SeedFolderController;
@@ -351,8 +275,27 @@ const SeedSummary = ({ run }: { run: SeedRunController }): React.JSX.Element | n
   );
 };
 
-/** The screen body, given a run to read and drive. */
-const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): React.JSX.Element => {
+/** The way to the upload consent, once the server has asked for it. */
+const SeedConsentInvitation = ({
+  onOpenConsent,
+}: {
+  onOpenConsent: () => void;
+}): React.JSX.Element => (
+  <SeedInvitation
+    prompt={SEED_CONSENT_PROMPT}
+    linkLabel={SEED_CONSENT_LINK_LABEL}
+    onPress={onOpenConsent}
+    testID="seed-consent-invitation"
+    linkTestID="seed-consent-link"
+  />
+);
+
+/** Everything above the run: the picker, the privacy choice, and how the run stands. */
+const SeedCorpusTopMatter = ({
+  run,
+  folder,
+  onOpenConsent,
+}: SeedCorpusBodyProps): React.JSX.Element => {
   return (
     <>
       <SeedHeader />
@@ -381,21 +324,32 @@ const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): Re
         </Text>
       ) : null}
       <SeedSummary run={run} />
-      {run.needsConsent ? (
-        <SeedInvitation
-          prompt={SEED_CONSENT_PROMPT}
-          linkLabel={SEED_CONSENT_LINK_LABEL}
-          onPress={onOpenConsent}
-          testID="seed-consent-invitation"
-          linkTestID="seed-consent-link"
-        />
-      ) : null}
+      {run.needsConsent ? <SeedConsentInvitation onOpenConsent={onOpenConsent} /> : null}
       <RetryButton run={run} />
-      <SeedVaultReceiptsLink items={run.items} isSending={run.isSending} />
-      <SeedRunList run={run} />
+      <SeedVaultReceiptsLink
+        landed={run.landedInVault}
+        landedNames={run.landedInVaultNames}
+        isSending={run.isSending}
+      />
     </>
   );
 };
+
+/**
+ * The screen body, given a run to read and drive: one virtualised list whose
+ * header is everything above the run (#3882), so the page scrolls as one
+ * surface and only the rows near the viewport are mounted.
+ */
+const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): React.JSX.Element => (
+  <>
+    <SeedRunList
+      batches={run.batches}
+      onStop={run.cancelBatch}
+      header={<SeedCorpusTopMatter run={run} folder={folder} onOpenConsent={onOpenConsent} />}
+    />
+    <BottomFade />
+  </>
+);
 
 /** The corpus-seeding screen. */
 function SeedCorpusScreen(): React.JSX.Element {
@@ -409,13 +363,17 @@ function SeedCorpusScreen(): React.JSX.Element {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const openConsent = useCallback(() => navigation.navigate('CorpusConsent'), [navigation]);
   const openVault = useCallback(() => navigation.navigate('VaultSettings'), [navigation]);
-  return (
-    <ScreenScaffold scroll testID="seed-corpus-screen">
-      {vaultComesFirst(vault) ? (
+  if (vaultComesFirst(vault)) {
+    return (
+      <ScreenScaffold scroll testID="seed-corpus-screen">
         <SeedVaultFirst onOpenVault={openVault} />
-      ) : (
-        <SeedCorpusBody run={run} folder={folder} onOpenConsent={openConsent} />
-      )}
+        {keyConsent.dialog}
+      </ScreenScaffold>
+    );
+  }
+  return (
+    <ScreenScaffold testID="seed-corpus-screen">
+      <SeedCorpusBody run={run} folder={folder} onOpenConsent={openConsent} />
       {keyConsent.dialog}
     </ScreenScaffold>
   );
@@ -457,17 +415,6 @@ const styles = StyleSheet.create({
     minHeight: touchTarget.minimum,
     paddingTop: SPACING.md,
   },
-  batchHeader: {
-    marginTop: SPACING.md,
-  },
-  batchHeaderText: {
-    color: ink.primary,
-    fontWeight: '600',
-  },
-  batchCounts: {
-    color: ink.soft,
-    marginTop: SPACING.xs,
-  },
   notice: {
     color: ink.soft,
     marginTop: SPACING.md,
@@ -496,22 +443,6 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
     minHeight: touchTarget.minimum,
     paddingTop: SPACING.md,
-  },
-  row: {
-    backgroundColor: surface.raised,
-    borderColor: surface.hairline,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: SPACING.sm,
-    padding: SPACING.md,
-  },
-  rowName: {
-    color: ink.primary,
-    fontWeight: '600',
-  },
-  rowStatus: {
-    color: ink.soft,
-    marginTop: SPACING.xs,
   },
 });
 

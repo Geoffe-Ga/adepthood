@@ -16,6 +16,7 @@ import {
   recordRequests,
   registerSeedSpec,
   runRow,
+  showSkippedFiles,
   uploadCount,
   uploadOf,
   uploadsSince,
@@ -130,6 +131,7 @@ test('a picked .json export lands, another .json is skipped, and an oversize one
 
   await expectLanded(page, 'conversations.json');
   await expect(runRow(page, 'package.json')).toContainText(NOT_AN_EXPORT_LINE);
+  await showSkippedFiles(page);
   await expect(runRow(page, 'everything.json')).toContainText(TOO_LARGE_LINE);
   await expect(runRow(page, 'log.jsonl')).toContainText(UNSUPPORTED_LINE);
   await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 1, skipped: 3 }));

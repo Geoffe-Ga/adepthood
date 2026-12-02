@@ -218,6 +218,12 @@ describe('choosing a folder on the seeding screen', () => {
       'essay.md',
       'posts.csv',
     ]);
+    // Folded into one line by reason until asked for row by row (#3882).
+    expect(screen.getByTestId('seed-batch-skipped-batch-0')).toHaveTextContent(
+      '3 skipped before sending: 3 listing who received or opened a post.',
+    );
+    expect(screen.queryAllByText(SEED_STATUS_LINES.subscriber_data)).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('seed-batch-skipped-toggle-batch-0'));
     expect(screen.getAllByText(SEED_STATUS_LINES.subscriber_data)).toHaveLength(3);
     expect(screen.getByText('posts/141234.my-post.opens.csv')).toBeTruthy();
     for (const stat of stats) expect(stat.arrayBuffer).not.toHaveBeenCalled();
@@ -285,6 +291,12 @@ describe('choosing a folder on the seeding screen', () => {
     expect(screen.getByTestId('seed-batch-counts-batch-0').props.children).toBe(
       '2 landed · 0 failed · 0 remaining · 3 skipped',
     );
+    expect(screen.getByTestId('seed-batch-skipped-batch-0')).toHaveTextContent(
+      "3 skipped before sending: 1 of a type your Corpus doesn't read, 1 left out with attachments off, " +
+        '1 app settings.',
+    );
+    expect(screen.queryByText('assets/diagram.png')).toBeNull();
+    fireEvent.press(screen.getByTestId('seed-batch-skipped-toggle-batch-0'));
     expect(screen.getByText('assets/diagram.png')).toBeTruthy();
     expect(screen.getByText('cache/example.bin')).toBeTruthy();
     expect(screen.getByText('.obsidian/app.json')).toBeTruthy();

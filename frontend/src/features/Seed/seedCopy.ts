@@ -15,7 +15,7 @@
  * screen nobody could check.
  */
 import { MANAGED_SEED_DOCUMENT_LABEL, MAX_SEED_DOCUMENT_LABEL } from './readSeedDocument';
-import type { SeedItemStatus, SeedRunTally } from './seedRun';
+import type { SeedItemStatus, SeedRunTally, SeedSkipStatus, SeedStatusCounts } from './seedRun';
 
 import type { CorpusDestination } from '@/features/Journal/corpusDestination';
 import { VAULT_ROW_LABEL } from '@/features/Settings/vaultCopy';
@@ -549,3 +549,51 @@ export const VAULT_GATE_COPY: readonly string[] = [
   SEED_VAULT_INVITATION_LINK_LABEL,
   ...Object.values(CORPUS_CTA_BY_DESTINATION),
 ];
+
+/**
+ * Each reason a folder file stayed on the device, as a phrase after its count
+ * (#3882), in the order {@link SeedSkipStatus} lists them.
+ */
+const SKIP_FOLD_PHRASES: Readonly<Record<SeedSkipStatus, string>> = {
+  unsupported_format: "of a type your Corpus doesn't read",
+  attachments_off: 'left out with attachments off',
+  too_large: `larger than ${MAX_SEED_DOCUMENT_LABEL}`,
+  app_settings: 'app settings',
+  hidden_file: 'hidden',
+  unsafe_name: "with a name that can't be sent",
+  name_collision: 'spelled two ways that would overwrite each other',
+  subscriber_data: 'listing who received or opened a post',
+};
+
+/** How many of a batch's documents stayed on the device, for each reason that has any. */
+function skipParts(counts: SeedStatusCounts): { total: number; parts: string[] } {
+  let total = 0;
+  const parts: string[] = [];
+  for (const [reason, phrase] of Object.entries(SKIP_FOLD_PHRASES) as [SeedSkipStatus, string][]) {
+    const count = counts[reason] ?? 0;
+    if (count === 0) continue;
+    total += count;
+    parts.push(`${count} ${phrase}`);
+  }
+  return { total, parts };
+}
+
+/**
+ * The line a batch's skipped files fold into (#3882): how many stayed on the
+ * device, by reason -- `3 skipped before sending: 1 app settings, 2 hidden.`
+ * Null when the batch skipped none. A folder can hold thousands of files nobody
+ * would send, and a row each made the run a list of what was left behind.
+ */
+export function seedSkippedFoldLine(counts: SeedStatusCounts): string | null {
+  const { total, parts } = skipParts(counts);
+  if (total === 0) return null;
+  return `${total} ${SKIPPED_LABEL} before sending: ${parts.join(', ')}.`;
+}
+
+/** The way to see each folded file, counting them. */
+export function seedShowSkippedLabel(count: number): string {
+  return count === 1 ? 'Show the skipped file' : `Show the ${count} skipped files`;
+}
+
+/** The way to fold them again. */
+export const SEED_HIDE_SKIPPED_LABEL = 'Hide the skipped files';

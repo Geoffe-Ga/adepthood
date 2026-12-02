@@ -51,24 +51,28 @@ export const SeedRowLanding = ({ item }: { item: SeedItem }): React.JSX.Element 
  * whenever more have landed, never while documents are still going over. A run
  * longer than the newest page reads back far enough to hold a receipt for each
  * of its landed rows (#3883).
+ *
+ * Given the count of what landed rather than the rows (#3882): the names are
+ * asked for only when the receipts are read, so a run of thousands is not
+ * walked on every update to find them.
  */
 export const SeedVaultReceiptsLink = ({
-  items,
+  landed,
+  landedNames,
   isSending,
 }: {
-  items: readonly SeedItem[];
+  landed: number;
+  landedNames: () => readonly string[];
   isSending: boolean;
 }): React.JSX.Element | null => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const landedItems = items.filter((item) => item.status === VAULT_LANDED);
-  const landed = landedItems.length;
-  const landedNames = useRef<string[]>([]);
-  landedNames.current = landedItems.map((item) => item.name);
+  const names = useRef(landedNames);
+  names.current = landedNames;
   const finished = !isSending && landed > 0;
   useEffect(() => {
     if (!finished) return;
     void refreshVaultPipeline().then((read) =>
-      read ? loadVaultReceiptsFor(landedNames.current) : undefined,
+      read ? loadVaultReceiptsFor(names.current()) : undefined,
     );
   }, [finished, landed]);
   if (!finished) return null;

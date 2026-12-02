@@ -26,6 +26,7 @@ import {
   sensitiveNeedles,
   serverLogSince,
   serverLogSize,
+  showSkippedFiles,
   sourcePathOf,
   startImport,
   uploadCount,
@@ -148,6 +149,7 @@ test('a nested folder is reviewed before anything is sent, and its notes land as
   await startImport(page);
   // The settings file is counted as skipped (#3771), never sent.
   await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 3, skipped: 1 }));
+  await showSkippedFiles(page);
   await expect(runRow(page, '.obsidian/app.json')).toContainText(APP_SETTINGS_LINE);
   for (const path of ['Attachments/diagram.png', 'Home/Index.md', 'Work/Index.md']) {
     await expectLanded(page, path);

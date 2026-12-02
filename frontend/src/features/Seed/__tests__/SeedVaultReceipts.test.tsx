@@ -36,7 +36,13 @@ const Run = ({ items, isSending }: { items: SeedItem[]; isSending: boolean }) =>
     {items.map((item) => (
       <SeedRowLanding key={item.id} item={item} />
     ))}
-    <SeedVaultReceiptsLink items={items} isSending={isSending} />
+    <SeedVaultReceiptsLink
+      landed={items.filter((item) => item.status === 'ingested').length}
+      landedNames={() =>
+        items.filter((item) => item.status === 'ingested').map((item) => item.name)
+      }
+      isSending={isSending}
+    />
   </>
 );
 

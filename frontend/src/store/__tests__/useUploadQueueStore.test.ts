@@ -104,7 +104,7 @@ describe('a batch in the queue', () => {
     expect(statuses()).toEqual(['ingested', 'ingested']);
     expect(useUploadQueueStore.getState().isSending).toBe(false);
     expect(useUploadQueueStore.getState().batches).toEqual([
-      { id: 'batch-0', name: 'My Vault', ids: ['seed-0', 'seed-1'] },
+      { id: 'batch-0', name: 'My Vault', ids: ['seed-0', 'seed-1'], skippedIds: [] },
     ]);
   });
 
@@ -116,6 +116,42 @@ describe('a batch in the queue', () => {
     expect(statuses()).toEqual(['unsupported_format']);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(useUploadQueueStore.getState().isSending).toBe(false);
+  });
+
+  test('names the files it left on the device, and counts its documents as its own (#3882)', async () => {
+    mockFetch.mockImplementation(() => reply('accepted'));
+    const unsupported: PickedDocument = { ...note('x.exe'), seedable: false };
+
+    await useUploadQueueStore.getState().enqueue([note('a.md'), unsupported], 'personal');
+    await useUploadQueueStore.getState().enqueue([note('b.md')], 'personal');
+
+    const { batches, run } = useUploadQueueStore.getState();
+    expect(batches.map((batch) => batch.skippedIds)).toEqual([['seed-1'], []]);
+    expect(run.groups).toEqual({
+      'batch-0': { ingested: 1, unsupported_format: 1 },
+      'batch-1': { ingested: 1 },
+    });
+  });
+});
+
+describe('the counts the app-wide indicator reads (#3882)', () => {
+  test('come off the counts the run keeps, never a walk over its documents', async () => {
+    const first = held();
+    mockFetch.mockReturnValueOnce(first.reply).mockReturnValueOnce(reply('degraded'));
+    const done = useUploadQueueStore.getState().enqueue([note('a.md'), note('b.md')], 'personal');
+    await flush();
+    const { run } = useUploadQueueStore.getState();
+    const unwalkable = { run: { ...run, order: [], items: {} } };
+
+    expect(selectUploadQueueRemaining(unwalkable)).toBe(2);
+    expect(selectUploadQueueFailed(unwalkable)).toBe(0);
+
+    first.release();
+    await done;
+    const settled = useUploadQueueStore.getState().run;
+    const after = { run: { ...settled, order: [], items: {} } };
+    expect(selectUploadQueueRemaining(after)).toBe(0);
+    expect(selectUploadQueueFailed(after)).toBe(1);
   });
 });
 
@@ -345,7 +381,7 @@ describe('signing out', () => {
     await useUploadQueueStore.getState().enqueue([note('b.md')], 'personal');
 
     expect(useUploadQueueStore.getState().batches).toEqual([
-      { id: 'batch-0', name: 'My Vault', ids: ['seed-0'] },
+      { id: 'batch-0', name: 'My Vault', ids: ['seed-0'], skippedIds: [] },
     ]);
   });
 });

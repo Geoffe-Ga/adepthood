@@ -15,6 +15,7 @@ import {
   recordRequests,
   registerSeedSpec,
   runRow,
+  showSkippedFiles,
   sourcePathOf,
   startImport,
   uploadCount,
@@ -106,6 +107,7 @@ test('unsupported files are skipped before anything is sent, counted, and never 
   await expect(page.getByTestId('upload-queue-indicator-line')).toHaveText(
     'Uploading · 3 remaining',
   );
+  await showSkippedFiles(page);
   await expect(runRow(page, 'data/2024.csv')).toContainText(ATTACHMENTS_OFF_LINE);
   await expect(runRow(page, 'data/2025.csv')).toContainText(ATTACHMENTS_OFF_LINE);
   await expect(runRow(page, 'export.jsonl')).toContainText(UNSUPPORTED_LINE);
