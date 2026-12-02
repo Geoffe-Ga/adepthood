@@ -67,6 +67,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from functools import partial
 from typing import Final
 
@@ -125,6 +126,23 @@ VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultClient]]
 _TASKS: dict[int, asyncio.Task[None]] = {}
 
 
+class _UnrecordedFloor(Enum):
+    """A run handed on before floors were recorded (#3867), so its pass's rows are unknown.
+
+    Its pass cannot be told apart from an earlier one's: judged from floor ``0``,
+    an older pass's completed rung would count for a stage this pass never
+    reached (#3913). So such a run never reads as settled. A floor read now, at
+    resume, would not help: it would sit above the rungs the pass already
+    landed, and stand in the row for a floor nobody read at hand-on.
+    """
+
+    UNRECORDED = "unrecorded"
+
+
+#: What a driver knows of its run's floor: ``None`` until the pass is handed on.
+_Floor = int | _UnrecordedFloor | None
+
+
 class _LeaseLostError(Exception):
     """The run's row is gone (its account was erased) or another driver holds it."""
 
@@ -145,7 +163,7 @@ class _Drive:
     user_id: int
     owner: str
     #: The floor recorded with the hand-on; ``None`` until the pass is handed on.
-    floor: int | None
+    floor: _Floor
 
 
 @dataclass(frozen=True, slots=True)
@@ -448,11 +466,20 @@ async def start_or_join(
     return await _start(session, press, client)
 
 
-def _recorded_floor(run: VaultBulkImportRun) -> int | None:
-    """The floor a dispatched run recorded; ``0`` for one dispatched before floors were."""
+def _recorded_floor(run: VaultBulkImportRun) -> _Floor:
+    """The floor a dispatched run recorded; unrecorded for one dispatched before floors were."""
     if run.dispatched_at is None:
         return None
-    return 0 if run.pass_floor_id is None else run.pass_floor_id
+    if run.pass_floor_id is None:
+        return _UnrecordedFloor.UNRECORDED
+    return run.pass_floor_id
+
+
+async def _judge(session: AsyncSession, user_id: int, floor: int | _UnrecordedFloor) -> bool:
+    """Whether the pass above ``floor`` settled; never, when its floor went unrecorded."""
+    if floor is _UnrecordedFloor.UNRECORDED:
+        return False
+    return await pass_settled(session, user_id, floor)
 
 
 async def _prepare(session: AsyncSession, *, run_id: int, owner: str) -> _Drive | None:
@@ -557,7 +584,7 @@ async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient)
         floor = handed_on
     await wait_for_account_pipeline(drive.user_id)
     await wait_for_pass_end(session, drive.user_id, still_held=partial(_touch, session, drive))
-    settled = await pass_settled(session, drive.user_id, floor)
+    settled = await _judge(session, drive.user_id, floor)
     await _start_the_sweep(session, drive.user_id, client)
     return _Ending(BulkImportRunState.COMPLETED, settled=settled)
 

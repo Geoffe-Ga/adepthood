@@ -379,6 +379,33 @@ async def test_a_pass_with_no_rows_of_its_own_has_not_settled(db_session: AsyncS
     assert not await vault_bulk_import_pass.pass_settled(db_session, _ACCOUNT, 0)
 
 
+def _dispatched_run(user_id: int, floor: int | None) -> VaultBulkImportRun:
+    """A running run whose driver died after handing its pass on, at ``floor``."""
+    return VaultBulkImportRun(
+        user_id=user_id,
+        batch_id=_BATCH,
+        landed=_LANDED,
+        state=BulkImportRunState.RUNNING.value,
+        owner_id="f" * 32,
+        heartbeat_at=datetime.now(UTC) - _LONG_AGO,
+        dispatched_at=datetime.now(UTC) - _LONG_AGO,
+        pass_floor_id=floor,
+    )
+
+
+async def _resume(db_session: AsyncSession, vault: _PipelineVaultDouble) -> None:
+    """Let recovery take over every stale run, and wait for its drivers to end."""
+
+    async def resolve(_session: AsyncSession, _user_id: int) -> CreekVaultClient:
+        # The route double stands in for the whole protocol only where this run dials.
+        return cast("CreekVaultClient", vault)
+
+    await vault_bulk_import_run.resume_bulk_import_runs(
+        vault_bulk_import_run.factory_for(db_session), resolve
+    )
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+
+
 @pytest.mark.asyncio
 async def test_a_resumed_run_reads_its_pass_from_the_floor_it_recorded(
     async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
@@ -390,29 +417,37 @@ async def test_a_resumed_run_reads_its_pass_from_the_floor_it_recorded(
     floor = await vault_bulk_import_pass.pass_floor(db_session, user_id)
     for stage in _LADDER:
         db_session.add(_row(user_id, stage, VaultPipelineOutcome.COMPLETED))
-    db_session.add(
-        VaultBulkImportRun(
-            user_id=user_id,
-            batch_id=_BATCH,
-            landed=_LANDED,
-            state=BulkImportRunState.RUNNING.value,
-            owner_id="f" * 32,
-            heartbeat_at=datetime.now(UTC) - _LONG_AGO,
-            dispatched_at=datetime.now(UTC) - _LONG_AGO,
-            pass_floor_id=floor,
-        )
-    )
+    db_session.add(_dispatched_run(user_id, floor))
     await db_session.commit()
 
-    async def resolve(_session: AsyncSession, _user_id: int) -> CreekVaultClient:
-        # The route double stands in for the whole protocol only where this run dials.
-        return cast("CreekVaultClient", vault)
-
-    await vault_bulk_import_run.resume_bulk_import_runs(
-        vault_bulk_import_run.factory_for(db_session), resolve
-    )
-    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+    await _resume(db_session, vault)
     run = await _read(async_client, headers)
 
     assert run["state"] == BulkImportRunState.COMPLETED.value
     assert run["pass_settled"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_run_dispatched_before_floors_were_recorded_never_reads_as_settled(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
+) -> None:
+    """An older pass's completed rungs are not the resumed pass's (#3913).
+
+    The run was handed on before #3867 recorded floors, so it has none. Its own
+    pass has landed classification only; an earlier pass completed every stage.
+    Judged from floor 0, the older linkers would count as this pass's, and the
+    run would say "settled" for stages its pass never reached.
+    """
+    headers, user_id = await _signup(async_client, "pass-end-unrecorded-floor")
+    for stage in _LADDER:
+        db_session.add(_row(user_id, stage, VaultPipelineOutcome.COMPLETED))
+    db_session.add(_dispatched_run(user_id, None))
+    await db_session.commit()
+    db_session.add(_row(user_id, VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED))
+    await db_session.commit()
+
+    await _resume(db_session, vault)
+    run = await _read(async_client, headers)
+
+    assert run["state"] == BulkImportRunState.COMPLETED.value
+    assert run["pass_settled"] is False
