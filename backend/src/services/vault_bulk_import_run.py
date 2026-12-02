@@ -95,7 +95,14 @@ from services.creek_vault_pipeline import (
 )
 from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import forwarding_provider_key, keyless_context
-from services.vault_bulk_import_pass import pass_floor, pass_settled, wait_for_pass_end
+from services.vault_bulk_import_pass import (
+    MAX_PASS_WAIT,
+    open_stages,
+    pass_floor,
+    pass_settled,
+    read_clock,
+    wait_for_pass_end,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +122,8 @@ HEARTBEAT_SECONDS: Final[float] = 30.0
 FINISHED_EVENT: Final[str] = "vault_bulk_import_run_finished"
 FAULT_EVENT: Final[str] = "vault_bulk_import_run_fault"
 ORDERING_REFUSED_EVENT: Final[str] = "vault_bulk_import_run_ordering_refused"
+#: A run stopped waiting for a pass that outlived ``MAX_PASS_WAIT`` (#3914).
+BOUND_REACHED_EVENT: Final[str] = "vault_bulk_import_run_wait_bound_reached"
 #: Recovery set a run aside: its account's vault client could not be resolved (#3904).
 UNRESOLVED_EVENT: Final[str] = "vault_bulk_import_run_set_aside_unresolved"
 
@@ -164,6 +173,8 @@ class _Drive:
     owner: str
     #: The floor recorded with the hand-on; ``None`` until the pass is handed on.
     floor: _Floor
+    #: When the pass was handed on, as recorded; ``None`` until it is.
+    dispatched_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +504,7 @@ async def _prepare(session: AsyncSession, *, run_id: int, owner: str) -> _Drive 
         user_id=run.user_id,
         owner=owner,
         floor=_recorded_floor(run),
+        dispatched_at=None if run.dispatched_at is None else ensure_aware(run.dispatched_at),
     )
     await session.commit()
     return drive
@@ -569,12 +581,34 @@ async def _start_the_sweep(session: AsyncSession, user_id: int, client: CreekVau
     await corpus_sort_run.start_or_join(session, user_id=user_id, client=client)
 
 
+async def _wait(session: AsyncSession, drive: _Drive) -> bool:
+    """Wait for the pass to end, at most :data:`MAX_PASS_WAIT` from its hand-on; whether it did.
+
+    The bound counts from the recorded hand-on, so a driver that resumes the
+    run does not start the wait afresh. Past it, the stages still open are
+    named, by closed stage word only, and the run steps aside unsettled.
+    """
+    handed_on_at = read_clock() if drive.dispatched_at is None else drive.dispatched_at
+    if await wait_for_pass_end(
+        session,
+        drive.user_id,
+        still_held=partial(_touch, session, drive),
+        deadline=handed_on_at + MAX_PASS_WAIT,
+    ):
+        return True
+    stages = await open_stages(session, drive.user_id, now=read_clock())
+    logger.warning(BOUND_REACHED_EVENT, extra={"run_id": drive.run_id, "open_stages": stages})
+    return False
+
+
 async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient) -> _Ending:
     """Hand the pass on unless a previous driver already did, wait for it to end, then sweep.
 
     The wait reads the pipeline's rows, so it holds whoever drives the pass --
     this process, another worker, or recovery (#3867). This process's own
     continuation is awaited first, which spares the reads when it is the one.
+    A pass that outlives its bound (#3914) completes the run unsettled and
+    unswept: the vault may still be busy with it.
     """
     floor = drive.floor
     if floor is None:
@@ -583,7 +617,8 @@ async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient)
             return handed_on
         floor = handed_on
     await wait_for_account_pipeline(drive.user_id)
-    await wait_for_pass_end(session, drive.user_id, still_held=partial(_touch, session, drive))
+    if not await _wait(session, drive):
+        return _Ending(BulkImportRunState.COMPLETED, settled=False)
     settled = await _judge(session, drive.user_id, floor)
     await _start_the_sweep(session, drive.user_id, client)
     return _Ending(BulkImportRunState.COMPLETED, settled=settled)

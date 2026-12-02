@@ -17,6 +17,7 @@ rows, so nothing sleeps.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -40,6 +41,7 @@ from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
     VaultPipelineTrigger,
     close_vault_pipeline_tasks,
+    pipeline_pass_in_flight,
 )
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
 
@@ -451,3 +453,120 @@ async def test_a_run_dispatched_before_floors_were_recorded_never_reads_as_settl
 
     assert run["state"] == BulkImportRunState.COMPLETED.value
     assert run["pass_settled"] is False
+
+
+class _NeverEnding:
+    """A pass that is admitted and never answered, watched on a clock the test moves (#3914).
+
+    Each of the driver's pauses moves the clock half the bound on, so the bound
+    is reached in a few reads and nothing sleeps.
+    """
+
+    def __init__(self) -> None:
+        """Start the clock now; nothing swept or paused yet."""
+        self.now = datetime.now(UTC)
+        self.pauses = 0
+        self.swept: list[int] = []
+
+    def clock(self) -> datetime:
+        """The injected clock."""
+        return self.now
+
+    async def pause(self, _seconds: float) -> None:
+        """Half the bound passes, and the pass is still going."""
+        self.pauses += 1
+        self.now += vault_bulk_import_pass.MAX_PASS_WAIT / 2
+
+    async def admit(
+        self,
+        session: AsyncSession,
+        _client: CreekVaultClient,
+        *,
+        user_id: int,
+        trigger: VaultPipelineTrigger,
+    ) -> None:
+        """Queue a classification nothing will ever send; a later pass folds into it."""
+        assert trigger is VaultPipelineTrigger.BULK_IMPORT
+        if not await pipeline_pass_in_flight(session, user_id):
+            session.add(_row(user_id, VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.QUEUED))
+            await session.commit()
+
+    async def sweep(self, _session: AsyncSession, user_id: int, _client: CreekVaultClient) -> None:
+        """Note a sweep started; a pass still going must never get one."""
+        self.swept.append(user_id)
+
+
+@pytest.fixture
+def never_ending(monkeypatch: pytest.MonkeyPatch) -> _NeverEnding:
+    """Patch every seam a never-ending pass needs: admission, pause, clock and sweep."""
+    double = _NeverEnding()
+    monkeypatch.setattr(vault_bulk_import_run, "drive_vault_pipeline", double.admit)
+    monkeypatch.setattr(vault_bulk_import_run, "_start_the_sweep", double.sweep)
+    monkeypatch.setattr(vault_bulk_import_pass, "_pause", double.pause)
+    monkeypatch.setattr(vault_bulk_import_pass, "_clock", double.clock)
+    return double
+
+
+def _expiries(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """The bound-reached lines the run wrote."""
+    return [
+        record
+        for record in caplog.records
+        if record.getMessage() == vault_bulk_import_run.BOUND_REACHED_EVENT
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("vault")
+async def test_a_pass_that_never_ends_completes_the_run_unsettled_and_frees_the_queue(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    never_ending: _NeverEnding,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """At the bound the run completes unsettled, says which stages stayed open, and steps aside."""
+    headers, user_id = await _signup(async_client, "pass-end-never")
+    queued = VaultBulkImportRun(
+        user_id=user_id, batch_id="d4" * 16, landed=1, state=BulkImportRunState.QUEUED.value
+    )
+    db_session.add(queued)
+    await db_session.commit()
+
+    with caplog.at_level(logging.INFO, logger=vault_bulk_import_run.__name__):
+        run = await _press(async_client, headers)
+
+    assert run["state"] == BulkImportRunState.COMPLETED.value
+    assert run["pass_settled"] is False
+    assert never_ending.pauses >= 2
+    assert never_ending.swept == []
+    await db_session.refresh(queued)
+    assert queued.state == BulkImportRunState.COMPLETED.value
+    expiries = _expiries(caplog)
+    assert [record.__dict__["open_stages"] for record in expiries] == [
+        [VaultPipelineStage.CLASSIFY.value]
+    ] * 2
+    assert [record.__dict__["run_id"] for record in expiries][1] == queued.id
+    assert all(set(record.__dict__) >= {"run_id", "open_stages"} for record in expiries)
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_run_counts_its_bound_from_when_its_pass_was_handed_on(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    vault: _PipelineVaultDouble,
+    never_ending: _NeverEnding,
+) -> None:
+    """A driver that takes over a run past its bound does not start the wait afresh."""
+    headers, user_id = await _signup(async_client, "pass-end-never-resumed")
+    db_session.add(_row(user_id, VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.QUEUED))
+    overdue = _dispatched_run(user_id, 0)
+    overdue.dispatched_at = never_ending.now - vault_bulk_import_pass.MAX_PASS_WAIT
+    db_session.add(overdue)
+    await db_session.commit()
+
+    await _resume(db_session, vault)
+    run = await _read(async_client, headers)
+
+    assert run["state"] == BulkImportRunState.COMPLETED.value
+    assert run["pass_settled"] is False
+    assert never_ending.pauses == 0
