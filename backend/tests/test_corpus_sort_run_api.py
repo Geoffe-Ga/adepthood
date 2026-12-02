@@ -52,11 +52,13 @@ from models.corpus_sweep import CorpusSweep
 from models.journal_entry import JournalEntry
 from services import corpus_backfill, corpus_sort_run, corpus_vault_sort, journal_vault_write
 from services import frequency_classification as fc
+from services.account_egress_barrier import account_egress_barrier
 from services.corpus_consent import set_consent
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_telemetry import VaultTelemetryOutcome
 from services.user_vault_config import store_vault_config
 from services.voice_draft_privacy import EGRESS_ORDERING_UNAVAILABLE
+from tests.support.barrier_arrivals import BARRIER_ARRIVAL_TIMEOUT_SECONDS, BarrierArrivals
 from tests.test_corpus_sweep_vault_bound import _DownVault
 from tests.test_journal_vault_write import SequencedVaultClient
 
@@ -323,21 +325,48 @@ async def test_a_press_without_consent_records_a_stopped_run_and_offers_nothing(
 
 @pytest.mark.asyncio
 async def test_withdrawing_consent_mid_run_stops_it(
-    async_client: AsyncClient, db_session: AsyncSession, held: _Classifier
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    held: _Classifier,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A revocation waits for the entry in flight, and the run stops at the next one."""
-    headers, user_id = await _signup(async_client, "sort-run-revoke")
-    await _consent(db_session, user_id)
-    await _entries(db_session, user_id, _SMALL_BACKLOG)
+    """A revocation waits for the entry in flight, and the run stops at the next one.
 
-    await _press(async_client, headers)
+    Two things make this a race test rather than a race, and both are needed.
+
+    *A connection per session.* The shared ``async_client`` serves every session
+    off one SQLite connection, so the driver handing its session back to the
+    pool rolled that connection back -- discarding the revocation the route had
+    flushed but not yet committed -- and the run, reading the grant still
+    standing, completed. Production sessions never share a transaction.
+
+    *The revocation provably queued before the held entry is released.*
+    Releasing on a bare ``create_task`` let a loaded runner finish the whole
+    backlog before the revocation was even scheduled (#2986).
+    """
+    arrivals = BarrierArrivals.install(monkeypatch, account_egress_barrier)
+    headers, user_id = await _signup(concurrent_async_client, "sort-run-revoke")
+    async with concurrent_session_factory() as session:
+        await _consent(session, user_id)
+        await _entries(session, user_id, _SMALL_BACKLOG)
+
+    await _press(concurrent_async_client, headers)
     await held.first_started.wait()
-    revoke = asyncio.create_task(
-        async_client.put("/corpus/consent/journal", json={"granted": False}, headers=headers)
+    revoke = arrivals.start(
+        "revocation",
+        concurrent_async_client.put(
+            "/corpus/consent/journal", json={"granted": False}, headers=headers
+        ),
     )
-    held.release.set()
+    try:
+        revocation_queued = await arrivals.arrived(
+            "revocation", within_seconds=BARRIER_ARRIVAL_TIMEOUT_SECONDS
+        )
+    finally:
+        held.release.set()
+    assert revocation_queued, "the revocation never reached the account barrier"
     assert (await revoke).status_code == HTTPStatus.OK
-    run = _run_of(await _settled(async_client, headers))
+    run = _run_of(await _settled(concurrent_async_client, headers))
 
     assert run["state"] == SortRunState.STOPPED.value
     assert run["stop_reason"] == SortStopReason.CONSENT_WITHDRAWN.value
