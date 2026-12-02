@@ -15,7 +15,14 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSt
 
 /** The sections that report themselves. Stage prompts are read by the screen directly. */
 export type NotificationSlot =
-  'today' | 'return' | 'invitations' | 'voice' | 'corpus' | 'writing' | 'earlyReview';
+  | 'today'
+  | 'return'
+  | 'invitations'
+  | 'voice'
+  | 'corpus'
+  | 'writing'
+  | 'earlyReview'
+  | 'supportAccess';
 
 /** Whether a section is on screen, and how many waiting items it holds. */
 export interface SlotPresence {

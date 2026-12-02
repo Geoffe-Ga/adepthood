@@ -1993,6 +1993,29 @@ export const accessLogResponseSchema = z
 
 export type AccessLogT = z.infer<typeof accessLogResponseSchema>;
 
+/**
+ * One operator grant as its owner sees it (mirrors ``OperatorGrantResponse``,
+ * #3887): its state, why, the operator's note verbatim, and its instants.
+ */
+export const operatorGrantSchema = z
+  .object({
+    grant_id: z.string(),
+    state: z.enum(['pending', 'open', 'ended', 'declined', 'revoked']),
+    reason: z.enum(OPERATOR_REASONS),
+    reason_label: z.string(),
+    owner_initiated: z.boolean(),
+    note: z.string().nullable(),
+    hours: z.number().int(),
+    requested_at: isoDateTime,
+    opens_at: isoDateTime.nullable(),
+    opened_at: isoDateTime.nullable(),
+    ends_at: isoDateTime.nullable(),
+    closed_at: isoDateTime.nullable(),
+  })
+  .strict();
+
+export type OperatorGrantT = z.infer<typeof operatorGrantSchema>;
+
 // ---------------------------------------------------------------------------
 // "Your vault" dashboard (``GET /vault/pipeline``, #3775 / #3776)
 // ---------------------------------------------------------------------------

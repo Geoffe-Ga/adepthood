@@ -473,3 +473,55 @@ describe('vaultActivation', () => {
     await expect(vaultActivation.status('tok')).rejects.toBeInstanceOf(ApiValidationError);
   });
 });
+
+describe('vault operator grants', () => {
+  const GRANT = {
+    grant_id: `g_${'c'.repeat(32)}`,
+    state: 'open',
+    reason: 'owner_requested_support',
+    reason_label: 'You asked for help',
+    owner_initiated: true,
+    note: null,
+    hours: 2,
+    requested_at: '2026-12-01T10:00:00Z',
+    opens_at: null,
+    opened_at: '2026-12-01T10:00:00Z',
+    ends_at: '2026-12-01T12:00:00Z',
+    closed_at: null,
+  };
+
+  test('lists the grants and gives support access for the hours chosen', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse([GRANT]));
+    mockFetch.mockReturnValueOnce(jsonResponse(GRANT));
+
+    await expect(vault.operatorGrants('tok')).resolves.toEqual([GRANT]);
+    await expect(vault.giveSupportAccess(2, 'tok')).resolves.toEqual(GRANT);
+
+    expect(mockFetch.mock.calls[0][0]).toBe('http://test/vault/operator-grants');
+    const [url, init] = mockFetch.mock.calls[1];
+    expect(url).toBe('http://test/vault/operator-grants');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ hours: 2 });
+  });
+
+  test('answers the standing request with no id, and stops a grant by its id', async () => {
+    mockFetch.mockReturnValue(jsonResponse(GRANT));
+
+    await vault.approveOperatorGrant('tok');
+    await vault.declineOperatorGrant('tok');
+    await vault.stopOperatorGrant(GRANT.grant_id, 'tok');
+
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+      'http://test/vault/operator-grants/standing/approve',
+      'http://test/vault/operator-grants/standing/decline',
+      `http://test/vault/operator-grants/${GRANT.grant_id}/stop`,
+    ]);
+    expect(mockFetch.mock.calls.every(([, init]) => init?.method === 'POST')).toBe(true);
+  });
+
+  test('refuses a state outside the lifecycle', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse([{ ...GRANT, state: 'paused' }]));
+
+    await expect(vault.operatorGrants('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+});
