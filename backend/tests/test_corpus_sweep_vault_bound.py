@@ -108,7 +108,11 @@ async def _entries(
     tier: JournalClassification = JournalClassification.PERSONAL,
     vault_ref: str | None = None,
 ) -> list[int]:
-    """Insert ``count`` entries directly, so no save path has sent them anywhere yet."""
+    """Insert ``count`` entries directly, so no save path has sent them anywhere yet.
+
+    A ``vault_ref`` stands for a copy of the current text, so it is recorded as
+    ingested at the entry's version (#3881).
+    """
     rows = [
         JournalEntry(
             message=f"a morning {index}",
@@ -117,6 +121,7 @@ async def _entries(
             classification=tier.value,
             timestamp=datetime.now(UTC),
             vault_ref=vault_ref,
+            vault_ingested_version=None if vault_ref is None else 1,
         )
         for index in range(count)
     ]
