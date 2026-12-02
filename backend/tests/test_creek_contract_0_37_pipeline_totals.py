@@ -310,6 +310,27 @@ async def test_totals_from_a_vault_that_dropped_the_retired_stage_are_read_the_s
     assert status.totals.documents == _PUBLISHED_DOCUMENTS
 
 
+def _retired_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The stage rows with the retired one moved from its historical slot to the front."""
+    retired = [row for row in rows if row["stage"] == _RETIRED_STAGE]
+    return [*retired, *(row for row in rows if row["stage"] != _RETIRED_STAGE)]
+
+
+@pytest.mark.asyncio
+async def test_the_retired_row_is_read_past_wherever_it_sits() -> None:
+    """The retired row may sit anywhere (#3893): it is dropped, so its slot changes nothing.
+
+    Only the live stages' order is checked; the rule is stated at
+    ``_in_pipeline_order``. A live stage out of order is still refused below
+    (``stages-out-of-order``).
+    """
+    moved = _with_stages(_retired_first)
+    assert moved["totals"]["stages"][0]["stage"] == _RETIRED_STAGE
+    status = await _status(_StatusVault(_capabilities(), moved))
+    assert status.totals is not None
+    assert [row.stage.value for row in status.totals.stages] == list(_STAGES_IN_ORDER)
+
+
 @pytest.mark.asyncio
 async def test_a_0_37_answer_without_totals_is_a_payload_fault() -> None:
     """Creek always sends ``totals`` at 0.37; an answer without it is not 0.37's."""
@@ -366,6 +387,8 @@ def _with_stages(reorder: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
         _with_stages(lambda rows: [*rows, rows[-1]]),
         _with_stages(lambda rows: [rows[1], rows[0], *rows[2:]]),
         _with_stages(lambda rows: [rows[0], rows[0], *rows[2:]]),
+        _with_stages(lambda rows: [*rows[:-1], rows[4]]),
+        _with_stages(lambda rows: [rows[1], rows[0], *rows[2:4], *rows[5:]]),
     ],
     ids=[
         "null-totals",
@@ -383,6 +406,8 @@ def _with_stages(reorder: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
         "a-stage-too-many",
         "stages-out-of-order",
         "a-stage-twice",
+        "the-retired-row-twice",
+        "live-stages-out-of-order-without-the-retired-row",
     ],
 )
 async def test_totals_off_the_published_shape_are_a_payload_fault(body: object) -> None:
