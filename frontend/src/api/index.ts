@@ -2549,11 +2549,13 @@ export const corpus = {
   /**
    * Ask for the one vault pass a drained bulk upload is owed (#3773).
    *
-   * ``batchId`` is the upload run's own id -- the ``upload_run`` every document
-   * of the run was sent with -- and ``landed`` how many of them landed. Answers
+   * ``batchId`` names the drain: the upload run's own id -- the ``upload_run``
+   * every document of the run was sent with -- for its first drain, and that id
+   * suffixed ``-<n>`` for each later one, so a retry's documents get a pass of
+   * their own (#3870). ``landed`` is how many of the drain's documents landed. Answers
    * ``202`` with the run as soon as it is recorded; the pass itself goes on in
-   * the server's background whether or not this app stays open. Pressing again
-   * joins the same run, so a lost response is safe to repeat.
+   * the server's background whether or not this app stays open. Pressing one
+   * drain again joins its run, so a lost response is safe to repeat.
    *
    * ``useKey`` is the owner's yes to their own key for this upload (#3815):
    * the press then carries it, and the server spends it on the run's

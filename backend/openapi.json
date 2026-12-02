@@ -626,7 +626,7 @@
         "description": "One drained upload run: its id, and how many of its documents landed.",
         "properties": {
           "batch_id": {
-            "description": "The upload_run id every document of the drained run was sent with.",
+            "description": "The drain's id: the run's upload_run id for its first drain, that id suffixed -<n> for each later drain of it.",
             "maxLength": 64,
             "minLength": 16,
             "pattern": "^[A-Za-z0-9_-]+$",

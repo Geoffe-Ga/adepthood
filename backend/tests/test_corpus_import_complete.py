@@ -67,6 +67,8 @@ _IMPORT_PATH = "/corpus/import"
 _COMPLETE_PATH = "/corpus/import/complete"
 _BATCH = "a1" * 16
 _OTHER_BATCH = "b2" * 16
+#: A retry's drain of ``_BATCH``, as the client names it (#3870).
+_RETRY_DRAIN = f"{_BATCH}-2"
 _FOREIGN_OWNER = "f" * 32
 _FILENAME = "field-notes.pdf"
 _CONTENT_B64 = base64.b64encode(b"%PDF-1.7 a page of field notes").decode("ascii")
@@ -292,6 +294,40 @@ async def test_a_second_press_of_the_same_batch_joins_its_run(
         select(VaultBulkImportRun).where(col(VaultBulkImportRun.user_id) == user_id)
     )
     assert len(rows.scalars().all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_retrys_drain_pressed_as_its_own_batch_gets_a_pass_of_its_own(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
+) -> None:
+    """#3870: documents a "Try again" landed after the first pass are owed one more.
+
+    The client keeps the run's ``upload_run`` for the retry's uploads, and
+    presses that drain as ``<run>-2``. Pressing the finished first batch again
+    is still only answered; the retry's batch starts a pass, and a repeat press
+    of it joins that pass rather than starting a third.
+    """
+    headers, user_id = await _signup(async_client, "bulk-retry-drain")
+    await _complete(async_client, headers)
+    first = await _settled(async_client, headers)
+    assert first["state"] == BulkImportRunState.COMPLETED.value
+    assert vault.classification_calls == 1
+
+    repeated = await _complete(async_client, headers)
+    retry = await _complete(async_client, headers, batch_id=_RETRY_DRAIN, landed=1)
+    again = await _complete(async_client, headers, batch_id=_RETRY_DRAIN, landed=1)
+    settled = await _settled(async_client, headers, _RETRY_DRAIN)
+
+    assert repeated["state"] == BulkImportRunState.COMPLETED.value
+    assert retry["state"] in {BulkImportRunState.RUNNING.value, BulkImportRunState.QUEUED.value}
+    assert again["started_at"] == retry["started_at"]
+    assert settled["state"] == BulkImportRunState.COMPLETED.value
+    assert settled["landed"] == 1
+    assert vault.classification_calls == 2
+    rows = await db_session.execute(
+        select(VaultBulkImportRun).where(col(VaultBulkImportRun.user_id) == user_id)
+    )
+    assert sorted(run.batch_id for run in rows.scalars().all()) == [_BATCH, _RETRY_DRAIN]
 
 
 @pytest.mark.asyncio

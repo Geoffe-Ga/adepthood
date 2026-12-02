@@ -26,6 +26,14 @@
  * documents again under the run's own id -- and each end is announced once, as {@link UploadQueueDrain}, to
  * {@link onUploadQueueDrained} listeners and as `lastDrain`.
  *
+ * **Each drain is its own pass (#3870).** A retry's documents land after the
+ * run's first drain was already pressed and settled, so they are owed a vault
+ * pass of their own. The uploads keep the run's id, which keeps the server's
+ * per-run handshake memo shared, but each drain after a run's first is
+ * announced under a `drainId` of its own (`<runId>-2`, `-3`, ...), which the
+ * settle store presses as its batch. A repeated press of one drain still names
+ * one batch, so it still starts nothing new.
+ *
  * **The owner's key, per run (#3815).** A run that starts with the owner's yes
  * to their own AI key is announced with `useKey`, so its one press may carry
  * the key; a batch that joins a run going keeps that run's answer. The answer
@@ -91,6 +99,11 @@ export interface SeedBatch {
 export interface UploadQueueDrain {
   /** The `upload_run` id every document of the run was sent with. */
   runId: string;
+  /**
+   * The id this drain's vault pass is pressed under: the run's own id for its
+   * first drain, `<runId>-<n>` for the n-th (#3870). Absent means the run's id.
+   */
+  drainId?: string;
   /** How many documents the run sent, or tried to. */
   sent: number;
   /** How many of those landed. */
@@ -160,6 +173,8 @@ interface QueueRuntime {
   sentThisRun: Set<string>;
   /** The id of the latest queue run, which a retry of it is sent under. */
   lastRunId: string | null;
+  /** How many times the latest queue run has drained, so each drain gets its own id (#3870). */
+  drainsOfLastRun: number;
   /** Each run's answer about the owner's key (#3815), by run id; memory only. */
   keyConsent: Map<string, boolean>;
 }
@@ -178,6 +193,7 @@ function freshRuntime(): QueueRuntime {
     current: null,
     sentThisRun: new Set(),
     lastRunId: null,
+    drainsOfLastRun: 0,
     keyConsent: new Map(),
   };
 }
@@ -287,6 +303,11 @@ function whenSettled(ids: readonly string[]): Promise<void> {
   });
 }
 
+/** The id a run's latest drain is pressed under: its own for the first, suffixed after (#3870). */
+function drainIdOf(runId: string, drains: number): string {
+  return drains <= 1 ? runId : `${runId}-${drains}`;
+}
+
 /** End the queue run in the same update that settled its last document, and announce it. */
 function finishRun(rt: QueueRuntime, run: SeedRunState, runId: string): void {
   let landed = 0;
@@ -294,8 +315,10 @@ function finishRun(rt: QueueRuntime, run: SeedRunState, runId: string): void {
     const status = run.items[id]?.status;
     if (status !== undefined && isLandedSeedStatus(status)) landed += 1;
   }
+  rt.drainsOfLastRun += 1;
   const drain: UploadQueueDrain = {
     runId,
+    drainId: drainIdOf(runId, rt.drainsOfLastRun),
     sent: rt.sentThisRun.size,
     landed,
     useKey: rt.keyConsent.get(runId) === true,
@@ -350,6 +373,7 @@ function startRun(runId: string, useKey?: boolean): void {
   const first = rt.pumping ? null : selectNextQueued(get().run);
   if (first === null) return;
   rt.pumping = true;
+  if (rt.lastRunId !== runId) rt.drainsOfLastRun = 0;
   rt.lastRunId = runId;
   if (useKey !== undefined) rt.keyConsent.set(runId, useKey);
   // Each run reads its vault afresh: a pause the last one ended in, or a gap it
@@ -415,7 +439,8 @@ async function retryHeld(ids: readonly string[]): Promise<void> {
   const taken = takeForRetry(rt, ids);
   if (taken.length === 0) return;
   set((state) => ({ run: seedRunReducer(state.run, { type: 'requeue', ids: taken }) }));
-  // A retry is the same run to the person, and the same handshake to the server (#3770).
+  // A retry is the same run to the person, and the same handshake to the server
+  // (#3770); its drain is pressed as a pass of its own (#3870).
   startRun(rt.lastRunId ?? mintSeedRunId());
   await whenSettled(taken);
 }

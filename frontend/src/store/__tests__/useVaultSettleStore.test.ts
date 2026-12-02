@@ -223,6 +223,38 @@ describe('following the pass', () => {
     expect(mockFetch.mock.calls.length).toBe(callsAtReset);
   });
 
+  test("a retry's drain presses its own batch and says settling until that pass ends (#3870)", async () => {
+    const retryBatch = `${BATCH}-2`;
+    let firstFinished = false;
+    mockFetch.mockImplementation((url: string, init: { method?: string; body?: string }) => {
+      const body = (batch: string, state: RunState) => ({
+        run: { ...runBody(state, null, true).run, batch_id: batch },
+      });
+      if (init.method === 'POST') {
+        const batch = (JSON.parse(init.body ?? '{}') as { batch_id: string }).batch_id;
+        return json(202, body(batch, batch === BATCH && firstFinished ? 'completed' : 'running'));
+      }
+      const batch = String(url).split('/').pop() ?? '';
+      return json(200, body(batch, batch === BATCH ? 'completed' : 'running'));
+    });
+
+    settleDrainedRun({ runId: BATCH, sent: 2, landed: 2 });
+    await flush(SETTLE_POLL_INITIAL_MS);
+    expect(phase()).toBe('settled');
+    firstFinished = true;
+
+    settleDrainedRun({ runId: BATCH, drainId: retryBatch, sent: 1, landed: 1 });
+    await flush();
+    expect(presses()).toEqual([
+      { batch_id: BATCH, landed: 2 },
+      { batch_id: retryBatch, landed: 1 },
+    ]);
+    expect(phase()).toBe('settling');
+    await flush(SETTLE_POLL_INITIAL_MS * 4);
+    expect(phase()).toBe('settling');
+    expect(useVaultSettleStore.getState().batchId).toBe(retryBatch);
+  });
+
   test('a newer drain takes over from the one being followed', async () => {
     serve(['running']);
 

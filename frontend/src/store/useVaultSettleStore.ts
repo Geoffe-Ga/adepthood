@@ -23,6 +23,13 @@
  * owner agreed to their own AI key presses with it, and the server spends it
  * on that run's sorting inside the press; nothing else here ever carries it.
  *
+ * **One pass per drain (#3870).** A press names the drain's own id
+ * (`drainId`), not the run's: a "Try again" after a run settled lands more
+ * documents under the same run, and pressing the run's id again would be
+ * answered by the pass that already ended -- "settled" at once, and no pass
+ * for what the retry landed. The retry's drain is its own batch, so it gets a
+ * pass of its own and the line says "Settling…" until that pass ends.
+ *
  * **One run followed at a time.** A newer drain takes over from the one being
  * followed -- its pass is the one still to come -- and signing out stops the
  * following, through the store registry.
@@ -93,12 +100,17 @@ function settle(phase: VaultSettlePhase, mine: number): void {
   useVaultSettleStore.setState(phase === 'idle' ? { ...INITIAL_STATE } : { phase });
 }
 
+/** The batch a drain's pass is pressed and followed under (#3870). */
+function batchOf(drain: UploadQueueDrain): string {
+  return drain.drainId ?? drain.runId;
+}
+
 /** Press, retrying a few times; the answer, or null once the app stops asking. */
 async function press(drain: UploadQueueDrain, mine: number): Promise<BulkImportCompletion | null> {
   for (let attempt = 1; attempt <= MAX_PRESS_ATTEMPTS; attempt += 1) {
     try {
       return await corpus.completeImport({
-        batchId: drain.runId,
+        batchId: batchOf(drain),
         landed: drain.landed,
         useKey: drain.useKey === true,
       });
@@ -143,7 +155,7 @@ async function run(drain: UploadQueueDrain, mine: number): Promise<void> {
     settle('idle', mine);
     return;
   }
-  const ended = phaseOf(answer) ?? (await follow(drain.runId, mine));
+  const ended = phaseOf(answer) ?? (await follow(batchOf(drain), mine));
   settle(ended, mine);
   if (ended === 'settled' && (await wait(SETTLED_VISIBLE_MS, mine))) settle('idle', mine);
 }
@@ -157,7 +169,7 @@ export function settleDrainedRun(drain: UploadQueueDrain): void {
   clearPending();
   generation += 1;
   const mine = generation;
-  useVaultSettleStore.setState({ batchId: drain.runId, phase: 'settling' });
+  useVaultSettleStore.setState({ batchId: batchOf(drain), phase: 'settling' });
   void run(drain, mine);
 }
 

@@ -158,3 +158,78 @@ test('a drained folder is woven into the vault once: one classification, every l
   // Then the screen: the queue's own line is gone; only the settled line stays.
   await expect(page.getByTestId('upload-queue-indicator')).toHaveCount(0);
 });
+
+test("a retry's documents get a pass of their own, and the line follows it rather than saying settled at once (#3870)", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const kept = 'retry settle sentinel 3870 a: lands the first time.\n';
+  const refused = 'retry settle sentinel 3870 b: refused once, then kept.\n';
+  const folder = writeFolder('Settle After Retry 3870', { 'a.md': kept, 'b.md': refused });
+  const sent = recordRequests(page);
+  await loginVaultOwner(page);
+  await control('enable-pipeline');
+  await openSeedScreen(page);
+  const state = lane();
+  const armed = await page.request.post(`${state.vaultUrl}/__lane/fail-upload`, {
+    headers: bearer(state.vaultApiKey),
+    data: { digest: digestOf(refused) },
+  });
+  expect(armed.status()).toBe(200);
+  const before = await vaultLedger(page);
+  const pipelineBefore = pipelineCalls(before.received as PipelineEntry[]).length;
+  const classificationsSince = async (): Promise<number> =>
+    pipelineCalls((await vaultLedger(page)).received as PipelineEntry[])
+      .slice(pipelineBefore)
+      .filter((entry) => entry.path === CLASSIFY_PATH).length;
+
+  await chooseFolder(page, folder);
+  await startImport(page);
+  await expectLanded(page, 'a.md');
+  await expect(page.getByTestId('seed-retry-button')).toHaveText('Try that one again');
+  // The first drain's pass, held, then let go: the line says it settled.
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLING, {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
+  await expect.poll(classificationsSince, { timeout: SETTLE_TIMEOUT_MS }).toBe(1);
+  await control('release-pipeline-jobs');
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLED, {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
+
+  // Hold the vault's jobs again, then try the refused note again.
+  await control('enable-pipeline');
+  await page.getByTestId('seed-retry-button').click();
+  await expectLanded(page, 'b.md');
+  // The retry's drain is a pass of its own: the line says settling while it is held,
+  // and the vault is asked for a second classification -- not "settled" at once.
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLING, {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
+  await expect.poll(classificationsSince, { timeout: SETTLE_TIMEOUT_MS }).toBe(2);
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLING);
+  await control('release-pipeline-jobs');
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLED, {
+    timeout: SETTLE_TIMEOUT_MS,
+  });
+
+  // Stored outcome first: both notes are in the vault once each.
+  const after = await vaultLedger(page);
+  const uploads = uploadsSince(after, uploadCount(before));
+  expect(uploads.filter((entry) => entry.digest === digestOf(kept))).toHaveLength(1);
+  expect(
+    uploads.filter((entry) => entry.digest === digestOf(refused)).map((e) => e.action),
+  ).toEqual(['failed', 'created']);
+  // Then the wire: every upload kept the run's one id; each drain was pressed once, under its own batch.
+  const runs = new Set(
+    importPosts(sent).map(
+      (entry) => (JSON.parse(entry.body ?? '{}') as { upload_run?: string }).upload_run,
+    ),
+  );
+  expect(runs.size).toBe(1);
+  const [run] = [...runs];
+  expect(completePosts(sent).map((entry) => JSON.parse(entry.body ?? '{}'))).toEqual([
+    { batch_id: run, landed: 1 },
+    { batch_id: `${run}-2`, landed: 1 },
+  ]);
+});

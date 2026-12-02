@@ -1,7 +1,11 @@
 """The press that ends a bulk upload, and the run it starts (#3773).
 
-``batch_id`` is the ``upload_run`` id the client minted for the queue run and
-sent with every document of it, so it carries the same pattern and bounds as
+``batch_id`` names one drain of a queue run: for the run's first drain it is
+the ``upload_run`` id the client minted and sent with every document of it,
+and for each later drain -- a "Try again" that landed more after the first was
+pressed -- that id with ``-<n>`` appended, so the documents a retry landed get
+a pass of their own (#3870) while its uploads keep sharing the run's
+handshake. It carries the same pattern and bounds as
 :data:`schemas.journal_upload.UPLOAD_RUN_PATTERN`. It names no database row:
 runs are looked up by the caller's own account *and* this id, so another
 account's batch id reads as a batch never pressed, never as theirs.
@@ -40,7 +44,10 @@ class BulkImportCompleteRequest(BaseModel):
         min_length=MIN_UPLOAD_RUN_LENGTH,
         max_length=MAX_UPLOAD_RUN_LENGTH,
         pattern=UPLOAD_RUN_PATTERN,
-        description="The upload_run id every document of the drained run was sent with.",
+        description=(
+            "The drain's id: the run's upload_run id for its first drain, "
+            "that id suffixed -<n> for each later drain of it."
+        ),
     )
     landed: int = Field(
         ge=MIN_BULK_IMPORT_LANDED,

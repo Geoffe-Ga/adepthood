@@ -403,6 +403,34 @@ describe('trying again', () => {
     expect(useUploadQueueStore.getState().heldIds.size).toBe(0);
   });
 
+  test("announces a retry's drain under a drain id of its own, while its uploads keep the run's id (#3870)", async () => {
+    mockFetch.mockReturnValueOnce(reply('accepted')).mockReturnValueOnce(reply('degraded'));
+    mockFetch.mockImplementation(() => reply('accepted'));
+    const events: UploadQueueDrain[] = [];
+    const stop = onUploadQueueDrained((event) => events.push(event));
+    await useUploadQueueStore.getState().enqueue([note('a.md'), note('b.md')], 'personal');
+    await useUploadQueueStore.getState().retry(['seed-1']);
+    stop();
+
+    const runs = mockFetch.mock.calls.map((call) => JSON.parse(call[1].body).upload_run);
+    expect(new Set(runs).size).toBe(1);
+    expect(events.map((event) => event.runId)).toEqual([runs[0], runs[0]]);
+    expect(events.map((event) => event.landed)).toEqual([1, 1]);
+    expect(events[0]?.drainId).toBe(runs[0]);
+    expect(events[1]?.drainId).toBe(`${runs[0]}-2`);
+  });
+
+  test('a new run starts its drains afresh', async () => {
+    mockFetch.mockImplementation(() => reply('accepted'));
+    const events: UploadQueueDrain[] = [];
+    const stop = onUploadQueueDrained((event) => events.push(event));
+    await useUploadQueueStore.getState().enqueue([note('a.md')], 'personal');
+    await useUploadQueueStore.getState().enqueue([note('b.md')], 'personal');
+    stop();
+
+    expect(events.map((event) => event.drainId)).toEqual(events.map((event) => event.runId));
+  });
+
   test('does nothing while the queue is going over', async () => {
     const first = held();
     mockFetch.mockReturnValueOnce(first.reply).mockImplementation(() => reply('accepted'));
