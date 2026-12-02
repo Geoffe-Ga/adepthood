@@ -383,7 +383,17 @@ export const TRANSCRIBE_TIMEOUT_MS = 60_000;
 export const VAULT_REFLECTION_DEADLINE_MS = 30_000;
 
 /**
- * The server's own work around the vault call on a reflection or a letter:
+ * How long the server lets the app provider take over one reflection or one
+ * letter when the writer has no vault: the backend's
+ * `PROVIDER_PASS_DEADLINE_SECONDS` in `services/marginalia.py`, one budget for
+ * every dial and retry of the pass (#3916). Mirrored here so
+ * {@link REFLECTION_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
+ */
+export const PROVIDER_REFLECTION_DEADLINE_MS = 30_000;
+
+/**
+ * The server's own work around the vault or provider call on a reflection or a letter:
  * auth, the account barrier, the capability handshake before it, and the
  * persistence and charge after it.
  */
@@ -394,9 +404,12 @@ export const REFLECTION_SERVER_MARGIN_MS = 15_000;
  * at the same moment the server's vault deadline fell, so a slow reading on a
  * cold vault ended in "took too long" while the server could still deliver it
  * (#3871). Waiting past the server's whole budget means the answer, or the
- * server's own refusal, is what the writer sees.
+ * server's own refusal, is what the writer sees. The phone does not know which
+ * path a writer is on, so it waits past the longer of the two (#3916).
  */
-export const REFLECTION_TIMEOUT_MS = VAULT_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS;
+export const REFLECTION_TIMEOUT_MS =
+  Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
+  REFLECTION_SERVER_MARGIN_MS;
 
 /**
  * Typed failure for {@link journal.transcribePage}. PRIVACY: the message is a
