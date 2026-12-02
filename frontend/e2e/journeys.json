@@ -1104,6 +1104,22 @@
     "issue": 3062
   },
   {
+    "id": "journal.timed-out-reflection-delivered-late",
+    "description": "A writer asks for resonance and the phone stops waiting before the server answers. The server does not stop with it: the pass still runs, saves its notes and keeps its wallet unit, so the reflection is delivered late rather than charged unseen (#3915, ADR 0012). The margin reads GET /journal/{entry_id}/marginalia and the entry's suggestions back at once and merges what the server saved, and says the reflection will appear in the margin here or on the next open, without inviting a second charged pass. No lane can hold a pass past the phone's 45 s wait, so the seam is uncovered. backend/tests/test_reflection_late_delivery.py proves the server half (a pass nobody awaits is saved, charged and listed on the next open), and frontend/src/features/Journal/__tests__/useResonanceLateDelivery.test.tsx pins the read-back and the copy.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["resonance", "completionSuggestions"],
+      "routes": [
+        "POST /journal/{entry_id}/resonance",
+        "GET /journal/{entry_id}/marginalia",
+        "GET /journal/{entry_id}/suggestions"
+      ],
+      "tables": ["marginalia", "walletaudit"]
+    },
+    "status": "uncovered",
+    "issue": 3915
+  },
+  {
     "id": "journal.generation-guardrail-refusal",
     "description": "Resonance or essay refused by a generation guardrail shows honest copy and costs nothing (#623). Under the owner-ratified limits (decision record §1: maximum 5 LLM generations/minute/user, maximum 2 concurrent generations/user, a configurable launch ceiling of 100 charged generations/day/user), a pass or a first letter asked for while two of the writer's generations are in flight is refused 429 generation_in_progress, and one past today's ceiling 429 daily_generation_limit_reached with Retry-After to the next UTC midnight; neither charges the wallet, writes an audit row or dials a provider. The margin line and the essay modal announce the refusal's own copy (wait for the one in flight; resets at midnight UTC), never the 402 refill invitation, and the essay modal offers no retry for the daily one. Uncovered because no e2e seam can put the account into either state: the daily ceiling counts walletaudit rows and the e2e lane has no database-seeding seam (the frontend has no pg client), lowering BOTMASON_DAILY_GENERATION_CEILING on the shared e2e server would refuse every other resonance spec, and holding two generations open needs a provider double the server lane does not expose. Pinned meanwhile by backend tests/routers/test_generation_guardrails_api.py (every refusal's 429, no charge, no dial, slot release on every exit) and by Jest: ResonanceEssayModal.test.tsx, JournalEntryScreenResonanceExplainer.test.tsx, generationRefusal.test.ts and errorMessages.test.ts.",
     "crosses": {
