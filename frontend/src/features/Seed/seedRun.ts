@@ -180,10 +180,26 @@ export interface SeedItem {
   status: SeedItemStatus;
 }
 
-/** The whole run: pick order and the keyed items. */
+/**
+ * How many documents stand at each status, with no status kept at zero.
+ *
+ * Kept by the reducer as it goes (#3882): an event moves one document from one
+ * status to another, so the counts move by one each way. A run of ten
+ * thousand files is the designed case, and recounting it on every event is
+ * what made the screen and the app-wide indicator crawl.
+ */
+export type SeedStatusCounts = Readonly<Partial<Record<SeedItemStatus, number>>>;
+
+/** The whole run: pick order, the keyed items, and their counts. */
 export interface SeedRunState {
   order: string[];
   items: Record<string, SeedItem>;
+  /** The whole run's {@link SeedStatusCounts}. */
+  counts: SeedStatusCounts;
+  /** The same counts for each group (a batch) documents were added under. */
+  groups: Readonly<Record<string, SeedStatusCounts>>;
+  /** The group each document was added under, if any. */
+  groupOf: Readonly<Record<string, string>>;
 }
 
 /** A document entering the run, already settled when the device refused it. */
@@ -254,6 +270,21 @@ const SKIPPED_STATUSES: readonly SeedItemStatus[] = [
   'unsupported_source',
 ];
 
+/** Every {@link SeedSkipStatus}: decided on the device before anything was sent. */
+const DEVICE_SKIP_STATUSES: readonly SeedItemStatus[] = SKIPPED_STATUSES.filter(
+  (status) => status !== 'unsupported_source',
+);
+
+/**
+ * Whether a file was left behind on the device before anything was sent: one
+ * of a folder's {@link SeedSkipStatus} files (#3882). Unlike
+ * {@link isSkippedSeedStatus}, not the file the vault turned away for its type,
+ * which was sent and answered.
+ */
+export function isSeedSkipStatus(status: SeedItemStatus): status is SeedSkipStatus {
+  return DEVICE_SKIP_STATUSES.includes(status);
+}
+
 /** Whether a document was skipped rather than sent and refused (#3771). */
 export function isSkippedSeedStatus(status: SeedItemStatus): boolean {
   return SKIPPED_STATUSES.includes(status);
@@ -284,12 +315,19 @@ export function isRetryableSeedStatus(status: SeedItemStatus): boolean {
 }
 
 /** A run with nothing in it — the state before the first pick. */
-export const EMPTY_SEED_RUN: SeedRunState = { order: [], items: {} };
+export const EMPTY_SEED_RUN: SeedRunState = {
+  order: [],
+  items: {},
+  counts: {},
+  groups: {},
+  groupOf: {},
+};
 
 /**
  * The transitions a run accepts:
  *
- *  - `add`    — append a pick's documents, each with its starting status.
+ *  - `add`    — append a pick's documents, each with its starting status, and,
+ *               with `group`, count them under that batch as well (#3882).
  *  - `start`  — mark a `queued` document in flight.
  *  - `settle` — record a document's terminal outcome.
  *  - `wait`   — hold a queued or in-flight document for a moment (#3556), for
@@ -301,7 +339,7 @@ export const EMPTY_SEED_RUN: SeedRunState = { order: [], items: {} };
  *  - `clear`  — empty the run (the person starting over).
  */
 export type SeedRunAction =
-  | { type: 'add'; entries: readonly SeedEntry[] }
+  | { type: 'add'; entries: readonly SeedEntry[]; group?: string }
   | { type: 'start'; id: string }
   | { type: 'wait'; id: string; cause?: SeedWaitCause }
   | { type: 'requeue'; ids: readonly string[] }
@@ -358,53 +396,128 @@ export function isLandedSeedStatus(status: SeedItemStatus): boolean {
   return LANDED_STATUSES.includes(status);
 }
 
-/** Return a new state with one item replaced (order untouched). */
-function withItem(state: SeedRunState, item: SeedItem): SeedRunState {
-  return { order: state.order, items: { ...state.items, [item.id]: item } };
+/** Counts being changed by one event, copied once rather than per document. */
+type MutableCounts = Partial<Record<SeedItemStatus, number>>;
+
+/** Move one document's count from `from` (when it had a status) to `to`. */
+function shiftCount(counts: MutableCounts, from: SeedItemStatus | undefined, to: SeedItemStatus) {
+  if (from !== undefined) {
+    const left = (counts[from] ?? 0) - 1;
+    if (left > 0) counts[from] = left;
+    else delete counts[from];
+  }
+  counts[to] = (counts[to] ?? 0) + 1;
+}
+
+/**
+ * One event's changes, made on copies taken once: the items, the run's counts
+ * and, copied the first time a document of it moves, each group's counts.
+ */
+interface RunDraft {
+  items: Record<string, SeedItem>;
+  counts: MutableCounts;
+  groups: Record<string, MutableCounts>;
+  groupOf: Record<string, string>;
+  copiedGroups: Set<string>;
+  changed: boolean;
+}
+
+/** A draft of `state` for one event to change. */
+function draftOf(state: SeedRunState): RunDraft {
+  return {
+    items: { ...state.items },
+    counts: { ...state.counts },
+    groups: { ...state.groups },
+    groupOf: state.groupOf,
+    copiedGroups: new Set(),
+    changed: false,
+  };
+}
+
+/** A group's counts in the draft, copied before the first change to them. */
+function draftGroup(draft: RunDraft, group: string): MutableCounts {
+  if (!draft.copiedGroups.has(group)) {
+    draft.groups[group] = { ...draft.groups[group] };
+    draft.copiedGroups.add(group);
+  }
+  return draft.groups[group] ?? {};
+}
+
+/** Put `item` in the draft at `status`, moving its counts in the run and its group. */
+function setStatus(draft: RunDraft, item: SeedItem, status: SeedItemStatus): void {
+  const before = draft.items[item.id]?.status;
+  draft.items[item.id] = { ...item, status };
+  shiftCount(draft.counts, before, status);
+  const group = draft.groupOf[item.id];
+  if (group !== undefined) shiftCount(draftGroup(draft, group), before, status);
+  draft.changed = true;
+}
+
+/** The state a draft came to; `state` itself when nothing changed. */
+function commit(state: SeedRunState, draft: RunDraft, order = state.order): SeedRunState {
+  if (!draft.changed) return state;
+  return {
+    order,
+    items: draft.items,
+    counts: draft.counts,
+    groups: draft.groups,
+    groupOf: draft.groupOf,
+  };
+}
+
+/** Return a new state with one item at a new status (order untouched). */
+function withStatus(state: SeedRunState, item: SeedItem, status: SeedItemStatus): SeedRunState {
+  const draft = draftOf(state);
+  setStatus(draft, item, status);
+  return commit(state, draft);
 }
 
 /** `add`: append each entry in pick order, keeping any already-settled reason. */
-function applyAdd(state: SeedRunState, entries: readonly SeedEntry[]): SeedRunState {
-  const items = { ...state.items };
+function applyAdd(
+  state: SeedRunState,
+  entries: readonly SeedEntry[],
+  group: string | undefined,
+): SeedRunState {
+  const draft = draftOf(state);
   const order = [...state.order];
+  if (group !== undefined) draft.groupOf = { ...state.groupOf };
   for (const entry of entries) {
-    items[entry.id] = { id: entry.id, name: entry.name, status: entry.status };
+    if (group !== undefined) draft.groupOf[entry.id] = group;
+    setStatus(draft, { id: entry.id, name: entry.name, status: entry.status }, entry.status);
     order.push(entry.id);
   }
-  return { order, items };
+  return commit(state, draft, order);
 }
 
 /** `start`: only a `queued` or held document may go in flight. */
 function applyStart(state: SeedRunState, id: string): SeedRunState {
   const item = state.items[id];
   if (!item || (item.status !== 'queued' && !isHeld(item.status))) return state;
-  return withItem(state, { ...item, status: 'uploading' });
+  return withStatus(state, item, 'uploading');
 }
 
 /** `wait`: a document not yet settled is held for a moment, for the pace or the vault. */
 function applyWait(state: SeedRunState, id: string, cause: SeedWaitCause): SeedRunState {
   const item = state.items[id];
   if (!item || isSettled(item.status)) return state;
-  return withItem(state, { ...item, status: HELD_STATUS_BY_CAUSE[cause] });
+  return withStatus(state, item, HELD_STATUS_BY_CAUSE[cause]);
 }
 
 /** `requeue`: settled documents a retry may send go back in line; nothing else moves. */
 function applyRequeue(state: SeedRunState, ids: readonly string[]): SeedRunState {
-  let next = state;
+  const draft = draftOf(state);
   for (const id of ids) {
-    const item = next.items[id];
-    if (item && isRetryableSeedStatus(item.status)) {
-      next = withItem(next, { ...item, status: 'queued' });
-    }
+    const item = draft.items[id];
+    if (item && isRetryableSeedStatus(item.status)) setStatus(draft, item, 'queued');
   }
-  return next;
+  return commit(state, draft);
 }
 
 /** `settle`: record the terminal outcome of a document the run still holds. */
 function applySettle(state: SeedRunState, id: string, status: SettledSeedStatus): SeedRunState {
   const item = state.items[id];
   if (!item) return state;
-  return withItem(state, { ...item, status });
+  return withStatus(state, item, status);
 }
 
 /**
@@ -418,21 +531,21 @@ function applySettle(state: SeedRunState, id: string, status: SettledSeedStatus)
  * is the divergence the whole cancel path exists to close.
  */
 function applyCancel(state: SeedRunState, ids: readonly string[]): SeedRunState {
-  const items = { ...state.items };
+  const draft = draftOf(state);
   for (const id of ids) {
-    const item = items[id];
+    const item = draft.items[id];
     if (item && (item.status === 'queued' || isHeld(item.status))) {
-      items[id] = { ...item, status: 'cancelled' };
+      setStatus(draft, item, 'cancelled');
     }
   }
-  return { order: state.order, items };
+  return commit(state, draft);
 }
 
 /** Advance a run by one action. */
 export function seedRunReducer(state: SeedRunState, action: SeedRunAction): SeedRunState {
   switch (action.type) {
     case 'add':
-      return applyAdd(state, action.entries);
+      return applyAdd(state, action.entries, action.group);
     case 'start':
       return applyStart(state, action.id);
     case 'wait':
@@ -492,6 +605,25 @@ function emptyTally(): SeedRunTally {
   return { total: 0, landed: 0, failed: 0, remaining: 0, skipped: 0, stopped: 0, unconfirmed: 0 };
 }
 
+/**
+ * Count a run's (or a batch's) {@link SeedStatusCounts} into the five counts:
+ * one step per status present, however many documents there are (#3882).
+ */
+export function tallyOfCounts(counts: SeedStatusCounts): SeedRunTally {
+  const tally = emptyTally();
+  for (const [status, count] of Object.entries(counts) as [SeedItemStatus, number][]) {
+    tally.total += count;
+    tally[bucketOf(status)] += count;
+    if (UNCONFIRMED_STATUSES.includes(status)) tally.unconfirmed += count;
+  }
+  return tally;
+}
+
+/** The counts of one group (a batch) the run was given; none for a group it was not. */
+export function seedGroupCounts(state: SeedRunState, group: string): SeedStatusCounts {
+  return state.groups[group] ?? {};
+}
+
 /** Count a set of documents into landed, failed, remaining, skipped and stopped (#3771). */
 export function tallySeedItems(items: readonly Pick<SeedItem, 'status'>[]): SeedRunTally {
   const tally = emptyTally();
@@ -503,12 +635,10 @@ export function tallySeedItems(items: readonly Pick<SeedItem, 'status'>[]): Seed
   return tally;
 }
 
-/** What the whole run currently holds, counted as {@link tallySeedItems} counts. */
+/**
+ * What the whole run currently holds, counted as {@link tallySeedItems} counts,
+ * read off the counts the reducer keeps rather than by walking the run (#3882).
+ */
 export function seedRunTally(state: SeedRunState): SeedRunTally {
-  const items: SeedItem[] = [];
-  for (const id of state.order) {
-    const item = state.items[id];
-    if (item !== undefined) items.push(item);
-  }
-  return tallySeedItems(items);
+  return tallyOfCounts(state.counts);
 }

@@ -15,6 +15,7 @@ import {
   recordRequests,
   registerSeedSpec,
   runRow,
+  showSkippedFiles,
   sourcePathOf,
   startImport,
   uploadCount,
@@ -96,6 +97,7 @@ test("a Substack export's stat and subscriber CSVs stay on the device, attachmen
   await expect(page.getByTestId('seed-summary')).toHaveText(
     countsLine({ remaining: 3, skipped: 3 }),
   );
+  await showSkippedFiles(page);
   for (const path of Object.keys(statFiles)) {
     await expect(runRow(page, path)).toContainText(SUBSCRIBER_DATA_LINE);
   }

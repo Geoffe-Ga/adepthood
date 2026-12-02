@@ -327,6 +327,16 @@ export function runRow(page: Page, relativePath: string): Locator {
     .last();
 }
 
+/**
+ * Show every batch's skipped files row by row (#3882): a folder's files left on
+ * the device fold into one line by reason under their batch until asked for.
+ */
+export async function showSkippedFiles(page: Page): Promise<void> {
+  const folded = page.getByTestId(/^seed-batch-skipped-toggle-/u).filter({ hasText: /^Show /u });
+  await expect(folded.first()).toBeVisible();
+  while ((await folded.count()) > 0) await folded.first().click();
+}
+
 export async function expectLanded(page: Page, relativePath: string): Promise<void> {
   await expect(runRow(page, relativePath)).toContainText(LANDED_LINE);
 }

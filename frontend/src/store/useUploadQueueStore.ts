@@ -63,6 +63,7 @@ import {
   EMPTY_SEED_RUN,
   isLandedSeedStatus,
   isRetryableSeedStatus,
+  isSeedSkipStatus,
   isSettledSeedStatus,
   seedRunReducer,
   seedRunTally,
@@ -93,6 +94,12 @@ export interface SeedBatch {
   name: string | null;
   /** Its documents' ids in the shared run, in pick order. */
   ids: readonly string[];
+  /**
+   * Of those, the files left on the device on arrival, never to be sent (a
+   * `SeedSkipStatus`, #3771). The run list folds them into a line by
+   * reason, so a folder of thousands is not a list of thousands (#3882).
+   */
+  skippedIds: readonly string[];
 }
 
 /** What a queue run came to, announced once when nothing is left to send. */
@@ -215,17 +222,16 @@ export function onUploadQueueDrained(listener: DrainListener): () => void {
   };
 }
 
-/** How many documents are still in flight or waiting to go. */
+/**
+ * How many documents are still in flight or waiting to go. Read off the counts
+ * the run keeps (#3882), so the indicator on every screen costs the same at ten
+ * documents as at ten thousand.
+ */
 export function selectUploadQueueRemaining(state: Pick<UploadQueueState, 'run'>): number {
-  let remaining = 0;
-  for (const id of state.run.order) {
-    const status = state.run.items[id]?.status;
-    if (status !== undefined && !isSettledSeedStatus(status)) remaining += 1;
-  }
-  return remaining;
+  return seedRunTally(state.run).remaining;
 }
 
-/** How many documents this session's queue has settled as failed (#3771). */
+/** How many documents this session's queue has settled as failed (#3771), off the same counts. */
 export function selectUploadQueueFailed(state: Pick<UploadQueueState, 'run'>): number {
   return seedRunTally(state.run).failed;
 }
@@ -422,13 +428,20 @@ async function enqueueDocuments(
     id: `batch-${rt.batchesMinted}`,
     name: documents[0]?.source?.namespace ?? null,
     ids,
+    skippedIds: queued
+      .filter(({ entry }) => isSeedSkipStatus(entry.status))
+      .map(({ entry }) => entry.id),
   };
   rt.batchesMinted += 1;
   for (const { entry, document } of queued) {
     if (entry.status === 'queued') rt.held.set(entry.id, { document, tier, retries: 0 });
   }
   set((state) => ({
-    run: seedRunReducer(state.run, { type: 'add', entries: queued.map((item) => item.entry) }),
+    run: seedRunReducer(state.run, {
+      type: 'add',
+      entries: queued.map((item) => item.entry),
+      group: batch.id,
+    }),
     batches: [...state.batches, batch],
   }));
   // A batch queued into a running queue joins its run; into an idle one, it starts a new run.

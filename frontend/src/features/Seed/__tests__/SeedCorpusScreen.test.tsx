@@ -195,6 +195,14 @@ async function chooseFiles(getByTestId: (_id: string) => unknown) {
   });
 }
 
+/** Show the first batch's skipped files row by row, once its fold is up (#3882). */
+async function showSkipped(getByTestId: (_id: string) => unknown) {
+  await waitFor(() => {
+    expect(getByTestId('seed-batch-skipped-toggle-batch-0')).toBeTruthy();
+  });
+  fireEvent.press(getByTestId('seed-batch-skipped-toggle-batch-0') as never);
+}
+
 describe('the empty screen', () => {
   test('invites rather than instructs', () => {
     const { getByTestId, getByText } = render(<SeedCorpusScreen />);
@@ -265,6 +273,8 @@ describe('per-document status', () => {
     const { getByTestId, getByText } = render(<SeedCorpusScreen />);
 
     await chooseFiles(getByTestId);
+    // A file left on the device folds into its batch's line until asked (#3882).
+    await showSkipped(getByTestId);
 
     await waitFor(() => {
       expect(getByText(SEED_STATUS_LINES.too_large)).toBeTruthy();
@@ -322,6 +332,7 @@ describe('per-document status', () => {
     const { getByTestId, getByText, queryByText } = render(<SeedCorpusScreen />);
 
     await chooseFiles(getByTestId);
+    await showSkipped(getByTestId);
 
     await waitFor(() => {
       expect(getByText(String(SEED_JSON_STATUS_LINES.too_large))).toBeTruthy();
