@@ -626,6 +626,7 @@ async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient)
 
 async def _finish(session: AsyncSession, drive: _Drive, ending: _Ending) -> None:
     """Close the run this driver holds, release its lease, and say how it ended."""
+    now = datetime.now(UTC)
     await session.execute(
         update(VaultBulkImportRun)
         .where(
@@ -636,7 +637,10 @@ async def _finish(session: AsyncSession, drive: _Drive, ending: _Ending) -> None
             state=ending.state.value,
             stop_reason=None if ending.reason is None else ending.reason.value,
             pass_settled=ending.settled,
-            finished_at=datetime.now(UTC),
+            finished_at=now,
+            # The run's one notice (#3878): this write is guarded by the lease,
+            # so only the driver that ends the run records it, and only once.
+            notice_at=now,
             owner_id=None,
             heartbeat_at=None,
         )

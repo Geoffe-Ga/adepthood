@@ -3645,6 +3645,51 @@ async def test_idor_a_bulk_import_batch_id_reaches_only_the_callers_own_run(
     ]
 
 
+@pytest.mark.asyncio
+async def test_idor_an_import_notice_reaches_only_its_own_account(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Bob never sees Alice's import notice, and his dismissal never sets hers aside (#3878).
+
+    A notice is read and dismissed by the bearer's account alone, and nothing
+    names it by id. So Bob's list is empty, Bob setting aside everything up to
+    now touches only his own, and Alice's notice is still waiting afterwards.
+    """
+    batch_id = "d4" * 16
+    alice_headers, alice_id = await _signup(async_client, "alice_import_notice")
+    bob_headers, _ = await _signup(async_client, "bob_import_notice")
+    pressed = await async_client.post(
+        "/corpus/import/complete",
+        json={"batch_id": batch_id, "landed": 2},
+        headers=alice_headers,
+    )
+    assert pressed.status_code == HTTPStatus.ACCEPTED
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+
+    bob_list = await async_client.get("/corpus/import/notices", headers=bob_headers)
+    bob_dismiss = await async_client.post(
+        "/corpus/import/notices/dismiss",
+        json={"through": datetime.now(UTC).isoformat()},
+        headers=bob_headers,
+    )
+    alice_list = await async_client.get("/corpus/import/notices", headers=alice_headers)
+
+    assert bob_list.status_code == HTTPStatus.OK
+    assert bob_list.json() == {"notices": []}
+    assert bob_dismiss.status_code == HTTPStatus.NO_CONTENT
+    assert [n["batch_id"] for n in alice_list.json()["notices"]] == [batch_id]
+    row = (
+        await db_session.execute(
+            select(VaultBulkImportRun)
+            .where(col(VaultBulkImportRun.user_id) == alice_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert row.notice_at is not None
+    assert row.notice_dismissed_at is None
+
+
 _PIPELINE_STATUS_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_pipeline_status_v034"
 #: Alice's classification's praxis count, which Bob's dashboard must never carry.
 _ALICE_PRAXIS_MARKED = 7

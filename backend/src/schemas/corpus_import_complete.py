@@ -29,6 +29,7 @@ from schemas.journal_upload import (
     MIN_UPLOAD_RUN_LENGTH,
     UPLOAD_RUN_PATTERN,
 )
+from services.bulk_import_notice import BulkImportNoticeOutcome
 
 #: The fewest documents a press may report: one, or there is nothing to settle.
 MIN_BULK_IMPORT_LANDED: Final[int] = 1
@@ -80,3 +81,34 @@ class BulkImportCompleteResponse(BaseModel):
     """The batch's run, or ``null`` for a batch this account never pressed."""
 
     run: BulkImportRunResponse | None = None
+
+
+class BulkImportNoticeResponse(BaseModel):
+    """One finished upload run's notice (#3878): counts and dates, never a document.
+
+    ``outcome`` is ``done`` when every stage of the run's pass completed and
+    ``stopped`` otherwise. ``sent_at`` is when the run was pressed, the day the
+    writer sent it; ``finished_at`` when its pass ended.
+    """
+
+    batch_id: str
+    outcome: BulkImportNoticeOutcome
+    landed: int = Field(ge=0)
+    sent_at: datetime
+    finished_at: datetime
+
+
+class BulkImportNoticeListResponse(BaseModel):
+    """The caller's notices not yet set aside, newest first."""
+
+    notices: list[BulkImportNoticeResponse]
+
+
+class BulkImportNoticeDismissRequest(BaseModel):
+    """Set aside the notices the writer was shown: every one left at or before ``through``."""
+
+    through: datetime = Field(
+        description=(
+            "The newest finished_at among the notices shown; a notice left after it stays waiting."
+        ),
+    )

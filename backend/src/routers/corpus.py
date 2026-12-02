@@ -125,6 +125,9 @@ from schemas.corpus_import import CORPUS_IMPORT_MESSAGES, DocumentImportResponse
 from schemas.corpus_import_complete import (
     BulkImportCompleteRequest,
     BulkImportCompleteResponse,
+    BulkImportNoticeDismissRequest,
+    BulkImportNoticeListResponse,
+    BulkImportNoticeResponse,
     BulkImportRunResponse,
 )
 from schemas.journal_upload import (
@@ -137,6 +140,7 @@ from schemas.journal_upload import (
 )
 from schemas.voice_readiness import VOICE_READINESS_MESSAGES, VoiceReadinessResponse
 from services.account_egress_barrier import ensure_account_live, hold_account
+from services.bulk_import_notice import dismiss_notices, waiting_notices
 from services.corpus_backfill import backfill_after_consent
 from services.corpus_consent import (
     ConsentState,
@@ -700,3 +704,48 @@ async def get_corpus_import_completion(
     run = await find_bulk_import_run(session, user_id, batch_id)
     await session.commit()
     return BulkImportCompleteResponse(run=_bulk_run_response(run))
+
+
+@router.get("/import/notices", response_model=BulkImportNoticeListResponse)
+async def list_corpus_import_notices(
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> BulkImportNoticeListResponse:
+    """The notices finished upload runs left for this account, not yet set aside (#3878).
+
+    A run leaves one when it ends, whether or not any app was open, so the
+    writer who closed the app after uploading learns here that the Corpus has
+    worked through what they sent, or stopped short. Counts and dates only.
+    One indexed read, no commit, no provider call, so unrated like the poll.
+    """
+    notices = await waiting_notices(session, user_id)
+    await session.commit()
+    return BulkImportNoticeListResponse(
+        notices=[
+            BulkImportNoticeResponse(
+                batch_id=notice.batch_id,
+                outcome=notice.outcome,
+                landed=notice.landed,
+                sent_at=notice.sent_at,
+                finished_at=notice.finished_at,
+            )
+            for notice in notices
+        ]
+    )
+
+
+@router.post("/import/notices/dismiss", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_corpus_import_notices(
+    payload: BulkImportNoticeDismissRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """Set aside this account's import notices left at or before ``through`` (#3878).
+
+    The writer sets aside what Prompts showed them, so a run that ended after
+    the screen read its list keeps its notice. Scoped to the caller's account
+    alone and naming no notice by id, so it cannot reach another account's. A
+    repeat, or a dismissal with nothing waiting, is the same ``204``.
+    """
+    await dismiss_notices(session, user_id, payload.through)
+    await session.commit()
