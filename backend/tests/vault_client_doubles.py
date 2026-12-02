@@ -50,7 +50,9 @@ class NoPipelineVaultDouble:
     declared them itself.
     """
 
-    async def withdraw_journal_entry(self, _entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, _entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Raise: this double was not built to withdraw a journal entry."""
         raise CreekCapabilityUnsupportedError(_UNSERVED)
 

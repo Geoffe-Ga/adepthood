@@ -41,7 +41,9 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from domain.creek_vault import CreekCapability, CreekVaultClient, CreekVaultError
+from domain.vault_journal_revision import FINAL_JOURNAL_REVISION
 from models.journal_entry import JournalEntry
+from services.journal_vault_revision import bump_vault_revision
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,10 +71,10 @@ async def _withdrawal_is_supported(client: CreekVaultClient, entry_id: int) -> b
     return True
 
 
-async def _withdrawal_is_confirmed(client: CreekVaultClient, entry_id: int) -> bool:
+async def _withdrawal_is_confirmed(client: CreekVaultClient, entry_id: int, revision: int) -> bool:
     """Attempt one supported withdrawal and require Creek's closed confirmation."""
     try:
-        result = await client.withdraw_journal_entry(entry_id)
+        result = await client.withdraw_journal_entry(entry_id, revision)
     except CreekVaultError:
         return _degraded(entry_id, "vault_error")
     if not result.withdrawn:
@@ -80,17 +82,22 @@ async def _withdrawal_is_confirmed(client: CreekVaultClient, entry_id: int) -> b
     return True
 
 
-async def withdraw_journal_from_vault(client: CreekVaultClient, *, entry_id: int) -> bool:
+async def withdraw_journal_from_vault(
+    client: CreekVaultClient, *, entry_id: int, revision: int
+) -> bool:
     """Return whether Creek confirmed ``entry_id`` absent from every derived surface.
 
-    The stable id is the only request value; no body, title, vault ref, tag, or
-    user-selected prose enters this signature. Every failure is collapsed to
+    The stable id and its revision (#3917) are the only request values; no
+    body, title, vault ref, tag, or user-selected prose enters this signature.
+    ``revision`` must already be durable -- committed under the entry's lock, or
+    :data:`~domain.vault_journal_revision.FINAL_JOURNAL_REVISION` for an entry
+    whose row is gone -- so a later write can never reuse it. Every failure is collapsed to
     ``False`` after a content-free record so the caller can preserve its durable
     retry marker and return a stable 503 rather than leaking a transport detail.
     """
     if not await _withdrawal_is_supported(client, entry_id):
         return False
-    if not await _withdrawal_is_confirmed(client, entry_id):
+    if not await _withdrawal_is_confirmed(client, entry_id, revision):
         return False
     _LOGGER.info(_WITHDRAWAL_CONFIRMED_EVENT, extra={"entry_id": entry_id})
     return True
@@ -129,7 +136,9 @@ async def withdraw_journal_copy(
     the marker stays and the answer is ``False`` (``legacy_unbound``).
     Otherwise the session is committed before the HTTP call so no pooled
     connection rides across Creek latency, and the marker is cleared only on
-    Creek's confirmation.
+    Creek's confirmation. That commit carries the entry's next vault revision
+    (#3917), which the withdrawal sends, so its tombstone is above every write
+    dialled before it.
     """
     if _holds_no_remote_copy(entry):
         await _clear_stale_tags(session, entry)
@@ -139,25 +148,33 @@ async def withdraw_journal_copy(
         raise RuntimeError("persisted vault reference requires a journal entry id")
     bound_elsewhere = entry.vault_destination not in {None, destination}
     unbound = is_pre_binding_copy(entry)
+    revision = bump_vault_revision(session, entry)
     await session.commit()
     if bound_elsewhere:
         return _degraded(entry_id, "destination_changed")
     if unbound:
-        return await _ask_without_trusting(client, entry_id)
-    return await _withdraw_and_clear(session, entry, client, entry_id)
+        return await _ask_without_trusting(client, entry_id, revision)
+    return await _withdraw_and_clear(session, entry, client, (entry_id, revision))
 
 
 async def _withdraw_and_clear(
-    session: AsyncSession, entry: JournalEntry, client: CreekVaultClient, entry_id: int
+    session: AsyncSession,
+    entry: JournalEntry,
+    client: CreekVaultClient,
+    dial: tuple[int, int],
 ) -> bool:
-    """Withdraw a copy bound to the connected vault; clear its marker only on confirmation."""
-    if not await withdraw_journal_from_vault(client, entry_id=entry_id):
+    """Withdraw a copy bound to the connected vault; clear its marker only on confirmation.
+
+    ``dial`` is the entry's id and the revision this withdrawal carries.
+    """
+    entry_id, revision = dial
+    if not await withdraw_journal_from_vault(client, entry_id=entry_id, revision=revision):
         return False
     await _clear_marker(session, entry)
     return True
 
 
-async def _ask_without_trusting(client: CreekVaultClient, entry_id: int) -> bool:
+async def _ask_without_trusting(client: CreekVaultClient, entry_id: int, revision: int) -> bool:
     """Ask the connected vault to withdraw a pre-binding copy, then discard its answer.
 
     The vault may be the one that holds the copy, so it is asked; it may as
@@ -165,7 +182,7 @@ async def _ask_without_trusting(client: CreekVaultClient, entry_id: int) -> bool
     is never recorded or logged as a confirmation. Always ``False``.
     """
     if await _withdrawal_is_supported(client, entry_id):
-        await _withdrawal_is_confirmed(client, entry_id)
+        await _withdrawal_is_confirmed(client, entry_id, revision)
     return _degraded(entry_id, "legacy_unbound")
 
 
@@ -197,6 +214,13 @@ class CopyBinding:
     current: str | None
 
 
+def _withdrawal_revision(session: AsyncSession, entry: JournalEntry | None) -> int:
+    """The revision a withdrawal carries: the row's next one, or the final one once it is gone."""
+    if entry is None:
+        return FINAL_JOURNAL_REVISION
+    return bump_vault_revision(session, entry)
+
+
 async def withdraw_unconfirmed_copy(
     session: AsyncSession,
     entry: JournalEntry | None,
@@ -212,11 +236,16 @@ async def withdraw_unconfirmed_copy(
     never confirmed by one; a copy recorded elsewhere is never dialled. On
     confirmation the soft-deleted row's marker, if the row still exists, is
     cleared as well.
+
+    The withdrawal carries the row's next vault revision, committed first; a
+    purged row's identity will never be written again, so it carries
+    :data:`~domain.vault_journal_revision.FINAL_JOURNAL_REVISION` (#3917).
     """
+    revision = _withdrawal_revision(session, entry)
     await session.commit()
     if binding.recorded is None or binding.recorded != binding.current:
         return _degraded(binding.entry_id, "destination_changed")
-    if not await withdraw_journal_from_vault(client, entry_id=binding.entry_id):
+    if not await withdraw_journal_from_vault(client, entry_id=binding.entry_id, revision=revision):
         return False
     if entry is not None:
         await _clear_marker(session, entry)

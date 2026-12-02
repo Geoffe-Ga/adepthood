@@ -102,7 +102,9 @@ class _DraftVault(LocalFallbackCreekVaultClient):
             raise CreekVaultUnavailableError("synthetic privacy_refused")
         return VaultVoiceDraftDeleteResult(deleted=True)
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         self.withdrawals.append(entry_id)
         if self.fail:
             raise CreekVaultUnavailableError("synthetic withdraw outage")
@@ -540,8 +542,10 @@ async def test_crash_after_journal_withdraw_before_clear_is_reconciled(
     vault = _DraftVault()
     real_withdraw = withdraw_module.withdraw_journal_from_vault
 
-    async def _withdraw_then_crash(client: CreekVaultPipelineClient, *, entry_id: int) -> bool:
-        await real_withdraw(client, entry_id=entry_id)
+    async def _withdraw_then_crash(
+        client: CreekVaultPipelineClient, *, entry_id: int, revision: int
+    ) -> bool:
+        await real_withdraw(client, entry_id=entry_id, revision=revision)
         raise _CrashError
 
     monkeypatch.setattr(withdraw_module, "withdraw_journal_from_vault", _withdraw_then_crash)
@@ -685,7 +689,9 @@ class _SelectiveWithdrawVault(_DraftVault):
         super().__init__()
         self.stuck = stuck
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         self.withdrawals.append(entry_id)
         if entry_id in self.stuck:
             raise CreekVaultUnavailableError("synthetic refusal")

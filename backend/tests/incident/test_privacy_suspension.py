@@ -743,7 +743,7 @@ async def test_vault_send_suspended_refuses_content_and_allows_withdraw(
         assert isinstance(raised.value, CreekVaultUnavailableError)
     assert recorder.methods() == ["GET"]
 
-    await client.withdraw_journal_entry(_WITHDRAWN_ENTRY)
+    await client.withdraw_journal_entry(_WITHDRAWN_ENTRY, 1)
     await client.delete_voice_draft(_VOICE_DRAFT_ID, VaultTierCeiling.PERSONAL)
 
     assert recorder.methods() == ["GET", "DELETE", "DELETE"]

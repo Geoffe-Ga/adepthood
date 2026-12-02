@@ -242,9 +242,9 @@ def _spy_on_withdrawal_dials(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     dialled: list[int] = []
     real = withdraw_module.withdraw_journal_from_vault
 
-    async def _recording(client: CreekVaultClient, *, entry_id: int) -> bool:
+    async def _recording(client: CreekVaultClient, *, entry_id: int, revision: int) -> bool:
         dialled.append(entry_id)
-        return await real(client, entry_id=entry_id)
+        return await real(client, entry_id=entry_id, revision=revision)
 
     monkeypatch.setattr(withdraw_module, "withdraw_journal_from_vault", _recording)
     return dialled

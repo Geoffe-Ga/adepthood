@@ -50,6 +50,14 @@ it. The continuation's wait is shielded, so cancelling it never cancels the dial
 a stamp left behind by a cancelled continuation is reconciled by the recovery
 loop (:mod:`services.journal_vault_landing_recovery`) exactly as the
 continuation would have, with the answer taken as unknown.
+
+**Every dial carries a fresh revision (#3917).** Waiting for an answer orders
+nothing when the answer is lost. So each dial is stamped with the entry's next
+per-entry revision (:mod:`services.journal_vault_revision`), staged in the same
+pre-dial commit, and a vault on Creek contract 0.52 refuses a write at or below
+the revision the entry was last written or withdrawn at. A lost write queued
+behind a later withdrawal is refused (``SUPERSEDED``), and a resend -- the
+continuation's, the recovery loop's -- is N+1, never a replay of N.
 """
 
 from __future__ import annotations
@@ -57,7 +65,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final
 
@@ -85,6 +93,7 @@ from services.folded_quote_privacy import egress_body
 from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_landing import owe_landing, settle_landing
 from services.journal_vault_late_copy import withdraw_late_copy
+from services.journal_vault_revision import bump_vault_revision
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import journal_vault_mutations
 
@@ -202,6 +211,7 @@ async def record_vault_outcome(
         classification=entry.classification,
         destination=entry.vault_destination,
         version=entry.content_version,
+        revision=_next_revision(session, entry, vault_client),
     )
     landing = _stamp_landing(session, entry, vault_client, foreground_budget)
     await session.commit()
@@ -220,6 +230,19 @@ async def record_vault_outcome(
     await _record_answer(session, entry, _Answered(outcome, sent.version, landing=landing), binding)
     await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
+
+
+def _next_revision(
+    session: AsyncSession, entry: JournalEntry, vault_client: CreekVaultClient
+) -> int | None:
+    """Stage the revision this write's dial carries (#3917); ``None`` when it cannot dial.
+
+    Committed by the caller's pre-dial commit, so a dial whose answer is lost
+    leaves its revision behind and every later dial is above it.
+    """
+    if _binding_without_a_dial(entry, vault_client) is not None:
+        return None
+    return bump_vault_revision(session, entry)
 
 
 def _stamp_landing(
@@ -388,13 +411,19 @@ def _unbind_if_nothing_sent(
 
 @dataclass(frozen=True)
 class _Sent:
-    """What one write offered the vault, and the destination it was bound to then."""
+    """What one write offered the vault, the destination it was bound to then, and its revision.
+
+    ``version`` is the content version the write carries, recorded as the
+    ingested one when it lands (#3881). ``revision`` is the per-entry revision
+    the dial carries (#3917), or ``None`` for a write that cannot dial.
+    """
 
     entry_id: int
     body: str
     classification: str
     destination: str | None
     version: int
+    revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -442,6 +471,9 @@ class _Dial:
         )
         if isinstance(prepared, VaultWriteOutcome):
             return prepared
+        # The revision committed before this dial (#3917); the adapter sends it
+        # only to a vault that orders revisions.
+        prepared = replace(prepared, revision=sent.revision)
         if not shielded:
             return await send_ingest(client, prepared)
         self.ingest = asyncio.ensure_future(send_ingest(client, prepared))

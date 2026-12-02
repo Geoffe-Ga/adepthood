@@ -138,7 +138,9 @@ class SequencedVaultClient(NoPipelineVaultDouble):
         """Unused on this path; raises if a test calls it by mistake."""
         raise NotImplementedError(request)
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Record the content-free stable identity and return a confirmed withdrawal."""
         self.withdraw_calls.append(entry_id)
         if self.withdraw_error is not None:
@@ -577,9 +579,11 @@ class PausedSecondIngestVaultClient(SequencedVaultClient):
             await self.release_second.wait()
         return await super().ingest(request)
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
         self.remote_order.append("withdraw")
-        return await super().withdraw_journal_entry(entry_id)
+        return await super().withdraw_journal_entry(entry_id, revision)
 
 
 @pytest.mark.asyncio
@@ -789,10 +793,12 @@ class TransactionObservingVaultClient(SequencedVaultClient):
         self.in_transaction_during_ingest.append(self._session.in_transaction())
         return await super().ingest(request)
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Sample the request session at the exact content-free DELETE boundary."""
         self.in_transaction_during_withdraw.append(self._session.in_transaction())
-        return await super().withdraw_journal_entry(entry_id)
+        return await super().withdraw_journal_entry(entry_id, revision)
 
 
 @pytest.mark.asyncio

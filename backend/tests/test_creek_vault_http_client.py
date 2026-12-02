@@ -16,7 +16,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import cast
@@ -58,6 +58,7 @@ from domain.creek_vault import (
     VaultWheelBalance,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX, VALID_KINDS
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
 from main import app, lifespan
 from scripts.creek_contract_drift import BUNDLE_ROOT
@@ -105,6 +106,7 @@ from services.creek_vault_telemetry import (
 )
 from services.creek_vault_write import VaultWriteStatus, store_and_classify
 from tests.creek_bundle_facts import CREEK_NOTE_KINDS
+from tests.creek_revision_vault import RevisionedCreek
 
 _VAULT_URL = "https://vault.example.test"
 
@@ -1432,7 +1434,7 @@ async def test_local_fallback_still_serves_every_feature_without_a_url(
     for capability in CreekCapability:
         assert client.supports(capability) is False
     assert await client.ingest(_ingest_request()) == VaultIngestResult(stored=False, vault_ref=None)
-    assert (await client.withdraw_journal_entry(_ENTRY_ID)).withdrawn is False
+    assert (await client.withdraw_journal_entry(_ENTRY_ID, 1)).withdrawn is False
     with pytest.raises(CreekCapabilityUnsupportedError):
         await client.classify(_ENTRY_BODY, VaultTierCeiling.OPEN)
     with pytest.raises(CreekCapabilityUnsupportedError):
@@ -3299,6 +3301,19 @@ async def _drive_reflect_key_rejected(
         await client.reflect(_ENTRY_BODY, VaultTierCeiling.PERSONAL)
 
 
+async def _drive_ingest_superseded(
+    _http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive contract 0.52's ``stale_revision``: a later withdrawal superseded the write."""
+    creek = RevisionedCreek()
+    client = creek.client()
+    await client.handshake()
+    await client.withdraw_journal_entry(_ENTRY_ID, 2)
+    with pytest.raises(CreekVaultStaleRevisionError):
+        await client.ingest(replace(_ingest_request(VaultTierCeiling.PERSONAL), revision=1))
+    await creek.aclose()
+
+
 async def _drive_reflect_escalated(
     http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3378,6 +3393,7 @@ _OUTCOME_DRIVERS: tuple[tuple[VaultTelemetryOutcome, CreekCapability, OutcomeDri
         CreekCapability.REFLECT,
         _drive_reflect_key_rejected,
     ),
+    (VaultTelemetryOutcome.SUPERSEDED, CreekCapability.JOURNAL, _drive_ingest_superseded),
     (
         VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED,
         CreekCapability.CLASSIFY,
@@ -3524,7 +3540,7 @@ async def _fallback_ingest(client: LocalFallbackCreekVaultClient) -> None:
 
 async def _fallback_withdraw(client: LocalFallbackCreekVaultClient) -> None:
     """Withdraw through the local fallback, which cannot confirm remote absence."""
-    assert (await client.withdraw_journal_entry(_ENTRY_ID)).withdrawn is False
+    assert (await client.withdraw_journal_entry(_ENTRY_ID, 1)).withdrawn is False
 
 
 async def _fallback_classify(client: LocalFallbackCreekVaultClient) -> None:

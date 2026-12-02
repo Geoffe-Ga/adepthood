@@ -65,6 +65,7 @@ from domain.creek_vault import (
     CreekVaultUnavailableError,
     VaultErrorCode,
 )
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
 from observability import SUPPRESS_TRACE_CORRELATION
 
@@ -95,6 +96,9 @@ class VaultTelemetryOutcome(enum.StrEnum):
     arrive as an exception. ``KEY_REJECTED`` is the writer's own relayed
     provider key refused by its vendor (contract 0.28): a key for the writer to
     replace, which no restore, retry or pin change on either side can cure.
+    ``SUPERSEDED`` is a journal write Creek 0.52 refused ``stale_revision``
+    because a later write or a withdrawal of the entry came first (#3917): the
+    ordering doing its job, logged at INFO.
 
     ``FALLBACK_NOT_OWNER`` is the twelfth, and it sits next to
     ``FALLBACK_UNCONFIGURED`` because it is the other half of the same sentence
@@ -127,6 +131,7 @@ class VaultTelemetryOutcome(enum.StrEnum):
     REFUSED = "vault_refused"
     ESCALATED = "vault_escalated"
     KEY_REJECTED = "vault_key_rejected"
+    SUPERSEDED = "vault_superseded"
 
 
 class VaultCallTimedOutError(CreekVaultUnavailableError):
@@ -196,6 +201,7 @@ _OUTCOME_BY_ERROR_TYPE: tuple[tuple[type[BaseException], VaultTelemetryOutcome],
     (CreekVaultCareEscalationError, VaultTelemetryOutcome.ESCALATED),
     (CreekVaultAuthError, VaultTelemetryOutcome.AUTH_FAILED),
     (CreekVaultRequestKeyRejectedError, VaultTelemetryOutcome.KEY_REJECTED),
+    (CreekVaultStaleRevisionError, VaultTelemetryOutcome.SUPERSEDED),
     (CreekVaultPayloadError, VaultTelemetryOutcome.SCHEMA_FAILURE),
     (CreekCapabilityUnsupportedError, VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED),
 )
@@ -234,6 +240,8 @@ _SEVERITY_BY_OUTCOME: Mapping[VaultTelemetryOutcome, int] = {
     VaultTelemetryOutcome.FALLBACK_UNCONFIGURED: logging.DEBUG,
     VaultTelemetryOutcome.FALLBACK_NOT_OWNER: logging.DEBUG,
     VaultTelemetryOutcome.SUCCESS: logging.INFO,
+    # A journal write a later revision superseded (#3917): the ordering working.
+    VaultTelemetryOutcome.SUPERSEDED: logging.INFO,
     VaultTelemetryOutcome.ESCALATED: logging.DEBUG,
 }
 

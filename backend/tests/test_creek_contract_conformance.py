@@ -1020,7 +1020,7 @@ async def test_journal_withdraw_success_states_confirm_content_free_absence(
     recorder = _Recorder(withdraw_payload=published)
     client = await _handshaken(vault_clients, recorder)
 
-    result = await client.withdraw_journal_entry(_ENTRY_ID)
+    result = await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert result == VaultJournalWithdrawResult(withdrawn=True)
     assert recorder.calls[-1] == f"DELETE {_JOURNAL_ENTRIES_PATH}{_ENTRY_ID}"
@@ -1050,7 +1050,7 @@ async def test_journal_withdraw_error_states_raise_their_classified_failure(
     client = await _handshaken(vault_clients, recorder)
 
     with pytest.raises(expected):
-        await client.withdraw_journal_entry(_ENTRY_ID)
+        await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
 
 @pytest.mark.asyncio

@@ -162,6 +162,8 @@ _VAULT_STEPS: Final = {
     VaultWriteStatus.SKIPPED_INTIMATE: _Step(offered=True),
     VaultWriteStatus.UNAVAILABLE: _Step(stop=SortStopReason.VAULT_UNAVAILABLE),
     VaultWriteStatus.SUSPENDED: _Step(stop=SortStopReason.SUSPENDED),
+    # Settled: a later write or a withdrawal already superseded this one (#3917).
+    VaultWriteStatus.SUPERSEDED: _Step(offered=True),
 }
 
 #: A ``DEGRADED`` write the vault was still shedding when the ladder ran out.

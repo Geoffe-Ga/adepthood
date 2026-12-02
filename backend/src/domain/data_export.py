@@ -356,6 +356,7 @@ MANIFEST: Mapping[str, ExportRule] = {
             "idem_key",
             "vault_landing_at",
             "vault_landing_destination",
+            "vault_revision",
         ),
     ),
     "journalwithdrawalnote": Omitted(

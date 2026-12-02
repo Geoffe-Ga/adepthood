@@ -793,6 +793,12 @@ class HandshakeResult:
     #: optional field declares that minor only to a vault that serves it. Empty
     #: on every degraded handshake.
     supported_contract_minors: frozenset[str] = frozenset()
+    #: Whether the vault said ``journal_revisions: true`` (Creek contract 0.52):
+    #: its journal writes and withdrawals honour a per-entry revision. ``False``
+    #: for an older vault and every degraded handshake. Read through
+    #: :func:`domain.vault_journal_revision.orders_journal_revisions`, which also
+    #: requires 0.52 to be listed.
+    journal_revisions: bool = False
 
     def serves_minor(self, minor: str) -> bool:
         """Whether this usable vault listed ``minor`` among the ones it answers."""
@@ -842,6 +848,10 @@ class VaultIngestRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
+    #: The entry's per-entry revision for this write (Creek contract 0.52), sent
+    #: only to a vault that honours revisions. ``None`` only where no entry row
+    #: holds a counter; a revisioned vault refuses such a write locally.
+    revision: int | None = None
 
 
 class VaultIngestAction(enum.StrEnum):
@@ -1525,8 +1535,14 @@ class CreekVaultClient(Protocol):
     async def ingest(self, request: VaultIngestRequest, /) -> VaultIngestResult:
         """Hand a piece of writing to the vault for durable storage."""
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
-        """Retract one stable journal identity without sending its content."""
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
+        """Retract one stable journal identity without sending its content.
+
+        ``revision`` is the entry's per-entry revision for this withdrawal
+        (Creek contract 0.52), sent only to a vault that honours revisions.
+        """
 
     async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
         """Hand one user-supplied document to the vault for its ingestors to parse.

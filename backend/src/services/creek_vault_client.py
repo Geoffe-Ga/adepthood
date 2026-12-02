@@ -154,6 +154,7 @@ from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
     INFERENCE_UNAVAILABLE_SINCE_MINOR,
 )
+from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
@@ -168,6 +169,13 @@ from services.creek_vault_export_wire import (
     read_export_page,
 )
 from services.creek_vault_handshake_parse import IncompatibleContractVersionError, parse_handshake
+from services.creek_vault_journal_revision import (
+    ingest_failure_for,
+    sent_revision,
+    with_revision,
+    withdraw_failure_for,
+    withdraw_url,
+)
 from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_minor
 from services.creek_vault_payload import (
     _CALL_FAILED,
@@ -915,6 +923,9 @@ class _CallDepartures:
 _STANDING_CALL = _CallDepartures()
 _UNVERSIONED_CALL = _CallDepartures(contract_versioned=False)
 _READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
+# A journal write or withdrawal that carries a revision declares the minor that
+# published it (#3917); one that carries none keeps the standing call.
+_REVISIONED_CALL = _CallDepartures(contract_minor=JOURNAL_REVISIONS_SINCE_MINOR)
 
 # The owner export (#3579): 0.27 and a longer deadline, both explained in
 # :mod:`services.creek_vault_export_wire`.
@@ -924,6 +935,12 @@ _EXPORT_CALL = _CallDepartures(
 
 # The two praxis reads (#3908): 0.49, on those calls alone.
 _PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
+
+
+def _revisioned(revision: int | None) -> _CallDepartures:
+    """A journal call's departures: 0.52 when it carries a revision, else the standing call."""
+    return _STANDING_CALL if revision is None else _REVISIONED_CALL
+
 
 # The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
 # answer carries whole-corpus totals, to a vault listing it, else 0.34.
@@ -1925,7 +1942,9 @@ class HttpCreekVaultClient:
         """Return whether the cached handshake advertised ``capability``."""
         return capability in self._last_handshake.capabilities
 
-    async def _put_journal_entry(self, request: VaultIngestRequest) -> httpx.Response:
+    async def _put_journal_entry(
+        self, request: VaultIngestRequest, revision: int | None
+    ) -> httpx.Response:
         """Upsert one entry at its own URL, normalizing any transport failure.
 
         The entry id contributes exactly one inert path segment
@@ -1951,9 +1970,10 @@ class HttpCreekVaultClient:
         # only a field on a frozen dataclass, and that refusal is a contract
         # fault rather than one of the transport failures normalized below.
         ceiling = wire_ceiling_for(request.tier_ceiling)
+        body = with_revision(_journal_entry_body(request), revision)
         try:
             return await self._authorized_request(
-                "PUT", entry_url, _journal_entry_body(request), ceiling=ceiling
+                "PUT", entry_url, body, ceiling=ceiling, departures=_revisioned(revision)
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_INGEST_FAILED_MESSAGE) from None
@@ -1995,9 +2015,10 @@ class HttpCreekVaultClient:
         """
         if not self.supports(CreekCapability.JOURNAL):
             raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.JOURNAL))
-        response = await self._put_journal_entry(request)
+        revision = sent_revision(self._last_handshake, request.revision)
+        response = await self._put_journal_entry(request, revision)
         if not response.is_success:
-            raise _ingest_failure(response) from None
+            raise ingest_failure_for(response, revision, _ingest_failure) from None
         try:
             payload = response.json()
         except ValueError:
@@ -2011,30 +2032,41 @@ class HttpCreekVaultClient:
         )
         return result
 
-    async def _delete_journal_entry(self, entry_id: int) -> httpx.Response:
+    async def _delete_journal_entry(self, entry_id: int, revision: int | None) -> httpx.Response:
         """Issue one bounded, authorized, content-free DELETE by stable id."""
         entry_url = f"{self._url}{_JOURNAL_ENTRIES_PATH}{_entry_path_segment(entry_id)}"
         try:
             return await self._authorized_request(
                 "DELETE",
-                entry_url,
+                withdraw_url(entry_url, revision),
                 ceiling=_JOURNAL_WITHDRAW_WIRE_CEILING,
+                departures=_revisioned(revision),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_JOURNAL_WITHDRAW_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
             raise CreekVaultUnavailableError(_JOURNAL_WITHDRAW_FAILED_MESSAGE) from None
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
-        """Withdraw one consumer-scoped journal identity without sending prose."""
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
+        """Withdraw one consumer-scoped journal identity without sending prose.
+
+        ``revision`` rides as ``?revision=N`` only to a vault that orders
+        revisions (contract 0.52, #3917); a ``stale_revision`` answer is a
+        contract fault, because a withdrawal always erases.
+        """
         with _CountingOutcome(CreekCapability.JOURNAL_WITHDRAW):
             if not self.supports(CreekCapability.JOURNAL_WITHDRAW):
                 raise CreekCapabilityUnsupportedError(
                     _unsupported_message(CreekCapability.JOURNAL_WITHDRAW)
                 )
-            response = await self._delete_journal_entry(entry_id)
+            sent = sent_revision(self._last_handshake, revision)
+            response = await self._delete_journal_entry(entry_id, sent)
             if not response.is_success:
-                raise _journal_withdraw_failure(response) from None
+                raise withdraw_failure_for(
+                    response, _JOURNAL_WITHDRAW_REJECTED_MESSAGE, _journal_withdraw_failure
+                ) from None
             try:
                 payload = response.json()
             except ValueError:
@@ -2852,7 +2884,9 @@ class LocalFallbackCreekVaultClient:
         record_vault_outcome(self._outcome, CreekCapability.JOURNAL)
         return VaultIngestResult(stored=False, vault_ref=None)
 
-    async def withdraw_journal_entry(self, _entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, _entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Report an unconfirmed no-op when there is no vault to withdraw from."""
         record_vault_outcome(self._outcome, CreekCapability.JOURNAL_WITHDRAW)
         return VaultJournalWithdrawResult(withdrawn=False)

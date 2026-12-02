@@ -1,0 +1,16 @@
+{
+  "incompatible_version": "terminal",
+  "inference_unavailable": "retry_after_operator_action",
+  "internal_error": "retry_with_backoff",
+  "invalid_request": "terminal",
+  "not_found": "terminal",
+  "privacy_refused": "terminal",
+  "rate_limited": "retry_with_backoff",
+  "request_key_rejected": "terminal",
+  "stale_revision": "terminal",
+  "temporarily_unavailable": "retry_with_backoff",
+  "unauthenticated": "terminal",
+  "unavailable": "retry_after_operator_action",
+  "unsupported_capability": "terminal",
+  "unsupported_source": "terminal"
+}

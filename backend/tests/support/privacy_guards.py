@@ -132,10 +132,12 @@ async def _skip_the_entry_tombstone(
     del factory, tombstone, tally
 
 
-async def _assume_the_withdrawal_landed(client: CreekVaultClient, entry_id: int) -> bool:
+async def _assume_the_withdrawal_landed(
+    client: CreekVaultClient, entry_id: int, revision: int
+) -> bool:
     """``_withdrawal_is_confirmed`` that asks Creek but believes it whatever it says."""
     try:
-        await client.withdraw_journal_entry(entry_id)
+        await client.withdraw_journal_entry(entry_id, revision)
     except CreekVaultError:
         return True
     return True

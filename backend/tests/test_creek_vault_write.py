@@ -786,11 +786,12 @@ async def test_a_real_adapter_ingest_refused_with_503_says_whether_to_send_again
 
 
 def test_vault_write_status_wire_values_are_stable() -> None:
-    """Statuses are appended, never reordered: SUSPENDED is the newest (#3107)."""
+    """Statuses are appended, never reordered: SUPERSEDED is the newest (#3917)."""
     assert [status.value for status in VaultWriteStatus] == [
         "ingested",
         "skipped_intimate",
         "unavailable",
         "degraded",
         "suspended",
+        "superseded",
     ]
