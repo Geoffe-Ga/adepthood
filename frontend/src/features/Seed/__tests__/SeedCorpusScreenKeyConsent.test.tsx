@@ -47,6 +47,7 @@ const RUN = {
   state: 'running',
   stop_reason: null,
   landed: 1,
+  pass_settled: null,
   started_at: '2026-11-30T00:00:00Z',
   finished_at: null,
 };

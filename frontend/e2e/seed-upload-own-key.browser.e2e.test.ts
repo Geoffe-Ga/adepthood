@@ -30,13 +30,14 @@ import {
  * and on nothing else, job polls and linkers included.
  *
  * On "Not now" nothing carries the key. The lane vault is set to answer a
- * keyless sort by keywords, which the server refuses (#3817), so the Corpus
- * dashboard shows classification as "Awaiting AI", never as done. Pressing
- * that row's Retry asks again, and a yes there sends the key on that one
- * classification.
+ * keyless sort by keywords, which the server refuses (#3817), so the app-wide
+ * line never says the upload settled -- the run's pass ended with its
+ * classification unfinished (#3867) -- and the Corpus dashboard shows
+ * classification as "Awaiting AI", never as done. Pressing that row's Retry
+ * asks again, and a yes there sends the key on that one classification.
  *
- * Every frame of the dialog and the waiting state is taken at 390x844 and
- * 1280x720, with both buttons held to the 44pt touch floor.
+ * Every frame of the dialog, the unfinished line and the waiting state is taken
+ * at 390x844 and 1280x720, with both buttons held to the 44pt touch floor.
  */
 
 /** A well-formed lane key; the lane vault never calls a vendor, so it is never used. */
@@ -48,6 +49,7 @@ const UPLOAD_TITLE = 'Use your own Anthropic key for this upload?';
 const RETRY_TITLE = 'Use your own Anthropic key to sort your writing?';
 const COST = 'Your key pays for it, not your BotMason messages.';
 const SETTLED = "What you've sent has settled into your Corpus.";
+const UNFINISHED = 'What you sent is saved, but not all of it has settled into your Corpus yet.';
 const WAITING_FOR_AI =
   'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
 const TOUCH_TARGET_MIN = 44;
@@ -201,7 +203,7 @@ test("an upload run asks once, and on yes only its press carries the owner's key
   ]);
 });
 
-test('"Not now" sends no key, the dashboard says it is waiting for AI, and Retry asks again', async ({
+test('"Not now" sends no key, nothing says it settled, the dashboard says it is waiting for AI, and Retry asks again', async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -221,9 +223,11 @@ test('"Not now" sends no key, the dashboard says it is waiting for AI, and Retry
   await page.getByTestId('key-consent-dialog').getByRole('button', { name: 'Not now' }).click();
   await expectLanded(page, 'note.md');
   await control(page, 'release-pipeline-jobs');
-  await expect(page.getByTestId('vault-settle-line')).toHaveText(SETTLED, {
+  // The pass ended with its classification refused: the line says so, not "settled".
+  await expect(page.getByTestId('vault-settle-line')).toHaveText(UNFINISHED, {
     timeout: SETTLE_TIMEOUT_MS,
   });
+  await frames(page, 'settle-unfinished', page.getByTestId('vault-settle'), false);
   expect((await keyedRequests(page)).slice(keyedBefore)).toEqual([]);
   expect(sent.filter((entry) => entry.key !== undefined)).toEqual([]);
 

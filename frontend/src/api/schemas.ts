@@ -1752,6 +1752,13 @@ export const bulkImportRunSchema = z.object({
   state: z.enum(BULK_IMPORT_RUN_STATES),
   stop_reason: z.enum(BULK_IMPORT_STOP_REASONS).nullable(),
   landed: z.number().int().nonnegative(),
+  /**
+   * Whether every stage of the run's pass completed, on a ``completed`` run
+   * alone (#3867): a run can complete with a stage that did not, and only
+   * ``true`` is said as settled. Null on every other state, and on a run
+   * completed before the server recorded it.
+   */
+  pass_settled: z.boolean().nullable(),
   started_at: isoDateTime,
   finished_at: isoDateTime.nullable(),
 });

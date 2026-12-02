@@ -9,8 +9,11 @@
  * pressing `POST /corpus/import/complete` with the run's own id. The server
  * records the run and does the work in its own background, so the pass goes on
  * whether or not this app stays open; what this store keeps is only whether to
- * say "Settling what you've sent…", that it settled, or that the vault was out
- * of reach.
+ * say "Settling what you've sent…", that it settled, that it ended without
+ * every stage finishing, or that the vault was out of reach. "Settled" is said
+ * only when the server recorded every stage of the pass as completed
+ * (`pass_settled`, #3867): a run completes once its pass has ended, whether or
+ * not each stage did.
  *
  * **Quiet by design.** A refused or failed press leaves nothing on screen: the
  * documents themselves landed, and the vault's own passes will reach them in
@@ -50,7 +53,7 @@ const MAX_READ_FAILURES = 5;
 const MIN_LANDED = 1;
 
 /** Where the followed pass stands, as the line says it. */
-export type VaultSettlePhase = 'idle' | 'settling' | 'settled' | 'deferred';
+export type VaultSettlePhase = 'idle' | 'settling' | 'settled' | 'unfinished' | 'deferred';
 
 interface VaultSettleState {
   /** The upload run whose pass is being followed; null while idle. */
@@ -111,7 +114,7 @@ async function press(drain: UploadQueueDrain, mine: number): Promise<BulkImportC
 function phaseOf(answer: BulkImportCompletion): VaultSettlePhase | null {
   const run = answer.run;
   if (run === null) return 'idle';
-  if (run.state === 'completed') return 'settled';
+  if (run.state === 'completed') return run.pass_settled === true ? 'settled' : 'unfinished';
   if (run.state === 'stopped' || run.state === 'failed') return 'deferred';
   return null;
 }

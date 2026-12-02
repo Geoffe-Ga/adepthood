@@ -456,6 +456,15 @@ export const SETTLING_LINE = "Settling what you've sent…";
 /** Once the pass has gone through the whole ladder. */
 export const SETTLED_LINE = "What you've sent has settled into your Corpus.";
 
+/**
+ * When the pass ended without every stage finishing -- a stage the vault
+ * refused, or classification still waiting on an AI model to read with (#3867).
+ * Nothing is asked of the person here; the Corpus dashboard is where a stage
+ * that did not finish is shown and can be tried again.
+ */
+export const SETTLE_UNFINISHED_LINE =
+  'What you sent is saved, but not all of it has settled into your Corpus yet.';
+
 /** When the vault could not be reached for the pass; what landed stays landed. */
 export const SETTLE_DEFERRED_LINE =
   'Where your Corpus is kept was out of reach just now. What you sent is saved, and will settle on a later pass.';

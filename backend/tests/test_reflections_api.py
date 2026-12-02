@@ -21,6 +21,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from domain import dates
 from domain.constants import STAGE_DURATIONS_DAYS, TOTAL_PROGRAM_DAYS
 from domain.cycle_calendar import CycleAnchorStatus, CycleWindow
 from domain.reflection_hierarchy import due_reflection, scope_weeks
@@ -41,6 +42,34 @@ from tests.support.lineage_canaries import (
 )
 
 _DAYS_PER_WEEK = 7
+
+# The one instant the current test and the reflections router both read.
+_FROZEN: list[datetime] = []
+
+
+def _now() -> datetime:
+    """Return the instant :func:`_one_clock` froze for the current test."""
+    return _FROZEN[-1]
+
+
+@pytest.fixture(autouse=True)
+def _one_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test and ``routers.reflections`` the same frozen "now".
+
+    A test seeds an anchor from the current time, then the router asks which
+    day of the program week it is from its own read of the clock. When the two
+    reads fall either side of midnight, the day count moves by one: on a run
+    that crossed 00:00 UTC, ``test_due_is_unchanged_by_per_cycle_anchors``
+    found nothing due on what it had set up as day 7. One instant per test
+    removes that race for every test in this module.
+    """
+    frozen = datetime.now(UTC)
+    _FROZEN.append(frozen)
+
+    def _frozen_in_tz(user_or_tz: str | None) -> datetime:
+        return frozen.astimezone(dates.now_in_tz(user_or_tz).tzinfo)
+
+    monkeypatch.setattr("routers.reflections.now_in_tz", _frozen_in_tz)
 
 
 async def _signup(
@@ -156,7 +185,7 @@ async def test_due_not_on_due_day_returns_null(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Three days into week 1 (not day 7) has nothing due."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=3)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -170,7 +199,7 @@ async def test_due_on_week_boundary_returns_week_scope(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Day 7 of week 1 is due at the WEEK layer, with the correct window."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=6)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -202,7 +231,7 @@ async def test_due_on_stage_boundary_returns_stage_scope(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Week 3 closes stage 1, so the due layer widens to STAGE, not WEEK."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=20)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -227,7 +256,7 @@ async def test_due_on_the_day_before_a_stage_closes_returns_the_weekly_scope(
     clamping the filter would let an entry fall between the two (the defect
     class #2886 closed).
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=19)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -255,7 +284,7 @@ async def test_due_on_an_even_stages_close_returns_that_stages_own_review(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Stage 2's closing day now offers ``c1:s2`` -- unreachable under the old cadence."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=41)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, current_stage=2)
@@ -278,7 +307,7 @@ async def test_a_migrated_even_stage_review_is_offered_as_a_resume_not_a_duplica
     the property the injective same-closing-day mapping table buys: a widening
     map would have keyed it ``c1:x1`` and left day 42 offering a blank page.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=41)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, current_stage=2)
@@ -307,7 +336,7 @@ async def test_due_existing_entry_id_toggles_with_soft_delete(
 
     Soft-deleting that entry clears ``existing_entry_id`` back to null.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=6)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -324,7 +353,7 @@ async def test_due_existing_entry_id_toggles_with_soft_delete(
     assert resp.status_code == HTTPStatus.OK
     assert resp.json()["due"]["existing_entry_id"] == entry.id
 
-    entry.deleted_at = datetime.now(UTC)
+    entry.deleted_at = _now()
     db_session.add(entry)
     await db_session.commit()
 
@@ -338,7 +367,7 @@ async def test_due_scope_key_carries_cycle_prefix(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """A second-cycle user's due scope key is prefixed ``c2:``, not ``c1:``."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=6)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, cycle_number=2)
@@ -404,7 +433,7 @@ async def test_current_on_an_early_week_day_returns_every_in_progress_scope(
     The windows are compared as raw strings: the picker and the composer must
     name one period, not two derivations that happen to agree.
     """
-    anchor = datetime.now(UTC) - timedelta(days=_DAY_NINE_ELAPSED)
+    anchor = _now() - timedelta(days=_DAY_NINE_ELAPSED)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
 
@@ -430,7 +459,7 @@ async def test_current_in_stage_ten_names_no_section(
 ) -> None:
     """Clear Light belongs to no section, so the list carries none while it runs."""
     first_day_of_stage_ten = sum(STAGE_DURATIONS_DAYS[:-1])
-    anchor = datetime.now(UTC) - timedelta(days=first_day_of_stage_ten)
+    anchor = _now() - timedelta(days=first_day_of_stage_ten)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, current_stage=10)
 
@@ -446,7 +475,7 @@ async def test_current_in_stage_five_names_the_second_section(
 ) -> None:
     """Stage 5 is the middle stage of section 2."""
     first_day_of_stage_five = sum(STAGE_DURATIONS_DAYS[:4])
-    anchor = datetime.now(UTC) - timedelta(days=first_day_of_stage_five)
+    anchor = _now() - timedelta(days=first_day_of_stage_five)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, current_stage=5)
 
@@ -461,7 +490,7 @@ async def test_current_past_the_program_end_leaves_only_the_course(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """After day 252 only the course is still open, so a late Course Review stays writable."""
-    anchor = datetime.now(UTC) - timedelta(days=TOTAL_PROGRAM_DAYS)
+    anchor = _now() - timedelta(days=TOTAL_PROGRAM_DAYS)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, current_stage=10)
 
@@ -475,7 +504,7 @@ async def test_current_scope_keys_carry_the_cycle_prefix(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """A second-cycle user's in-progress scopes are ``c2:`` keys."""
-    anchor = datetime.now(UTC) - timedelta(days=_DAY_NINE_ELAPSED)
+    anchor = _now() - timedelta(days=_DAY_NINE_ELAPSED)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor, cycle_number=2)
 
@@ -491,7 +520,7 @@ async def test_current_existing_entry_id_tracks_a_live_review_until_soft_delete(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """A draft review claims its scope, so does a finished one, and deleting it frees it."""
-    anchor = datetime.now(UTC) - timedelta(days=_DAY_NINE_ELAPSED)
+    anchor = _now() - timedelta(days=_DAY_NINE_ELAPSED)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
     review = await _seed_entry(
@@ -515,7 +544,7 @@ async def test_current_existing_entry_id_tracks_a_live_review_until_soft_delete(
     await db_session.commit()
     assert _ids(await _current(async_client, headers))["c1:w2"] == review.id
 
-    review.deleted_at = datetime.now(UTC)
+    review.deleted_at = _now()
     db_session.add(review)
     await db_session.commit()
     assert _ids(await _current(async_client, headers))["c1:w2"] is None
@@ -531,7 +560,7 @@ async def test_sources_serves_a_scope_that_is_still_in_progress(
     Verify-only for #2867: a scope that has begun but not closed passes the
     unlock guard, and its feed is simply what exists so far.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=_DAY_NINE_ELAPSED)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -606,7 +635,7 @@ async def test_sources_locked_future_scope_returns_403(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Stage 2 (weeks 4-6) is locked for a user still in week 1."""
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=now)
     resp = await async_client.get(
@@ -630,7 +659,7 @@ async def test_sources_locked_future_cycle_scope_returns_403(
     silently turning a 403 into a 200 on an access-control surface would be a
     behaviour change nothing asked for.
     """
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=now, cycle_number=1)
     resp = await async_client.get(
@@ -658,7 +687,7 @@ def _recorded_window_stub(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     ) -> tuple[CycleWindow | None, CycleAnchorStatus]:
         del progress
         calls.append(cycle)
-        window = CycleWindow(cycle_number=cycle, started_at=datetime.now(UTC), ended_at=None)
+        window = CycleWindow(cycle_number=cycle, started_at=_now(), ended_at=None)
         return window, CycleAnchorStatus.RECORDED
 
     monkeypatch.setattr("routers.reflections.resolve_cycle_window", _stub)
@@ -675,7 +704,7 @@ async def test_sources_future_cycle_low_week_scope_is_refused_by_the_guard(
     cycle check can refuse it. The data layer is stubbed to serve any cycle,
     proving the refusal does not lean on it (issue #2907).
     """
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=now, cycle_number=1)
     calls = _recorded_window_stub(monkeypatch)
@@ -740,7 +769,7 @@ async def test_sources_current_cycle_scope_still_reaches_the_data_layer(
     calls -- without it, the ``calls == []`` assertions above could pass
     vacuously against a dead patch target.
     """
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=now, cycle_number=1)
     calls = _recorded_window_stub(monkeypatch)
@@ -766,7 +795,7 @@ async def test_due_is_unchanged_by_per_cycle_anchors(
     later refactor that resolved a past cycle's anchor here would be caught.
     """
     # Day 7 of a program week is when a reflection comes due.
-    anchor = datetime.now(UTC) - timedelta(days=_DAYS_PER_WEEK - 1)
+    anchor = _now() - timedelta(days=_DAYS_PER_WEEK - 1)
     cycle_one_anchor = anchor - timedelta(days=400)
     bare_headers, bare_id = await _signup(async_client, db_session, "due_bare")
     await _seed_progress(db_session, bare_id, anchor=anchor, cycle_number=2)
@@ -794,7 +823,7 @@ async def test_sources_week_scope_returns_daily_entries_chronologically(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """A week's sources are that week's finished daily entries, oldest first."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=8)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -828,7 +857,7 @@ async def test_sources_excludes_bot_deleted_foreign_and_out_of_window_entries(
     any reason at all, including a query that returns nothing, which is how the
     window predicates went unguarded for so long.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=8)
     headers, user_id = await _signup(async_client, db_session)
     _other_headers, other_id = await _signup(async_client, db_session, username="bob")
@@ -843,7 +872,7 @@ async def test_sources_excludes_bot_deleted_foreign_and_out_of_window_entries(
     deleted = await _seed_entry(
         db_session, user_id, "Deleted body", timestamp=anchor + timedelta(days=1)
     )
-    deleted.deleted_at = datetime.now(UTC)
+    deleted.deleted_at = _now()
     db_session.add(deleted)
     await db_session.commit()
     await _seed_entry(
@@ -874,7 +903,7 @@ async def test_sources_excludes_draft_status_entries(
     Paired with a finished control at the same hour so "excluded" can never be
     satisfied by "the query returned nothing".
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=8)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -906,7 +935,7 @@ async def test_sources_stage_scope_decomposes_with_week_reflection_standing_in(
 
     Weeks 2 and 3 (no reflection yet) decompose to their raw daily entries.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=30)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -946,7 +975,7 @@ async def test_sources_composing_reflection_excluded_from_its_own_sources(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """A reflection whose scope equals the requested scope never stands in for itself."""
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=30)
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=anchor)
@@ -990,7 +1019,7 @@ async def test_sources_include_promoted_quotes_ordered_with_pending_flag(
 
     Another user's quote on the same source entry id must never leak in.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=8)
     headers, user_id = await _signup(async_client, db_session)
     _other_headers, other_id = await _signup(async_client, db_session, username="bob")
@@ -1060,7 +1089,7 @@ async def test_sources_never_offers_a_quote_of_intimate_text(
     The Personal entry beside it shows the same feed does offer a quote when it may.
     The Intimate entry is still the writer's own reading: only its quote is held back.
     """
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     await _seed_progress(db_session, user_id, anchor=now - timedelta(days=_DAY_NINE_ELAPSED))
     intimate = await _seed_entry(
@@ -1144,7 +1173,7 @@ async def test_sources_offers_course_and_letter_quotes_promoted_inside_the_windo
     entry quote still rides inside its own source item, and another writer's
     quote is never offered.
     """
-    now = datetime.now(UTC)
+    now = _now()
     anchor = now - timedelta(days=8)
     headers, user_id = await _signup(async_client, db_session)
     _, other_id = await _signup(async_client, db_session, username="bob")
@@ -1226,7 +1255,7 @@ async def test_sources_never_offers_a_letter_quote_its_entry_does_not_vouch_for(
     quote back, as does a quote of a letter line that its entry holds from a
     restricted fold. The Personal entry beside them is the control.
     """
-    now = datetime.now(UTC)
+    now = _now()
     headers, user_id = await _signup(async_client, db_session)
     _, other_id = await _signup(async_client, db_session, username="bob")
     await _seed_progress(db_session, user_id, anchor=now - timedelta(days=_DAY_NINE_ELAPSED))
@@ -1246,7 +1275,7 @@ async def test_sources_never_offers_a_letter_quote_its_entry_does_not_vouch_for(
     carrying = await seed_letter_quote(
         db_session, user_id=user_id, note=note, text=f"you wrote {LINEAGE_SENTINEL}"
     )
-    deleted.deleted_at = datetime.now(UTC)
+    deleted.deleted_at = _now()
     db_session.add(deleted)
     await db_session.commit()
 

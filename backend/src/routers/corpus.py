@@ -620,6 +620,7 @@ def _bulk_run_response(run: VaultBulkImportRun | None) -> BulkImportRunResponse 
         state=BulkImportRunState(run.state),
         stop_reason=None if run.stop_reason is None else BulkImportStopReason(run.stop_reason),
         landed=run.landed,
+        pass_settled=run.pass_settled,
         started_at=ensure_aware(run.started_at),
         finished_at=None if run.finished_at is None else ensure_aware(run.finished_at),
     )

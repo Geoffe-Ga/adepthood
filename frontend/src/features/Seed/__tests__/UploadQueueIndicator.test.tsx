@@ -4,7 +4,12 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { Platform } from 'react-native';
 
-import { SETTLE_DEFERRED_LINE, SETTLED_LINE, SETTLING_LINE } from '../seedCopy';
+import {
+  SETTLE_DEFERRED_LINE,
+  SETTLE_UNFINISHED_LINE,
+  SETTLED_LINE,
+  SETTLING_LINE,
+} from '../seedCopy';
 import { seedRunReducer, EMPTY_SEED_RUN, type SeedEntry } from '../seedRun';
 import { UploadQueueIndicator } from '../UploadQueueIndicator';
 
@@ -148,6 +153,15 @@ describe('after the queue drains (#3773)', () => {
     const { getByTestId } = render(<UploadQueueIndicator />);
 
     expect(getByTestId('vault-settle-line').props.children).toBe(SETTLE_DEFERRED_LINE);
+  });
+
+  test('says a pass that ended unfinished without calling it settled (#3867)', () => {
+    useVaultSettleStore.setState({ batchId: 'ab'.repeat(16), phase: 'unfinished' });
+
+    const { getByTestId } = render(<UploadQueueIndicator />);
+
+    expect(getByTestId('vault-settle-line').props.children).toBe(SETTLE_UNFINISHED_LINE);
+    expect(SETTLE_UNFINISHED_LINE).not.toBe(SETTLED_LINE);
   });
 
   test('gives way to the queue line while documents are still going over', () => {
