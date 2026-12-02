@@ -125,6 +125,7 @@ from services.creek_vault_pipeline import (
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
+from services.journal_vault_landing_recovery import resume_journal_vault_landings
 from services.journal_vault_write import close_deferred_journal_writes
 from services.journal_withdrawal_note import resume_detached_withdrawal_notes
 from services.managed_vault_rollout import (
@@ -182,6 +183,12 @@ async def _recover_provisioning_until_shutdown() -> None:
                 resolved_vault_destination,
             ),
             "voice draft withdrawal recovery could not read its durable state",
+        )
+        # A dialled journal ingest whose continuation a shutdown cancelled
+        # (#3918 review): reconciled here, after its settle window.
+        await _recover_step(
+            resume_journal_vault_landings(async_session_factory, resolve_creek_vault_client),
+            "journal vault landing recovery could not read its durable state",
         )
         await _recover_step(
             resume_detached_withdrawal_notes(async_session_factory, detached_vaults()),
@@ -1227,7 +1234,11 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     await close_corpus_sort_tasks()
     await close_bulk_import_tasks()
     # A journal save's off-request replication (#3856): cancelled, and the entry
-    # stays saved exactly as a degraded write leaves it.
+    # stays saved. A continuation still waiting on an ingest the save had
+    # dialled does not cancel that dial, and Creek may apply it after a later
+    # withdrawal (#3905); the entry's durable landing stamp, written before the
+    # dial, is what the next recovery loop reconciles -- withdrawn again if the
+    # entry is Intimate or deleted by then, sent again if it is still owed.
     await close_deferred_journal_writes()
 
     # The pooled Creek Vault connection must not outlive the app: closing it on

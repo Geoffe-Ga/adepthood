@@ -350,7 +350,13 @@ MANIFEST: Mapping[str, ExportRule] = {
         "anything. This is the row the whole feature exists for.",
         # ``idem_key`` is the digest of the retry token a create was sent under:
         # transport bookkeeping, withheld exactly as ``feedbackreport``'s is.
-        drop_columns=("vault_ref", "vault_tags", "idem_key"),
+        drop_columns=(
+            "vault_ref",
+            "vault_tags",
+            "idem_key",
+            "vault_landing_at",
+            "vault_landing_destination",
+        ),
     ),
     "journalwithdrawalnote": Omitted(
         "A detached note left after an account is deleted: an opaque "

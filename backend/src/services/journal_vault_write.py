@@ -40,6 +40,16 @@ send the same thing, sends again when it would not, and, for an entry that is
 Intimate or deleted by then, withdraws the copy once more
 (:mod:`services.journal_vault_late_copy`) -- a withdrawal now ordered after the
 landing. A budget that runs out before the dial still cancels: nothing was sent.
+
+**The reconciliation outlives the process (#3918 review).** A shutdown cancels
+every continuation, and the process then exits, so waiting in memory is not
+enough. Before a budgeted save dials, it stamps the entry -- under the entry's
+lock, in the pre-dial commit -- as having a landing in flight
+(:mod:`services.journal_vault_landing`), and whoever reconciles the answer clears
+it. The continuation's wait is shielded, so cancelling it never cancels the dial;
+a stamp left behind by a cancelled continuation is reconciled by the recovery
+loop (:mod:`services.journal_vault_landing_recovery`) exactly as the
+continuation would have, with the answer taken as unknown.
 """
 
 from __future__ import annotations
@@ -58,6 +68,7 @@ from sqlmodel import col, select
 
 from dependencies.creek_vault import resolved_vault_destination
 from domain.creek_vault import CreekVaultClient, VaultTierCeiling, tier_ceiling_for
+from domain.dates import ensure_aware
 from domain.privacy_tier import admits_egress
 from models.journal_entry import JournalEntry
 from services.account_egress_barrier import account_is_live, hold_account
@@ -72,6 +83,7 @@ from services.creek_vault_write import (
 )
 from services.folded_quote_privacy import egress_body
 from services.journal_finish_classify import classify_finished_entry
+from services.journal_vault_landing import owe_landing, settle_landing
 from services.journal_vault_late_copy import withdraw_late_copy
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import journal_vault_mutations
@@ -185,27 +197,63 @@ async def record_vault_outcome(
         classification=entry.classification,
         destination=entry.vault_destination,
     )
+    landing = _stamp_landing(session, entry, vault_client, foreground_budget)
     await session.commit()
     outcome = await _send_within(vault_client, sent, entry.timestamp, foreground_budget)
     if isinstance(outcome, _CutShort):
         # Nothing is reconciled here: a destination this write staged stays
-        # staged, because the cut-short ingest may yet land, and the
-        # continuation owns the outcome.
+        # staged, and so does the landing stamp, because the cut-short ingest
+        # may yet land, and the continuation owns the outcome.
         _defer_replication(
-            session, entry, vault_client, _Continuation(finished=finished, cut=outcome)
+            session,
+            entry,
+            vault_client,
+            _Continuation(finished=finished, cut=outcome, landing=landing),
         )
         return None
-    await _record_answer(session, entry, outcome, binding)
+    await _record_answer(session, entry, outcome, binding, landing=landing)
     await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
 
 
+def _stamp_landing(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault_client: CreekVaultClient,
+    foreground_budget: float | None,
+) -> datetime | None:
+    """Stamp a landing in flight before a dial a budget may cut short; return its token.
+
+    Only a budgeted write can be cut short and leave its dial to a continuation a
+    shutdown may cancel, and only a write that can dial at all owes anything.
+    Staged here and committed by the caller's pre-dial commit (#3918 review).
+    """
+    if foreground_budget is None or _binding_without_a_dial(entry, vault_client) is not None:
+        return None
+    token = owe_landing(entry, entry.vault_destination)
+    session.add(entry)
+    return token
+
+
 async def _record_answer(
-    session: AsyncSession, entry: JournalEntry, outcome: VaultWriteOutcome, binding: _Binding
+    session: AsyncSession,
+    entry: JournalEntry,
+    outcome: VaultWriteOutcome,
+    binding: _Binding,
+    *,
+    landing: datetime | None = None,
 ) -> None:
-    """Reconcile the entry's vault columns to one answered write, committing only a change."""
-    # Bitwise ``|``, not ``or``: both helpers mutate ``entry`` and must both run.
-    if _apply_vault_outcome(entry, outcome) | _unbind_if_nothing_sent(entry, binding, outcome):
+    """Reconcile the entry's vault columns to one answered write, committing only a change.
+
+    ``landing`` is the stamp this write made before dialling; the answer is now
+    reconciled, so it is cleared with the rest.
+    """
+    # Bitwise ``|``, not ``or``: every helper mutates ``entry`` and must run.
+    if (
+        _apply_vault_outcome(entry, outcome)
+        | _unbind_if_nothing_sent(entry, binding, outcome)
+        | settle_landing(entry, landing)
+    ):
         session.add(entry)
         await session.commit()
         await session.refresh(entry)
@@ -350,10 +398,15 @@ class _CutShort:
 
 @dataclass(frozen=True)
 class _Continuation:
-    """What an off-request continuation finishes: a Finish or not, and any cut-short send."""
+    """What an off-request continuation finishes.
+
+    A Finish or not, any cut-short send, and the landing stamp the save wrote
+    before dialling, which the continuation clears once it has reconciled.
+    """
 
     finished: bool
     cut: _CutShort | None = None
+    landing: datetime | None = None
 
 
 class _Dial:
@@ -457,7 +510,13 @@ async def _replicate_off_request(
     withheld by :func:`record_vault_outcome` itself. A refused barrier or a
     database fault is logged content-free, and the entry stays saved, as any
     degraded write leaves it.
+
+    The landing stamp is cleared only after the reconciliation, so a
+    continuation cancelled or failing part-way leaves it for the recovery loop.
     """
+    # Deliberately outside the ``try``: the only thing ``_landed`` lets escape is
+    # ``CancelledError`` (a shutdown), which must end this task. Its dial is
+    # shielded and its landing stamp stays for the recovery loop (#3918 review).
     landed = await _landed(continuation.cut)
     try:
         async with (
@@ -472,6 +531,7 @@ async def _replicate_off_request(
                 await _carry_on(
                     session, entry, vault_client, landed, finished=continuation.finished
                 )
+                await _settle_landing(session, entry, continuation.landing)
     except (SQLAlchemyError, HTTPException, OSError):
         # The barrier refusing (503), the database or its connection failing:
         # the entry stays saved, exactly as a degraded write leaves it.
@@ -487,10 +547,15 @@ class _Landed:
 
 
 async def _landed(cut: _CutShort | None) -> _Landed | None:
-    """Wait for a cut-short save's dialled ingest; ``None`` when nothing was dialled."""
+    """Wait for a cut-short save's dialled ingest; ``None`` when nothing was dialled.
+
+    The wait is shielded: cancelling the continuation (a shutdown) cancels only
+    this wait, never the dial, whose outcome Creek applies regardless. A bare
+    ``gather`` would cancel its child, the dial itself (#3918 review).
+    """
     if cut is None or cut.ingest is None:
         return None
-    (answer,) = await asyncio.gather(cut.ingest, return_exceptions=True)
+    (answer,) = await asyncio.gather(asyncio.shield(cut.ingest), return_exceptions=True)
     if not isinstance(answer, VaultWriteOutcome):
         answer = _UNKNOWN_LANDING
     return _Landed(sent=cut.sent, answer=answer)
@@ -510,6 +575,9 @@ async def _carry_on(
         return
     if entry.deleted_at is None and admits_egress(entry.classification):
         await _adopt_or_resend(session, entry, vault_client, landed, finished=finished)
+    # Deleted, or still live but Intimate now: the entry may no longer hold a
+    # copy, so a dial that may have landed is withdrawn again. A dial that
+    # provably sent nothing (``_NOTHING_SENT``) left no copy to chase.
     elif landed.answer.status not in _NOTHING_SENT:
         await withdraw_late_copy(
             session,
@@ -518,6 +586,44 @@ async def _carry_on(
             sent_to=landed.sent.destination,
             current=await resolved_vault_destination(session, entry.user_id),
         )
+
+
+async def _settle_landing(
+    session: AsyncSession, entry: JournalEntry, token: datetime | None
+) -> None:
+    """Clear ``entry``'s landing stamp if it is still ``token``, committing only a change."""
+    if settle_landing(entry, token):
+        session.add(entry)
+        await session.commit()
+
+
+async def reconcile_unanswered_landing(
+    session: AsyncSession, entry: JournalEntry, vault_client: CreekVaultClient
+) -> None:
+    """Reconcile a stamped dial whose answer nobody recorded, then clear its stamp.
+
+    For the recovery loop (:mod:`services.journal_vault_landing_recovery`): the
+    continuation that owned the dial was cancelled -- a shutdown -- or its process
+    died. Called under the account barrier and the entry's serializer. The answer
+    is unknown, so it is taken as a write that may have landed, exactly as
+    :func:`_carry_on` takes a dial that failed outside the seam's errors: a live
+    entry that may egress is sent again (it is owed), and one that is Intimate or
+    deleted now is withdrawn again from the vault the dial went to. An unknown
+    answer is never adopted, so the dialled body is never compared and is not
+    kept: the stamp is content-free.
+    """
+    if entry.id is None or entry.vault_landing_at is None:
+        return
+    token = ensure_aware(entry.vault_landing_at)
+    sent = _Sent(
+        entry_id=entry.id,
+        body="",
+        classification=entry.classification,
+        destination=entry.vault_landing_destination,
+    )
+    landed = _Landed(sent=sent, answer=_UNKNOWN_LANDING)
+    await _carry_on(session, entry, vault_client, landed, finished=False)
+    await _settle_landing(session, entry, token)
 
 
 async def _send_if_live(
@@ -574,7 +680,12 @@ async def wait_for_deferred_journal_writes() -> None:
 
 
 async def close_deferred_journal_writes() -> None:
-    """Cancel off-request replications at shutdown; each entry stays saved."""
+    """Cancel off-request replications at shutdown; each entry stays saved.
+
+    A continuation waiting on a dialled ingest stops waiting, but the dial is
+    shielded and the entry's landing stamp stays, so the recovery loop
+    reconciles it after the restart (#3918 review).
+    """
     tasks = tuple(_DEFERRED)
     for task in tasks:
         task.cancel()
