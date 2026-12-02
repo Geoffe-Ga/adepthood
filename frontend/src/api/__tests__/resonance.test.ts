@@ -1,8 +1,13 @@
 /* eslint-env jest */
-/* global describe, test, expect, beforeEach, jest */
+/* global describe, test, expect, beforeEach, afterEach, jest */
 import {
   ApiError,
+  ApiTimeoutError,
+  FETCH_TIMEOUT_MS,
   LLM_API_KEY_HEADER,
+  REFLECTION_SERVER_MARGIN_MS,
+  REFLECTION_TIMEOUT_MS,
+  VAULT_REFLECTION_DEADLINE_MS,
   botmasonUsage,
   journal,
   resonance,
@@ -395,5 +400,74 @@ describe('resonance.essay', () => {
       status: 404,
       detail: 'marginalia_not_found',
     });
+  });
+});
+
+/**
+ * #3871: a reflection or a letter waits past the server's whole vault deadline.
+ *
+ * The server gives the vault 30 s for either call and does its own work around
+ * it, so a client that also stopped at 30 s said "took too long" for a reading
+ * the server could still deliver. These pin the client's wait above the mirror
+ * of that deadline; a backend test pins the mirror to the server's constant.
+ */
+describe('reflection and letter timeout (#3871)', () => {
+  /** A fetch that never answers and rejects only when its signal aborts. */
+  function hangUntilAborted(): void {
+    mockFetch.mockImplementation(
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        }),
+    );
+  }
+
+  /** Whether ``pending`` has settled, read after flushing queued microtasks. */
+  async function settledAfter(pending: Promise<unknown>, ms: number): Promise<boolean> {
+    let settled = false;
+    pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await jest.advanceTimersByTimeAsync(ms);
+    return settled;
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    hangUntilAborted();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('the wait is the vault deadline plus a named margin for the server around it', () => {
+    expect(REFLECTION_SERVER_MARGIN_MS).toBeGreaterThan(0);
+    expect(REFLECTION_TIMEOUT_MS).toBe(VAULT_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS);
+    expect(REFLECTION_TIMEOUT_MS).toBeGreaterThan(FETCH_TIMEOUT_MS);
+  });
+
+  test.each([
+    ['a reflection', () => resonance.generate(7, 'tok')],
+    ['a letter', () => resonance.essay(1, { priceAcknowledged: true, token: 'tok' })],
+  ])('%s is still waiting once the vault deadline has passed', async (_name, call) => {
+    const pending = call();
+    pending.catch(() => undefined);
+
+    expect(await settledAfter(pending, VAULT_REFLECTION_DEADLINE_MS + 1)).toBe(false);
+    await expect(
+      (async () => {
+        await jest.advanceTimersByTimeAsync(REFLECTION_SERVER_MARGIN_MS);
+        return pending;
+      })(),
+    ).rejects.toBeInstanceOf(ApiTimeoutError);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

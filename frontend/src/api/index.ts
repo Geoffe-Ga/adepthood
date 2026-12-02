@@ -374,6 +374,31 @@ export type TranscriptionErrorKind =
 export const TRANSCRIBE_TIMEOUT_MS = 60_000;
 
 /**
+ * How long the server lets the vault take over one reflection or one letter:
+ * the backend's `_VAULT_TOTAL_DEADLINE_SECONDS`, which `_REFLECTION_CALL` and
+ * `_LETTER_CALL` in `services/creek_vault_client.py` both name (#3493).
+ * Mirrored here so {@link REFLECTION_TIMEOUT_MS} can be held above it. A
+ * backend test pins the mirror to both calls' deadline (#3871).
+ */
+export const VAULT_REFLECTION_DEADLINE_MS = 30_000;
+
+/**
+ * The server's own work around the vault call on a reflection or a letter:
+ * auth, the account barrier, the capability handshake before it, and the
+ * persistence and charge after it.
+ */
+export const REFLECTION_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Reflection and letter timeout: 45 s. At the 30 s default the phone gave up
+ * at the same moment the server's vault deadline fell, so a slow reading on a
+ * cold vault ended in "took too long" while the server could still deliver it
+ * (#3871). Waiting past the server's whole budget means the answer, or the
+ * server's own refusal, is what the writer sees.
+ */
+export const REFLECTION_TIMEOUT_MS = VAULT_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS;
+
+/**
  * Typed failure for {@link journal.transcribePage}. PRIVACY: the message is a
  * static per-`kind` string and never interpolates the base64 image payload or
  * the request body, so it is safe to log or surface. The originating error is
@@ -2899,6 +2924,7 @@ export const resonance = {
       method: 'POST',
       token,
       headers: byokHeaders(apiKey),
+      timeoutMs: REFLECTION_TIMEOUT_MS,
       schema: resonanceResponseSchema as unknown as z.ZodType<ResonanceResponse>,
     });
   },
@@ -2933,6 +2959,7 @@ export const resonance = {
       method: 'POST',
       token,
       headers: byokHeaders(apiKey),
+      timeoutMs: REFLECTION_TIMEOUT_MS,
       body:
         disclosedRoute === undefined
           ? { price_acknowledged: priceAcknowledged }
