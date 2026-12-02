@@ -5,7 +5,11 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { SEED_DOCUMENT_READ_TIMEOUT_MS } from '../readSeedDocument';
+import {
+  MANAGED_SEED_DOCUMENT_MAX_BYTES,
+  MAX_SEED_DOCUMENT_BYTES,
+  SEED_DOCUMENT_READ_TIMEOUT_MS,
+} from '../readSeedDocument';
 import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from '../seedCopy';
 import { EXPORT_PART_MAX_BYTES } from '../splitSeedExport';
 import { useSeedRun } from '../useSeedRun';
@@ -697,5 +701,113 @@ describe("asking about the owner's key (#3815)", () => {
 
     expect(askKeyConsent).toHaveBeenCalledTimes(1);
     expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+});
+
+describe('a managed Corpus, which takes smaller files (#3872)', () => {
+  const TWO_MB = 2 * 1024 * 1024;
+
+  function managedRefusal() {
+    return Promise.resolve({
+      ok: false,
+      status: 413,
+      json: () => Promise.resolve({ detail: 'managed_document_too_large' }),
+    });
+  }
+
+  test('a file past what it takes settles at once: never read, never sent', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('book.pdf'), size: TWO_MB }, asset('one.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['managed_too_large', 'ingested']);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).filename).toBe('one.md');
+    expect(mocked.__fileBase64).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file past the app cap is named for the managed limit, the one that binds', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('export.zip'), size: MAX_SEED_DOCUMENT_BYTES + 1 }],
+    });
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['managed_too_large']);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  test('a vault kept elsewhere still takes the same file whole, up to the app cap', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('book.pdf'), size: TWO_MB }],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['ingested']);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file at the device limit is sent, and a refusal from the server keeps its own row', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('essay.md'), size: MANAGED_SEED_DOCUMENT_MAX_BYTES }],
+    });
+    mockFetch.mockReturnValue(managedRefusal());
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(statuses(result.current.items)).toEqual(['managed_too_large']);
+  });
+
+  test('a large export picked in the browser is still offered to the splitter first', async () => {
+    setPlatform('web');
+    const conversations = Array.from({ length: 24 }, (_unused, index) => ({
+      id: `conv-${index}`,
+      mapping: { root: { text: noise(90_000, index + 1) } },
+    }));
+    const zip = storedZip([
+      { path: 'conversations.json', bytes: bytesOf(JSON.stringify(conversations)) },
+    ]);
+    expect(zip.length).toBeGreaterThan(MANAGED_SEED_DOCUMENT_MAX_BYTES);
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          ...asset('chatgpt-history.zip'),
+          size: zip.length,
+          file: fileOf(zip, 'chatgpt-history.zip'),
+        },
+      ],
+    });
+    mockFetch.mockImplementation(() => vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
+    expect(statuses(result.current.items)).toEqual(mockFetch.mock.calls.map(() => 'ingested'));
   });
 });

@@ -6,7 +6,11 @@ import * as FileSystem from 'expo-file-system';
 import React from 'react';
 import { Platform } from 'react-native';
 
-import { MAX_SEED_DOCUMENT_LABEL, SEED_DOCUMENT_READ_TIMEOUT_MS } from '../readSeedDocument';
+import {
+  MANAGED_SEED_DOCUMENT_LABEL,
+  MAX_SEED_DOCUMENT_LABEL,
+  SEED_DOCUMENT_READ_TIMEOUT_MS,
+} from '../readSeedDocument';
 import {
   SEED_CHOOSE_LABEL,
   SEED_CONSENT_LINK_LABEL,
@@ -836,5 +840,48 @@ describe('the ones that did not go over (#3556)', () => {
     });
 
     expect(getByTestId('seed-item-status-seed-0').props.children).toBe(SEED_STATUS_LINES.ingested);
+  });
+});
+
+describe('a managed Corpus (#3872)', () => {
+  test('a file past what it takes says so at once and is never sent', async () => {
+    mockVaultConnectionFetch.mockImplementation(() => vaultConnectionReply(true, null, 'managed'));
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('book.pdf', 2 * 1024 * 1024)],
+    });
+    const { getByTestId, getByText } = render(<SeedCorpusScreen />);
+    await waitFor(() => {
+      expect(mockVaultConnectionFetch).toHaveBeenCalled();
+    });
+    await act(async () => undefined);
+
+    await chooseFiles(getByTestId);
+
+    await waitFor(() => {
+      expect(getByText(SEED_STATUS_LINES.managed_too_large)).toBeTruthy();
+    });
+    expect(SEED_STATUS_LINES.managed_too_large).toContain(MANAGED_SEED_DOCUMENT_LABEL);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mocked.__fileBase64).not.toHaveBeenCalled();
+  });
+
+  test('the same file goes over to a vault kept at its own address', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('book.pdf', 2 * 1024 * 1024)],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { getByTestId } = render(<SeedCorpusScreen />);
+    await waitFor(() => {
+      expect(mockVaultConnectionFetch).toHaveBeenCalled();
+    });
+    await act(async () => undefined);
+
+    await chooseFiles(getByTestId);
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

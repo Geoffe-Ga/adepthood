@@ -38,6 +38,26 @@ export const MAX_SEED_DOCUMENT_LABEL = '10 MB';
  */
 export const MANAGED_SEED_DOCUMENT_LABEL = '750 KB';
 
+/**
+ * The whole-request ceiling a managed vault's transport enforces, in bytes:
+ * the backend's `MANAGED_UPLOAD_BODY_BYTES`, kept honest by the drift test
+ * beside the export splitter rather than by a comment.
+ */
+export const MANAGED_REQUEST_CEILING_BYTES = 1024 * 1024;
+
+/** Base64 spends four characters on every three bytes. */
+const BASE64_CHARS_PER_GROUP = 4;
+const BASE64_BYTES_PER_GROUP = 3;
+
+/**
+ * The largest document this device sends a managed vault (#3872): past it the
+ * base64 alone overflows {@link MANAGED_REQUEST_CEILING_BYTES}, so the request
+ * cannot succeed and is refused before a byte is read. Anything at or below it
+ * is sent, and the server, which measures the whole request, stays the judge.
+ */
+export const MANAGED_SEED_DOCUMENT_MAX_BYTES =
+  (MANAGED_REQUEST_CEILING_BYTES / BASE64_CHARS_PER_GROUP) * BASE64_BYTES_PER_GROUP;
+
 /** A browser read must settle while the screen is still actionable. */
 export const SEED_DOCUMENT_READ_TIMEOUT_MS = 10_000;
 

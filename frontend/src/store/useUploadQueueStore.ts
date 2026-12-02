@@ -130,11 +130,14 @@ export interface UploadQueueState {
    * Queue documents as a new batch at `tier`; resolves when all of them settle.
    * `useKey` is the owner's answer about their key, for a batch that starts a
    * new run; a batch that joins the run going keeps that run's answer.
+   * `managedVault` says the account's vault is a managed one, which takes far
+   * smaller documents, so one past its limit settles before it is read (#3872).
    */
   enqueue: (
     _documents: readonly PickedDocument[],
     _tier: JournalClassification,
     _useKey?: boolean,
+    _managedVault?: boolean,
   ) => Promise<void>;
   /** Send again the held documents among `ids`; nothing while the queue is going. */
   retry: (_ids: readonly string[]) => Promise<void>;
@@ -408,10 +411,11 @@ async function enqueueDocuments(
   documents: readonly PickedDocument[],
   tier: JournalClassification,
   useKey = false,
+  managedVault = false,
 ): Promise<void> {
   if (documents.length === 0) return;
   const rt = runtime;
-  const queued = toQueuedDocuments(documents, rt.minted, tier);
+  const queued = toQueuedDocuments(documents, rt.minted, tier, managedVault);
   rt.minted += queued.length;
   const ids = queued.map((item) => item.entry.id);
   const batch: SeedBatch = {

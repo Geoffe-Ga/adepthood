@@ -401,12 +401,14 @@ const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): Re
 function SeedCorpusScreen(): React.JSX.Element {
   // Asked once before a new upload run starts, when a saved key could pay (#3815).
   const keyConsent = useKeyConsent('upload');
-  const run = useSeedRun({ askKeyConsent: keyConsent.ask });
+  const { state: vault } = useVaultConnectionState();
+  // A managed vault takes far smaller documents, so the run refuses one past
+  // its limit before reading it (#3872).
+  const run = useSeedRun({ askKeyConsent: keyConsent.ask, managedVault: vault.kind === 'managed' });
   const folder = useSeedFolder(run.sendDocuments);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const openConsent = useCallback(() => navigation.navigate('CorpusConsent'), [navigation]);
   const openVault = useCallback(() => navigation.navigate('VaultSettings'), [navigation]);
-  const { state: vault } = useVaultConnectionState();
   return (
     <ScreenScaffold scroll testID="seed-corpus-screen">
       {vaultComesFirst(vault) ? (
