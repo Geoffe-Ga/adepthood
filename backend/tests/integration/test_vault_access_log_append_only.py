@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from models.journal_entry import VAULT_DESTINATION_WIDTH
 from models.user import User
 from models.vault_access_row import VaultAccessRow
 from services.vault_access_erasure import as_vault_access_eraser
@@ -35,7 +36,7 @@ async def _account_with_one_row(session: AsyncSession) -> int:
     session.add(
         VaultAccessRow(
             user_id=user.id,
-            destination="d" * 64,
+            destination="d" * VAULT_DESTINATION_WIDTH,
             seq=1,
             at=datetime(2026, 11, 30, 9, 14, 3, tzinfo=UTC),
             consumer="adepthood",
