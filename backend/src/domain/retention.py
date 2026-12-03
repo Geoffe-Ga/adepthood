@@ -636,6 +636,12 @@ RETENTION: Mapping[str, RetentionRule] = {
     ),
     "vaultbulkimportrun": until_account_deletion("Content-free bulk upload pass progress."),
     "vaultpipelinefollowup": until_account_deletion("Content-free scheduling marker."),
+    "vaultaccesschainbreak": until_account_deletion(
+        "Content-free notes that the vault's access log stopped continuing the app's copy."
+    ),
+    "vaultaccessrow": until_account_deletion(
+        "The append-only copy of the account's vault access log, kept for its owner."
+    ),
     "vaultpipelinerun": until_account_deletion("Content-free vault pipeline progress."),
     "vaultteardownreceipt": nightly(
         conditional(

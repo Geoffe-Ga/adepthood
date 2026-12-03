@@ -45,6 +45,7 @@ from http import HTTPStatus
 from typing import Final, NoReturn, Protocol
 from uuid import UUID
 
+from domain.vault_access_log import CreekVaultAccessLogClient
 from domain.vault_export import VaultExportPage
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import (
@@ -124,6 +125,10 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    `praxis` and lists 0.49 (`PRAXIS_PAGES_SINCE_MINOR`); any other vault is
 #    asked nothing and Your Corpus keeps its praxis count alone.
 #    `tests/test_creek_contract_0_49_praxis.py` pins it.
+#    The access-log read (`GET /v1/access-log`, Creek-Vault#2210/#2213, #3886)
+#    declares 0.54 to a vault listing it and 0.53 otherwise, only to a vault that
+#    advertises `access-log`; `tests/test_creek_contract_0_53_access_log.py`
+#    pins it.
 CONTRACT_VERSION = "0.22.0"
 
 
@@ -163,7 +168,11 @@ class CreekCapability(enum.StrEnum):
     0.27) is the owner's paged export of everything the vault holds of theirs,
     which "Export my data" hands back to a managed-vault writer (#3579).
     ``PRAXIS`` (contract 0.49) is the writer's ``04-Praxis`` pages, listed and
-    opened on Your Corpus (#3908).
+    opened on Your Corpus (#3908). ``ACCESS_LOG`` (contract 0.53, with
+    operator-grant reasons from 0.54) is the vault's content-free, separately
+    chained record of every call that reached it, which the app copies into
+    its own append-only table and shows the writer as "Who has read your
+    Corpus" (#3886).
     """
 
     HANDSHAKE = "creek.handshake"
@@ -182,6 +191,7 @@ class CreekCapability(enum.StrEnum):
     READING_RECOMMENDATIONS = "creek.reading_recommendations"
     EXPORT = "creek.export"
     PRAXIS = "creek.praxis"
+    ACCESS_LOG = "creek.access_log"
 
 
 class VaultTierCeiling(enum.StrEnum):
@@ -1738,6 +1748,7 @@ class CreekVaultPipelineClient(
     CreekVaultExportClient,
     CreekVaultPipelineStatusClient,
     CreekVaultPraxisClient,
+    CreekVaultAccessLogClient,
     Protocol,
 ):
     """The whole per-request surface: every narrower client, plus pipeline polling.

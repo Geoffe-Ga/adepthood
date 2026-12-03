@@ -33,6 +33,7 @@ from domain.creek_vault import (
     VaultLinkStage,
     VaultPipelineJob,
 )
+from domain.vault_access_log import VaultAccessPage
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from routers import journal as journal_router
@@ -76,6 +77,10 @@ class NoPipelineVaultDouble:
     async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
         """Refuse, as a vault predating contract 0.49's praxis reads does."""
         raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def access_log(self, _after: int, _limit: int, /) -> VaultAccessPage:
+        """Refuse, as a vault predating contract 0.53's access log does."""
+        raise CreekCapabilityUnsupportedError("the access log is not served by this double")
 
     async def link_corpus(self, _stage: VaultLinkStage, /) -> VaultLinkPass | VaultPipelineJob:
         """Raise: this double was not built to run a linker stage.

@@ -794,6 +794,39 @@ WHERE table_name = 'walletaudit' AND grantee = 'adepthood';
 Issue #272 tracks the decision to keep this as a deploy-time recipe rather
 than a migration.
 
+## Vault Access Log Copy (Append-Only)
+
+`vaultaccessrow` is the app's copy of each vault's content-free access log
+(#3886): the record a writer is promised the app cannot quietly rewrite.
+Unlike `walletaudit`, its append-only lock **is** in the migration
+(`f2b8d4a6c1e9`), written role-agnostically:
+
+- it revokes `UPDATE`, `DELETE` and `TRUNCATE` on the table from the
+  migrating role (`CURRENT_USER`, whatever it is named);
+- it creates the `NOLOGIN` role `vault_access_eraser`, grants it `SELECT` and
+  `DELETE` on the table, and makes the migrating role a member;
+- it installs a trigger that refuses every `UPDATE`, and every `DELETE` not
+  made as `vault_access_eraser`. A superuser bypasses privileges but not the
+  trigger.
+
+Account deletion is the one sanctioned removal: it runs `SET LOCAL ROLE
+vault_access_eraser` for its one `DELETE` on the table and `RESET ROLE`
+straight after. Creating the role needs `CREATEROLE` (or a superuser). If the
+deploy role has neither, create the role once before deploying, as an owner:
+
+```sql
+CREATE ROLE vault_access_eraser NOLOGIN;
+```
+
+Otherwise the upgrade stops with that instruction rather than leaving the
+table writable. Verify after deploy:
+
+```sql
+SELECT privilege_type FROM information_schema.role_table_grants
+WHERE table_name = 'vaultaccessrow' AND grantee = current_user;
+-- Expect INSERT, SELECT (and REFERENCES / TRIGGER) -- no UPDATE, DELETE or TRUNCATE.
+```
+
 ## Journal Encryption at Rest
 
 Journal text is encrypted in the database columns with Fernet keys read from

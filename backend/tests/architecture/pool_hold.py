@@ -163,6 +163,7 @@ DIAL_METHODS: Mapping[str, str] = {
     "export_page": "domain.creek_vault.CreekVaultExportClient",
     "list_praxis": "domain.vault_praxis.CreekVaultPraxisClient",
     "get_praxis": "domain.vault_praxis.CreekVaultPraxisClient",
+    "access_log": "domain.vault_access_log.CreekVaultAccessLogClient",
     "reflect": "domain.creek_vault.CreekVaultClient",
     "recommend_reading": "domain.reading_recommendations.ReadingRecommendationClient",
     "wheel": "domain.creek_vault.CreekVaultClient",

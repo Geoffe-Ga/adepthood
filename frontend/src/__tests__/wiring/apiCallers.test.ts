@@ -30,6 +30,8 @@ const CALLER_ALLOWLIST: Record<string, string> = {
     "No screen calls it (#2898): submit's 201 is Zod-validated as the receipt the reporter shows, so a second read would add a round trip whose failure could misreport a stored report. It stays because the journey ledger requires GET /feedback/{public_id}/receipt to be issuable from this module, and the feedback-composer browser spec resolves a reference through it.",
   'auth.refresh':
     'The raw POST /auth/refresh, kept for the session-lifetime e2e spec, which rotates an explicit token and then proves the server refuses the one rotated away. Production refreshes go through refreshSessionToken (#3034), whose coalescer must be the only caller so a token the client knows was revoked is never refreshed again.',
+  'vault.agentActivity':
+    "No screen calls it since #3886: Settings shows Who has read your Corpus (vault.accessLog), which absorbed the recent-activity list. It stays because the journey ledger's vault.agent-activity-recent requires GET /vault/agents/activity to be issuable from this module, and that journey's e2e spec drives the live route through it.",
   idempotencyKey:
     'Called inside the API layer to key suggestion-accept, invitation-dismiss and return-start; exported for unit coverage, and its caller-supplied seam on the habit check-in wrapper is still unadopted by any screen.',
 };

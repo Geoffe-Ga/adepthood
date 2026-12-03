@@ -27,9 +27,10 @@
  * names one. Its public agent address is separate from a managed vault's
  * private ``/v1`` address; when the public address cannot be confirmed, say so plainly.
  *
- * The recent-activity list (#3535), ``AgentActivityList``, renders beneath the
- * agent rows, inside this section, and says its times through the same
- * ``connectedAgents`` helper the rows' "Last used" line does.
+ * What agents asked the vault for is no longer listed here: "Who has read
+ * your Corpus" (#3886, ``CorpusReadersList``), beneath this section on the
+ * same screen, absorbed the recent-activity list (#3535) and names agents
+ * among every other reader.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -41,7 +42,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import AgentActivityList from './AgentActivityList';
 import {
   AGENTS_ADDRESS_COPIED,
   AGENTS_ADDRESS_COPY,
@@ -408,7 +408,6 @@ const ConnectedAgentsSection = ({
         <Text style={[t.body, styles.muted]}>{AGENTS_MANAGED_ADDRESS_UNAVAILABLE}</Text>
       ) : null}
       <AgentRows controller={controller} addressUnavailable={addressUnavailable} />
-      <AgentActivityList />
       <SettingsFeedbackBanner
         idPrefix="vault-agents"
         error={controller.feedback.error}

@@ -75,7 +75,7 @@ jest.mock('@/api', () => {
 });
 
 import ChooseDepthsSection from '../ChooseDepthsSection';
-import SettingsHubScreen from '../SettingsHubScreen';
+import SanghaSection from '../SanghaSection';
 
 import { depthPreferences } from '@/api';
 import type { DepthPreferences } from '@/api';
@@ -97,9 +97,23 @@ beforeEach(() => {
   useDepthPreferencesStore.setState({ ...ALL_ON });
 });
 
+/**
+ * The two sections the switches and the Sangha door live in, rendered without
+ * the rest of the hub. That the hub places them is pinned by
+ * ``SettingsHubScreen.test.tsx``; here the wire from switch to door is the
+ * subject, and every other hub section only added work -- under a loaded
+ * machine, enough to run this test past Jest's five-second test budget.
+ */
+const DepthsAndSangha = (): React.JSX.Element => (
+  <>
+    <ChooseDepthsSection />
+    <SanghaSection />
+  </>
+);
+
 describe('the Sangha switch and the Digital Sangha door', () => {
   it('turning Sangha off closes the door, and turning it back on reopens it', async () => {
-    const { getByTestId, queryByTestId } = render(<SettingsHubScreen />);
+    const { getByTestId, queryByTestId } = render(<DepthsAndSangha />);
 
     expect(getByTestId('settings-group-sangha')).toBeTruthy();
     expect(getByTestId('settings-row-sangha-discord')).toBeTruthy();
@@ -152,7 +166,7 @@ describe('the ring switches and their drawer rows', () => {
 
 describe('every switch under Choose your depths', () => {
   it('maps to a destination — an unmapped switch is a dead control', () => {
-    const { getByTestId } = render(<SettingsHubScreen />);
+    const { getByTestId } = render(<ChooseDepthsSection />);
 
     const switches = within(getByTestId('settings-group-depths')).getAllByRole('switch');
 

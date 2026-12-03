@@ -158,6 +158,16 @@ import { fileURLToPath } from 'node:url';
  * published `403 privacy_refused` cell. A read declaring any other minor is a
  * 409. `POST /__lane/withdraw-praxis` restores the default.
  *
+ * `GET /v1/access-log` (contracts 0.53/0.54, Creek-Vault#2210/#2213, #3886) is
+ * opt-in too: by default `access-log` is not advertised and neither minor is
+ * listed. `POST /__lane/advertise-access-log` names it, lists 0.53 and 0.54,
+ * and serves Creek's published `access-log` success cell (read verbatim from
+ * the vendored 0.54 slice): four chained rows, the last under an operator
+ * grant, paged by `after` and `limit`. `POST /__lane/rewrite-access-log` then
+ * serves the same log with row 2 removed and every later row re-chained -- a
+ * history rewritten after it was copied. A read declaring a minor below 0.53
+ * is a 409. `POST /__lane/withdraw-access-log` restores the default.
+ *
  * `POST /__lane/refuse-journal-ingest` makes every journal PUT answer `503
  * temporarily_unavailable` and store nothing (the ledger records it with action
  * `refused`) until `POST /__lane/accept-journal-ingest`; the vault-bound sort
@@ -257,6 +267,10 @@ let ownVoiceServed = false;
 const PRAXIS_MINOR = '0.49';
 /** Whether this vault names `praxis`, lists 0.49 and answers `GET /v1/praxis`. */
 let praxisServed = false;
+/** The minors of Creek's access log (contracts 0.53/0.54, #3886). */
+const ACCESS_LOG_MINORS = ['0.53', '0.54'];
+/** Whether this vault names `access-log`, lists 0.53/0.54 and serves its log; and how. */
+let accessLogMode = 'absent';
 const CONTRACT_HEADER = 'x-creek-contract-version';
 const CEILING_HEADER = 'x-creek-tier-ceiling';
 
@@ -346,6 +360,19 @@ function praxisCell(name) {
   );
 }
 const PRAXIS_SUCCESS = praxisCell('success');
+
+/** Creek's published `access-log` success cell (0.54, #3886), verbatim. */
+const ACCESS_LOG_SUCCESS = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../backend/tests/fixtures/creek_access_log_v054/examples/access-log/success.json',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  ),
+);
 const PRAXIS_REFUSAL = praxisCell('refusal');
 /** The body a page read answers; a lane sentinel, so no writer prose is ever held here. */
 const LANE_PRAXIS_MARKDOWN =
@@ -692,13 +719,15 @@ function capabilities(response) {
     .concat(pipelineStatusServed ? [PIPELINE_STATUS_MINOR, PIPELINE_TOTALS_MINOR] : [])
     .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR, PRAXIS_BY_MODEL_MINOR] : [])
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
-    .concat(praxisServed ? [PRAXIS_MINOR] : []);
+    .concat(praxisServed ? [PRAXIS_MINOR] : [])
+    .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
       .concat(pipelineAdvertised ? ['pipeline'] : [])
       .concat(readingsAdvertised ? ['reading-recommendations'] : [])
       .concat(exportMode === 'absent' ? [] : ['export'])
-      .concat(praxisServed ? ['praxis'] : []),
+      .concat(praxisServed ? ['praxis'] : [])
+      .concat(accessLogMode === 'absent' ? [] : ['access-log']),
     contract_minor: readingsAdvertised ? READING_MINOR : CONTRACT_MINOR,
     contract_version: readingsAdvertised ? '0.25.0' : CONTRACT_VERSION,
     ...(readingsAdvertised ? { keyless_inference: true } : {}),
@@ -1613,6 +1642,66 @@ function praxisRead(request, response, praxisId) {
   });
 }
 
+/** Creek's canonical line for one access-log row: sorted keys, no whitespace, ASCII. */
+function accessLine(row) {
+  const sorted = Object.fromEntries(
+    Object.keys(row)
+      .sort()
+      .map((key) => [key, row[key]]),
+  );
+  return JSON.stringify(sorted).replace(
+    /[^\x20-\x7e]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/** The log as served: the published rows, or them with row 2 removed and re-chained. */
+function accessRows() {
+  const published = ACCESS_LOG_SUCCESS.rows;
+  if (accessLogMode !== 'rewritten') return published;
+  const rows = [];
+  let prev = '0'.repeat(64);
+  for (const row of published.filter((candidate) => candidate.seq !== 2)) {
+    const next = { ...row, seq: rows.length + 1, prev };
+    rows.push(next);
+    prev = createHash('sha256').update(accessLine(next), 'utf8').digest('hex');
+  }
+  return rows;
+}
+
+/** `GET /v1/access-log` (0.53/0.54): one page after `after`, and the whole log's head. */
+function accessLogRead(request, response, url) {
+  request.resume();
+  const declared = request.headers[CONTRACT_HEADER] ?? null;
+  received.push({
+    method: 'GET',
+    path: '/v1/access-log',
+    externalId: null,
+    tier: null,
+    declared,
+    ceiling: request.headers[CEILING_HEADER] ?? null,
+  });
+  if (accessLogMode === 'absent' || !ACCESS_LOG_MINORS.includes(declared)) {
+    refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
+    return;
+  }
+  const after = Number(url.searchParams.get('after') ?? '0');
+  const limit = Number(url.searchParams.get('limit') ?? '100');
+  const rows = accessRows();
+  const last = rows.at(-1);
+  send(response, HTTP_OK, {
+    head: {
+      hash:
+        last === undefined
+          ? '0'.repeat(64)
+          : createHash('sha256').update(accessLine(last), 'utf8').digest('hex'),
+      seq: last === undefined ? 0 : last.seq,
+    },
+    rows: rows.filter((row) => row.seq > after).slice(0, limit),
+    status: 'ok',
+  });
+}
+
 /** Serve one authorised `/v1` call, or say this vault has no such route. */
 async function capability(request, response, pathname) {
   if (request.method === 'POST' && pathname === '/v1/reading-recommendations') {
@@ -1640,6 +1729,10 @@ async function capability(request, response, pathname) {
       response,
       praxisMatch[1] === undefined ? null : decodeURIComponent(praxisMatch[1]),
     );
+    return;
+  }
+  if (request.method === 'GET' && pathname === '/v1/access-log') {
+    accessLogRead(request, response, new URL(request.url ?? '/', 'http://localhost'));
     return;
   }
   if (request.method === 'GET' && pathname === '/v1/agent-activity') {
@@ -1783,6 +1876,17 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       praxisServed = pathname === '/__lane/advertise-praxis';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    const accessLogControls = {
+      '/__lane/advertise-access-log': 'published',
+      '/__lane/rewrite-access-log': 'rewritten',
+      '/__lane/withdraw-access-log': 'absent',
+    };
+    if (request.method === 'POST' && Object.hasOwn(accessLogControls, pathname)) {
+      request.resume();
+      accessLogMode = accessLogControls[pathname];
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

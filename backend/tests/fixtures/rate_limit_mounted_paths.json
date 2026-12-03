@@ -157,6 +157,7 @@
   "/users/me/export/vault",
   "/users/me/timezone",
   "/v1/energy/plan",
+  "/vault/access-log",
   "/vault/activation",
   "/vault/activation/recover",
   "/vault/activation/retry",

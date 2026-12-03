@@ -593,6 +593,16 @@ MANIFEST: Mapping[str, ExportRule] = {
         "produced are in the account's Corpus, whose contents "
         "GET /users/me/export/vault exports.",
     ),
+    "vaultaccesschainbreak": Omitted(
+        "Content-free notes that your Corpus's own access record stopped "
+        "continuing the app's copy of it. You see them in Settings; they hold no "
+        "writing.",
+    ),
+    "vaultaccessrow": Omitted(
+        "The app's copy of who reached the account's Corpus and when: audit "
+        "stamps, tool names and digests, never writing. The owner reads it in "
+        "Settings under Who has read your Corpus.",
+    ),
     "vaultpipelinefollowup": Omitted(
         "Content-free scheduling state saying newer writing in the Corpus needs one "
         "post-snapshot classification pass. It is application housekeeping, "

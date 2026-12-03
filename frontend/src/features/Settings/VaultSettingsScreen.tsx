@@ -61,6 +61,7 @@ import {
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 
 import ConnectedAgentsSection from './ConnectedAgentsSection';
+import CorpusReadersList from './CorpusReadersList';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
 import { SettingsFeedbackBanner } from './shared/SettingsFeedbackBanner';
 import {
@@ -1023,6 +1024,11 @@ const VaultConfirmDialog = ({ controller }: { controller: VaultController }): Re
   );
 };
 
+/** Whether the account has a vault whose readers there could be a record of (#3886). */
+function hasAVault(state: VaultConnectionState): boolean {
+  return state.kind === 'managed' || state.kind === 'deployment' || state.kind === 'connected';
+}
+
 const VaultSettingsScreen = ({
   navigation,
 }: {
@@ -1045,6 +1051,7 @@ const VaultSettingsScreen = ({
             managedActivation={managedActivation}
           />
           <ConnectedAgentsSection vault={controller.state} />
+          {hasAVault(controller.state) ? <CorpusReadersList /> : null}
         </>
       )}
       <VaultConfirmDialog controller={controller} />

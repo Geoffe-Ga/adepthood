@@ -80,7 +80,7 @@ DEFAULT_ACTIVITY_LIMIT: Final = 50
 
 
 @dataclass(frozen=True)
-class _Attribution:
+class Attribution:
     """Every stamp this account can place, and the words each one earns."""
 
     by_stamp: Mapping[str, str]
@@ -108,7 +108,7 @@ async def _grant_names(session: AsyncSession, user_id: int) -> dict[str, str]:
     return {grant.client_id: _grant_name(grant, client) for grant, client in result.all()}
 
 
-async def _attribution(session: AsyncSession, user_id: int, secret: str) -> _Attribution:
+async def account_attribution(session: AsyncSession, user_id: int, secret: str) -> Attribution:
     """Build the stamp table, lowest precedence first so a later rule overrides.
 
     Committed before returning, so the pooled connection is given back before
@@ -124,7 +124,7 @@ async def _attribution(session: AsyncSession, user_id: int, secret: str) -> _Att
     if managed is not None:
         by_stamp[managed] = ACTIVITY_ADEPTHOOD_OR_AN_AGENT if grants else ACTIVITY_ADEPTHOOD
     by_stamp.update(grants)
-    return _Attribution(by_stamp=by_stamp)
+    return Attribution(by_stamp=by_stamp)
 
 
 async def _read(client: CreekVaultAgentActivityClient, limit: int) -> VaultAgentActivity | None:
@@ -143,7 +143,7 @@ async def _read(client: CreekVaultAgentActivityClient, limit: int) -> VaultAgent
         return None
 
 
-def _row(row: VaultAgentActivityRow, attribution: _Attribution) -> AgentActivityRowResponse:
+def _row(row: VaultAgentActivityRow, attribution: Attribution) -> AgentActivityRowResponse:
     """Re-project one vault row onto the four fields Settings renders."""
     return AgentActivityRowResponse(
         agent=attribution.agent_for(row.consumer),
@@ -167,7 +167,7 @@ async def read_agent_activity(
     from (:func:`services.oauth_tokens.derived_subject`); it is used to compute
     one stamp and goes nowhere else.
     """
-    attribution = await _attribution(session, user_id, secret)
+    attribution = await account_attribution(session, user_id, secret)
     activity = await _read(client, limit)
     if activity is None:
         return AgentActivityResponse(status=AgentActivityStatus.UNAVAILABLE, rows=[])

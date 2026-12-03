@@ -51,7 +51,6 @@ jest.mock('@/api', () => {
     vault: {
       agents: jest.fn(),
       revokeAgent: jest.fn(),
-      agentActivity: jest.fn(() => Promise.resolve({ status: 'ok', rows: [] })),
     },
   };
 });
@@ -400,22 +399,12 @@ describe('ConnectedAgentsSection — the address to give an agent', () => {
   });
 });
 
-describe('ConnectedAgentsSection — recent activity', () => {
-  test('renders what agents asked for beneath the agent rows, inside the section', async () => {
-    const { getByTestId, findByTestId } = await renderSection(CONNECTED);
+describe('ConnectedAgentsSection — no activity list of its own', () => {
+  test('leaves who read the Corpus to the screen beneath it', async () => {
+    const { getByTestId } = await renderSection(CONNECTED);
 
     const section = getByTestId('vault-agents-section');
-    await findByTestId('vault-activity-empty');
-    expect(within(section).getByTestId('vault-activity')).toBeTruthy();
-    expect(vault.agentActivity).toHaveBeenCalledTimes(1);
-  });
-
-  test('is not read for an account whose section stays out of the way', async () => {
-    mockAgents.mockResolvedValue([]);
-    const { queryByTestId } = render(<ConnectedAgentsSection vault={NONE} />);
-    await waitFor(() => expect(mockAgents).toHaveBeenCalled());
-
-    expect(queryByTestId('vault-activity')).toBeNull();
-    expect(vault.agentActivity).not.toHaveBeenCalled();
+    expect(within(section).queryByTestId('corpus-readers')).toBeNull();
+    expect(within(section).queryByTestId('vault-activity')).toBeNull();
   });
 });

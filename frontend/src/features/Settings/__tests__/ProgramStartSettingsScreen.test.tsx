@@ -12,6 +12,7 @@ import type { ProgramStartChangeOutcome } from '@/features/Habits/services/habit
 import type { ProgramStartOutcome } from '@/features/Program/programAnchor';
 import { useHabitStore } from '@/store/useHabitStore';
 import { useProgramStore } from '@/store/useProgramStore';
+import { settle } from '@/testing/asyncSettle';
 import { addDaysInTZ, todayInUserTZ } from '@/utils/dateUtils';
 
 jest.mock('@/context/AuthContext', () => ({ useAuth: jest.fn() }));
@@ -306,14 +307,17 @@ describe('ProgramStartSettingsScreen (#3097)', () => {
       );
       fireEvent.press(result.getByTestId('save-pending-pass-button'));
 
-      await waitFor(() =>
-        expect(result.getByTestId('current-program-start')).toHaveTextContent(
-          parseISODate(earlier).toLocaleDateString('en-US', {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          }),
-        ),
+      // Every mock in the save chain is already resolved, so settle -- not a
+      // waitFor on the new date. The store adopts the new day inside the POST,
+      // before the chain reaches the status line, so a waitFor on the date
+      // could pass on that intermediate render and leave the status unread.
+      await settle();
+      expect(result.getByTestId('current-program-start')).toHaveTextContent(
+        parseISODate(earlier).toLocaleDateString('en-US', {
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        }),
       );
       expect(mockCommitPassStart).toHaveBeenCalledWith(earlier, { tz: ZONE });
       expect(mockChangeProgramStart).not.toHaveBeenCalled();

@@ -91,6 +91,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # authorized transport, which they are handed; both routes dial before
         # they read the caller's rows, on a session the resolver committed.
         "services.creek_vault_praxis_wire",
+        # The access-log read (#3886) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # the ingest commits its read of the stored head before it dials.
+        "services.creek_vault_access_log_wire",
         # Reads a refused writer key off a reflection or letter response
         # (contract 0.28). It imports httpx for the response type alone and
         # never sends anything: the client hands it an answer already received.
@@ -170,6 +174,14 @@ _CLASSES_IMPLEMENTING = {
     "domain.vault_praxis.CreekVaultPraxisClient": frozenset(
         {
             "domain.vault_praxis.CreekVaultPraxisClient",
+            "domain.creek_vault.CreekVaultPipelineClient",
+            "services.creek_vault_client.HttpCreekVaultClient",
+            "services.creek_vault_client.LocalFallbackCreekVaultClient",
+        }
+    ),
+    "domain.vault_access_log.CreekVaultAccessLogClient": frozenset(
+        {
+            "domain.vault_access_log.CreekVaultAccessLogClient",
             "domain.creek_vault.CreekVaultPipelineClient",
             "services.creek_vault_client.HttpCreekVaultClient",
             "services.creek_vault_client.LocalFallbackCreekVaultClient",

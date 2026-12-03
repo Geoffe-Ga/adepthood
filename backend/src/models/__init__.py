@@ -62,6 +62,7 @@ from .user_depth_preferences import UserDepthPreferences
 from .user_practice import UserPractice
 from .user_ui_flags import UserUiFlags
 from .user_vault_config import UserVaultConfig
+from .vault_access_row import VaultAccessChainBreak, VaultAccessRow
 from .vault_activation import (
     VaultActivation,
     VaultActivationState,
@@ -143,6 +144,8 @@ __all__ = [
     "UserPractice",
     "UserUiFlags",
     "UserVaultConfig",
+    "VaultAccessChainBreak",
+    "VaultAccessRow",
     "VaultActivation",
     "VaultActivationState",
     "VaultBulkImportRun",

@@ -148,6 +148,11 @@ from domain.reading_recommendations import (
     ReadingRecommendation,
     ReadingRequest,
 )
+from domain.vault_access_log import (
+    ACCESS_LOG_SINCE_MINOR,
+    OPERATOR_GRANT_SINCE_MINOR,
+    VaultAccessPage,
+)
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import (
@@ -158,6 +163,7 @@ from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
+from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
 from services.creek_vault_call_errors import (
@@ -177,6 +183,7 @@ from services.creek_vault_journal_revision import (
     withdraw_url,
 )
 from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_minor
+from services.creek_vault_on_behalf_of import on_behalf_of_headers
 from services.creek_vault_payload import (
     _CALL_FAILED,
     _CREDENTIAL_REJECTED,
@@ -935,6 +942,13 @@ _EXPORT_CALL = _CallDepartures(
 
 # The two praxis reads (#3908): 0.49, on those calls alone.
 _PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
+
+# The access-log read (#3886), by the minor it declares: 0.54, whose grant rows
+# carry their reason, to a vault listing it, else 0.53.
+_ACCESS_LOG_CALLS: Final = {
+    minor: _CallDepartures(contract_minor=minor)
+    for minor in (OPERATOR_GRANT_SINCE_MINOR, ACCESS_LOG_SINCE_MINOR)
+}
 
 
 def _revisioned(revision: int | None) -> _CallDepartures:
@@ -1811,6 +1825,7 @@ class HttpCreekVaultClient:
         }
         if departures.contract_versioned:
             headers[_CONTRACT_VERSION_HEADER] = departures.contract_minor
+            headers.update(on_behalf_of_headers())
         headers.update(
             relay_headers(
                 spends_key=departures.forwards_provider_key, handshake=self._last_handshake
@@ -2826,6 +2841,22 @@ class HttpCreekVaultClient:
                 send, self._url, praxis_id, supported=supported, read_failure=_read_failure
             )
 
+    async def access_log(self, after: int, limit: int, /) -> VaultAccessPage:
+        """Read one page of the vault's access log (0.53/0.54, #3886); see its wire module."""
+        minor = access_log_minor(self._last_handshake)
+
+        async def send(
+            method: str, url: str, /, *, ceiling: WireTierCeiling, minor: str
+        ) -> httpx.Response:
+            return await self._authorized_request(
+                method, url, ceiling=ceiling, departures=_ACCESS_LOG_CALLS[minor]
+            )
+
+        with _CountingOutcome(CreekCapability.ACCESS_LOG):
+            return await read_access_log(
+                send, self._url, (after, limit), minor=minor, read_failure=_read_failure
+            )
+
 
 class LocalFallbackCreekVaultClient:
     """The no-vault :class:`CreekVaultClient`: local pipeline stays authoritative.
@@ -2960,6 +2991,11 @@ class LocalFallbackCreekVaultClient:
         """Raise: there is no vault whose Praxis page could be opened (#3908)."""
         record_vault_outcome(self._outcome, CreekCapability.PRAXIS)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.PRAXIS))
+
+    async def access_log(self, _after: int, _limit: int, /) -> VaultAccessPage:
+        """Raise: there is no vault whose access log could be read (#3886)."""
+        record_vault_outcome(self._outcome, CreekCapability.ACCESS_LOG)
+        raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.ACCESS_LOG))
 
     async def classify_journal_entries(
         self, _entry_ids: Sequence[int], /

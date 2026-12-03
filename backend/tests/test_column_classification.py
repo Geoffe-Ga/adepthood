@@ -106,6 +106,15 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "journalwithdrawalobligation.destination",
             "vaultteardownreceipt.creek_job_id",
             "voicedraftretraction.destination",
+            # The vault access-log copy (#3886): the vault's fingerprint, the
+            # chain's two digests of the published fields, an agent's client id
+            # or the app's stamp, and the opaque session id the app asserted.
+            "vaultaccesschainbreak.destination",
+            "vaultaccessrow.consumer",
+            "vaultaccessrow.destination",
+            "vaultaccessrow.hash",
+            "vaultaccessrow.on_behalf_of",
+            "vaultaccessrow.prev",
         }
     ),
     # Enum states and other closed vocabularies the code chooses from. Reading
@@ -191,6 +200,10 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "journalwithdrawalobligation.state",
             "vaultteardownreceipt.state",
             "voicedraftretraction.state",
+            # Creek's closed access-log vocabularies and its tool names (#3886).
+            "vaultaccessrow.operator_reason",
+            "vaultaccessrow.outcome",
+            "vaultaccessrow.tool",
             "walletaudit.bucket",
             "walletaudit.reason",
         }
