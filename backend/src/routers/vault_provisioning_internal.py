@@ -107,6 +107,9 @@ class _FleetAlertKind(StrEnum):
     PROVIDER_CREDENTIAL_EXPIRING = "provider_credential_expiring"
     # Creek #1866: the Fly Machines API refused the org token (401/403).
     PROVIDER_CREDENTIAL_REJECTED = "provider_credential_rejected"
+    # Creek #2195: the Fly Machines API could not be reached (timeout or
+    # transport failure), once per outage episode rather than once per pass.
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
     # Creek #2039 (#1896): the attesting Privatemode pool, seen from one vault.
     # Registered in Creek's AlertKind ahead of any delivery path.
     POOL_ATTESTATION_FAILED = "pool_attestation_failed"
@@ -186,6 +189,10 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
     ),
     _FleetAlertKind.PROVIDER_CREDENTIAL_REJECTED: (
         "Fly refused the org token, so the pilot is degraded now. Replace the token."
+    ),
+    _FleetAlertKind.PROVIDER_UNAVAILABLE: (
+        "The Fly API could not be reached for a fleet pass. Vaults keep serving"
+        " and the pass retries; check Fly's status if health stays failed."
     ),
     _FleetAlertKind.STUCK_DELETION: (
         "A vault deletion has gone unconfirmed past its bound. Reconcile retries"
