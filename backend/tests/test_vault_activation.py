@@ -84,6 +84,7 @@ _CREEK_ALERT_KINDS = frozenset(
         "pool_admin_key_near_expiry",
         "provider_credential_expiring",
         "provider_credential_rejected",
+        "provider_unavailable",
         "pool_attestation_failed",
         "pool_credential_rejected",
         "pool_admission_refused",
