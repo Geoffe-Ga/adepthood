@@ -25,7 +25,7 @@ import { fundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import { optimisticRemove } from './optimisticRemove';
 
-import { completionSuggestions, resonance } from '@/api';
+import { ApiTimeoutError, completionSuggestions, resonance } from '@/api';
 import type {
   CareResponse,
   CheckInResult,
@@ -66,6 +66,16 @@ export type PassFlushResult = number | null | typeof PAGE_NOT_SAVED;
  */
 export const UNSAVED_PAGE_MESSAGE =
   "Your latest words haven't saved yet, so resonance would read an older copy. Once they save, ask again — nothing was spent.";
+
+/**
+ * The margin's answer when the phone stopped waiting on a pass (#3915, ADR 0012).
+ * The server does not stop with it: a pass the phone gave up on still runs, and
+ * any notes it saves are what its charge pays for. They are read back at once
+ * and on every open of the entry, so the line promises them rather than asking
+ * for a second pass that would be charged on its own.
+ */
+export const LATE_REFLECTION_MESSAGE =
+  'This reflection is taking longer than usual. If it finishes, its notes will appear in the margin, here or the next time you open this entry.';
 
 const completionsCheckedAfterResonanceError = (reason: string, retryInvited: boolean): string =>
   retryInvited
@@ -501,6 +511,7 @@ interface GeneratePassDeps {
 }
 
 interface PassFailureContext {
+  setMarginalia: Dispatch<SetStateAction<Marginalia[]>>;
   mergeFromGenerate: (_incoming: CompletionSuggestion[]) => void;
   reportPassError: (_message: string) => void;
   isCurrent: () => boolean;
@@ -555,6 +566,33 @@ async function reportPassFailure(
   }
 }
 
+function timedOut(error: unknown): boolean {
+  // A suite that mocks ``@/api`` wholesale leaves the class undefined, and
+  // ``instanceof undefined`` throws, so the name is the fallback check.
+  if (ApiTimeoutError && error instanceof ApiTimeoutError) return true;
+  return error instanceof Error && error.name === 'ApiTimeoutError';
+}
+
+/**
+ * Read back what a pass the phone gave up on has saved so far (#3915).
+ *
+ * The server's own pass checks for completed habits too, so its offers are read
+ * back with its notes rather than asked for again. A read that fails leaves the
+ * margin as it is: the next open of the entry reads it again.
+ */
+async function readBackLatePass(entryId: number, deps: PassFailureContext): Promise<void> {
+  const [notes, offers] = await Promise.allSettled([
+    resonance.list(entryId),
+    completionSuggestions.list(entryId),
+  ]);
+  if (!deps.isCurrent()) return;
+  if (notes.status === 'fulfilled') {
+    deps.setMarginalia((prev) => mergeByIdSorted(prev, notes.value.items));
+  }
+  if (offers.status === 'fulfilled') deps.mergeFromGenerate(offers.value.items);
+  deps.reportPassError(LATE_REFLECTION_MESSAGE);
+}
+
 async function settlePassFailure(
   error: unknown,
   entryId: number | null,
@@ -563,6 +601,11 @@ async function settlePassFailure(
   // Nothing was refused that the writer must hear about: the gate discloses
   // the price that now applies before anything else is asked.
   if (paymentUnconfirmed(error)) return 'payment_unconfirmed';
+  // The phone stopped waiting; the server did not. Deliver late (ADR 0012).
+  if (timedOut(error) && entryId != null) {
+    await readBackLatePass(entryId, deps);
+    return 'failed';
+  }
   const funding = fundingOutcome(error);
   const failure = reportPassFailure(entryId, formatApiError(error), {
     ...deps,
@@ -649,6 +692,7 @@ function usePassRunner(deps: GeneratePassDeps): {
         return 'completed';
       } catch (err) {
         return settlePassFailure(err, pass.detectOnFailure ? entryId : null, {
+          setMarginalia,
           mergeFromGenerate,
           reportPassError,
           isCurrent: () => generationRef.current === generation,
