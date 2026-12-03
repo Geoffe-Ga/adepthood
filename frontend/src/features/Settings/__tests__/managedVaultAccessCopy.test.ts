@@ -9,11 +9,7 @@ import {
   managedStorageLimit,
 } from '../managedVaultAccessCopy';
 
-import {
-  MANAGED_VAULT_SURFACES,
-  bannedPhrasesIn,
-  shownStrings,
-} from '@/testing/managedVaultCopyBans';
+import { MANAGED_VAULT_SURFACES, bannedPhrasesIn, shownStrings } from './managedVaultCopyBans';
 
 const OWN_STORAGE = 'If you need storage that nobody else runs, connect storage you run yourself.';
 

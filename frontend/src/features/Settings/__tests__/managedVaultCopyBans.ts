@@ -31,7 +31,7 @@ export function bannedPhrasesIn(text: string): string[] {
   return MANAGED_VAULT_BANNED_PHRASES.filter((phrase) => folded.includes(phrase));
 }
 
-const SRC = path.resolve(__dirname, '..');
+const SRC = path.resolve(__dirname, '..', '..', '..');
 
 /**
  * Every source file that says something about who can read a managed vault,
