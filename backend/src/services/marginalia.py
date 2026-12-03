@@ -16,6 +16,7 @@ passing both bodies by keyword so the two strings cannot be silently swapped.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
@@ -38,6 +39,7 @@ from models.marginalia import (
 from models.promoted_quote import PromotedQuote
 from services.botmason import (
     STUB_PROVIDER_NAME,
+    LLMProviderError,
     LLMResponse,
     generate_response,
     provider_for_api_key,
@@ -71,6 +73,29 @@ RESONANCE_SYSTEM_PROMPT = (
 )
 
 
+# How long one pass may spend at the app provider, every dial and every retry
+# included, counted from its first dial (#3916). A pass dials up to three times
+# (the reading, its one re-ask, completion detection) and each dial may retry
+# twice at up to 30 s an attempt, so uncapped the provider path could run for
+# minutes while the phone gave up at ``REFLECTION_TIMEOUT_MS``. It matches the
+# vault's own deadline for the same reflection, so the phone's one wait covers
+# both paths; the frontend mirrors it as ``PROVIDER_REFLECTION_DEADLINE_MS`` and
+# ``tests/test_reflection_client_timeout.py`` pins the mirror.
+PROVIDER_PASS_DEADLINE_SECONDS = 30.0
+
+
+class ProviderPassDeadlineError(LLMProviderError):
+    """The pass spent its whole provider budget before the provider answered (#3916).
+
+    A provider failure like any other: the reading's caller settles the charge
+    and answers ``502``, and best-effort detection swallows it.
+    """
+
+    def __init__(self) -> None:
+        """Carry a static message naming the overrun, nothing about the caller."""
+        super().__init__("app provider pass deadline exceeded")
+
+
 class BotmasonResonanceLLM:
     """Adapts the BotMason provider to the resonance domain's ``ResonanceLLM``.
 
@@ -86,12 +111,17 @@ class BotmasonResonanceLLM:
         """Store the optional BYOK key and the per-instance usage accumulator."""
         self._api_key = api_key
         self.usage: list[LLMResponse] = []
+        # Set at the first dial, so the wait before it is not provider time.
+        self._deadline: float | None = None
 
     async def complete(self, prompt: str) -> str:
         """Send ``prompt`` to the configured provider and return its text.
 
         Records the response in :attr:`usage` first, so a metered call is
-        accounted for even though only its text goes back to the domain.
+        accounted for even though only its text goes back to the domain. Every
+        dial runs inside the one :data:`PROVIDER_PASS_DEADLINE_SECONDS` budget
+        this adapter started at its first dial; an overrun raises
+        :class:`ProviderPassDeadlineError`.
         """
         task_instructions, user_message = split_resonance_prompt(prompt)
         if task_instructions:
@@ -100,9 +130,20 @@ class BotmasonResonanceLLM:
             # Preserve the narrow prompt-in/text-out protocol for injected
             # callers that do not use the resonance builders.
             system_prompt = RESONANCE_SYSTEM_PROMPT
-        response = await generate_response(
-            user_message, [], system_prompt=system_prompt, api_key=self._api_key
-        )
+        now = asyncio.get_running_loop().time()
+        if self._deadline is None:
+            self._deadline = now + PROVIDER_PASS_DEADLINE_SECONDS
+        # A spent budget refuses here: ``timeout_at`` on a past deadline would
+        # still let the dial start before it cancelled it.
+        if now >= self._deadline:
+            raise ProviderPassDeadlineError
+        try:
+            async with asyncio.timeout_at(self._deadline):
+                response = await generate_response(
+                    user_message, [], system_prompt=system_prompt, api_key=self._api_key
+                )
+        except TimeoutError as exc:
+            raise ProviderPassDeadlineError from exc
         self.usage.append(response)
         return response.text
 

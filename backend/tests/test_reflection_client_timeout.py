@@ -8,6 +8,11 @@ mirror of the vault deadline, ``VAULT_REFLECTION_DEADLINE_MS``, plus a margin.
 Its own test holds the timeout above the mirror. This test holds the mirror to
 the server's constant, so a wider server deadline fails here until the phone
 is widened with it.
+
+Without a vault the same reflection and letter go to the app provider instead.
+That path spends ``PROVIDER_PASS_DEADLINE_SECONDS`` across all its dials and
+retries (#3916), and the phone mirrors it as ``PROVIDER_REFLECTION_DEADLINE_MS``
+and waits past the larger of the two, so either path widening alone fails here.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import re
 from pathlib import Path
 
 from services.creek_vault_client import _LETTER_CALL, _REFLECTION_CALL
+from services.marginalia import PROVIDER_PASS_DEADLINE_SECONDS
 
 _FRONTEND_API = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "index.ts"
 _MS_PER_SECOND = 1000
@@ -45,3 +51,9 @@ def test_the_frontend_mirrors_the_letter_deadline() -> None:
 def test_the_margin_leaves_the_server_room_around_the_vault_call() -> None:
     """The phone's margin is positive, so its wait ends after the server's budget."""
     assert _frontend_constant("REFLECTION_SERVER_MARGIN_MS") > 0
+
+
+def test_the_frontend_mirrors_the_provider_pass_deadline() -> None:
+    """``PROVIDER_REFLECTION_DEADLINE_MS`` is the budget a provider-path pass spends (#3916)."""
+    mirrored = _frontend_constant("PROVIDER_REFLECTION_DEADLINE_MS")
+    assert mirrored == PROVIDER_PASS_DEADLINE_SECONDS * _MS_PER_SECOND

@@ -5,6 +5,7 @@ import {
   ApiTimeoutError,
   FETCH_TIMEOUT_MS,
   LLM_API_KEY_HEADER,
+  PROVIDER_REFLECTION_DEADLINE_MS,
   REFLECTION_SERVER_MARGIN_MS,
   REFLECTION_TIMEOUT_MS,
   VAULT_REFLECTION_DEADLINE_MS,
@@ -448,10 +449,18 @@ describe('reflection and letter timeout (#3871)', () => {
     jest.useRealTimers();
   });
 
-  test('the wait is the vault deadline plus a named margin for the server around it', () => {
+  test('the wait is the longer server deadline plus a named margin for the server around it', () => {
     expect(REFLECTION_SERVER_MARGIN_MS).toBeGreaterThan(0);
-    expect(REFLECTION_TIMEOUT_MS).toBe(VAULT_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS);
+    expect(REFLECTION_TIMEOUT_MS).toBe(
+      Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
+        REFLECTION_SERVER_MARGIN_MS,
+    );
     expect(REFLECTION_TIMEOUT_MS).toBeGreaterThan(FETCH_TIMEOUT_MS);
+  });
+
+  test('without a vault the wait outlasts the whole provider budget too (#3916)', () => {
+    expect(REFLECTION_TIMEOUT_MS).toBeGreaterThan(PROVIDER_REFLECTION_DEADLINE_MS);
+    expect(REFLECTION_TIMEOUT_MS).toBeGreaterThan(VAULT_REFLECTION_DEADLINE_MS);
   });
 
   test.each([
