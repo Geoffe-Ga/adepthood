@@ -72,6 +72,7 @@ import {
 } from './shared/settingsFormLayout';
 import type { SettingsFormState } from './shared/useSettingsForm';
 import { useSettingsFormState, useSettingsSubmit } from './shared/useSettingsForm';
+import SupportAccessSection from './SupportAccessSection';
 import { useVaultConnectionState } from './useVaultConnectionState';
 import {
   NOTHING_CONNECTED,
@@ -1051,7 +1052,12 @@ const VaultSettingsScreen = ({
             managedActivation={managedActivation}
           />
           <ConnectedAgentsSection vault={controller.state} />
-          {hasAVault(controller.state) ? <CorpusReadersList /> : null}
+          {hasAVault(controller.state) ? (
+            <>
+              <SupportAccessSection />
+              <CorpusReadersList />
+            </>
+          ) : null}
         </>
       )}
       <VaultConfirmDialog controller={controller} />

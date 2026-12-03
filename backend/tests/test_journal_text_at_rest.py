@@ -132,7 +132,11 @@ _FEEDBACK_PROSE_COLUMNS: frozenset[str] = frozenset(
 # argument is its own: this is not the reporter's writing, but it is prose about
 # what they wrote, typed by an administrator in the expectation that only other
 # administrators read it -- and a stolen dump would read it just as easily.
-_OPERATOR_NOTE_COLUMNS: frozenset[str] = frozenset({"feedbacknote.body"})
+_OPERATOR_NOTE_COLUMNS: frozenset[str] = frozenset(
+    # An operator's note to a writer on a request to read their vault (#3887):
+    # written for that writer alone, and as readable in a stolen dump.
+    {"feedbacknote.body", "vaultoperatorgrantnote.note"}
+)
 
 # Values derived from a person's writing that are not text: the embedding a
 # model computes from a corpus passage, and the frequency / Wavelength-phase

@@ -89,6 +89,7 @@ from models.user_vault_config import UserVaultConfig
 from models.vault_access_row import VaultAccessRow
 from models.vault_activation import VaultActivation, VaultActivationState
 from models.vault_bulk_import_run import VaultBulkImportRun
+from models.vault_operator_grant import VaultOperatorGrantEvent
 from models.vault_pipeline_run import VaultPipelineRun
 from security.idempotency import hash_idem_key
 from services import corpus_sort_run, vault_bulk_import_run
@@ -3992,3 +3993,59 @@ async def test_idor_vault_access_log_reads_and_copies_only_the_callers_own_log(
         )
     ).scalar_one()
     assert alice_row.tool == "creek.wheel"
+
+
+@pytest.mark.asyncio
+async def test_idor_operator_grant_steps_reach_only_the_callers_own_grant(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob cannot approve, decline or stop Alice's operator grant, nor read it (#3887).
+
+    Approve and decline take no id: each acts on the caller's own standing
+    grant, so Bob, with none of his own, gets 404 whatever he names in the
+    query. Stop names its grant, and Alice's id is the same 404 a missing one
+    is, audited. Alice's grant is untouched: no event is written, Bob's list
+    does not carry it, and hers is still open.
+    """
+    alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_grant")
+    bob_headers, _bob_id = await oauth_flow.signup(async_client, "bob_grant")
+    await store_vault_config(
+        db_session,
+        alice_id,
+        vault_url="https://alice-grant.vaults.example",
+        api_key="alice-grant-key-0123456789",  # pragma: allowlist secret
+    )
+    await db_session.commit()
+    given = await async_client.post(
+        "/vault/operator-grants", json={"hours": 2}, headers=alice_headers
+    )
+    grant_id = given.json()["grant_id"]
+    events_before = (
+        await db_session.execute(select(func.count()).select_from(VaultOperatorGrantEvent))
+    ).scalar_one()
+
+    responses = [
+        await async_client.post(
+            f"/vault/operator-grants/standing/{step}",
+            params={"grant_id": grant_id, "user_id": alice_id},
+            headers=bob_headers,
+        )
+        for step in ("approve", "decline")
+    ]
+    with patch("dependencies.ownership.log_ownership_denied") as denied:
+        responses.append(
+            await async_client.post(f"/vault/operator-grants/{grant_id}/stop", headers=bob_headers)
+        )
+    listed = await async_client.get(
+        "/vault/operator-grants", params={"user_id": alice_id}, headers=bob_headers
+    )
+
+    assert [r.status_code for r in responses] == [HTTPStatus.NOT_FOUND] * 3
+    denied.assert_called_once()
+    assert listed.json() == []
+    events_after = (
+        await db_session.execute(select(func.count()).select_from(VaultOperatorGrantEvent))
+    ).scalar_one()
+    assert events_after == events_before
+    alice_list = await async_client.get("/vault/operator-grants", headers=alice_headers)
+    assert alice_list.json()[0]["state"] == "open"

@@ -917,7 +917,7 @@ certifies that claim for that platform.
 Every server-readable store that must reach "ciphertext under a user-held
 key, withdrawn, or expired" before an account may be labelled protected:
 
-1. **The 22 `EncryptedString` columns.** These are held by B02's inventory
+1. **The 23 `EncryptedString` columns.** These are held by B02's inventory
    (`encrypted_columns()`) and pinned by
    `test_every_encrypted_column_stores_ciphertext`. The default proposal,
    per the owner's scope split (Decision item 9), puts 15 in scope:
@@ -930,7 +930,9 @@ key, withdrawn, or expired" before an account may be labelled protected:
      which are written *to* the operator to be read, and
      `uservaultconfig.api_key` and `vaultclassificationkey.api_key`,
      credentials the server must present on the person's behalf (the second
-     only for an un-enrolled account; see the 2026-11-01 amendment).
+     only for an un-enrolled account; see the 2026-11-01 amendment), and
+     `vaultoperatorgrantnote.note`, an operator's note written *to* the person
+     on a request to read their vault (#3887).
 2. **`DERIVED_FROM_PROSE` plaintext** (`_PLAINTEXT_COLUMNS` in
    `backend/tests/test_column_classification.py`). The members are
    `corpusfragment.frequency_weights`, `corpusfragment.tier`,

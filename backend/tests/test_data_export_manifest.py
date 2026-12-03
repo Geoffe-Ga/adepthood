@@ -132,11 +132,14 @@ def test_every_omission_names_a_table_the_user_did_not_write() -> None:
     # ``feedbacknote`` is encrypted prose, but an *administrator's* prose about
     # the account's report rather than anything the account wrote (#2900):
     # handing it to the reporter would turn a private triage note into a
-    # message. Every exception is named so another cannot join silently.
+    # message. ``vaultoperatorgrantnote`` is an operator's note to the writer
+    # on a request to read their vault (#3887), shown to them in Settings.
+    # Every exception is named so another cannot join silently.
     assert omitted & encrypted_text_tables == {
         "uservaultconfig",
         "vaultclassificationkey",
         "feedbacknote",
+        "vaultoperatorgrantnote",
     }
 
 

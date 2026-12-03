@@ -21,6 +21,7 @@ import StagePromptSection, {
   type StagePromptsBand,
 } from './StagePromptSection';
 import StatTileRow from './StatTileRow';
+import SupportAccessNotice from './SupportAccessNotice';
 import { useFocusRefreshKey } from './useNotificationCount';
 import VoiceReadinessBand from './VoiceReadinessBand';
 
@@ -35,6 +36,7 @@ import type { RootStackParamList } from '@/navigation/RootStack';
 
 /** The section headings, plain words in the order the sections stack. */
 export const NOTIFICATION_CENTER_HEADINGS = {
+  supportAccess: 'Support access',
   today: 'Today',
   corpus: 'Your Corpus',
   writing: 'Writing invitations',
@@ -103,6 +105,24 @@ function Section({
 }
 
 /**
+ * First among the sections, because it is the one item about who may read the
+ * writer's Corpus: support access asked for, or open now (#3887).
+ */
+function SupportAccessSlot({
+  visible,
+  refreshKey,
+}: {
+  visible: (_slot: NotificationSlot) => boolean;
+  refreshKey: number;
+}): React.JSX.Element {
+  return (
+    <Section slot="supportAccess" visible={visible}>
+      <SupportAccessNotice key={refreshKey} />
+    </Section>
+  );
+}
+
+/**
  * The day's counters, then what a finished upload run left (#3878): news of
  * the writer's own import, so it sits just under them.
  */
@@ -145,6 +165,7 @@ function CurrentSections({
   const promptsShown = stagePrompts.stage !== null && stagePrompts.stage.prompts.length > 0;
   return (
     <>
+      <SupportAccessSlot visible={tally.isVisible} refreshKey={refreshKey} />
       <TodaySections tally={tally} refreshKey={refreshKey} />
       <Section
         slot="writing"

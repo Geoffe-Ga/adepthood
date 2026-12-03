@@ -95,6 +95,11 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # dials only through the client's authorized transport, handed to it;
         # the ingest commits its read of the stored head before it dials.
         "services.creek_vault_access_log_wire",
+        # Operator grants (#3887) import ``jwt`` to sign the Creek operator-grant
+        # token locally, as ``services.oauth_tokens`` does: no request leaves.
+        # The owner's email goes through the injected sender, after the
+        # grant's events are committed.
+        "services.vault_operator_grants",
         # Reads a refused writer key off a reflection or letter response
         # (contract 0.28). It imports httpx for the response type alone and
         # never sends anything: the client hands it an answer already received.

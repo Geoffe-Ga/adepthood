@@ -155,6 +155,8 @@ import {
   type ConnectedAgentT,
   accessLogResponseSchema,
   type AccessLogT,
+  operatorGrantSchema,
+  type OperatorGrantT,
   agentActivityResponseSchema,
   type AgentActivityT,
   type VaultActivationT,
@@ -5000,6 +5002,8 @@ const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodT
 
 const agentActivitySchema = agentActivityResponseSchema as unknown as z.ZodType<AgentActivityT>;
 const accessLogSchema = accessLogResponseSchema as unknown as z.ZodType<AccessLogT>;
+const operatorGrantResponseSchema = operatorGrantSchema as unknown as z.ZodType<OperatorGrantT>;
+const operatorGrantsSchema = z.array(operatorGrantSchema) as unknown as z.ZodType<OperatorGrantT[]>;
 
 /**
  * The vault resource all three verbs address, named once instead of spelled
@@ -5185,7 +5189,53 @@ export const vault = {
       schema: accessLogSchema,
     });
   },
+  /**
+   * Every support-access grant this account has had, newest first, with any
+   * operator note verbatim (#3887).
+   */
+  operatorGrants(token?: string): Promise<OperatorGrant[]> {
+    return request<OperatorGrant[]>('/vault/operator-grants', {
+      token,
+      schema: operatorGrantsSchema,
+    });
+  },
+  /** "Let support look at my Corpus" for 2, 8 or 24 hours: open at once. */
+  giveSupportAccess(hours: number, token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants', {
+      method: 'POST',
+      body: { hours },
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** Let the operator's pending request -- the account's standing grant -- open now. */
+  approveOperatorGrant(token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants/standing/approve', {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** Decline the operator's pending request: it ends without opening. */
+  declineOperatorGrant(token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants/standing/decline', {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** "Stop now": an open grant ends at once. */
+  stopOperatorGrant(grantId: string, token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>(`/vault/operator-grants/${encodeURIComponent(grantId)}/stop`, {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
 };
+
+/** One support-access grant, as its owner sees it. */
+export type OperatorGrant = OperatorGrantT;
 
 /** A page of "Who has read your Corpus" and where the device's head is. */
 export interface AccessLogQuery {

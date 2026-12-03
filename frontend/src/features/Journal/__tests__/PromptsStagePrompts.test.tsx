@@ -61,6 +61,9 @@ jest.mock('@/api', () => ({
   },
 }));
 
+// Support access reads its own list (#3887); its suite is SupportAccessNotice.test.tsx.
+jest.mock('../SupportAccessNotice', () => ({ __esModule: true, default: () => null }));
+
 jest.mock('@react-navigation/native', () => {
   const react = jest.requireActual('react') as {
     useEffect: (_cb: () => undefined | (() => void), _deps: unknown[]) => void;

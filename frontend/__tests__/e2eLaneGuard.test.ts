@@ -255,6 +255,8 @@ const EXPECTED_JOURNEYS = [
   'vault-partial-sort-classification.e2e.test.ts',
   'vault-rejected-key-classification.e2e.test.ts',
   'vault-stored-key-background-classification.e2e.test.ts',
+  'vault-support-access-operator.e2e.test.ts',
+  'vault-support-access-owner.e2e.test.ts',
   'voice-drafts-shelf.e2e.test.ts',
   'voice-readiness.e2e.test.ts',
 ];

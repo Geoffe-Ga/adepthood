@@ -26,6 +26,9 @@ const mockBand = jest.fn<() => { stage: StagePromptsResponse | null }>();
 /** What each stubbed section reports, set per test before render. */
 const mockSlots: Record<string, { visible: boolean; count: number }> = {};
 
+// Support access reads its own list (#3887); its suite is SupportAccessNotice.test.tsx.
+jest.mock('../SupportAccessNotice', () => ({ __esModule: true, default: () => null }));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate, setOptions: jest.fn() }),
   useFocusEffect: () => undefined,
@@ -199,6 +202,7 @@ describe('NotificationCenterScreen', () => {
 
   it('uses the plain editorial headings the design names', () => {
     expect(NOTIFICATION_CENTER_HEADINGS).toEqual({
+      supportAccess: 'Support access',
       today: 'Today',
       corpus: 'Your Corpus',
       writing: 'Writing invitations',

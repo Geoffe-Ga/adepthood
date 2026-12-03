@@ -71,6 +71,11 @@ from .vault_activation import (
 )
 from .vault_bulk_import_run import VaultBulkImportRun
 from .vault_classification_key import VaultClassificationKey
+from .vault_operator_grant import (
+    VaultOperatorGrantEvent,
+    VaultOperatorGrantNote,
+    VaultOperatorGrantNotice,
+)
 from .vault_pipeline_follow_up import VaultPipelineFollowUp
 from .vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from .voice_draft_retraction import VoiceDraftRetraction
@@ -151,6 +156,9 @@ __all__ = [
     "VaultBulkImportRun",
     "VaultClassificationKey",
     "VaultCustodyMode",
+    "VaultOperatorGrantEvent",
+    "VaultOperatorGrantNote",
+    "VaultOperatorGrantNotice",
     "VaultPipelineFollowUp",
     "VaultPipelineOutcome",
     "VaultPipelineRun",

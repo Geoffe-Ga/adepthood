@@ -24,6 +24,7 @@ jest.mock('@/api', () => {
   return {
     ...actual,
     vault: {
+      operatorGrants: jest.fn(() => Promise.resolve([])),
       connection: jest.fn(),
       connect: jest.fn(),
       disconnect: jest.fn(),

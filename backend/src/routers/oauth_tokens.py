@@ -148,6 +148,16 @@ def _oauth_error(error: TokenError) -> JSONResponse:
     )
 
 
+def token_signer(now: datetime) -> Signer:
+    """Who signs a token issued at ``now``: the configured issuer and key, or a 503."""
+    return Signer(
+        issuer=_issuer(),
+        key=_signing_key(),
+        subject_secret=session_signing_secret(),
+        now=now,
+    )
+
+
 @router.post(
     "/oauth/token",
     response_model=TokenResponse,
@@ -160,12 +170,7 @@ async def exchange_token(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
     """Exchange a code or refresh token; staying connected requires approved offline access."""
-    signer = Signer(
-        issuer=_issuer(),
-        key=_signing_key(),
-        subject_secret=session_signing_secret(),
-        now=datetime.now(UTC),
-    )
+    signer = token_signer(datetime.now(UTC))
     form = await read_form(request)
     if form is None:
         return _oauth_error(TokenError.INVALID_REQUEST)

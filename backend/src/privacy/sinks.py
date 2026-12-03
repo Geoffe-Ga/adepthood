@@ -160,6 +160,7 @@ class SinkId(enum.StrEnum):
     PROMPT_RESPONSE = "db.promptresponse.response"
     VAULT_CONNECTION = "db.uservaultconfig.api_key"
     VAULT_CLASSIFICATION_KEY = "db.vaultclassificationkey.api_key"
+    VAULT_OPERATOR_GRANT_NOTE = "db.vaultoperatorgrantnote.note"
     # Queues
     VAULT_PIPELINE_RUNS = "queue.vault_pipeline_runs"
 
@@ -376,6 +377,8 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _encrypted(SinkId.VAULT_CONNECTION, NO_TIERS),
     # A writer's own provider key, stored for background classification (R1-1).
     _encrypted(SinkId.VAULT_CLASSIFICATION_KEY, NO_TIERS),
+    # An operator's note to the writer on a request to read their vault (#3887).
+    _encrypted(SinkId.VAULT_OPERATOR_GRANT_NOTE, NO_TIERS),
     # The durable pipeline-run rows the detached doors replay -- including a bulk
     # upload's pass, which the recovery loop resumes into the same ladder (#3773).
     # Content-free rows.

@@ -3667,6 +3667,39 @@
     "coveredBy": "frontend/e2e/vault-corpus-readers.browser.e2e.test.ts"
   },
   {
+    "id": "vault.support-access-owner-given",
+    "description": "A writer with a vault lets support look at their Corpus from Settings, Where your writing lives, Support access: Let support look at my Corpus for 2, 8 or 24 hours (POST /vault/operator-grants). The grant opens at once, read-only, for exactly that long, recorded as requested and opened events in the append-only vaultoperatorgrantevent table with a notice row and an email for each; while it stands a second is refused (409 grant_already_active). Stop now (POST /vault/operator-grants/{grant_id}/stop) revokes it at once, and the vault's next token-status lookup refuses its token. Every read under it shows in Who has read your Corpus as Adepthood support, with your permission and the reason (#3887, epic #3885). Driven across the wire by vault-support-access-owner.e2e.test.ts as the lane's vault-bound owner through the production client. The token an open grant mints (operator-grant:<id>, the reason claim, scope vault:read, expiring no later than the grant's end) and the clock that opens a request 24 hours after it was made or ends a grant at its end are pinned in-process by backend/tests/test_vault_operator_grants.py; the lifecycle's append-only rule by backend/tests/integration/test_vault_operator_grant_append_only.py; the cross-tenant refusal by backend/tests/security/test_idor.py; the screens by SupportAccessSection.test.tsx and SupportAccessNotice.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/SupportAccessSection.tsx",
+      "client": ["auth", "setTokenGetter", "vault"],
+      "routes": [
+        "POST /vault/operator-grants",
+        "GET /vault/operator-grants",
+        "POST /vault/operator-grants/{grant_id}/stop"
+      ],
+      "tables": ["vaultoperatorgrantevent", "vaultoperatorgrantnotice"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/vault-support-access-owner.e2e.test.ts"
+  },
+  {
+    "id": "vault.support-access-operator-requested",
+    "description": "An operator asks to read a writer's vault (POST /admin/vault-operator-grants, admin only) with a reason from the closed set and a note for the writer. The writer is told at once, in the app (Support access in Settings and the notification centre) and by email, never with the note in the email; the note is stored encrypted and shown to the writer verbatim, and never in the admin response or a log. The request is pending: it opens when the writer lets it open now (POST /vault/operator-grants/standing/approve), or 24 hours after it was made, unless they decline in one tap (POST /vault/operator-grants/standing/decline), which ends it. A security incident opens at once and is still shown at once. The route refuses a writer (403), an account with no vault (409 no_vault) and a second grant while one stands (409 grant_already_active) (#3887, epic #3885). Driven across the wire by vault-support-access-operator.e2e.test.ts as the lane's vault-bound owner through the production client, the operator's half over plain fetch as an account the lane's database made an admin. The token an open grant mints (operator-grant:<id>, the reason claim, scope vault:read, expiring no later than the grant's end) and the clock that opens a request 24 hours after it was made or ends a grant at its end are pinned in-process by backend/tests/test_vault_operator_grants.py; the lifecycle's append-only rule by backend/tests/integration/test_vault_operator_grant_append_only.py; the cross-tenant refusal by backend/tests/security/test_idor.py; the screens by SupportAccessSection.test.tsx and SupportAccessNotice.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/SupportAccessSection.tsx",
+      "client": ["auth", "setTokenGetter", "vault"],
+      "routes": [
+        "GET /vault/operator-grants",
+        "POST /vault/operator-grants/standing/approve",
+        "POST /vault/operator-grants/standing/decline",
+        "POST /vault/operator-grants/{grant_id}/stop"
+      ],
+      "tables": ["vaultoperatorgrantevent", "vaultoperatorgrantnote", "vaultoperatorgrantnotice"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/vault-support-access-operator.e2e.test.ts"
+  },
+  {
     "id": "vault.managed-agent-sign-in-availability",
     "description": "A person with a managed vault sees its public agent address only when the ready account's authenticated 0.24 discovery reports an exact resource/issuer match (#3545): the allocation's own /a/<slug>/mcp resource (#3632), with a copy control, equal to the resource the authorization server accepts for that account. Backend HTTP adapter and route tests cover canonical producer metadata, legacy/null/malformed replies, exact ownership and issuer matching, per-account credentials on a shared edge, a rolled allocation, guarded adoption and releasing the database connection before discovery; Settings component tests cover the address/copy control. The content contract pin stays 0.22. The address-unconfirmed half is its own covered journey, vault.managed-agent-sign-in-unconfirmed. Browser coverage of the confirmed address remains a gap tracked by #3546: a managed allocation's discovery is dialled only through the pinned transport to a public https address the SSRF guard admits, and the lane's issuer is not an https origin, so no loopback fake can answer it without a lane-only dial seam the owner has not decided on.",
     "crosses": {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Annotated, cast
 
-from fastapi import Depends
+from fastapi import Depends, Path
 from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped
@@ -24,7 +24,10 @@ from models.practice import Practice
 from models.practice_session import PracticeSession
 from models.user import User
 from models.user_practice import UserPractice
+from models.vault_operator_grant import GRANT_ID_PATTERN
 from routers.auth import get_current_user
+from services.vault_operator_grants import GrantView
+from services.vault_operator_grants import grant as operator_grant
 
 logger = logging.getLogger(__name__)
 
@@ -404,3 +407,29 @@ async def require_visible_practice(
     if practice.submitted_by_user_id != current_user:
         raise forbidden("forbidden")
     return practice
+
+
+async def resolve_owned_operator_grant(
+    session: AsyncSession, grant_id: str, user_id: int
+) -> GrantView:
+    """Resolve an operator grant for the account it reads, and audit a cross-tenant probe.
+
+    Another account's grant is the same 404 a missing one is, as for an agent
+    grant: the list a writer stops from is theirs alone (#3887).
+    """
+    view = await operator_grant(session, grant_id)
+    if view is None:
+        raise not_found("operator_grant")
+    if view.user_id != user_id:
+        log_ownership_denied("vault_operator_grant", view.first_event_id, user_id)
+        raise not_found("operator_grant")
+    return view
+
+
+async def require_owned_operator_grant(
+    grant_id: Annotated[str, Path(pattern=GRANT_ID_PATTERN)],
+    current_user: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> GrantView:
+    """Resolve the path's ``grant_id`` through :func:`resolve_owned_operator_grant`."""
+    return await resolve_owned_operator_grant(session, grant_id, current_user)

@@ -37,12 +37,13 @@ from services.email import (
     get_email_sender,
 )
 from services.managed_vault_rollout import managed_vault_alert_destination
-from services.oauth_tokens import AgentTokenClaims, agent_token_active
+from services.oauth_tokens import AgentTokenClaims
 from services.user_vault_config import (
     load_vault_config,
     lock_vault_connection_owner,
     store_vault_config,
 )
+from services.vault_operator_grants import vault_token_active
 
 router = build_router(
     prefix="/internal/vault-provisioning",
@@ -411,7 +412,7 @@ async def agent_token_status(
 ) -> JSONResponse:
     """Say whether a verified agent token's grant still stands; every no is the same no."""
     payload = await _validated_status_request(request, authorization)
-    active = await agent_token_active(
+    active = await vault_token_active(
         session,
         AgentTokenClaims(
             subject=payload.sub,

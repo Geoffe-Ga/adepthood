@@ -1,9 +1,11 @@
-"""The one sanctioned removal from the vault access-log copy: account deletion (#3886).
+"""The one sanctioned removal from the append-only vault tables: account deletion.
 
-``vaultaccessrow`` is append-only in the database (migration ``f2b8d4a6c1e9``):
-the application's role holds no ``DELETE`` on it, and a trigger refuses any
-``DELETE`` not made as the ``vault_access_eraser`` role. Erasing an account
-assumes that role for its one statement on the table and drops it again, so
+``vaultaccessrow`` (#3886, migration ``f2b8d4a6c1e9``) and
+``vaultoperatorgrantevent`` (#3887, migration ``b6d1e8f3a2c7``) are append-only
+in the database: the application's role holds no ``DELETE`` on either, and a
+trigger refuses any ``DELETE`` not made as the ``vault_access_eraser`` role.
+Erasing an account assumes that role for its one statement on each table and
+drops it again, so
 nothing else the deletion runs is done as the eraser, and nothing outside a
 deletion ever runs as it.
 
@@ -21,9 +23,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.vault_access_row import VAULT_ACCESS_ROW_TABLE
+from models.vault_operator_grant import VAULT_OPERATOR_GRANT_EVENT_TABLE
 
 #: The role the migration grants ``DELETE`` on the copy to, and to nothing else.
 VAULT_ACCESS_ERASER_ROLE: Final = "vault_access_eraser"
+
+#: The append-only tables only the eraser may delete from (#3886, #3887).
+GUARDED_TABLES: Final = frozenset({VAULT_ACCESS_ROW_TABLE, VAULT_OPERATOR_GRANT_EVENT_TABLE})
 
 _ASSUME: Final = text(f"SET LOCAL ROLE {VAULT_ACCESS_ERASER_ROLE}")
 _RELEASE: Final = text("RESET ROLE")
@@ -31,7 +37,7 @@ _RELEASE: Final = text("RESET ROLE")
 
 def _guarded(session: AsyncSession, table_name: str) -> bool:
     """Whether a delete from ``table_name`` on this session must be made as the eraser."""
-    return table_name == VAULT_ACCESS_ROW_TABLE and session.get_bind().dialect.name == "postgresql"
+    return table_name in GUARDED_TABLES and session.get_bind().dialect.name == "postgresql"
 
 
 @asynccontextmanager
