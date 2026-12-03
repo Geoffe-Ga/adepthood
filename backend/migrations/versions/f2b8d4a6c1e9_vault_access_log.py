@@ -51,7 +51,7 @@ depends_on: str | Sequence[str] | None = None
 
 _ROWS = "vaultaccessrow"
 _BREAKS = "vaultaccesschainbreak"
-_DESTINATION_WIDTH = 64
+_DESTINATION_WIDTH = 32
 _HASH_WIDTH = 64
 _CLOSED_WORD_WIDTH = 32
 _ON_BEHALF_OF_WIDTH = 128
