@@ -30,9 +30,10 @@ retries a transient failure twice, with backoff, on top of a per-attempt
 timeout of its own, so a caller who has promised somebody an answer inside a
 fixed number of seconds cannot get one by asking the provider layer nicely --
 the bound has to cancel whatever that layer is in the middle of. Running out of
-time is one more way to recognise nothing, so it degrades like the rest. The
-default is no bound at all, which is what an interactive write wants: there,
-the only clock that matters is the client's own.
+time is one more way to recognise nothing, so it degrades like the rest. A
+caller that names no bound gets :data:`PROVIDER_CLASSIFICATION_DEADLINE_SECONDS`:
+the journal save classifies inline while the phone waits on it, and an
+unbounded retry ladder could outlast that wait (#3920).
 
 **This is the floor, not the authority.** A user running their own Creek Vault
 has it classify their corpus, and its answer wins; ``services.frequency_source``
@@ -98,6 +99,16 @@ CREDIT_EXHAUSTED_EVENT = "frequency_classification_credit_exhausted"
 # for long entries would quietly exclude the most substantial writing in a
 # corpus from the ontology.
 MAX_FRAGMENT_CHARS = 8_000
+
+# What one classification may spend at the provider, every retry and backoff
+# included, when its caller names no bound of its own (#3920). The journal save
+# classifies inline and the phone gives up on that save at its fetch timeout,
+# while the provider layer alone may take three 30 s attempts plus backoff. A
+# missed classification costs nothing a later edit or sweep cannot recover, so
+# the save is bounded well inside the phone's wait. The frontend mirrors it as
+# ``PROVIDER_CLASSIFICATION_DEADLINE_MS`` and
+# ``tests/test_provider_client_timeouts.py`` pins the mirror.
+PROVIDER_CLASSIFICATION_DEADLINE_SECONDS = 15.0
 
 # Weights outside this range are a malformed reply, not a strong opinion.
 _MIN_WEIGHT = 0.0
@@ -302,9 +313,10 @@ async def _reply_within(
         system_prompt=SYSTEM_PROMPT,
         api_key=api_key,
     )
-    if timeout_seconds is None:
-        return await call
-    return await asyncio.wait_for(call, timeout_seconds)
+    budget = (
+        PROVIDER_CLASSIFICATION_DEADLINE_SECONDS if timeout_seconds is None else timeout_seconds
+    )
+    return await asyncio.wait_for(call, budget)
 
 
 def _classification_of(response: LLMResponse) -> FrequencyClassification:
@@ -363,10 +375,12 @@ async def classify_frequencies(
     ``None`` falls back to the server-side key.
 
     ``timeout_seconds`` is a hard ceiling on the provider interaction as a
-    whole, for a caller that has a wall-clock promise to keep;
+    whole, for a caller that has a wall-clock promise of its own to keep;
     :mod:`services.corpus_backfill` is the one that does. ``None`` -- the
-    default, and what every interactive write passes -- leaves the provider
-    layer's own timeout and retry budget in charge.
+    default, and what every interactive write passes -- means
+    :data:`PROVIDER_CLASSIFICATION_DEADLINE_SECONDS`, so the save the phone is
+    waiting on is never held past its wait by the provider's retry ladder
+    (#3920).
     """
     if not admits_egress(classification):
         raise IntimateContentRefusedError

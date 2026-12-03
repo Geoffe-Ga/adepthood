@@ -506,14 +506,41 @@ async def test_running_out_of_time_degrades_like_every_other_failure(
 
 
 @pytest.mark.asyncio
-async def test_no_bound_is_the_default_and_leaves_the_provider_layer_alone(
+async def test_without_a_bound_the_interactive_budget_still_applies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An interactive write has only the client's own clock and wants no other.
+    """A caller who names no bound still gets one: the save the phone is waiting on (#3920).
 
-    Imposing a short ceiling by default would silently cut short the retry
-    budget every chat-path classification depends on.
+    The journal save classifies inline, and the phone gives up on that save at
+    its own fetch timeout. Left unbounded, the provider layer's retry ladder
+    (three 30 s attempts plus backoff) could keep the server working long after
+    the phone had stopped waiting, so the default is
+    :data:`~services.frequency_classification.PROVIDER_CLASSIFICATION_DEADLINE_SECONDS`
+    and ``tests/test_provider_client_timeouts.py`` holds the phone's wait above it.
     """
+
+    async def never_answers(**_kwargs: object) -> SimpleNamespace:
+        await asyncio.sleep(_A_HANG_NOBODY_WAITS_OUT)
+        return SimpleNamespace(text=_WELL_FORMED_REPLY)
+
+    monkeypatch.setattr(fc, "generate_response", never_answers)
+    monkeypatch.setattr(fc, "PROVIDER_CLASSIFICATION_DEADLINE_SECONDS", _A_MOMENT)
+
+    started = time.monotonic()
+    result = await fc.classify_frequencies(
+        "a fragment", classification=_ORDINARY_TIER, boundary=ReflectionBoundary.APP_PROVIDER
+    )
+    elapsed = time.monotonic() - started
+
+    assert elapsed < _PATIENCE
+    assert result == fc.UNCLASSIFIED
+
+
+@pytest.mark.asyncio
+async def test_an_answer_inside_the_default_budget_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default bound cuts a hang short and leaves a prompt answer alone."""
     _patch_provider(monkeypatch, _WELL_FORMED_REPLY)
 
     result = await fc.classify_frequencies(

@@ -370,11 +370,51 @@ export type TranscriptionErrorKind =
   | 'unknown';
 
 /**
- * Transcription timeout: 60s, double {@link FETCH_TIMEOUT_MS}. Vision models
- * are markedly slower than text completions; this is p95 latency headroom over
- * the 30s default so a genuinely-working call is not aborted mid-flight.
+ * How long the server lets the app provider take over one page, every retry and
+ * backoff included: the backend's `TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS` in
+ * `routers/transcription.py` (#3920). Mirrored here so
+ * {@link TRANSCRIBE_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
  */
-export const TRANSCRIBE_TIMEOUT_MS = 60_000;
+export const TRANSCRIBE_PROVIDER_DEADLINE_MS = 45_000;
+
+/**
+ * The server's own work around the provider call on a page: auth, the rate
+ * limits, decoding and checking the image, and the charge and its settlement.
+ */
+export const TRANSCRIBE_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Transcription timeout: 60s, double {@link FETCH_TIMEOUT_MS}. Vision models
+ * are markedly slower than text completions, and the server may spend its whole
+ * provider budget on one page, so the phone waits past that budget plus its
+ * margin and sees the server's answer or its refusal, never a bare timeout
+ * while the server is still reading (#3920).
+ */
+export const TRANSCRIBE_TIMEOUT_MS = TRANSCRIBE_PROVIDER_DEADLINE_MS + TRANSCRIBE_SERVER_MARGIN_MS;
+
+/**
+ * How long a journal save lets the app provider classify the entry, every retry
+ * included: the backend's `PROVIDER_CLASSIFICATION_DEADLINE_SECONDS` in
+ * `services/frequency_classification.py` (#3920). Mirrored here so
+ * {@link JOURNAL_SAVE_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
+ */
+export const PROVIDER_CLASSIFICATION_DEADLINE_MS = 15_000;
+
+/**
+ * The save's own work around its classification: auth, the write, the account
+ * barrier and the vault's short foreground replication.
+ */
+export const JOURNAL_SAVE_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Journal save (create, edit) timeout: the classification budget plus the
+ * margin, so the phone never gives up on a save the server is still
+ * classifying (#3920).
+ */
+export const JOURNAL_SAVE_TIMEOUT_MS =
+  PROVIDER_CLASSIFICATION_DEADLINE_MS + JOURNAL_SAVE_SERVER_MARGIN_MS;
 
 /**
  * How long the server lets the vault take over one reflection or one letter:
@@ -413,6 +453,15 @@ export const REFLECTION_SERVER_MARGIN_MS = 15_000;
 export const REFLECTION_TIMEOUT_MS =
   Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
   REFLECTION_SERVER_MARGIN_MS;
+
+/**
+ * Completion-check timeout. `POST /journal/{id}/suggestions/detect` dials the
+ * app provider through the same pass budget as a reflection
+ * ({@link PROVIDER_REFLECTION_DEADLINE_MS}) and never the vault, so the phone
+ * waits past that budget plus the same margin rather than the 30 s default,
+ * which the server could outlast (#3920).
+ */
+export const DETECTION_TIMEOUT_MS = PROVIDER_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS;
 
 /**
  * Typed failure for {@link journal.transcribePage}. PRIVACY: the message is a
@@ -2701,6 +2750,7 @@ export const journal = {
         method: 'POST',
         body: entry,
         token: options.token,
+        timeoutMs: JOURNAL_SAVE_TIMEOUT_MS,
         headers: idempotency || onboarding ? { ...idempotency, ...onboarding } : undefined,
       }),
     );
@@ -2719,6 +2769,7 @@ export const journal = {
         method: 'PATCH',
         body: patch,
         token,
+        timeoutMs: JOURNAL_SAVE_TIMEOUT_MS,
         headers,
       });
     const reingests = patch.message !== undefined || patch.classification !== undefined;
@@ -3087,6 +3138,7 @@ export const completionSuggestions = {
     return request<CompletionDetectionResponse>(`/journal/${entryId}/suggestions/detect`, {
       method: 'POST',
       token,
+      timeoutMs: DETECTION_TIMEOUT_MS,
       headers: byokHeaders(apiKey),
       schema:
         completionDetectionResponseSchema as unknown as z.ZodType<CompletionDetectionResponse>,
