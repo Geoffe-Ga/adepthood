@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { bearer, frontendUrl } from './journalHabitsBrowserSupport';
 import {
   chooseFolder,
+  clearImportNotices,
   digestOf,
   expectLanded,
   importPosts,
@@ -99,6 +100,9 @@ test('a drained folder is woven into the vault once: one classification, every l
   const folder = writeFolder('Settle After Drain 3773', notes);
   const sent = recordRequests(page);
   await loginVaultOwner(page);
+  // The lane's vault owner is shared by every seed spec, and each earlier run
+  // left it a notice; start from none so this run's one notice is countable.
+  await clearImportNotices(page);
   // Advertise the pipeline, with its durable jobs held so the pass stays going.
   await control('enable-pipeline');
   await openSeedScreen(page);
