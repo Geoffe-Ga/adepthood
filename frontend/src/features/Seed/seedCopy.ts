@@ -451,8 +451,17 @@ export function uploadQueueIndicatorLine(remaining: number, failed = 0): string 
 // is left to send. The pass runs on the server whether or not this app stays
 // open, so none of them asks anything of the person.
 
-/** While the vault weaves in what the run landed. */
-export const SETTLING_LINE = "Settling what you've sent…";
+/**
+ * While the vault weaves in what the run landed (#3878). Shown once the queue
+ * has drained, never while documents are still going over: closing the app
+ * then still stops them, and {@link SEED_BACKGROUND_NOTE} says so. The wait is
+ * "usually until tomorrow" because nothing measures a tighter one yet, and the
+ * pass is the server's, so the app may be closed; the server leaves one notice
+ * in Prompts when the run ends.
+ */
+export const SETTLING_LINE =
+  'Your Corpus is working through what you sent. A large import usually takes until ' +
+  "tomorrow. You can close the app; you'll find a note in Prompts when it's done.";
 
 /** Once the pass has gone through the whole ladder. */
 export const SETTLED_LINE = "What you've sent has settled into your Corpus.";
@@ -469,6 +478,42 @@ export const SETTLE_UNFINISHED_LINE =
 /** When the vault could not be reached for the pass; what landed stays landed. */
 export const SETTLE_DEFERRED_LINE =
   'Where your Corpus is kept was out of reach just now. What you sent is saved, and will settle on a later pass.';
+
+/** How a finished upload run's notice reads (#3878), as the server says it. */
+export type ImportNoticeOutcome = 'done' | 'stopped';
+
+/** The notice's one action: the Corpus dashboard, where each stage is shown. */
+export const IMPORT_NOTICE_OPEN_LABEL = 'Open Your Corpus';
+
+/** The caption over each notice; Prompts heads the section "Your Corpus". */
+export const IMPORT_NOTICE_HEADING = 'What you sent';
+
+/** "1 document", "40 documents". */
+function documentCount(count: number): string {
+  return count === 1 ? '1 document' : `${count} documents`;
+}
+
+/** The calendar day a run was sent, in words ("November 30"), in the device's locale. */
+export function importNoticeDateLabel(sentAt: string): string {
+  return new Date(sentAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+}
+
+/**
+ * The notice a finished run leaves (#3878): what was done with how many, and
+ * the day they were sent. Counts and dates only; a run that stopped short says
+ * where to look, and nothing more.
+ */
+export function importNoticeLine(
+  outcome: ImportNoticeOutcome,
+  landed: number,
+  sentOn: string,
+): string {
+  const what = `the ${documentCount(landed)} you sent on ${sentOn}`;
+  return outcome === 'done'
+    ? `Your Corpus has worked through ${what}.`
+    : `Your Corpus stopped before it finished working through ${what}. ` +
+        `${IMPORT_NOTICE_OPEN_LABEL} to see where.`;
+}
 
 /** What a batch header needs to say where the batch stands. */
 export interface SeedBatchHeader {

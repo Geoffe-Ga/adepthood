@@ -156,3 +156,15 @@ class VaultBulkImportRun(SQLModel, table=True):
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    #: When the run's one notice was left for the writer (#3878): set in the
+    #: same write that ends the run, so exactly once per run. ``NULL`` on a run
+    #: still going and on every run that ended before notices existed.
+    notice_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    #: When the writer set that notice aside; ``NULL`` while it still waits.
+    notice_dismissed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )

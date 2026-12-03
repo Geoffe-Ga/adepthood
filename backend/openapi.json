@@ -665,6 +665,84 @@
         "title": "BulkImportCompleteResponse",
         "type": "object"
       },
+      "BulkImportNoticeDismissRequest": {
+        "description": "Set aside the notices the writer was shown: every one left at or before ``through``.",
+        "properties": {
+          "through": {
+            "description": "The newest finished_at among the notices shown; a notice left after it stays waiting.",
+            "format": "date-time",
+            "title": "Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "through"
+        ],
+        "title": "BulkImportNoticeDismissRequest",
+        "type": "object"
+      },
+      "BulkImportNoticeListResponse": {
+        "description": "The caller's notices not yet set aside, newest first.",
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/BulkImportNoticeResponse"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "title": "BulkImportNoticeListResponse",
+        "type": "object"
+      },
+      "BulkImportNoticeOutcome": {
+        "description": "How a run's notice reads: the whole pass done, or stopped short of it.",
+        "enum": [
+          "done",
+          "stopped"
+        ],
+        "title": "BulkImportNoticeOutcome",
+        "type": "string"
+      },
+      "BulkImportNoticeResponse": {
+        "description": "One finished upload run's notice (#3878): counts and dates, never a document.\n\n``outcome`` is ``done`` when every stage of the run's pass completed and\n``stopped`` otherwise. ``sent_at`` is when the run was pressed, the day the\nwriter sent it; ``finished_at`` when its pass ended.",
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "landed": {
+            "minimum": 0.0,
+            "title": "Landed",
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/BulkImportNoticeOutcome"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "batch_id",
+          "outcome",
+          "landed",
+          "sent_at",
+          "finished_at"
+        ],
+        "title": "BulkImportNoticeResponse",
+        "type": "object"
+      },
       "BulkImportRunResponse": {
         "description": "One batch's vault pass, as the client follows it (``models.vault_bulk_import_run``).\n\n``stop_reason`` is set only on a ``stopped`` run, and ``finished_at`` on\nevery run that is neither ``queued`` nor ``running``. ``pass_settled`` is\nset only on a ``completed`` run: true when every stage of its pass\ncompleted, false when any did not (#3867), and null on a run completed\nbefore that was recorded. Per-stage outcomes live on the pipeline's own\nrows, which the vault dashboard reads.",
         "properties": {
@@ -17656,6 +17734,249 @@
           }
         },
         "summary": "Get Corpus Import Completion",
+        "tags": [
+          "corpus"
+        ]
+      }
+    },
+    "/corpus/import/notices": {
+      "get": {
+        "description": "The notices finished upload runs left for this account, not yet set aside (#3878).\n\nA run leaves one when it ends, whether or not any app was open, so the\nwriter who closed the app after uploading learns here that the Corpus has\nworked through what they sent, or stopped short. Counts and dates only.\nOne indexed read, no commit, no provider call, so unrated like the poll.",
+        "operationId": "list_corpus_import_notices_corpus_import_notices_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkImportNoticeListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body is past a declared ceiling."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "List Corpus Import Notices",
+        "tags": [
+          "corpus"
+        ]
+      }
+    },
+    "/corpus/import/notices/dismiss": {
+      "post": {
+        "description": "Set aside this account's import notices left at or before ``through`` (#3878).\n\nThe writer sets aside what Prompts showed them, so a run that ended after\nthe screen read its list keeps its notice. Scoped to the caller's account\nalone and naming no notice by id, so it cannot reach another account's. A\nrepeat, or a dismissal with nothing waiting, is the same ``204``.",
+        "operationId": "dismiss_corpus_import_notices_corpus_import_notices_dismiss_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkImportNoticeDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body is past a declared ceiling."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Dismiss Corpus Import Notices",
         "tags": [
           "corpus"
         ]

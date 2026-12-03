@@ -33,6 +33,8 @@
   "/corpus/import",
   "/corpus/import/complete",
   "/corpus/import/complete/{batch_id}",
+  "/corpus/import/notices",
+  "/corpus/import/notices/dismiss",
   "/corpus/invitation",
   "/corpus/sweep",
   "/corpus/voice-readiness",

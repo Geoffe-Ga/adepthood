@@ -218,6 +218,41 @@ export async function loginVaultOwner(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
 }
 
+/** The bulk-import notices route (#3878), read and set aside through the API. */
+const IMPORT_NOTICES_ROUTE = '/corpus/import/notices';
+
+/**
+ * Set aside every bulk-import notice the lane's vault owner has waiting.
+ *
+ * Every seed spec signs in as the same vault owner, and each upload run that
+ * ends leaves that account one notice (#3878), so a spec that counts notices
+ * would otherwise count every earlier spec's runs too. Calling this before the
+ * run under test leaves exactly that run's notice to count. It goes through the
+ * real list and dismiss routes, so nothing is stubbed, and it proves the list
+ * reads empty afterwards.
+ */
+export async function clearImportNotices(page: Page): Promise<void> {
+  const state = lane();
+  const login = await page.request.post(`${backendUrl()}/auth/login`, {
+    data: { email: state.vaultOwnerEmail, password: state.vaultOwnerPassword },
+  });
+  expect(login.status()).toBe(200);
+  const headers = bearer(((await login.json()) as { token: string }).token);
+  const listed = await page.request.get(`${backendUrl()}${IMPORT_NOTICES_ROUTE}`, { headers });
+  expect(listed.status()).toBe(200);
+  const { notices } = (await listed.json()) as { notices: { finished_at: string }[] };
+  const newest = notices[0]?.finished_at;
+  if (newest !== undefined) {
+    const dismissed = await page.request.post(`${backendUrl()}${IMPORT_NOTICES_ROUTE}/dismiss`, {
+      headers,
+      data: { through: newest },
+    });
+    expect(dismissed.status()).toBe(204);
+  }
+  const reread = await page.request.get(`${backendUrl()}${IMPORT_NOTICES_ROUTE}`, { headers });
+  expect(await reread.json()).toEqual({ notices: [] });
+}
+
 /**
  * What `GET /vault/connection` answers the lane's vault-bound account, which is
  * bound by the deployment-wide `CREEK_VAULT_OWNER_USER_ID` (the pre-per-user

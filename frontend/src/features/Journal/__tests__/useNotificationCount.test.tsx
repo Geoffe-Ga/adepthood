@@ -66,6 +66,13 @@ jest.mock('../StagePromptSection', () => {
     useStagePrompts: () => mockStagePrompts(),
   };
 });
+const mockImportNotices = jest.fn<(_refreshKey: number) => { batch_id: string }[]>();
+jest.mock('../useImportNotices', () => ({
+  useImportNotices: (refreshKey: number) => ({
+    notices: mockImportNotices(refreshKey),
+    dismiss: () => undefined,
+  }),
+}));
 jest.mock('../VoiceReadinessBand', () => ({
   __esModule: true,
   default: () => null,
@@ -123,6 +130,7 @@ beforeEach(() => {
   mockInvitations.mockReturnValue({ invitations: [] });
   mockStagePrompts.mockReturnValue({ stage: null });
   mockVoice.mockReturnValue(null);
+  mockImportNotices.mockReturnValue([]);
 });
 
 describe('countNotifications', () => {
@@ -163,6 +171,26 @@ describe('useNotificationCount', () => {
 
     // 1 Return + 2 invitations + 3 prompts not set aside + 1 voice band.
     expect(result.current).toBe(7);
+  });
+
+  it('counts each finished import notice still waiting (#3878)', () => {
+    mockImportNotices.mockReturnValue([{ batch_id: 'a' }, { batch_id: 'b' }]);
+
+    const { result } = renderHook(() => useNotificationCount());
+
+    expect(result.current).toBe(2);
+  });
+
+  it('adds import notices to the other items', () => {
+    expect(
+      countNotifications({
+        returnDue: false,
+        invitations: 1,
+        stagePrompts: 0,
+        voiceBand: false,
+        importNotices: 2,
+      }),
+    ).toBe(3);
   });
 
   it('counts a running arc or a resting habit as the one Return card', () => {

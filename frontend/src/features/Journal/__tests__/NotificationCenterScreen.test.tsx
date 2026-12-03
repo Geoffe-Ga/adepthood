@@ -70,6 +70,10 @@ jest.mock('@/features/Invitations/InvitationStack', () => ({
   __esModule: true,
   default: mockStubSection('invitations', 'stub-invitations'),
 }));
+jest.mock('../ImportNoticeStack', () => ({
+  __esModule: true,
+  default: mockStubSection('corpus', 'stub-import-notices'),
+}));
 jest.mock('../VoiceReadinessBand', () => ({
   __esModule: true,
   default: mockStubSection('voice', 'stub-voice'),
@@ -144,6 +148,7 @@ describe('NotificationCenterScreen', () => {
   it('renders the five sections inside one scroll, in order', () => {
     setSlots({
       today: { visible: true, count: 0 },
+      corpus: { visible: true, count: 1 },
       return: { visible: true, count: 1 },
       invitations: { visible: true, count: 2 },
       voice: { visible: true, count: 1 },
@@ -154,6 +159,7 @@ describe('NotificationCenterScreen', () => {
     const scroll = getByTestId('journal-notification-center');
     const ids = [
       'stub-stat-tiles',
+      'stub-import-notices',
       'stub-return',
       'stub-invitations',
       'journal-stage-prompts',
@@ -179,11 +185,22 @@ describe('NotificationCenterScreen', () => {
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.return)).toBeNull();
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.prompts)).toBeNull();
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.voice)).toBeNull();
+    expect(queryByText(NOTIFICATION_CENTER_HEADINGS.corpus)).toBeNull();
+  });
+
+  it('heads a finished import notice under "Your Corpus" and counts it as waiting (#3878)', () => {
+    setSlots({ corpus: { visible: true, count: 1 } });
+
+    const { getByText, queryByTestId } = renderSettled();
+
+    expect(getByText(NOTIFICATION_CENTER_HEADINGS.corpus)).toBeTruthy();
+    expect(queryByTestId('journal-notification-center-empty')).toBeNull();
   });
 
   it('uses the plain editorial headings the design names', () => {
     expect(NOTIFICATION_CENTER_HEADINGS).toEqual({
       today: 'Today',
+      corpus: 'Your Corpus',
       writing: 'Writing invitations',
       return: 'Return',
       invitations: 'Invitations',

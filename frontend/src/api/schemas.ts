@@ -1772,6 +1772,30 @@ export const bulkImportCompleteSchema = z.object({
 
 export type BulkImportCompleteT = z.infer<typeof bulkImportCompleteSchema>;
 
+/** How a finished upload run's notice reads (``BulkImportNoticeOutcome``, #3878). */
+export const IMPORT_NOTICE_OUTCOMES = ['done', 'stopped'] as const;
+
+/**
+ * The notice a finished upload run left for its writer (#3878): the batch, how
+ * it ended, how many documents and two instants. Never a document.
+ */
+export const bulkImportNoticeSchema = z.object({
+  batch_id: z.string(),
+  outcome: z.enum(IMPORT_NOTICE_OUTCOMES),
+  landed: z.number().int().nonnegative(),
+  sent_at: isoDateTime,
+  finished_at: isoDateTime,
+});
+
+export type BulkImportNoticeT = z.infer<typeof bulkImportNoticeSchema>;
+
+/** The caller's notices not yet set aside, newest first. */
+export const bulkImportNoticeListSchema = z.object({
+  notices: z.array(bulkImportNoticeSchema),
+});
+
+export type BulkImportNoticeListT = z.infer<typeof bulkImportNoticeListSchema>;
+
 // ---------------------------------------------------------------------------
 // Private vault (whether an account has connected a space of its own)
 // ---------------------------------------------------------------------------

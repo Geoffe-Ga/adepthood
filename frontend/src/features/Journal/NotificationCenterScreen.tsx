@@ -1,9 +1,10 @@
-/** Prompts: current invitations, quiet recovery, and history in one scroll. */
+/** Prompts: current invitations, import notices, quiet recovery, and history in one scroll. */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import ImportNoticeStack from './ImportNoticeStack';
 import JournalPrimaryInvitation from './JournalPrimaryInvitation';
 import {
   NotificationPresenceProvider,
@@ -35,6 +36,7 @@ import type { RootStackParamList } from '@/navigation/RootStack';
 /** The section headings, plain words in the order the sections stack. */
 export const NOTIFICATION_CENTER_HEADINGS = {
   today: 'Today',
+  corpus: 'Your Corpus',
   writing: 'Writing invitations',
   return: 'Return',
   invitations: 'Invitations',
@@ -100,6 +102,29 @@ function Section({
   );
 }
 
+/**
+ * The day's counters, then what a finished upload run left (#3878): news of
+ * the writer's own import, so it sits just under them.
+ */
+function TodaySections({
+  tally,
+  refreshKey,
+}: {
+  tally: PresenceTally;
+  refreshKey: number;
+}): React.JSX.Element {
+  return (
+    <>
+      <Section slot="today" visible={tally.isVisible}>
+        <StatTileRow />
+      </Section>
+      <Section slot="corpus" visible={tally.isVisible}>
+        <ImportNoticeStack refreshKey={refreshKey} />
+      </Section>
+    </>
+  );
+}
+
 function CurrentSections({
   navigation,
   tally,
@@ -120,9 +145,7 @@ function CurrentSections({
   const promptsShown = stagePrompts.stage !== null && stagePrompts.stage.prompts.length > 0;
   return (
     <>
-      <Section slot="today" visible={tally.isVisible}>
-        <StatTileRow />
-      </Section>
+      <TodaySections tally={tally} refreshKey={refreshKey} />
       <Section
         slot="writing"
         visible={(slot) => tally.isVisible(slot) || tally.isVisible('earlyReview')}
