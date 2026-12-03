@@ -14,6 +14,12 @@ export const READERS_HEADING = 'Who has read your Corpus';
 export const READERS_WHAT_IT_IS =
   'Every request that could return your writing: when, by whom, and what for. Never what it read.';
 
+/**
+ * Who can read managed storage at all, said where the reads are listed: the
+ * core sentence, each published safeguard, and the limit (#3890).
+ */
+export { MANAGED_STORAGE_ACCESS as READERS_OPERATOR_ACCESS } from './managedVaultAccessCopy';
+
 /** Nothing read yet. */
 export const READERS_EMPTY = 'Nothing yet. When anything reads your Corpus, it shows here.';
 

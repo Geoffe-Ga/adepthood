@@ -9,9 +9,13 @@
 /** Above the section. */
 export const SUPPORT_HEADING = 'Support access';
 
-/** What the section is, in one line. */
+/**
+ * What the section is. It describes what the section does and promises no
+ * safeguard: "nobody reads it unless you let them" stays withheld until no one
+ * has an everyday way in (claims C25 and C26 of the claim ledger, #3890).
+ */
 export const SUPPORT_WHAT_IT_IS =
-  'Nobody at Adepthood reads your Corpus unless you let them, or you are told first. Every read shows in Who has read your Corpus.';
+  'Here you can let Adepthood support look at your Corpus for a time you choose, and answer any request they make. Everything support reads while they can look is listed in Who has read your Corpus.';
 
 /** The owner's own offer. */
 export const SUPPORT_OFFER = 'Let support look at my Corpus';
