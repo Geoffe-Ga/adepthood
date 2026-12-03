@@ -110,6 +110,13 @@ class _FleetAlertKind(StrEnum):
     # Creek #2195: the Fly Machines API could not be reached (timeout or
     # transport failure), once per outage episode rather than once per pass.
     PROVIDER_UNAVAILABLE = "provider_unavailable"
+    # Creek #2207: a scheduled fleet report or reconcile pass ran past its
+    # fleet-scaled time window, once per run of overruns rather than once per
+    # pass; two in a row fail Creek's health while the vaults keep serving.
+    # Creek names the member FLEET_PASS_OVERRAN; "pass" in a name holding a
+    # string literal reads as a hardcoded password to ruff S105 and bandit B105,
+    # so this side drops it. Only the value crosses the wire.
+    FLEET_OVERRAN = "fleet_pass_overran"
     # Creek #2039 (#1896): the attesting Privatemode pool, seen from one vault.
     # Registered in Creek's AlertKind ahead of any delivery path.
     POOL_ATTESTATION_FAILED = "pool_attestation_failed"
@@ -129,6 +136,12 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
     _FleetAlertKind.DUPLICATE_RESOURCE: (
         "A vault owns more than one Machine, volume or live pool key. Find it in"
         " the fleet report and remove the leftover on the provider's console."
+    ),
+    _FleetAlertKind.FLEET_OVERRAN: (
+        "A fleet report or reconcile pass ran past its time window, which grows"
+        " with the fleet. Vaults keep serving and the next pass runs on schedule;"
+        " if health fails, two passes overran in a row, so check fleet size and"
+        " Fly API latency."
     ),
     _FleetAlertKind.INCOMPLETE_CREATE: (
         "A vault create failed and stayed failed after its one repair attempt."
