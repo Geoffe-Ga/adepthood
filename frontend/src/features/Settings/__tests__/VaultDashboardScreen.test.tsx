@@ -460,6 +460,15 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
     expect(text.indexOf(CORPUS_TOTALS_HEADING)).toBeLessThan(text.indexOf('What came in'));
   });
 
+  test('says how many passages the whole Corpus holds, beside the size it is built for (#3890)', async () => {
+    mockPipeline.mockResolvedValue(populatedAnswer());
+    const screen = await renderScreen();
+
+    expect(await screen.findByTestId('corpus-totals-passages')).toHaveTextContent(
+      '212 of about 50,000 passages',
+    );
+  });
+
   test('says nothing about files that did not land when every one did', async () => {
     mockPipeline.mockResolvedValue(pipelineAnswer());
     const screen = await renderScreen();

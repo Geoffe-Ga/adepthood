@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { CORPUS_GROUP_TITLE } from '../corpusConsentCopy';
 import * as higherSelfCopy from '../higherSelfCopy';
+import { MANAGED_STORAGE_ACCESS } from '../managedVaultAccessCopy';
 import * as vaultCopy from '../vaultCopy';
 
 /**
@@ -220,8 +221,12 @@ describe('vaultCopy — the promise deck, verbatim', () => {
 
   it('VAULT_WHAT_IT_IS describes a vault in plain, non-technical terms', () => {
     expect(vaultCopy.VAULT_WHAT_IT_IS).toBe(
-      'Connected storage holds a copy of what you write, kept for your account alone. You can connect storage you run or ask Adepthood to manage it. The people who run managed storage can read what is in it, and neither kind ever receives Intimate entries.',
+      'Connected storage holds a copy of what you write, kept for your account alone, and never receives Intimate entries. Adepthood can manage it for you. The people who run managed storage can technically read what is stored in it. If you need storage that nobody else runs, connect storage you run yourself.',
     );
+  });
+
+  it('VAULT_WHAT_IT_IS carries the managed-storage statement whole, safeguards included (#3890)', () => {
+    expect(vaultCopy.VAULT_WHAT_IT_IS.endsWith(MANAGED_STORAGE_ACCESS)).toBe(true);
   });
 
   it('VAULT_FLOOR states the app is complete without a vault', () => {

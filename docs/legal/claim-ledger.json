@@ -371,6 +371,81 @@
         ]
       ],
       "status": "withheld"
+    },
+    {
+      "id": "C25",
+      "sentence": "Nobody at Adepthood or Creek has an everyday way in.",
+      "sentence_sha256": "sha256:56b26d8347fc39c5f61ec21fbe0dfece882a77d2d1b5e109e9bf1be9fcc771ef",
+      "audit_status": "not_implemented",
+      "required_gates": [
+        [
+          "creek-vault#2214"
+        ],
+        [
+          "adepthood#3888"
+        ]
+      ],
+      "status": "withheld"
+    },
+    {
+      "id": "C26",
+      "sentence": "The only way in is a time-limited pass that you give, or that we request with a reason; you are told before it opens, and a security emergency is the only exception, which still tells you at once.",
+      "sentence_sha256": "sha256:331a3c52f41dbd2657c7c962e79e329c23a194c249a9a1e33b8324f8d3a74d30",
+      "audit_status": "not_implemented",
+      "required_gates": [
+        [
+          "adepthood#3887"
+        ],
+        [
+          "creek-vault#2214"
+        ],
+        [
+          "adepthood#3888"
+        ]
+      ],
+      "status": "withheld"
+    },
+    {
+      "id": "C27",
+      "sentence": "Every read of your Corpus is listed under Settings → Who has read your Corpus, and your device checks that the list has not been changed.",
+      "sentence_sha256": "sha256:d999c6e8f593017b932d43a4b1625c844fa12d759c4d9bb72744c3bfddd82f85",
+      "audit_status": "partially_true",
+      "required_gates": [
+        [
+          "adepthood#3886"
+        ],
+        [
+          "creek-vault#2210"
+        ]
+      ],
+      "status": "withheld"
+    },
+    {
+      "id": "C28",
+      "sentence": "Our logs and error reports record what failed, never what you wrote.",
+      "sentence_sha256": "sha256:e29dea30503b3db86a78bfc9ec28f9251112670bd2003de7e0a9f206d1fedbbf",
+      "audit_status": "partially_true",
+      "required_gates": [
+        [
+          "creek-vault#2211"
+        ],
+        [
+          "adepthood#3064"
+        ]
+      ],
+      "status": "withheld"
+    },
+    {
+      "id": "C29",
+      "sentence": "When you delete your vault, its backups are deleted within N days.",
+      "sentence_sha256": "sha256:bfeaa31a1538eeb72484083cf7a80ea279156297438bd8571e39112d484d4d05",
+      "audit_status": "not_implemented",
+      "required_gates": [
+        [
+          "creek-vault#2215"
+        ]
+      ],
+      "status": "withheld"
     }
   ]
 }

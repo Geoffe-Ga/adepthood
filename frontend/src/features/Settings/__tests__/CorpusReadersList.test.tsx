@@ -14,6 +14,7 @@ import {
   READERS_VAULT_RECORD_CHANGED,
 } from '../corpusReadersCopy';
 import CorpusReadersList from '../CorpusReadersList';
+import { MANAGED_STORAGE_ACCESS } from '../managedVaultAccessCopy';
 
 import { vault, type AccessLog, type AccessLogRow } from '@/api';
 import { loadAccessLogHead, saveAccessLogHead } from '@/storage/accessLogHeadStorage';
@@ -118,6 +119,14 @@ beforeEach(() => {
 });
 
 describe('CorpusReadersList', () => {
+  test('opens by saying who can read managed storage, and how to avoid it (#3890)', async () => {
+    mockAccessLog.mockResolvedValue(answer());
+    const { findByTestId, getByTestId } = render(<CorpusReadersList />);
+
+    await findByTestId('corpus-readers-list');
+    expect(getByTestId('corpus-readers-operator-access')).toHaveTextContent(MANAGED_STORAGE_ACCESS);
+  });
+
   test('names each reader in the server words, with a reason and quiet markers', async () => {
     mockAccessLog.mockResolvedValue(answer());
     const { findByTestId, getByText, getAllByText, queryByTestId } = render(<CorpusReadersList />);

@@ -139,6 +139,25 @@ takes with it the copy in the corpus described below, so nothing you have
 deleted goes on being read back to you. "Deleting one page" further down
 says how far that reaches and what is left behind.
 
+## Operator access to a managed vault
+
+The people who run managed storage can technically read what is stored in it.
+For a managed vault on Fly, they are Fly, and anyone with enough access at
+Adepthood or at Creek (the software behind it). It is not hidden from them.
+A managed vault keeps your writing readable so that it can sort what you send
+it on its own, while you are away; that is why this is so.
+
+Work to make that access rare, deliberate and visible to you is under way.
+Each safeguard against that access is named here only once it has shipped
+and been independently checked; none has been yet. Until then, read this
+section as the whole of what is promised.
+
+Whatever is added here, it will not make reading your vault impossible. If
+you need storage that nobody else runs, you can run your own vault and
+connect it instead. Adepthood's server still holds the
+address and key of a vault you run, as "If you connect your own vault or
+activate a managed one" above says.
+
 ## The three tiers, and what each one means
 
 Every entry carries a tier you choose: **Public**, **Personal**, or
@@ -294,9 +313,10 @@ Each connection or allocation is **bound to one named account**: no other
 account can read or write through it, so nobody's writing reaches somebody
 else's corpus. An ordinary Fly vault activated by Adepthood is
 **provider-managed and operator-readable**: Fly and privileged Adepthood or
-Creek operators can access its stored bytes and restart it without you. It is
-not confidential compute, there is no user-held recovery key, and Intimate
-journal entries are never replicated to it. Finally, deleting or re-marking a
+Creek operators can access its stored bytes and restart it without you
+("Operator access to a managed vault" below says more). There is no
+user-held recovery key, and Intimate journal entries are never replicated to
+it. Finally, deleting or re-marking a
 mirrored journal page withdraws its content-free stable identity before
 Adepthood reports completion. Deleting an account requests teardown of the
 managed vault Adepthood created for you; a vault you connected yourself still

@@ -71,7 +71,7 @@ export const NAMING_RULES: readonly NamingRule[] = [
     allowlist: [
       {
         file: 'features/Settings/PrivateVaultActivationScreen.tsx',
-        text: 'so Fly, and anyone with enough access at Adepthood or at Creek (the software behind it), could read what is stored there.',
+        text: 'They are Fly, and anyone with enough access at Adepthood or at Creek (the software behind it).',
         why: CUSTODY_NAMES_EVERY_PARTY,
       },
       {
@@ -468,7 +468,7 @@ describe('the "Creek" rule', () => {
     expect(creekRule().allowlist.map(({ file, text }) => ({ file, text }))).toEqual([
       {
         file: 'features/Settings/PrivateVaultActivationScreen.tsx',
-        text: 'so Fly, and anyone with enough access at Adepthood or at Creek (the software behind it), could read what is stored there.',
+        text: 'They are Fly, and anyone with enough access at Adepthood or at Creek (the software behind it).',
       },
       {
         file: 'features/Settings/PrivateVaultActivationScreen.tsx',

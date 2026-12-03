@@ -82,8 +82,9 @@ for a whole copy. Nothing of what the file contains is logged — only that an
 export ran, and how many items it carried.
 
 An ordinary managed
-Fly vault is provider-managed and operator-readable, not confidential compute:
-Fly and privileged Adepthood or Creek operators can access its stored bytes.
+Fly vault is provider-managed and operator-readable: Fly and privileged
+Adepthood or Creek operators can access its stored bytes ([Operator access to
+a managed vault](#operator-access-to-a-managed-vault) says more).
 If the vault's own deployment allows it a cloud model (its
 `CREEK_CLOUD_CONSENT` setting), what it holds of yours also goes to that
 model's provider, under the vault's configuration rather than Adepthood's. The
@@ -109,6 +110,24 @@ The server notes the date, your account id, and how many records went — for a
 vault export, how many documents and fragments and whether it was complete — and
 nothing else. Not a line of what the archive said. The same rule as the
 deletion receipt, for the same reason.
+
+## Operator access to a managed vault
+
+The people who run managed storage can technically read what is stored in it.
+For a managed vault on Fly, they are Fly, and anyone with enough access at
+Adepthood or at Creek (the software behind it). It is not hidden from them.
+A managed vault keeps your writing readable so that it can sort what you send
+it on its own, while you are away; that is why this is so.
+
+Work to make that access rare, deliberate and visible to you is under way.
+Each safeguard against that access is named here only once it has shipped
+and been independently checked; none has been yet. Until then, read this
+section as the whole of what is promised.
+
+Whatever is added here, it will not make reading your vault impossible. If
+you need storage that nobody else runs, you can run your own vault and
+connect it instead ([Running your own vault](#running-your-own-vault)
+below).
 
 ## Running your own vault
 
@@ -270,6 +289,10 @@ account-scoped teardown request before the local account is erased. Adepthood
 then keeps a content-free receipt and retries until Creek confirms the billable
 allocation is deleted. The receipt never preserves a vault credential or any
 writing.
+
+How long Fly keeps copies of a managed vault's storage after it is deleted
+(its volume snapshots) is not settled yet. Until it is, assume such a copy
+can outlast the vault for a while, and no number of days is promised here.
 
 For a vault you connected manually, Adepthood has no allocation handle and
 cannot run an account-wide purge. Run `creek purge` against that vault to erase

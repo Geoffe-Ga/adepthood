@@ -4,7 +4,8 @@
 > promise to users. The vocabularies, the 90-day window and the agent
 > denylist are proposals for the owner to accept, change or reject.
 
-A public claim about Adepthood (C01–C24 of the #3076 audit) may be published
+A public claim about Adepthood (C01–C24 of the #3076 audit, and C25–C29, the
+managed-vault safeguards of epic #3885) may be published
 only while an independent, signed, unexpired certificate backs it. This page
 says how a certificate is made, what it must cite, how it lapses, and how the
 gate that enforces it works.
@@ -13,7 +14,7 @@ gate that enforces it works.
 
 | File | Question it answers | Owner |
 |---|---|---|
-| `docs/legal/claim-ledger.json` | *What* is promised: each claim's exact sentence and its `sha256:` digest, the audit's verdict, the B-item gates it depends on, and `withheld` or `published` | B01 (this slice seeds a minimal version) |
+| `docs/legal/claim-ledger.json` | *What* is promised: each claim's exact sentence and its `sha256:` digest, the audit's verdict, the gates it depends on, and `withheld` or `published` | B01 (this slice seeds a minimal version) |
 | `backend/src/privacy/claim_coverage.json` | *What the tests prove*: which forbidden-effect tests back each claim, and whether that is `covered`, `partial` or `uncovered` (see [claim-coverage.md](../privacy/claim-coverage.md)) | B15 (#3158) |
 | `docs/qa/claim-certifications.json` | *Who independently signed off*, on which tested and serving build, until when | B24 (#3076) |
 
@@ -39,6 +40,24 @@ independent reviewer and live journeys on the serving build, both owner
 actions. The publish gate passes only because nothing is published. It does
 not pass because of any allow-list.
 
+## Withheld means not shown
+
+A withheld sentence may appear on no public surface: the app's shipped
+source under `frontend/src` (tests and fixtures excepted) and the public
+documents in `PUBLIC_DOCUMENTS` (`docs/your-data.md` and the privacy policy
+and terms). `test_no_withheld_sentence_is_on_a_public_surface`
+(`backend/tests/scripts/test_managed_vault_safeguard_claims.py`) reads each
+surface as a reader would see it, with line breaks, string concatenation and
+quote style ignored, and fails if any withheld sentence is there (#3890).
+
+Publishing a claim is therefore three steps, in this order: a current
+certificate, the ledger entry set to `published`, and only then the sentence
+added to the copy. For the managed-vault safeguards C25–C29 the app's copy is
+`PUBLISHED_MANAGED_VAULT_SAFEGUARDS` in
+`frontend/src/features/Settings/managedVaultAccessCopy.ts`; the documents are
+the "Operator access to a managed vault" sections of the privacy policy and
+`docs/your-data.md`.
+
 ## The record
 
 Each claim has exactly one record. The schema is closed: an unknown key, an
@@ -47,7 +66,7 @@ vault address or journal excerpt can be pasted into it.
 
 | Key | Contents |
 |---|---|
-| `claim_id` | `C01`…`C24` |
+| `claim_id` | `C01`…`C29` |
 | `status` | `withheld` or `certified` |
 | `implementers` | GitHub logins of everyone who built the claim's gates |
 | `reviewer` | the independent reviewer's GitHub login, or `null` |
@@ -59,6 +78,11 @@ vault address or journal excerpt can be pasted into it.
 | `issued_on`, `expires_on` | ISO dates |
 | `release_decision` | `{decider, decided_on, sentence_sha256}`, or `null` |
 | `exclusions`, `limitations` | codes from the closed vocabularies below |
+
+A gate is a B-item of the 2026-10-05 privacy audit (`B01`…`B24`) or a
+repo-qualified issue (`adepthood#3887`, `creek-vault#2214`). The
+managed-vault safeguards C25–C29 are gated on epic #3885's sub-issues, which
+span both repositories and carry no B-number.
 
 A gate group is any-of. C03 and C23 need `B13` **or** `B14`, the custody
 branch that was selected (B12), and never both.
