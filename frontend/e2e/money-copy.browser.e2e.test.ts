@@ -264,6 +264,11 @@ interface VaultLedger {
   fragments: unknown[];
 }
 
+/** The letter requests the lane vault received, in order. */
+function lettersIn(ledger: VaultLedger): VaultLedger['received'] {
+  return ledger.received.filter((item) => item.path.startsWith('/v1/letters/'));
+}
+
 async function vaultLedger(page: Page): Promise<VaultLedger> {
   const response = await page.request.get(`${lane().vaultUrl}/__lane/uploads`, {
     headers: bearer(lane().vaultApiKey),
@@ -623,9 +628,7 @@ for (const width of WIDTHS) {
         await (await page.request.get(`${lane().providerUrl}/__lane/attempts`)).json(),
       ).toEqual(providerBefore);
       const ledger = await vaultLedger(page);
-      expect(ledger.received.filter((item) => item.path.startsWith('/v1/letters/'))).toHaveLength(
-        vaultBefore.received.filter((item) => item.path.startsWith('/v1/letters/')).length + 1,
-      );
+      expect(lettersIn(ledger)).toHaveLength(lettersIn(vaultBefore).length + 1);
       await page.getByTestId('essay-close').click();
       await expect(page.getByTestId('essay-modal')).toHaveCount(0);
       const cachedOpen = page.getByTestId(`margin-note-open-${note!.id}`);
@@ -636,7 +639,10 @@ for (const width of WIDTHS) {
       );
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
       expect(wallet()).toEqual(paidLetter);
-      expect(await vaultLedger(page)).toEqual(ledger);
+      // Only the letters: vault work the saved entry started off-request may
+      // handshake (`GET /v1/capabilities`) at any moment; a reopen that asked
+      // the vault for a letter again would add a `/v1/letters/` row.
+      expect(lettersIn(await vaultLedger(page))).toEqual(lettersIn(ledger));
       await doubleText(page);
       await completeCopy(page.getByTestId('essay-text'));
       await capture(
