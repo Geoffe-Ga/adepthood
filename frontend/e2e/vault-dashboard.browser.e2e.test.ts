@@ -78,9 +78,15 @@ const MODEL_PRAXIS: StageView = {
 /** Sub-pixel slack when comparing where two boxes end. */
 const EDGE_TOLERANCE_PX = 0.5;
 
+/** ADR 0011's design envelope: the passages a managed vault is built to hold (#3890). */
+const DESIGN_CEILING_PASSAGES = 50_000;
+/** The fragments shelf and everything under it, whatever number the vault gives it. */
+const FRAGMENTS_SHELF = /^\d+-Fragments(?:\/|$)/u;
+
 interface PipelineTotalsAnswer {
   totals: { sent: Record<string, number> };
   vault: {
+    folders: { path: string; count: number }[];
     stage_totals: {
       documents: number;
       stages: { stage: string; covered: number; partial: number; failed: number }[];
@@ -151,6 +157,14 @@ async function expectCorpusTotals(
   if (landed === undefined || landed === 0) throw new Error('no receipt of this account landed');
   await expect(page.getByTestId('corpus-totals-sent')).toHaveText(
     `${filesOf(landed, sent)} landed`,
+  );
+  // The whole Corpus in passages, beside what it is built for (#3890): every
+  // note Creek counts under the fragments shelf, at any depth.
+  const passages = (answer.vault?.folders ?? [])
+    .filter((entry) => FRAGMENTS_SHELF.test(entry.path))
+    .reduce((total, entry) => total + entry.count, 0);
+  await expect(page.getByTestId('corpus-totals-passages')).toHaveText(
+    `${GROUPED.format(passages)} of about ${GROUPED.format(DESIGN_CEILING_PASSAGES)} passages`,
   );
 
   const totals = answer.vault?.stage_totals;
