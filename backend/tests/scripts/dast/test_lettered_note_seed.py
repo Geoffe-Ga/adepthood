@@ -146,8 +146,8 @@ def test_every_shared_seed_route_is_live_and_cannot_destroy_its_object() -> None
 
     It must also be a route of this app -- a renamed path would otherwise drop
     back to per-cell seeding unnoticed and spend four times the generations --
-    and it must name an object made through a paced seed, the only reason the
-    exception exists.
+    and it must name an object made through a paced seed or a singleton one, the
+    only two reasons the exception exists.
     """
     live = {(spec.method, spec.path): spec for spec in discover_routes(app.openapi())}
 
@@ -155,4 +155,6 @@ def test_every_shared_seed_route_is_live_and_cannot_destroy_its_object() -> None
         assert route in live, f"{route} is not a route of this app"
         assert route[0] not in _DESTRUCTIVE_METHODS, f"{route} can destroy its object"
         chain = seed_order(live[route].params, SEED_REGISTRY)
-        assert any(SEED_REGISTRY[key].paced for key in chain), f"{route} spends no generation"
+        assert any(SEED_REGISTRY[key].paced or SEED_REGISTRY[key].singleton for key in chain), (
+            f"{route} spends no generation and seeds no singleton"
+        )

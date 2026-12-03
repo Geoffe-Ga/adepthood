@@ -174,6 +174,9 @@ class SeedSpec:
         paced: The create spends one of the owner's generations (#623), so the
             runner paces it and waits out a 429 instead of counting it a
             throttled probe; see :mod:`scripts.dast.pacing`.
+        singleton: The owner may hold only one of these at a time, so a second
+            create while the first stands is refused. A route that seeds one
+            must share it across its cells (:data:`SHARED_SEED_ROUTES`).
     """
 
     create_method: str
@@ -185,6 +188,7 @@ class SeedSpec:
     id_source: IdSource = IdSource.JSON
     id_pattern: str | None = None
     paced: bool = False
+    singleton: bool = False
 
 
 # --- an agent grant, the way a person makes one (#3534) ----------------------
@@ -386,15 +390,15 @@ SEED_REGISTRY: Mapping[str, SeedSpec] = MappingProxyType(
             depends_on=("agent_approval",),
         ),
         # The owner's own support-access grant (#3887): opened at once, for two
-        # hours, on the vault the agent seed connected. The owner's control
-        # call (stop) runs last in each cell, so the next cell's grant is not
-        # refused as a second one standing.
+        # hours, on the vault the agent seed connected. One may stand at a time,
+        # so every route naming it shares one grant across its cells.
         "grant_id": SeedSpec(
             create_method="POST",
             create_path="/vault/operator-grants",
             payload={"hours": 2},
             id_pointer=("grant_id",),
             depends_on=("agent_vault",),
+            singleton=True,
         ),
         "practice_session_id": SeedSpec(
             create_method="POST",
@@ -533,11 +537,17 @@ REPLAY_BODIES: Mapping[tuple[str, str], Mapping[str, object]] = MappingProxyType
 # and graded on its own, and the owner's control, which runs last, proves the
 # very object the intruder was refused is there to be reached. Never list a
 # route here that can delete or replace its object.
+#
+# The one other reason to share is a singleton seed: the owner may hold one
+# operator grant at a time (#3887), so a fresh grant per cell is refused from
+# the second cell on. Stop ends the grant, but only the owner may stop it and
+# the owner's control is the last cell sent, so no earlier cell can end it.
 SHARED_SEED_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/journal/marginalia/{marginalia_id}/essay"),
         ("POST", "/journal/marginalia/{marginalia_id}/letter/promote"),
         ("GET", "/journal/marginalia/{marginalia_id}/letter/promotions"),
+        ("POST", "/vault/operator-grants/{grant_id}/stop"),
     },
 )
 
