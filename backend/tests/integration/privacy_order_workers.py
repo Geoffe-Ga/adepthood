@@ -252,7 +252,9 @@ class EvidenceVault(NoPipelineVaultDouble):
         await self._evidence.record(UPSERT_LANDED)
         return VaultIngestResult(stored=True, vault_ref=f"vault-ref-{self._ingests}")
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Record the withdrawal and confirm it."""
         del entry_id
         await self._evidence.record(WITHDRAW)

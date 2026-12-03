@@ -229,6 +229,7 @@ def parse_handshake(payload: Mapping[str, object]) -> HandshakeResult:
         keyless_inference=_parse_keyless_inference(payload.get("keyless_inference")),
         agent_mcp=parse_agent_mcp(payload.get("agent_mcp"), minor=payload.get("contract_minor")),
         supported_contract_minors=frozenset(supported),
+        journal_revisions=payload.get("journal_revisions") is True,
     )
 
 

@@ -275,7 +275,9 @@ class RecordingVault:
             action=VaultIngestAction.CREATED,
         )
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Record the content-free withdrawal and forget the copy, unless failing."""
         await self._dial("withdraw_journal_entry", str(entry_id))
         if self.fail_withdrawals:

@@ -112,7 +112,9 @@ class _CreekLikeVault(SequencedVaultClient):
         self.stored[request.entry_id] = request.body
         return VaultIngestResult(stored=True, vault_ref=f"vault-ref-{number}")
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Remove what is stored now, or fail as scripted."""
         self.withdraw_calls.append(entry_id)
         if self.withdraw_error is not None:

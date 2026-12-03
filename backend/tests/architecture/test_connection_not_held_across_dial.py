@@ -95,6 +95,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # (contract 0.28). It imports httpx for the response type alone and
         # never sends anything: the client hands it an answer already received.
         "services.creek_vault_key_rejected",
+        # Reads contract 0.52's ``stale_revision`` refusal of a journal write
+        # (#3917). Like the module above, it imports httpx for the response type
+        # alone and never sends anything.
+        "services.creek_vault_journal_revision",
         "services.creek_vault_pinned_transport",
         "services.creek_vault_url_resolution",
         "services.email",

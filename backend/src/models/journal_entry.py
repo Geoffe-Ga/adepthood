@@ -2,7 +2,18 @@ import enum
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, Integer, String, and_, event, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    and_,
+    event,
+    text,
+)
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapper
 from sqlalchemy.orm.attributes import get_history
@@ -308,6 +319,17 @@ class JournalEntry(SQLModel, table=True):
     )
     vault_ingested_version: int | None = Field(
         default=None, sa_column=Column(Integer, nullable=True)
+    )
+    # The entry's per-entry vault revision (Creek contract 0.52, #3917). Every
+    # dial that replicates or withdraws the entry raises it by one under the
+    # entry's lock and commits it before the dial, and sends it; Creek refuses a
+    # write at or below the last revision it applied or withdrew. So a write
+    # whose answer was lost can never land after a later withdrawal, and a
+    # resend is N+1, never a replay of N. Zero means nothing revisioned has
+    # been sent. BIGINT: Creek accepts up to 2**53 - 1. Content-free.
+    vault_revision: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, nullable=False, server_default=text("0")),
     )
     # When the consent backfill last *offered* this entry to the corpus writer,
     # whatever came of it. NULL means never offered. Not a record of success --

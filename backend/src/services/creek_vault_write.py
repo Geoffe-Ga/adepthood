@@ -70,6 +70,7 @@ from domain.creek_vault import (
     tier_ceiling_for,
 )
 from domain.privacy_tier import admits_egress
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,6 +88,11 @@ class VaultWriteStatus(enum.StrEnum):
     ``SUSPENDED`` means the operator's ``PRIVACY_SUSPEND_VAULT_SEND`` switch
     refused the one ingest attempt at the adapter's request site, before the
     wire, so nothing left the server. Values are appended, never reordered.
+
+    ``SUPERSEDED`` (#3917) is a write Creek refused ``409 stale_revision``: the
+    entry was already written or withdrawn at this write's revision or a later
+    one, so nothing was written. It is settled, not a failure to retry, and the
+    same revision is never sent again; any later send carries a new one.
     """
 
     INGESTED = "ingested"
@@ -94,6 +100,7 @@ class VaultWriteStatus(enum.StrEnum):
     UNAVAILABLE = "unavailable"
     DEGRADED = "degraded"
     SUSPENDED = "suspended"
+    SUPERSEDED = "superseded"
 
 
 class VaultDegradeReason(enum.StrEnum):
@@ -124,6 +131,7 @@ class VaultDegradeReason(enum.StrEnum):
 _DEGRADED_EVENT = "creek vault write degraded"
 _INGESTED_EVENT = "creek vault write ingested"
 _SUSPENDED_EVENT = "creek vault write suspended"
+_SUPERSEDED_EVENT = "creek vault write superseded"
 
 
 @dataclass(frozen=True)
@@ -162,6 +170,7 @@ _RETRYABLE_DEGRADED_OUTCOME = VaultWriteOutcome(
     status=VaultWriteStatus.DEGRADED, vault_ref=None, tags=(), retryable=True
 )
 _SUSPENDED_OUTCOME = VaultWriteOutcome(status=VaultWriteStatus.SUSPENDED, vault_ref=None, tags=())
+_SUPERSEDED_OUTCOME = VaultWriteOutcome(status=VaultWriteStatus.SUPERSEDED, vault_ref=None, tags=())
 
 
 def _ingest_ready(client: CreekVaultClient) -> bool:
@@ -257,6 +266,21 @@ def _log_ingested(request: VaultIngestRequest, result: VaultIngestResult) -> Non
     _LOGGER.info(_INGESTED_EVENT, extra=_log_extra(request, {"action": action}))
 
 
+def _refused_outcome(request: VaultIngestRequest, error: CreekVaultError) -> VaultWriteOutcome:
+    """Say how an ingest the adapter raised for ended, logging it content-free.
+
+    Suspended and superseded first, in that order: neither is a degrade.
+    """
+    if isinstance(error, VaultSendSuspendedError):
+        _LOGGER.info(_SUSPENDED_EVENT, extra=_log_extra(request, {}))
+        return _SUSPENDED_OUTCOME
+    if isinstance(error, CreekVaultStaleRevisionError):
+        _LOGGER.info(_SUPERSEDED_EVENT, extra=_log_extra(request, {}))
+        return _SUPERSEDED_OUTCOME
+    _log_degraded(request, _degrade_fields(error))
+    return _RETRYABLE_DEGRADED_OUTCOME if _passes(error) else _DEGRADED_OUTCOME
+
+
 async def _try_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> VaultWriteOutcome:
     """Attempt one ingest and say how it ended.
 
@@ -272,15 +296,16 @@ async def _try_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> 
     credential header is built, and an ingest is one attempt, so its refusal
     proves this body never left the server. It is logged at INFO under its own
     event rather than as a degraded write, since there is no fault to chase.
+
+    :class:`~domain.vault_journal_revision.CreekVaultStaleRevisionError` is
+    matched before the wide vault error too (#3917): a later write or a
+    withdrawal superseded this one, Creek wrote nothing, and the outcome is
+    settled rather than retryable.
     """
     try:
         result = await client.ingest(request)
-    except VaultSendSuspendedError:
-        _LOGGER.info(_SUSPENDED_EVENT, extra=_log_extra(request, {}))
-        return _SUSPENDED_OUTCOME
     except CreekVaultError as error:
-        _log_degraded(request, _degrade_fields(error))
-        return _RETRYABLE_DEGRADED_OUTCOME if _passes(error) else _DEGRADED_OUTCOME
+        return _refused_outcome(request, error)
     if not result.stored:
         _log_degraded(request, {"reason": VaultDegradeReason.NOT_STORED.value})
         return _DEGRADED_OUTCOME

@@ -793,6 +793,8 @@ class HandshakeResult:
     #: optional field declares that minor only to a vault that serves it. Empty
     #: on every degraded handshake.
     supported_contract_minors: frozenset[str] = frozenset()
+    #: Creek 0.52's ``journal_revisions: true``; see ``domain.vault_journal_revision``.
+    journal_revisions: bool = False
 
     def serves_minor(self, minor: str) -> bool:
         """Whether this usable vault listed ``minor`` among the ones it answers."""
@@ -842,6 +844,8 @@ class VaultIngestRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
+    #: The entry's revision for this write (Creek 0.52), sent only to a vault that orders them.
+    revision: int | None = None
 
 
 class VaultIngestAction(enum.StrEnum):
@@ -1525,7 +1529,9 @@ class CreekVaultClient(Protocol):
     async def ingest(self, request: VaultIngestRequest, /) -> VaultIngestResult:
         """Hand a piece of writing to the vault for durable storage."""
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Retract one stable journal identity without sending its content."""
 
     async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
