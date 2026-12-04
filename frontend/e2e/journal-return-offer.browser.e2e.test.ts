@@ -244,6 +244,73 @@ test('"Not now" in the entry persists the decline the Journal shelf reads', asyn
   expect(starts).toHaveLength(0);
 });
 
+test('a past "Not now" never takes the door away: the next offer can still begin a Return (#3949)', async ({
+  page,
+}) => {
+  const starts = recordArcStarts(page);
+  const token = await offerTheReturnInTheEntry(page, 'return-offer-after-decline');
+
+  const dismissed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/metta-return/offer/dismiss',
+  );
+  await page.getByTestId('contraction-dismiss').click();
+  expect((await dismissed).status()).toBe(OK);
+  expect((await readReturnState(page.request, token)).offer_dismissed).toBe(true);
+
+  // A later pass names the Return again. Before #3949 its card kept the title
+  // and lost the button, because the decline hid every way in.
+  await openFreshResonance(page, token);
+  await expect(page.getByTestId('contraction-reflection-title')).toHaveText(RETURN_OFFER_TITLE);
+  const reoffered = page.getByTestId('contraction-reflection');
+  await reoffered.scrollIntoViewIfNeeded();
+  mkdirSync(join(process.cwd(), 'e2e/artifacts/return-3949'), { recursive: true });
+  await reoffered.screenshot({
+    path: join(process.cwd(), 'e2e/artifacts/return-3949/return-reoffered-1280.png'),
+    animations: 'disabled',
+  });
+  await page.getByTestId('contraction-return-accept').click();
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/metta-return/arc',
+  );
+  await page.getByTestId('contraction-return-confirm-accept').click();
+  expect((await started).status()).toBe(CREATED);
+
+  // Inside the Return, the card says so rather than calling it open.
+  await expect(page.getByTestId('contraction-reflection-title')).toHaveText(
+    'Your Return is underway',
+  );
+  await expect(page.getByTestId('contraction-return-accept')).toHaveCount(0);
+  const card = page.getByTestId('contraction-reflection');
+  await card.scrollIntoViewIfNeeded();
+  const artifacts = join(process.cwd(), 'e2e/artifacts/return-3949');
+  mkdirSync(artifacts, { recursive: true });
+  await card.screenshot({
+    path: join(artifacts, 'return-underway-1280.png'),
+    animations: 'disabled',
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({
+    path: join(artifacts, 'return-underway-390.png'),
+    animations: 'disabled',
+  });
+  const close = await page.getByTestId('contraction-dismiss').boundingBox();
+  if (close === null) throw new Error('The underway card lost its corner X');
+  // The title's glyphs (not its padded box) never run under the corner X.
+  const titleTextRight = await page.getByTestId('contraction-reflection-title').evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return Math.max(...Array.from(range.getClientRects(), (rect) => rect.right));
+  });
+  expect(titleTextRight).toBeLessThanOrEqual(close.x + 1);
+  expect((await readReturnState(page.request, token)).arc).not.toBeNull();
+  expect(starts).toHaveLength(ONE_START);
+});
+
 /** Target only this card's rendered text; this is not OS-wide font scaling. */
 async function captureReturnPixels(page: Page, width: number): Promise<void> {
   const card = page.getByTestId('contraction-reflection');
@@ -470,7 +537,23 @@ test('confirmed Return choices survive sign-in without assigning them to another
   await logIn(page, a);
   await openFreshResonance(page, tokenA);
   await expect(page.getByTestId('contraction-reflection-title')).toBeVisible();
-  await expect(page.getByTestId('contraction-return-accept')).toHaveCount(0);
+  // A decline quiets reminders but never takes the door away (#3949): A can
+  // still begin, while A's restored choice means "Not now" has nothing left to
+  // persist -- the card sends no second decline.
+  await expect(page.getByTestId('contraction-return-accept')).toBeVisible();
+  const repeatDeclines: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/metta-return/offer/dismiss'
+    ) {
+      repeatDeclines.push(request.url());
+    }
+  });
+  await page.getByTestId('contraction-dismiss').click();
+  await expect(page.getByTestId('contraction-reflection')).toHaveCount(0);
+  await readReturnState(page.request, tokenA);
+  expect(repeatDeclines).toHaveLength(0);
   expect(await readReturnState(page.request, tokenA)).toMatchObject({
     offer_episode: beforeA.offer_episode,
     offer_dismissed: true,

@@ -12,7 +12,7 @@ import React from 'react';
  */
 import ContractionReflectionNote from '../ContractionReflectionNote';
 
-import type { ContractionReflection, ReturnWeek } from '@/api';
+import type { ContractionReflection, ReturnArc, ReturnWeek } from '@/api';
 import { touchTarget } from '@/design/tokens';
 import {
   RETURN_CONFIRM_CANCEL,
@@ -23,6 +23,8 @@ import {
   RETURN_OFFER_ACCEPT,
   RETURN_OFFER_ACCEPT_A11Y,
   RETURN_START_ERROR,
+  RETURN_UNDERWAY_BODY,
+  RETURN_UNDERWAY_HEADING,
   buildReturnConfirmWeekLine,
 } from '@/features/Return/returnCopy';
 import type { UseMettaReturnResult } from '@/features/Return/useMettaReturn';
@@ -244,6 +246,15 @@ const RETURN_WEEKS: readonly ReturnWeek[] = [
   },
 ];
 
+/** An arc already running, as ``GET /metta-return`` projects it. */
+const RUNNING_ARC: ReturnArc = {
+  started_at: '2026-11-20T09:00:00Z',
+  paused: false,
+  week: 2,
+  focus: 'benefactor',
+  complete: false,
+};
+
 const mockStart = jest.fn() as jest.MockedFunction<() => Promise<void>>;
 const mockDismissOffer = jest.fn() as jest.MockedFunction<() => Promise<void>>;
 
@@ -307,13 +318,56 @@ describe('ContractionReflectionNote — the Return is enterable from the entry',
     expect(queryByTestId('contraction-return-accept')).toBeNull();
   });
 
-  it('offers nothing to begin when the Return is not on offer', () => {
+  it('still offers a beginning after the offer was set aside — a decline only stops reminders (#3949)', () => {
     offer({ offerVisible: false });
-    const { queryByTestId, getByTestId } = render(
+    const { getByTestId } = render(
       <ContractionReflectionNote contraction={returnOfferContraction()} />,
     );
+    expect(getByTestId('contraction-return-accept')).toBeTruthy();
+  });
+
+  it('never names the Return as open without a way to begin it (#3949)', () => {
+    for (const overrides of [
+      { offerVisible: false },
+      { offerVisible: false, eligible: false },
+      { offerVisible: false, arc: RUNNING_ARC },
+    ]) {
+      offer(overrides);
+      const { queryByTestId, queryByText, unmount } = render(
+        <ContractionReflectionNote contraction={returnOfferContraction()} />,
+      );
+      const titled = queryByText('The Return is open to you') !== null;
+      const beginnable = queryByTestId('contraction-return-accept') !== null;
+      expect(titled).toBe(beginnable);
+      unmount();
+    }
+  });
+
+  it('says the Return is underway, not open, while an arc is already running', () => {
+    offer({ offerVisible: false, arc: RUNNING_ARC });
+    const { getByText, queryByText, queryByTestId } = render(
+      <ContractionReflectionNote contraction={returnOfferContraction()} />,
+    );
+    expect(getByText(RETURN_UNDERWAY_HEADING)).toBeTruthy();
+    expect(getByText(RETURN_UNDERWAY_BODY)).toBeTruthy();
+    expect(queryByText('The Return is open to you')).toBeNull();
+    // The server's invitation copy names an offer nobody can accept now.
+    expect(queryByText(returnOfferContraction().message)).toBeNull();
     expect(queryByTestId('contraction-return-accept')).toBeNull();
-    expect(getByTestId('contraction-reflection')).toBeTruthy();
+  });
+
+  it('closes the underway note with the corner X — no "Not now", nothing persisted', () => {
+    offer({ offerVisible: false, arc: RUNNING_ARC });
+    const { getByTestId, queryByText, queryByTestId } = render(
+      <ContractionReflectionNote contraction={returnOfferContraction()} />,
+    );
+    expect(queryByText('Not now')).toBeNull();
+    const close = getByTestId('contraction-dismiss');
+    expect(close.props.accessibilityLabel).toBe('Close this note about your Return');
+    expect(StyleSheetMin(close)).toBeGreaterThanOrEqual(touchTarget.minimum);
+    fireEvent.press(close);
+    expect(queryByTestId('contraction-reflection')).toBeNull();
+    expect(mockDismissOffer).not.toHaveBeenCalled();
   });
 });
 
@@ -416,8 +470,8 @@ describe('ContractionReflectionNote — confirming begins exactly one Return', (
     expect(getByTestId('contraction-reflection')).toBeTruthy();
   });
 
-  it('stops offering a beginning once the Return has begun', async () => {
-    const { getByTestId, queryByTestId } = render(
+  it('stops offering a beginning once the Return has begun, and says it is underway', async () => {
+    const { getByTestId, getByText, queryByTestId } = render(
       <ContractionReflectionNote contraction={returnOfferContraction()} />,
     );
     fireEvent.press(getByTestId('contraction-return-accept'));
@@ -427,6 +481,7 @@ describe('ContractionReflectionNote — confirming begins exactly one Return', (
     expect(queryByTestId('contraction-return-accept')).toBeNull();
     expect(queryByTestId('contraction-return-confirm-card')).toBeNull();
     expect(getByTestId('contraction-reflection')).toBeTruthy();
+    expect(getByText(RETURN_UNDERWAY_HEADING)).toBeTruthy();
   });
 
   it('a failed start leaves the card standing and says so, without crashing', async () => {

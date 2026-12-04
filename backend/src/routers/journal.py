@@ -142,7 +142,7 @@ from services.checkin import (
     record_goal_completion,
 )
 from services.completion_candidates import gather_candidates
-from services.contraction import gather_contraction_aggregates
+from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
 )
@@ -2075,7 +2075,9 @@ async def _contraction_reflection(
     highest_stage = (
         _NO_PROGRESS_HIGHEST_STAGE if progress is None else progress.highest_stage_reached
     )
-    invitation = build_contraction_invitation(highest_stage)
+    invitation = build_contraction_invitation(
+        highest_stage, return_arc_active=await has_active_return_arc(session, user_id)
+    )
     return ContractionReflectionResponse(variant=invitation.variant, message=invitation.message)
 
 
