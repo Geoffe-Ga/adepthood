@@ -11,10 +11,12 @@ const mockLeave = jest.fn();
 const mockSkipLetGo = jest.fn();
 const mockRelease = jest.fn();
 const mockRecommit = jest.fn();
+const mockRecordSit = jest.fn();
 let mockMettaReturn: {
   eligible: boolean;
   weeks: ReturnWeek[];
   arc: ReturnArc | null;
+  satToday?: boolean;
   offerVisible: boolean;
   letGoVisible?: boolean;
   releasedHabits: ReleasedHabit[];
@@ -30,6 +32,7 @@ jest.mock('../useMettaReturn', () => ({
     skipLetGo: mockSkipLetGo,
     release: mockRelease,
     recommit: mockRecommit,
+    recordSit: mockRecordSit,
   }),
 }));
 
@@ -110,6 +113,32 @@ describe('ReturnStack', () => {
     const { getByTestId, queryByTestId } = render(<ReturnStack />);
     expect(getByTestId('return-arc-card')).toBeTruthy();
     expect(queryByTestId('return-completion-card')).toBeNull();
+  });
+
+  it("marks today's sit done on the arc card when the hook says it is (#3951)", () => {
+    mockMettaReturn = {
+      eligible: true,
+      weeks: [makeWeek(1)],
+      arc: makeArc(1),
+      satToday: true,
+      offerVisible: false,
+      releasedHabits: [],
+    };
+    const { getByTestId } = render(<ReturnStack />);
+    expect(getByTestId('return-arc-sat-today')).toBeTruthy();
+  });
+
+  it('leaves the arc card unmarked on a day not yet sat (#3951)', () => {
+    mockMettaReturn = {
+      eligible: true,
+      weeks: [makeWeek(1)],
+      arc: makeArc(1),
+      satToday: false,
+      offerVisible: false,
+      releasedHabits: [],
+    };
+    const { queryByTestId } = render(<ReturnStack />);
+    expect(queryByTestId('return-arc-sat-today')).toBeNull();
   });
 
   it('pauses the active arc when the pause action is pressed', () => {

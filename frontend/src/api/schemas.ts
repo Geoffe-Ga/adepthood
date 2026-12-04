@@ -1001,6 +1001,9 @@ export const returnArcSchema = z.object({
   focus: mettaFocusSchema,
   // The backend always sends it; completion is the arc's reflective close.
   complete: z.boolean(),
+  // The user-local day of the arc's most recent recorded sit (#3951), or null
+  // before the first. Nullish so a server predating the sit reads as "none yet".
+  last_sat_on: z.string().nullish(),
 });
 
 /** A habit set to rest during a Return arc, with whether it has been taken up again. */

@@ -6,7 +6,7 @@
  * the tab, and the offer only becomes visible when the person is eligible, a
  * contraction is currently observed, they have not already set the offer aside,
  * and no arc is running. ``dismissOffer`` hides the offer and persists the
- * decline; ``start``/``pause``/``resume``/``leave`` commit the local arc only
+ * decline; ``start``/``pause``/``resume``/``leave``/``recordSit`` commit the local arc only
  * after the API confirms — a rejected call propagates the error and leaves the
  * arc unchanged. An unmount guard keeps late resolutions from setting state on a
  * dead hook.
@@ -18,11 +18,15 @@ import { useReturnOfferState } from './useReturnOfferState';
 
 import { mettaReturn } from '@/api';
 import type { ReleasedHabit, ReturnArc, ReturnWeek } from '@/api';
+import { useAuth } from '@/context/AuthContext';
+import { todayInUserTZ } from '@/utils/dateUtils';
 
 export interface UseMettaReturnResult {
   eligible: boolean;
   weeks: ReturnWeek[];
   arc: ReturnArc | null;
+  /** Whether today's sit is already noted, read in the user's own zone (#3951). */
+  satToday: boolean;
   offerVisible: boolean;
   letGoVisible: boolean;
   releasedHabits: ReleasedHabit[];
@@ -31,6 +35,8 @@ export interface UseMettaReturnResult {
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   leave: () => Promise<void>;
+  /** Note one finished daily sit (#3951); rejects when the note could not be made. */
+  recordSit: (_startedAt: string, _endedAt: string) => Promise<void>;
   release: (_habitIds: number[]) => Promise<void>;
   recommit: (_habitIds: number[]) => Promise<void>;
   skipLetGo: () => void;
@@ -105,6 +111,7 @@ interface ArcLifecycle {
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   leave: () => Promise<void>;
+  recordSit: (_startedAt: string, _endedAt: string) => Promise<void>;
 }
 
 /** Drive the arc lifecycle, committing the local arc only after the API confirms. */
@@ -147,7 +154,12 @@ function useArcLifecycle(
     await mettaReturn.leave(token);
     if (current()) setArc(null);
   }, [current, token, setArc, beginMutation]);
-  return { start, pause, resume, leave };
+  const recordSit = useCallback(
+    (startedAt: string, endedAt: string) =>
+      runLifecycle(() => mettaReturn.sit(startedAt, endedAt, token ?? undefined)),
+    [runLifecycle, token],
+  );
+  return { start, pause, resume, leave, recordSit };
 }
 
 /** How a caller wants the Return state read. */
@@ -168,13 +180,16 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     loaded.setReleasedHabits,
     loaded.beginMutation,
   );
-  const { start, pause, resume, leave } = useArcLifecycle(
+  const { start, pause, resume, leave, recordSit } = useArcLifecycle(
     loaded.current,
     loaded.token,
     loaded.setArc,
     markStarted,
     loaded.beginMutation,
   );
+  const { userTimezone } = useAuth();
+  const lastSatOn = loaded.arc?.last_sat_on ?? null;
+  const satToday = lastSatOn !== null && lastSatOn === todayInUserTZ(userTimezone);
   const dismissOffer = loaded.dismissOffer;
   const offerVisible =
     loaded.eligible && contractionActive && !loaded.dismissed && loaded.arc === null;
@@ -183,6 +198,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     eligible: loaded.eligible,
     weeks: loaded.weeks,
     arc: loaded.arc,
+    satToday,
     offerVisible,
     letGoVisible,
     releasedHabits: loaded.releasedHabits,
@@ -191,6 +207,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     pause,
     resume,
     leave,
+    recordSit,
     release,
     recommit,
     skipLetGo,

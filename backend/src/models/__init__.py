@@ -37,6 +37,7 @@ from .marginalia import Marginalia
 from .metta_return_arc import MettaReturnArc
 from .metta_return_habit_release import MettaReturnHabitRelease
 from .metta_return_offer_dismissal import MettaReturnOfferDismissal
+from .metta_return_sit import MettaReturnSit
 from .oauth_authorization_code import OAuthAuthorizationCode
 from .oauth_client import OAuthClient
 from .oauth_refresh_token import OAuthRefreshToken
@@ -120,6 +121,7 @@ __all__ = [
     "MettaReturnArc",
     "MettaReturnHabitRelease",
     "MettaReturnOfferDismissal",
+    "MettaReturnSit",
     "OAuthAuthorizationCode",
     "OAuthClient",
     "OAuthRefreshToken",

@@ -243,6 +243,32 @@ describe('mettaReturn.leave', () => {
   });
 });
 
+describe('mettaReturn.sit (#3951)', () => {
+  test('POSTs both instants to /metta-return/arc/sit and returns the marked arc', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc({ last_sat_on: '2026-12-04' })));
+    const result = await mettaReturn.sit(
+      '2026-12-04T15:00:00.000Z',
+      '2026-12-04T15:20:00.000Z',
+      'tok',
+    );
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/sit');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({
+      started_at: '2026-12-04T15:00:00.000Z',
+      ended_at: '2026-12-04T15:20:00.000Z',
+    });
+    expect(result.last_sat_on).toBe('2026-12-04');
+  });
+
+  test('an arc from a server that predates the sit reads as never sat', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc()));
+    const result = await mettaReturn.pause('tok');
+    expect(result.last_sat_on ?? null).toBeNull();
+  });
+});
+
 describe('mettaReturn.dismissOffer', () => {
   test('POSTs /metta-return/offer/dismiss and returns the full dismissed state', async () => {
     mockFetch.mockReturnValueOnce(jsonResponse(state({ offer_dismissed: true })));

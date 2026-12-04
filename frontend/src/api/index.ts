@@ -3246,6 +3246,18 @@ export const mettaReturn = {
       schema: returnArcSchema as unknown as z.ZodType<ReturnArc>,
     });
   },
+  /**
+   * Record one completed sit (#3951). The server files it on the user-local day
+   * of ``endedAt`` and keeps one row per day, so a replay is harmless.
+   */
+  sit(startedAt: string, endedAt: string, token?: string): Promise<ReturnArc> {
+    return request<ReturnArc>('/metta-return/arc/sit', {
+      method: 'POST',
+      body: { started_at: startedAt, ended_at: endedAt },
+      token,
+      schema: returnArcSchema as unknown as z.ZodType<ReturnArc>,
+    });
+  },
   dismissOffer(
     command: { expected_offer_episode: string },
     token?: string,

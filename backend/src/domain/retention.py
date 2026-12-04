@@ -537,6 +537,7 @@ RETENTION: Mapping[str, RetentionRule] = {
     "mettareturnarc": until_account_deletion("The account's return arcs."),
     "mettareturnhabitrelease": until_account_deletion("Habits released during an arc."),
     "mettareturnofferdismissal": until_account_deletion("Return offers waved away."),
+    "mettareturnsit": until_account_deletion("Daily Metta sits finished during an arc."),
     "oauth_authorization_code": until_account_deletion(
         "Digests of one-time codes, each spendable once and for sixty seconds, so a row "
         "outlives its use as a spent or expired receipt and nothing more (#3532). A "

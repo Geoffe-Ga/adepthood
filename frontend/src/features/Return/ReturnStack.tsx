@@ -8,7 +8,7 @@ import { restingHabits } from './ReturnRecommitSection';
 import ReturnRestingCard from './ReturnRestingCard';
 import { useMettaReturn } from './useMettaReturn';
 
-import type { ReleasedHabit } from '@/api';
+import type { ReleasedHabit, ReturnArc } from '@/api';
 import { useReportNotificationPresence } from '@/features/Journal/notificationPresence';
 
 /**
@@ -66,53 +66,52 @@ function useReportedMettaReturn(): ReturnType<typeof useMettaReturn> {
   return metta;
 }
 
-/** The Return surface: the soft-landing offer when invited, or the active arc. */
-const ReturnStack = (): React.JSX.Element | null => {
-  const {
-    weeks,
-    arc,
-    offerVisible,
-    letGoVisible,
-    releasedHabits,
-    dismissOffer,
-    start,
-    pause,
-    resume,
-    leave,
-    release,
-    recommit,
-    skipLetGo,
-  } = useReportedMettaReturn();
-  if (arc !== null && arc.complete) {
+/** The running arc in its three moments: complete, choosing what to let go, or underway. */
+function ActiveArc({
+  metta,
+  arc,
+}: {
+  metta: ReturnType<typeof useMettaReturn>;
+  arc: ReturnArc;
+}): React.JSX.Element {
+  if (arc.complete) {
     return (
       <ReturnCompletionCard
-        onLeave={() => void leave()}
-        releasedHabits={releasedHabits}
-        onRecommit={(habitId) => void recommit([habitId])}
+        onLeave={() => void metta.leave()}
+        releasedHabits={metta.releasedHabits}
+        onRecommit={(habitId) => void metta.recommit([habitId])}
       />
     );
   }
-  if (arc !== null && letGoVisible) {
-    return <ReturnLetGoCard onRelease={(ids) => void release(ids)} onSkip={skipLetGo} />;
-  }
-  if (arc !== null) {
+  if (metta.letGoVisible) {
     return (
-      <ReturnArcCard
-        weeks={weeks}
-        arc={arc}
-        onPause={() => void pause()}
-        onResume={() => void resume()}
-        onLeave={() => void leave()}
-      />
+      <ReturnLetGoCard onRelease={(ids) => void metta.release(ids)} onSkip={metta.skipLetGo} />
     );
   }
   return (
+    <ReturnArcCard
+      weeks={metta.weeks}
+      arc={arc}
+      onPause={() => void metta.pause()}
+      onResume={() => void metta.resume()}
+      onLeave={() => void metta.leave()}
+      onSit={metta.recordSit}
+      satToday={metta.satToday}
+    />
+  );
+}
+
+/** The Return surface: the soft-landing offer when invited, or the active arc. */
+const ReturnStack = (): React.JSX.Element | null => {
+  const metta = useReportedMettaReturn();
+  if (metta.arc !== null) return <ActiveArc metta={metta} arc={metta.arc} />;
+  return (
     <ReturnIdleStack
-      offerVisible={offerVisible}
-      resting={restingHabits(releasedHabits)}
-      onAccept={() => void start()}
-      onDismiss={dismissOffer}
-      onRecommit={(habitId) => void recommit([habitId])}
+      offerVisible={metta.offerVisible}
+      resting={restingHabits(metta.releasedHabits)}
+      onAccept={() => void metta.start()}
+      onDismiss={metta.dismissOffer}
+      onRecommit={(habitId) => void metta.recommit([habitId])}
     />
   );
 };

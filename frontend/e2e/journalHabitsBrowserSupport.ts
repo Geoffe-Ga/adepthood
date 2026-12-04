@@ -407,6 +407,8 @@ export interface ReturnArc {
   week: number;
   focus: string;
   complete: boolean;
+  /** The user-local day of the arc's most recent sit, or null before the first (#3951). */
+  last_sat_on: string | null;
 }
 
 /** One habit the caller set down in a Return, as `GET /metta-return` projects it. */
