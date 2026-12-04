@@ -607,6 +607,17 @@ async def get_stage_history(
     )
 
 
+def _progress_record(existing: StageProgress) -> StageProgressRecord:
+    """The record begin-again and Restart both answer with, read off ``existing``."""
+    return StageProgressRecord(
+        id=existing.id,
+        user_id=existing.user_id,
+        current_stage=existing.current_stage,
+        completed_stages=existing.completed_stages,
+        cycle_number=existing.cycle_number,
+    )
+
+
 def _loop_to_next_cycle(existing: StageProgress, now: datetime, tz: str) -> StageProgressRecord:
     """Loop a completed-cycle row into the next cycle at ``now``, returning its record.
 
@@ -616,13 +627,7 @@ def _loop_to_next_cycle(existing: StageProgress, now: datetime, tz: str) -> Stag
     the very instant that becomes its anchor.
     """
     loop_to_next_cycle(existing, now, now=now, tz=tz)
-    return StageProgressRecord(
-        id=existing.id,
-        user_id=existing.user_id,
-        current_stage=existing.current_stage,
-        completed_stages=existing.completed_stages,
-        cycle_number=existing.cycle_number,
-    )
+    return _progress_record(existing)
 
 
 @router.post("/begin-again", response_model=StageProgressRecord)
@@ -724,10 +729,4 @@ async def restart_program(
             "left_return": arc is not None,
         },
     )
-    return StageProgressRecord(
-        id=existing.id,
-        user_id=existing.user_id,
-        current_stage=existing.current_stage,
-        completed_stages=existing.completed_stages,
-        cycle_number=existing.cycle_number,
-    )
+    return _progress_record(existing)
