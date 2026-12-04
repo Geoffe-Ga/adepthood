@@ -3540,6 +3540,17 @@ export const stages = {
       schema: stageProgressRecordSchema,
     });
   },
+  /**
+   * Restart the program at Beige, today, from any stage (#3954): the same cycle
+   * begins again as a new pass, and a running Return is set down with it.
+   */
+  restart(token?: string): Promise<StageProgressRecordT> {
+    return request<StageProgressRecordT>('/stages/restart', {
+      method: 'POST',
+      token,
+      schema: stageProgressRecordSchema,
+    });
+  },
   /** The server's date-derived program calendar, including the cold-start cycle pass. */
   programCalendar(token?: string): Promise<ProgramCalendarT> {
     return request<ProgramCalendarT>('/stages/program-calendar', {

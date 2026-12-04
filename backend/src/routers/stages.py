@@ -24,6 +24,7 @@ from domain.pass_rescaffold import (
     loop_to_next_cycle,
     open_pass_on,
     pending_pass_due,
+    relaunch_in_cycle,
     settle_pending_pass,
 )
 from domain.program_calendar import (
@@ -40,6 +41,7 @@ from domain.program_start import (
     program_start_bounds,
     verdict_within,
 )
+from domain.return_arc_lock import active_arc_for_update
 from domain.stage_authority import record_stage_entry
 from domain.stage_keys import STAGE_KEYS
 from domain.stage_progress import (
@@ -56,6 +58,7 @@ from domain.stage_progress import (
 from error_responses import build_router
 from errors import conflict, forbidden, not_found, unprocessable
 from models.course_stage import CourseStage
+from models.program_pass import PassOrigin
 from models.stage_progress import StageProgress
 from models.user import User
 from routers.auth import get_current_user
@@ -675,3 +678,56 @@ async def begin_again(
         extra={"user_id": existing.user_id, "cycle_number": existing.cycle_number},
     )
     return record
+
+
+@router.post("/restart", response_model=StageProgressRecord)
+async def restart_program(
+    current_user: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> StageProgressRecord:
+    """Begin the program again at Beige, today, for anyone at any stage (#3954).
+
+    The Settings Restart. Unlike begin-again it has no gate: any stage, any
+    cycle, with or without Return eligibility (owner decision, sheet
+    2026-12-03-return-mode). It is the Return relaunch's own path
+    (:func:`domain.pass_rescaffold.relaunch_in_cycle`, ADR 0013) under its own
+    ``restart`` origin: the running pass closes the day before with what it
+    reached, a new pass opens today, the Course high-water mark is held, and
+    the record returns to stage 1 of the SAME cycle. ``highest_stage_reached``
+    is never written, so Return eligibility survives.
+
+    A Return running when the Restart lands is left in the same commit. Its
+    row is locked FIRST, then the progress row, the order the Return's own
+    relaunch takes, so the two cannot deadlock. Journal, habits and their
+    check-ins, goal completions, practice selections and sessions, and energy
+    are untouched; the practice shown follows the stage back to Beige. A caller
+    with no progress row is refused with 404 and nothing is created.
+    """
+    arc = await active_arc_for_update(session, current_user)
+    existing = await get_user_progress_for_update(session, current_user)
+    if existing is None:
+        raise not_found("stage_progress")
+    now = datetime.now(UTC)
+    if arc is not None:
+        arc.left_at = now
+        session.add(arc)
+    await relaunch_in_cycle(session, existing, origin=PassOrigin.RESTART, now=now, tz=user_tz)
+    session.add(existing)
+    await session.commit()
+    await session.refresh(existing)
+    logger.info(
+        "stage_program_restarted",
+        extra={
+            "user_id": existing.user_id,
+            "cycle_number": existing.cycle_number,
+            "left_return": arc is not None,
+        },
+    )
+    return StageProgressRecord(
+        id=existing.id,
+        user_id=existing.user_id,
+        current_stage=existing.current_stage,
+        completed_stages=existing.completed_stages,
+        cycle_number=existing.cycle_number,
+    )

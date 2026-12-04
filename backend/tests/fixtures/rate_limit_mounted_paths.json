@@ -141,6 +141,7 @@
   "/stages/correspondence",
   "/stages/passes",
   "/stages/program-calendar",
+  "/stages/restart",
   "/stages/wheel",
   "/stages/{stage_number}/history",
   "/stages/{stage_number}/progress",

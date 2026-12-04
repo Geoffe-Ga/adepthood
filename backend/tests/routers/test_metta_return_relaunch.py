@@ -162,6 +162,8 @@ async def test_relaunch_over_an_arrived_pending_pass_keeps_the_cycle(
     assert after.past_cycle_anchors == held_anchors
     assert after.current_stage == 1
     assert after.pending_pass_starts_on is None
+    # Held twice -- by the arrival's loop, then by the relaunch -- and never lowered.
+    assert (after.highest_drip_day or 0) > 0
     original, arrived, relaunched = await _passes(db_session, user_id)
     assert original.ended_on == _today() - timedelta(days=_PENDING_DAYS_AGO + 1)
     assert arrived.origin == PassOrigin.RESCAFFOLD

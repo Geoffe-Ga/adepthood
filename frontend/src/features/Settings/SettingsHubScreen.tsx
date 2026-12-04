@@ -59,6 +59,7 @@ import {
 } from '@/features/Seed/seedCopy';
 import ChooseDepthsSection from '@/features/Settings/ChooseDepthsSection';
 import JournalSection from '@/features/Settings/JournalSection';
+import RestartProgramRow from '@/features/Settings/RestartProgramRow';
 import SanghaSection from '@/features/Settings/SanghaSection';
 import { VAULT_ROW_DESCRIPTION, VAULT_ROW_LABEL } from '@/features/Settings/vaultCopy';
 import { useScrollIntoViewOnce } from '@/hooks/useScrollIntoViewOnce';
@@ -97,7 +98,7 @@ interface AccountSectionProps {
   keyRejected: boolean;
 }
 
-/** Account group: the bring-your-own-key, time-zone and program-start destinations. */
+/** Account group: the bring-your-own-key, time-zone and program-start destinations, and Restart (#3954). */
 const AccountSection = ({
   onApiKey,
   onTimezone,
@@ -126,6 +127,7 @@ const AccountSection = ({
       onPress={onProgramStart}
       testID="settings-row-program-start"
     />
+    <RestartProgramRow />
   </EditorialSection>
 );
 

@@ -181,6 +181,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-recover-habit.browser.e2e.test.ts',
   'return-mode.browser.e2e.test.ts',
   'return-relaunch.browser.e2e.test.ts',
+  'restart-program.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
   'seed-folder-import.browser.e2e.test.ts',
   'seed-json-export.browser.e2e.test.ts',

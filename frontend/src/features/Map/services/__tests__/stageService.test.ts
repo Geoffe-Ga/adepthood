@@ -23,6 +23,9 @@ interface ProgramCalendarPayload {
 
 const mockList = jest.fn() as jest.MockedFunction<(_token?: string) => Promise<Stage[]>>;
 const mockBeginAgainClient = jest.fn() as jest.MockedFunction<() => Promise<StageProgressRecord>>;
+const mockRestartClient = jest.fn() as jest.MockedFunction<
+  (_token?: string) => Promise<StageProgressRecord>
+>;
 const mockProgramCalendar = jest.fn() as jest.MockedFunction<
   (_token?: string) => Promise<ProgramCalendarPayload>
 >;
@@ -30,6 +33,7 @@ jest.mock('../../../../api', () => ({
   stages: {
     listAll: (...args: [string?]) => mockList(...args),
     beginAgain: () => mockBeginAgainClient(),
+    restart: (...args: [string?]) => mockRestartClient(...args),
     programCalendar: (...args: [string?]) => mockProgramCalendar(...args),
   },
 }));
@@ -60,6 +64,7 @@ describe('stageService', () => {
     jest.resetModules();
     mockList.mockReset();
     mockBeginAgainClient.mockReset();
+    mockRestartClient.mockReset();
     mockProgramCalendar.mockReset();
     mockProgramCalendar.mockResolvedValue({
       program_started_at: null,
@@ -778,6 +783,59 @@ describe('stageService', () => {
       expect(mockList).toHaveBeenCalledTimes(1);
       expect(consoleError).not.toHaveBeenCalledWith('map_begin_again_failed');
       consoleError.mockRestore();
+    });
+  });
+
+  describe('restartProgram (#3954)', () => {
+    const record: StageProgressRecord = {
+      id: 1,
+      user_id: 42,
+      current_stage: 1,
+      completed_stages: [],
+      cycle_number: 1,
+    };
+
+    it('restarts with the token, then re-reads the stages', async () => {
+      mockRestartClient.mockResolvedValueOnce(record);
+      mockList.mockResolvedValueOnce([makeApiStage(1)]);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+
+      await act(async () => {
+        await stageService.restartProgram('tok', 'Pacific/Kiritimati');
+      });
+
+      expect(mockRestartClient).toHaveBeenCalledWith('tok');
+      expect(mockList).toHaveBeenCalledWith('tok');
+      expect(useStageStore.getState().cycleNumber).toBe(1);
+    });
+
+    it('a restart the server took still resolves when the re-read fails', async () => {
+      mockRestartClient.mockResolvedValueOnce(record);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+      const reread = jest
+        .spyOn(stageService, 'loadStages')
+        .mockRejectedValueOnce(new Error('network blip'));
+
+      await act(async () => {
+        await expect(stageService.restartProgram('tok', null)).resolves.toBeUndefined();
+      });
+
+      expect(reread).toHaveBeenCalledWith('tok', null);
+      expect(useStageStore.getState().cycleNumber).toBe(1);
+      reread.mockRestore();
+    });
+
+    it('a refused restart rejects for its caller and re-reads nothing', async () => {
+      mockRestartClient.mockRejectedValueOnce(new Error('boom'));
+      const { stageService } = require('../stageService');
+
+      await act(async () => {
+        await expect(stageService.restartProgram('tok', null)).rejects.toThrow('boom');
+      });
+
+      expect(mockList).not.toHaveBeenCalled();
     });
   });
 

@@ -50,3 +50,17 @@ test('a pass a finished Return relaunched reads with its own origin (#3952)', as
 
   expect(read.arc.passes?.find((pass) => pass.state === 'live')?.origin).toBe('metta_return');
 });
+
+test('a pass a Settings Restart opened reads with its own origin (#3954)', async () => {
+  const body = progressOverviewFixture();
+  const passes = passesFixture();
+  body.arc.passes = passes;
+  const live = passes.find((pass) => pass.state === 'live');
+  if (live === undefined) throw new Error('the fixture has no live pass');
+  live.origin = 'restart';
+  mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => body });
+
+  const read = await progress.overview('t');
+
+  expect(read.arc.passes?.find((pass) => pass.state === 'live')?.origin).toBe('restart');
+});
