@@ -252,7 +252,20 @@ function useStateWriters(scope: ReturnScope, update: ReturnType<typeof useObserv
     },
     [current, update],
   );
-  return { setArc, setReleasedHabits };
+  /** Take the arc and the habit marks from a triage or settle answer (#3953). */
+  const applyHabitState = useCallback(
+    (next: MettaReturnState): void => {
+      if (current())
+        update((state) => ({
+          ...state,
+          arc: next.arc,
+          released_habits: next.released_habits,
+          rescore_habit_ids: next.rescore_habit_ids,
+        }));
+    },
+    [current, update],
+  );
+  return { setArc, setReleasedHabits, applyHabitState };
 }
 
 /** Load and decline only an observed server episode, never a guessed coordinate. */
@@ -266,6 +279,7 @@ export function useReturnOfferState(options: ReadOptions = {}) {
     ...state,
     dismissed: state.offer_dismissed,
     releasedHabits: state.released_habits,
+    rescoreHabitIds: state.rescore_habit_ids ?? [],
     current: scope.current,
     session: scope.session,
     token: scope.credentials?.token ?? null,

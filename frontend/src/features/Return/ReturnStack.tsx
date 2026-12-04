@@ -1,9 +1,9 @@
 import React, { useCallback, useRef, useState } from 'react';
 
+import HabitTriageCard from './HabitTriageCard';
 import ReturnArcCard from './ReturnArcCard';
 import ReturnCompletionCard from './ReturnCompletionCard';
 import { RETURN_RELAUNCH_ERROR } from './returnCopy';
-import ReturnLetGoCard from './ReturnLetGoCard';
 import ReturnOfferCard from './ReturnOfferCard';
 import { restingHabits } from './ReturnRecommitSection';
 import ReturnRelaunchDialog from './ReturnRelaunchDialog';
@@ -129,7 +129,7 @@ function CompletedArc({ metta }: { metta: ReturnType<typeof useMettaReturn> }): 
   );
 }
 
-/** The running arc in its three moments: complete, choosing what to let go, or underway. */
+/** The running arc in its three moments: complete, sorting its habits (#3953), or underway. */
 function ActiveArc({
   metta,
   arc,
@@ -138,9 +138,14 @@ function ActiveArc({
   arc: ReturnArc;
 }): React.JSX.Element {
   if (arc.complete) return <CompletedArc metta={metta} />;
-  if (metta.letGoVisible) {
+  if (metta.triageVisible) {
     return (
-      <ReturnLetGoCard onRelease={(ids) => void metta.release(ids)} onSkip={metta.skipLetGo} />
+      <HabitTriageCard
+        pending={metta.triagePending}
+        error={metta.triageError}
+        onAnswer={(answer) => void metta.answerTriage(answer)}
+        onDefer={() => void metta.deferTriage()}
+      />
     );
   }
   return (

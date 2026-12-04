@@ -1004,6 +1004,9 @@ export const returnArcSchema = z.object({
   // The user-local day of the arc's most recent recorded sit (#3951), or null
   // before the first. Nullish so a server predating the sit reads as "none yet".
   last_sat_on: z.string().nullish(),
+  // The habit triage asked on entering the Return (#3953). Optional so a
+  // server predating it reads as nothing to ask.
+  triage: z.enum(['pending', 'deferred', 'answered']).optional(),
 });
 
 /** A habit set to rest during a Return arc, with whether it has been taken up again. */
@@ -1022,6 +1025,8 @@ export const mettaReturnStateSchema = z.object({
   arc: returnArcSchema.nullable(),
   offer_dismissed: z.boolean(),
   released_habits: z.array(releasedHabitSchema),
+  // Habits marked "re-weigh later" whose re-score has not run (#3953).
+  rescore_habit_ids: z.array(z.number().int()).optional(),
 });
 
 export type ReturnWeekT = z.infer<typeof returnWeekSchema>;

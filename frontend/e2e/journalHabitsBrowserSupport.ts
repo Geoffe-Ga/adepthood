@@ -409,6 +409,8 @@ export interface ReturnArc {
   complete: boolean;
   /** The user-local day of the arc's most recent sit, or null before the first (#3951). */
   last_sat_on: string | null;
+  /** Whether the habit triage was asked yet, set aside, or answered (#3953). */
+  triage?: 'pending' | 'deferred' | 'answered';
 }
 
 /** One habit the caller set down in a Return, as `GET /metta-return` projects it. */
@@ -427,6 +429,8 @@ export interface ReturnState {
   arc: ReturnArc | null;
   offer_dismissed: boolean;
   released_habits: ReleasedHabit[];
+  /** Habits marked "Re-weigh later" whose re-weigh has not run (#3953). */
+  rescore_habit_ids?: number[];
 }
 
 /** Read the Return surface out of band, so the browser's own state is never the witness. */

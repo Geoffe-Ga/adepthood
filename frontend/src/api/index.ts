@@ -3199,6 +3199,13 @@ export const invitations = {
 // Metta Return client (the declinable five-week soft-landing arc)
 export type MettaReturnState = MettaReturnStateT;
 export type ReturnArc = ReturnArcT;
+
+/** One answer to the Return's habit triage: the habits in each bucket (#3953). */
+export interface HabitTriageAnswer {
+  lock: number[];
+  letGo: number[];
+  rescore: number[];
+}
 export type ReturnWeek = ReturnWeekT;
 export type ReleasedHabit = ReleasedHabitT;
 
@@ -3288,12 +3295,34 @@ export const mettaReturn = {
       schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
     });
   },
-  release(habitIds: number[], token?: string): Promise<ReleasedHabit[]> {
-    return request<ReleasedHabit[]>('/metta-return/arc/release', {
+  /**
+   * Answer the arc's habit triage (#3953): rest (lock), let go (archive) or
+   * re-weigh later (rescore); a habit named in none is kept. Answers the
+   * refreshed Return state.
+   */
+  triage(answer: HabitTriageAnswer, token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/triage', {
+      method: 'POST',
+      body: { lock: answer.lock, let_go: answer.letGo, rescore: answer.rescore },
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /** Set the arc's habit triage aside ("not now"); no device asks again unprompted. */
+  deferTriage(token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/triage/defer', {
+      method: 'POST',
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /** Clear the re-weigh marks of habits the re-score has now covered (#3953). */
+  settleRescore(habitIds: number[], token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/rescore/settle', {
       method: 'POST',
       body: { habit_ids: habitIds },
       token,
-      schema: z.array(releasedHabitSchema) as unknown as z.ZodType<ReleasedHabit[]>,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
     });
   },
   recommit(habitIds: number[], token?: string): Promise<ReleasedHabit[]> {
