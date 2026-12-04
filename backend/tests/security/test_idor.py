@@ -4108,3 +4108,45 @@ async def test_idor_return_relaunch_moves_only_the_callers_progress(
     alice_arc = await db_session.get(MettaReturnArc, alice_arc_id)
     assert alice_arc is not None
     assert alice_arc.left_at is None
+
+
+_RESTART_URL = "/stages/restart"
+
+
+@pytest.mark.asyncio
+async def test_idor_restart_moves_only_the_callers_progress_and_arc(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob's Restart leaves Alice's stage, cycle and running Return exactly where they were.
+
+    ``POST /stages/restart`` reads no id from the request; the arc it sets down
+    and the progress row it rewrites are both resolved from the JWT. Alice, mid
+    Return and mid program, must see nothing move when Bob restarts his.
+    """
+    _alice_headers, alice_id = await _signup(async_client, "restart_alice")
+    bob_headers, bob_id = await _signup(async_client, "restart_bob")
+    alice_arc_id = (await _finished_return(db_session, alice_id)).id
+    bob_arc_id = (await _finished_return(db_session, bob_id)).id
+
+    resp = await async_client.post(_RESTART_URL, headers=bob_headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["user_id"] == bob_id
+    db_session.expire_all()
+    rows = {
+        row.user_id: row
+        for row in (
+            await db_session.execute(
+                select(StageProgress).where(col(StageProgress.user_id).in_([alice_id, bob_id]))
+            )
+        ).scalars()
+    }
+    assert rows[bob_id].current_stage == 1
+    assert rows[alice_id].current_stage == _RELAUNCH_STAGE
+    assert rows[alice_id].completed_stages == list(range(1, _RELAUNCH_STAGE))
+    alice_arc = await db_session.get(MettaReturnArc, alice_arc_id)
+    bob_arc = await db_session.get(MettaReturnArc, bob_arc_id)
+    assert alice_arc is not None
+    assert bob_arc is not None
+    assert alice_arc.left_at is None
+    assert bob_arc.left_at is not None

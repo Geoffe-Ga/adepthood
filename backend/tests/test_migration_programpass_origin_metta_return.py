@@ -99,9 +99,9 @@ def test_chains_from_its_authored_head(migration_config: Config) -> None:
     assert revision.down_revision == _BASE_REVISION
 
 
-def test_the_frozen_literal_matches_the_model() -> None:
-    """The model's derived CHECK admits exactly what the revision widens to."""
-    assert {origin.value for origin in PassOrigin} == {
+def test_the_model_still_admits_every_origin_the_revision_widens_to() -> None:
+    """A later revision may widen further (#3954), but never drops one of these."""
+    assert {origin.value for origin in PassOrigin} >= {
         "first_run",
         "rescaffold",
         "begin_again",

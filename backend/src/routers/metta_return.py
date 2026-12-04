@@ -44,6 +44,7 @@ from domain.metta_return import (
     resumed_start,
 )
 from domain.pass_rescaffold import relaunch_in_cycle, settle_pending_pass
+from domain.return_arc_lock import active_arc_for_update
 from domain.stage_progress import get_user_progress, get_user_progress_for_update
 from error_responses import build_router
 from errors import conflict, not_found, unprocessable
@@ -137,32 +138,13 @@ async def _active_arc(session: AsyncSession, user_id: int) -> MettaReturnArc | N
     the exclusive ``FOR UPDATE`` lock the write handlers use, or concurrent GETs
     from one caller would serialize on that caller's arc row for no reason.
     Selecting by owner *and* active-ness means another user's arc is invisible
-    here, mirroring :func:`_active_arc_for_update`.
+    here, mirroring :func:`active_arc_for_update`.
     """
     result = await session.execute(
         select(MettaReturnArc).where(
             col(MettaReturnArc.user_id) == user_id,
             col(MettaReturnArc.left_at).is_(None),
         ),
-    )
-    return result.scalars().first()
-
-
-async def _active_arc_for_update(session: AsyncSession, user_id: int) -> MettaReturnArc | None:
-    """Return the caller's active (``left_at IS NULL``) arc under a row lock, or None.
-
-    Selecting by owner *and* active-ness in one ``FOR UPDATE`` query means a
-    caller can only ever lock their own arc: another user's arc is invisible
-    here, so cross-user lifecycle calls fall through to the same 404 as a
-    genuinely missing arc.
-    """
-    result = await session.execute(
-        select(MettaReturnArc)
-        .where(
-            col(MettaReturnArc.user_id) == user_id,
-            col(MettaReturnArc.left_at).is_(None),
-        )
-        .with_for_update()
     )
     return result.scalars().first()
 
@@ -395,7 +377,7 @@ async def start_arc(
     progress = await get_user_progress(session, user_id)
     if not is_return_eligible(progress):
         raise conflict("return_not_eligible")
-    if await _active_arc_for_update(session, user_id) is not None:
+    if await active_arc_for_update(session, user_id) is not None:
         raise conflict("return_arc_already_active")
     now = datetime.now(UTC)
     arc = MettaReturnArc(user_id=user_id, started_at=now)
@@ -420,7 +402,7 @@ async def pause_arc(
     is a 200 no-op that keeps the original pause instant, so the frozen week
     does not drift.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -443,7 +425,7 @@ async def resume_arc(
     forward by the paused duration so no elapsed weeks are lost, then clears the
     pause. Resuming an arc that is not paused is a 200 no-op.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -467,7 +449,7 @@ async def leave_arc(
     partial-unique slot, so the arc no longer counts as active and a fresh arc
     can be started afterward.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -497,7 +479,7 @@ async def relaunch_at_beige(
     for what moves and what holds. Answers with the Return state, which now
     has no arc.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -604,7 +586,7 @@ async def release_habits(
     the arc; ids that are unowned, unknown, or already locked are skipped
     silently. Returns the arc's full released list.
 
-    The arc is locked ``FOR UPDATE`` (:func:`_active_arc_for_update`) so two
+    The arc is locked ``FOR UPDATE`` (:func:`active_arc_for_update`) so two
     releases for the same arc fully serialize: the second waits on the arc row,
     and by the time it runs its ``_existing_releases_by_habit`` pre-check already
     sees the first's committed rows, so it never re-inserts. The
@@ -616,7 +598,7 @@ async def release_habits(
     Each flip is logged as a ``metta_return`` re-lock (#3745) in the same commit.
     """
     await _settle_before_logging(session, user_id, user_tz)
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None or arc.id is None:
         raise not_found("return_arc")
     arc_id = arc.id
@@ -768,7 +750,7 @@ async def record_sit(
     without counting anything. The response is the arc, carrying
     ``last_sat_on``. No stage progress is read or written.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None or arc.id is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)

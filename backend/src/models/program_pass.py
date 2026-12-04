@@ -35,6 +35,8 @@ class PassOrigin(StrEnum):
     BACKFILL = "backfill"
     #: Finishing the Return relaunched the course at Beige of the same cycle (#3952).
     METTA_RETURN = "metta_return"
+    #: Restart in Settings began the course again at Beige of the same cycle (#3954).
+    RESTART = "restart"
 
 
 _ORIGIN_CONSTRAINT_SQL = "origin IN ({})".format(
