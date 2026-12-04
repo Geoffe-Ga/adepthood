@@ -58,6 +58,7 @@ from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.metta_return_offer_dismissal import MettaReturnOfferDismissal
 from models.metta_return_sit import MettaReturnSit
 from models.practice import Practice
@@ -399,6 +400,11 @@ MANIFEST: Mapping[str, ExportRule] = {
         "released_habits",
         MettaReturnHabitRelease,
         "Habits the account chose to let go of during a return.",
+    ),
+    "mettareturnhabitrescore": _include(
+        "habits_marked_for_rescore",
+        MettaReturnHabitRescore,
+        "Habits the account chose to re-weigh when a return ends.",
     ),
     "mettareturnofferdismissal": _include(
         "declined_return_offers",

@@ -72,6 +72,7 @@ from models.journal_withdrawal_obligation import JournalWithdrawalObligation
 from models.marginalia import Marginalia, MarginaliaKind
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.oauth_authorization_code import OAuthAuthorizationCode
 from models.oauth_refresh_token import OAuthRefreshToken
 from models.practice import Practice
@@ -1483,6 +1484,8 @@ async def test_no_user_id_in_owned_resource_responses(
 
 
 _RETURN_RECOMMIT_URL = "/metta-return/arc/recommit"
+_RETURN_TRIAGE_URL = "/metta-return/arc/triage"
+_RETURN_SETTLE_URL = "/metta-return/rescore/settle"
 
 
 async def _seed_return_arc(db_session: AsyncSession, user_id: int) -> MettaReturnArc:
@@ -4150,3 +4153,104 @@ async def test_idor_restart_moves_only_the_callers_progress_and_arc(
     assert bob_arc is not None
     assert alice_arc.left_at is None
     assert bob_arc.left_at is not None
+
+
+async def _seed_live_habit(db_session: AsyncSession, user_id: int, name: str) -> int:
+    """Insert one unlocked habit for ``user_id``; return its id."""
+    habit = Habit(
+        name=name,
+        icon="🕯️",
+        start_date=date(2024, 1, 1),
+        energy_cost=1,
+        energy_return=2,
+        user_id=user_id,
+        revealed=True,
+    )
+    db_session.add(habit)
+    await db_session.commit()
+    await db_session.refresh(habit)
+    assert habit.id is not None
+    return habit.id
+
+
+async def _rescore_marks_for_user(
+    db_session: AsyncSession, user_id: int
+) -> list[MettaReturnHabitRescore]:
+    """Return every re-score mark owned by a user, read fresh from the DB."""
+    db_session.expire_all()
+    result = await db_session.execute(
+        select(MettaReturnHabitRescore).where(col(MettaReturnHabitRescore.user_id) == user_id)
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bucket", ["lock", "let_go", "rescore"])
+async def test_idor_return_triage_cannot_reach_another_users_habit(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+    bucket: str,
+) -> None:
+    """Bob's triage naming Alice's habit in any bucket changes nothing and is audited (#3953).
+
+    The habit ids arrive in the body, so every bucket resolves ownership through
+    ``resolve_owned_habits``. Alice's habit stays unlocked and unarchived, no
+    release or re-score mark is written for either account, and the
+    ``resource_access_denied`` audit row names Bob and Alice's habit.
+    """
+    _alice_headers, alice_id = await _signup(async_client, f"triage_{bucket}_alice")
+    bob_headers, bob_id = await _signup(async_client, f"triage_{bucket}_bob")
+    alice_habit_id = await _seed_live_habit(db_session, alice_id, "Sit")
+    await _seed_return_arc(db_session, bob_id)
+
+    with caplog.at_level(logging.WARNING):
+        resp = await async_client.post(
+            _RETURN_TRIAGE_URL, json={bucket: [alice_habit_id]}, headers=bob_headers
+        )
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["rescore_habit_ids"] == []
+    assert resp.json()["released_habits"] == []
+    db_session.expire_all()
+    alice_habit = await db_session.get(Habit, alice_habit_id)
+    assert alice_habit is not None
+    assert (alice_habit.revealed, alice_habit.archived_at) == (True, None)
+    for owner in (alice_id, bob_id):
+        assert await _releases_for_user(db_session, owner) == []
+        assert await _rescore_marks_for_user(db_session, owner) == []
+
+    denials = _denial_records(caplog)
+    assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
+    assert getattr(denials[0], "resource_id", None) == alice_habit_id
+    assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bob settling Alice's habit leaves her re-score mark pending and is audited (#3953)."""
+    alice_headers, alice_id = await _signup(async_client, "settle_alice")
+    bob_headers, bob_id = await _signup(async_client, "settle_bob")
+    alice_habit_id = await _seed_live_habit(db_session, alice_id, "Sit")
+    await _seed_return_arc(db_session, alice_id)
+    marked = await async_client.post(
+        _RETURN_TRIAGE_URL, json={"rescore": [alice_habit_id]}, headers=alice_headers
+    )
+    assert marked.status_code == HTTPStatus.OK
+
+    with caplog.at_level(logging.WARNING):
+        resp = await async_client.post(
+            _RETURN_SETTLE_URL, json={"habit_ids": [alice_habit_id]}, headers=bob_headers
+        )
+
+    assert resp.status_code == HTTPStatus.OK
+    marks = await _rescore_marks_for_user(db_session, alice_id)
+    assert [(mark.habit_id, mark.settled_at) for mark in marks] == [(alice_habit_id, None)]
+    assert await _rescore_marks_for_user(db_session, bob_id) == []
+    denials = _denial_records(caplog)
+    assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
+    assert getattr(denials[0], "user_id", None) == bob_id
