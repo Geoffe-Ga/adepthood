@@ -37,8 +37,20 @@ import {
 
 const SIT_MINUTES = 20;
 const MINUTE_MS = 60_000;
-/** How far behind real time the page's clock starts: past the sit and the skew allowance. */
-const CLOCK_LEAD_MS = (SIT_MINUTES + 10) * MINUTE_MS;
+/**
+ * How far ahead of the page's clock to pause it. `pauseAt` refuses a target in
+ * the past, and the installed clock keeps running in real time between reading
+ * it and pausing it, so a target only a millisecond ahead lost that race on a
+ * loaded CI runner. A minute is past any stall between two awaited calls; the
+ * sit has not started yet, and its readout counts from Start, so the jump
+ * changes nothing asserted.
+ */
+const PAUSE_AHEAD_MS = MINUTE_MS;
+/**
+ * How far behind real time the page's clock starts: past the pause-ahead, the
+ * sit and the server's skew allowance, so the sit never ends in its future.
+ */
+const CLOCK_LEAD_MS = (SIT_MINUTES + 10) * MINUTE_MS + PAUSE_AHEAD_MS;
 const CREATED = 201;
 const OK = 200;
 const SIT_ROUTE = '/metta-return/arc/sit';
@@ -66,13 +78,13 @@ async function beginAnArc(page: Page, prefix: string): Promise<string> {
 }
 
 /**
- * Stop the page's clock where it stands, so the sit's time moves only when the
- * test moves it. The installed clock otherwise keeps running in real time, and
- * a readout asserted to the second would race it.
+ * Stop the page's clock, so the sit's time moves only when the test moves it.
+ * The installed clock otherwise keeps running in real time, and a readout
+ * asserted to the second would race it.
  */
 async function holdTheClock(page: Page): Promise<void> {
   const now = await page.evaluate(() => Date.now());
-  await page.clock.pauseAt(now + 1);
+  await page.clock.pauseAt(now + PAUSE_AHEAD_MS);
 }
 
 /** The open sit, scoped so a Practice control elsewhere on the page can never answer. */
