@@ -4,8 +4,10 @@ The Return is a declinable five-week Metta arc, offered only once Blue stage has
 been passed (see :func:`domain.metta_return.is_return_eligible`). Accepting it
 starts a guided arc the caller can pause, resume, or leave at any time with no
 penalty. Every action is scoped to the caller resolved from the JWT — no
-``user_id`` is ever accepted from the body or path, nor returned — and none of
-the lifecycle actions mutate :class:`StageProgress`.
+``user_id`` is ever accepted from the body or path, nor returned — and only one
+lifecycle action mutates :class:`StageProgress`: accepting the relaunch a
+finished arc offers (``POST /arc/relaunch``, #3952), which begins the current
+cycle again at Beige.
 
 ``GET`` is read-only: it reads (never provisions) stage progress to report
 eligibility and projects the caller's active arc, if any. The write handlers
@@ -16,6 +18,7 @@ missing one — both raise the same 404.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated
 
@@ -40,8 +43,8 @@ from domain.metta_return import (
     offer_episode_identity,
     resumed_start,
 )
-from domain.pass_rescaffold import settle_pending_pass
-from domain.stage_progress import get_user_progress
+from domain.pass_rescaffold import relaunch_in_cycle, settle_pending_pass
+from domain.stage_progress import get_user_progress, get_user_progress_for_update
 from error_responses import build_router
 from errors import conflict, not_found, unprocessable
 from models.habit import Habit
@@ -50,6 +53,7 @@ from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
 from models.metta_return_offer_dismissal import MettaReturnOfferDismissal
 from models.metta_return_sit import MettaReturnSit
+from models.program_pass import PassOrigin
 from routers.auth import get_current_user
 from schemas.metta_return import (
     DismissReturnOfferRequest,
@@ -68,6 +72,8 @@ if TYPE_CHECKING:
 # skew); anything further ahead is not a sit that has happened.
 _SIT_CLOCK_SKEW = timedelta(minutes=5)
 _SECONDS_PER_MINUTE = 60
+
+logger = logging.getLogger(__name__)
 
 router = build_router(
     prefix="/metta-return", tags=["metta-return"], extra_statuses=(status.HTTP_409_CONFLICT,)
@@ -470,6 +476,48 @@ async def leave_arc(
     await session.commit()
     await session.refresh(arc)
     return await _arc_response(session, arc, now)
+
+
+@router.post("/arc/relaunch", response_model=MettaReturnStateResponse)
+async def relaunch_at_beige(
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> MettaReturnStateResponse:
+    """Accept a finished Return's relaunch: Beige of this cycle, as a new pass (#3952).
+
+    Only on accept and only once the five weeks have closed (owner decision,
+    sheet 2026-12-03-return-mode): 404 with no active arc, 409
+    ``return_not_complete`` while weeks remain. The arc row and then the
+    progress row are taken ``FOR UPDATE`` -- the same order every other arc
+    writer uses -- and the relaunch stamps ``left_at`` in the same commit, so
+    a second accept finds no active arc and relaunches nothing.
+
+    The cycle is kept; see :func:`domain.pass_rescaffold.relaunch_in_cycle`
+    for what moves and what holds. Answers with the Return state, which now
+    has no arc.
+    """
+    arc = await _active_arc_for_update(session, user_id)
+    if arc is None:
+        raise not_found("return_arc")
+    now = datetime.now(UTC)
+    if not is_return_complete(arc.started_at, arc.paused_at, now):
+        raise conflict("return_not_complete")
+    progress = await get_user_progress_for_update(session, user_id)
+    if progress is None:
+        raise not_found("stage_progress")
+    await relaunch_in_cycle(session, progress, origin=PassOrigin.METTA_RETURN, now=now, tz=user_tz)
+    arc.left_at = now
+    session.add_all([arc, progress])
+    await session.commit()
+    await session.refresh(progress)
+    logger.info(
+        "metta_return_relaunched",
+        extra={"user_id": user_id, "cycle_number": progress.cycle_number},
+    )
+    dismissed = await _offer_dismissed(session, user_id, current_offer_episode(progress))
+    released = await _released_habits(session, user_id)
+    return _build_state(progress, None, offer_dismissed=dismissed, released=released)
 
 
 def _apply_release(

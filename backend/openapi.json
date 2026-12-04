@@ -7184,7 +7184,8 @@
           "first_run",
           "rescaffold",
           "begin_again",
-          "backfill"
+          "backfill",
+          "metta_return"
         ],
         "title": "PassOrigin",
         "type": "string"
@@ -27785,6 +27786,116 @@
           }
         },
         "summary": "Recommit Habits",
+        "tags": [
+          "metta-return"
+        ]
+      }
+    },
+    "/metta-return/arc/relaunch": {
+      "post": {
+        "description": "Accept a finished Return's relaunch: Beige of this cycle, as a new pass (#3952).\n\nOnly on accept and only once the five weeks have closed (owner decision,\nsheet 2026-12-03-return-mode): 404 with no active arc, 409\n``return_not_complete`` while weeks remain. The arc row and then the\nprogress row are taken ``FOR UPDATE`` -- the same order every other arc\nwriter uses -- and the relaunch stamps ``left_at`` in the same commit, so\na second accept finds no active arc and relaunches nothing.\n\nThe cycle is kept; see :func:`domain.pass_rescaffold.relaunch_in_cycle`\nfor what moves and what holds. Answers with the Return state, which now\nhas no arc.",
+        "operationId": "relaunch_at_beige_metta_return_arc_relaunch_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MettaReturnStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Relaunch At Beige",
         "tags": [
           "metta-return"
         ]

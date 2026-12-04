@@ -49,6 +49,7 @@ __all__ = [
     "loop_to_next_cycle",
     "open_pass_on",
     "pending_pass_due",
+    "relaunch_in_cycle",
     "settle_pending_pass",
 ]
 
@@ -137,6 +138,45 @@ def loop_to_next_cycle(
     existing.stage_started_at = anchor
     existing.program_started_at = anchor
     existing.pending_pass_starts_on = None
+
+
+async def relaunch_in_cycle(
+    session: AsyncSession,
+    progress: StageProgress,
+    *,
+    origin: PassOrigin,
+    now: datetime,
+    tz: str,
+) -> None:
+    """Begin the CURRENT cycle again at stage 1, today, as a new pass (#3952).
+
+    The relaunch a finished Return accepts, kept in the same cycle by owner
+    decision (sheet 2026-12-03-return-mode): the person lands on Beige of the
+    checkpoint they are in -- cycle 2 reads "Stage 11" -- rather than looping
+    to a new cycle as begin-again does. So ``cycle_number`` and
+    ``past_cycle_anchors`` stay as they are, and only the live anchor moves.
+    That is the accepted consequence: a review written earlier in this cycle is
+    windowed against the relaunched calendar, exactly as after a first-cycle
+    re-pick of the start date (:func:`domain.stage_authority.reanchor_program`).
+    The outgoing stretch is not lost: its pass row is closed with the stage and
+    week it reached.
+
+    A pending pass whose day has already come is opened first, so it is
+    recorded as the pass that ran rather than dropped; one still ahead is
+    dropped, since the relaunch replaces it. Before the record returns to stage
+    1 the Course mark holds how far it had dripped (issue #3744), and
+    ``highest_stage_reached`` is never written. Mutates; the caller holds the
+    ``FOR UPDATE`` lock and commits.
+    """
+    await arrive_pending_pass(session, progress, now=now, tz=tz)
+    today = to_user_date(tz, ensure_aware(now))
+    await open_next_pass(session, progress, started_on=today, origin=origin, tz=tz)
+    hold_course_high_water(progress, now=now, tz=tz)
+    progress.current_stage = FIRST_STAGE
+    progress.completed_stages = []
+    progress.stage_started_at = now
+    progress.program_started_at = now
+    progress.pending_pass_starts_on = None
 
 
 async def open_pass_on(
