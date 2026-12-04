@@ -2690,7 +2690,13 @@ export type FeedbackIssueDraftT = z.infer<typeof feedbackIssueDraftSchema>;
 // ---------------------------------------------------------------------------
 
 /** How a pass began. */
-export const passOriginSchema = z.enum(['first_run', 'rescaffold', 'begin_again', 'backfill']);
+export const passOriginSchema = z.enum([
+  'first_run',
+  'rescaffold',
+  'begin_again',
+  'backfill',
+  'metta_return',
+]);
 
 /** A habit's most recent unlock in one pass, at the program number it carried then. */
 export const passMarkerSchema = z.object({

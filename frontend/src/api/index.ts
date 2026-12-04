@@ -3247,6 +3247,19 @@ export const mettaReturn = {
     });
   },
   /**
+   * Accept the relaunch a finished Return offers (#3952): the record begins this
+   * same cycle again at Beige, today, and the arc is set down. Answers the
+   * refreshed Return state (``arc`` null). A second accept finds no arc and is
+   * refused, so a replay cannot relaunch twice.
+   */
+  relaunch(token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/relaunch', {
+      method: 'POST',
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /**
    * Record one completed sit (#3951). The server files it on the user-local day
    * of ``endedAt`` and keeps one row per day, so a replay is harmless.
    */

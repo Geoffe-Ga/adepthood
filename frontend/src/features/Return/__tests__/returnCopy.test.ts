@@ -27,6 +27,18 @@ import {
   RETURN_DISMISS_ERROR,
   RETURN_START_ERROR,
   buildReturnConfirmWeekLine,
+  RETURN_COMPLETE_BODY,
+  RETURN_RELAUNCH,
+  RETURN_RELAUNCH_A11Y,
+  RETURN_RELAUNCH_BODY,
+  RETURN_RELAUNCH_CANCEL,
+  RETURN_RELAUNCH_CANCEL_A11Y,
+  RETURN_RELAUNCH_CONFIRM,
+  RETURN_RELAUNCH_CONFIRM_A11Y,
+  RETURN_RELAUNCH_ERROR,
+  RETURN_RELAUNCH_GUARANTEE,
+  RETURN_RELAUNCH_HEADING,
+  RETURN_RELAUNCH_SCRIM_A11Y,
 } from '../returnCopy';
 
 import { ranksOrShames } from '@/features/Map/__tests__/copyIntentRule';
@@ -156,5 +168,52 @@ describe('returnCopy — the Return confirmation informs without pressing', () =
     expect(RETURN_DISMISS_ERROR).toMatch(/set aside/i);
     expect(ranksOrShames(RETURN_START_ERROR)).toBe(false);
     expect(ranksOrShames(RETURN_DISMISS_ERROR)).toBe(false);
+  });
+});
+
+describe('returnCopy — begin again at Beige (#3952)', () => {
+  const relaunchEntries: readonly string[] = [
+    RETURN_RELAUNCH,
+    RETURN_RELAUNCH_A11Y,
+    RETURN_RELAUNCH_HEADING,
+    RETURN_RELAUNCH_BODY,
+    RETURN_RELAUNCH_GUARANTEE,
+    RETURN_RELAUNCH_CONFIRM,
+    RETURN_RELAUNCH_CONFIRM_A11Y,
+    RETURN_RELAUNCH_CANCEL,
+    RETURN_RELAUNCH_CANCEL_A11Y,
+    RETURN_RELAUNCH_SCRIM_A11Y,
+    RETURN_RELAUNCH_ERROR,
+  ];
+
+  it('gathers every relaunch string for the sweep', () => {
+    for (const entry of relaunchEntries) {
+      expect(RETURN_COPY_ENTRIES).toContain(entry);
+    }
+  });
+
+  it('names Beige on the affordance and the question', () => {
+    expect(RETURN_RELAUNCH).toMatch(/Beige/);
+    expect(RETURN_RELAUNCH_HEADING).toMatch(/Beige/);
+  });
+
+  it('says the relaunch stays in this cycle and starts today', () => {
+    expect(RETURN_RELAUNCH_BODY).toMatch(/same cycle/i);
+    expect(RETURN_RELAUNCH_BODY).toMatch(/today/i);
+  });
+
+  it('promises readings, habits and journal are kept', () => {
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/reading/i);
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/habit/i);
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/journal/i);
+  });
+
+  it('says a failed relaunch changed nothing', () => {
+    expect(RETURN_RELAUNCH_ERROR).toMatch(/nothing has changed/i);
+  });
+
+  it('the completion body offers both ways on, beginning again or setting it down', () => {
+    expect(RETURN_COMPLETE_BODY).toMatch(/begin again/i);
+    expect(RETURN_COMPLETE_BODY).toMatch(/set .*down/i);
   });
 });

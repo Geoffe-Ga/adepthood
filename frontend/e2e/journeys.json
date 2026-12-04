@@ -2320,6 +2320,24 @@
     "coveredBy": "frontend/e2e/return-mode.browser.e2e.test.ts"
   },
   {
+    "id": "return.begin-again-at-beige-when-the-return-is-finished",
+    "description": "A person who has lived through all five weeks of a Return is offered the way back into the course (#3952). The finished card (ReturnCompletionCard, in the Journal's Prompts) carries 'Begin again at Beige' beside 'Set it down'. Begin again opens one confirm that says the course starts this same cycle again at Beige, today, and what it never touches; 'Not yet' and the scrim send nothing. Accepting POSTs /metta-return/arc/relaunch, which closes the running pass, opens a metta_return pass, holds the Course high-water mark, sets stage 1 of the SAME cycle (owner decision: same cycle, ADR 0013) and sets the arc down; the app then re-reads its stage store in the account zone so the Map moves without a reload. A failed relaunch keeps the confirm open with a line saying nothing changed. The covering spec reaches eligibility with the program anchor, begins an arc over the wire and finishes it on the lane database (tests.e2e.return_arc), loads the Map into the store, cancels and then accepts the confirm (asserting exactly the relaunch POSTs sent), reads the stage row back (stage 1, same cycle, highest stage kept, a later program start) and the arc gone, then opens the Map in-app and finds the second stage closed again. The confirm holds to the 680px reading measure on wide web and both buttons and the confirm fit a 390px phone; screenshots land in e2e/artifacts/return-relaunch-3952.",
+    "crosses": {
+      "screen": "frontend/src/features/Return/ReturnCompletionCard.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/relaunch"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "programpass"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-relaunch.browser.e2e.test.ts"
+  },
+  {
     "id": "return.let-go-survives-same-account-renewal",
     "description": "A person begins a Return from the Journal shelf's offer card and is asked which habits to set down; while they are choosing, the app's own proactive timer renews the same account's token (#3374). Before the fix the let-go card's visibility reset on every credential rotation, because the Return hook mints a new staleness fence per token, so the renewal unmounted the card mid-choice and the active-arc card offered no way back. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses a habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the half-made choice survive the renewal (Release stays live), that the release then leaves with the renewed bearer and exactly the chosen habit id and is recorded on the server, and that Keep them all still closes the moment without a release. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px, normal and doubled card text, are written to e2e/artifacts/return-letgo-renewal-3374.",
     "crosses": {

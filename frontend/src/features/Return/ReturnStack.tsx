@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 import ReturnArcCard from './ReturnArcCard';
 import ReturnCompletionCard from './ReturnCompletionCard';
+import { RETURN_RELAUNCH_ERROR } from './returnCopy';
 import ReturnLetGoCard from './ReturnLetGoCard';
 import ReturnOfferCard from './ReturnOfferCard';
 import { restingHabits } from './ReturnRecommitSection';
+import ReturnRelaunchDialog from './ReturnRelaunchDialog';
 import ReturnRestingCard from './ReturnRestingCard';
 import { useMettaReturn } from './useMettaReturn';
 
@@ -66,6 +68,67 @@ function useReportedMettaReturn(): ReturnType<typeof useMettaReturn> {
   return metta;
 }
 
+interface RelaunchConfirm {
+  open: boolean;
+  pending: boolean;
+  error: string | null;
+  ask: () => void;
+  cancel: () => void;
+  confirm: () => void;
+}
+
+/**
+ * The relaunch confirm's state (#3952). A ref guards the call so a second press
+ * in the same frame sends nothing; a failure keeps the confirm open with its
+ * error so it can be tried again. A success clears the arc, which unmounts the
+ * finished card and this state with it, so nothing is set after it lands.
+ */
+function useRelaunchConfirm(relaunch: () => Promise<void>): RelaunchConfirm {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const ask = useCallback((): void => {
+    setError(null);
+    setOpen(true);
+  }, []);
+  const cancel = useCallback((): void => setOpen(false), []);
+  const confirm = useCallback((): void => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setError(null);
+    relaunch().catch(() => {
+      inFlight.current = false;
+      setPending(false);
+      setError(RETURN_RELAUNCH_ERROR);
+    });
+  }, [relaunch]);
+  return { open, pending, error, ask, cancel, confirm };
+}
+
+/** The finished arc: its close, with the way back in at Beige behind one confirm. */
+function CompletedArc({ metta }: { metta: ReturnType<typeof useMettaReturn> }): React.JSX.Element {
+  const relaunch = useRelaunchConfirm(metta.relaunch);
+  return (
+    <>
+      <ReturnCompletionCard
+        onLeave={() => void metta.leave()}
+        onRelaunch={relaunch.ask}
+        releasedHabits={metta.releasedHabits}
+        onRecommit={(habitId) => void metta.recommit([habitId])}
+      />
+      <ReturnRelaunchDialog
+        visible={relaunch.open}
+        pending={relaunch.pending}
+        error={relaunch.error}
+        onConfirm={relaunch.confirm}
+        onCancel={relaunch.cancel}
+      />
+    </>
+  );
+}
+
 /** The running arc in its three moments: complete, choosing what to let go, or underway. */
 function ActiveArc({
   metta,
@@ -74,15 +137,7 @@ function ActiveArc({
   metta: ReturnType<typeof useMettaReturn>;
   arc: ReturnArc;
 }): React.JSX.Element {
-  if (arc.complete) {
-    return (
-      <ReturnCompletionCard
-        onLeave={() => void metta.leave()}
-        releasedHabits={metta.releasedHabits}
-        onRecommit={(habitId) => void metta.recommit([habitId])}
-      />
-    );
-  }
+  if (arc.complete) return <CompletedArc metta={metta} />;
   if (metta.letGoVisible) {
     return (
       <ReturnLetGoCard onRelease={(ids) => void metta.release(ids)} onSkip={metta.skipLetGo} />

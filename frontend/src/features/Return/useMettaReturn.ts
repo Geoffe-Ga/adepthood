@@ -6,8 +6,8 @@
  * the tab, and the offer only becomes visible when the person is eligible, a
  * contraction is currently observed, they have not already set the offer aside,
  * and no arc is running. ``dismissOffer`` hides the offer and persists the
- * decline; ``start``/``pause``/``resume``/``leave``/``recordSit`` commit the local arc only
- * after the API confirms — a rejected call propagates the error and leaves the
+ * decline; ``start``/``pause``/``resume``/``leave``/``recordSit``/``relaunch`` commit the
+ * local arc only after the API confirms — a rejected call propagates the error and leaves the
  * arc unchanged. An unmount guard keeps late resolutions from setting state on a
  * dead hook.
  */
@@ -19,6 +19,7 @@ import { useReturnOfferState } from './useReturnOfferState';
 import { mettaReturn } from '@/api';
 import type { ReleasedHabit, ReturnArc, ReturnWeek } from '@/api';
 import { useAuth } from '@/context/AuthContext';
+import { stageService } from '@/features/Map/services/stageService';
 import { todayInUserTZ } from '@/utils/dateUtils';
 
 export interface UseMettaReturnResult {
@@ -37,6 +38,11 @@ export interface UseMettaReturnResult {
   leave: () => Promise<void>;
   /** Note one finished daily sit (#3951); rejects when the note could not be made. */
   recordSit: (_startedAt: string, _endedAt: string) => Promise<void>;
+  /**
+   * Begin this cycle again at Beige once the arc is finished (#3952), then
+   * re-read the stages so the Map and Course move with it; rejects on refusal.
+   */
+  relaunch: () => Promise<void>;
   release: (_habitIds: number[]) => Promise<void>;
   recommit: (_habitIds: number[]) => Promise<void>;
   skipLetGo: () => void;
@@ -162,6 +168,29 @@ function useArcLifecycle(
   return { start, pause, resume, leave, recordSit };
 }
 
+/**
+ * Begin the cycle again at Beige: the server moves the stage and sets the arc
+ * down, then the stage store is re-read in the account zone so every surface
+ * counts from the new start day (#3702's reason for passing ``tz``). A refusal
+ * rejects before anything local moves.
+ */
+function useRelaunch(
+  current: () => boolean,
+  token: string | null,
+  setArc: (_arc: ReturnArc | null) => void,
+  beginMutation: () => void,
+): () => Promise<void> {
+  const { userTimezone } = useAuth();
+  return useCallback(async (): Promise<void> => {
+    if (!current() || token === null) return;
+    beginMutation();
+    await mettaReturn.relaunch(token);
+    if (!current()) return;
+    setArc(null);
+    await stageService.loadStages(token, userTimezone);
+  }, [current, token, setArc, beginMutation, userTimezone]);
+}
+
 /** How a caller wants the Return state read. */
 export interface UseMettaReturnOptions {
   /** False skips the read entirely, e.g. while the habits ring is declined. */
@@ -187,6 +216,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     markStarted,
     loaded.beginMutation,
   );
+  const relaunch = useRelaunch(loaded.current, loaded.token, loaded.setArc, loaded.beginMutation);
   const { userTimezone } = useAuth();
   const lastSatOn = loaded.arc?.last_sat_on ?? null;
   const satToday = lastSatOn !== null && lastSatOn === todayInUserTZ(userTimezone);
@@ -208,6 +238,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     resume,
     leave,
     recordSit,
+    relaunch,
     release,
     recommit,
     skipLetGo,
