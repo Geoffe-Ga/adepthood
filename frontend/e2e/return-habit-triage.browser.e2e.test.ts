@@ -261,7 +261,8 @@ for (const width of [390, 1280]) {
 
     await expect(shown(page, 'return-triage-card')).toBeVisible();
     await expect(letGo).toBeChecked();
-    await expect(shown(page, 'return-arc-card')).toHaveCount(0);
+    // The triage is offered above the arc, never in its place: the sit stays reachable (#3949).
+    await expect(shown(page, 'return-arc-begin-session')).toBeVisible();
     await capture(page, 'return-triage-card', `shelf-${String(width)}-after-renewal`);
     await enlargeTriageText(page);
     await capture(page, 'return-triage-card', `shelf-${String(width)}-after-renewal-200-text`);

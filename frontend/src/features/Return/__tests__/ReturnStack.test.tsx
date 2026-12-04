@@ -249,7 +249,7 @@ describe('ReturnStack', () => {
     expect(mockDismissOffer).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the habit triage ahead of the arc card while the hook asks it (#3953)', () => {
+  it('offers the habit triage above the arc card while the hook asks it (#3953)', () => {
     mockMettaReturn = {
       eligible: true,
       weeks: [makeWeek(1)],
@@ -260,9 +260,12 @@ describe('ReturnStack', () => {
       triageError: 'not saved',
       releasedHabits: [],
     };
-    const { getByTestId, queryByTestId } = render(<ReturnStack />);
+    const { getByTestId, toJSON } = render(<ReturnStack />);
     expect(getByTestId('return-triage-card')).toBeTruthy();
-    expect(queryByTestId('return-arc-card')).toBeNull();
+    // A declinable invitation never takes the arc away: the sit stays one tap off (#3949).
+    expect(getByTestId('return-arc-card')).toBeTruthy();
+    const tree = JSON.stringify(toJSON());
+    expect(tree.indexOf('return-triage-card')).toBeLessThan(tree.indexOf('return-arc-card'));
     expect(getByTestId('return-triage-state').props.children).toBe('true:not saved');
   });
 
