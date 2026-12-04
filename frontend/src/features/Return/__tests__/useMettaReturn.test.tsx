@@ -429,6 +429,21 @@ describe('useMettaReturn', () => {
     expect(mockLoadStages).toHaveBeenCalledWith(mockToken, 'Pacific/Kiritimati');
   });
 
+  it('a relaunch the server took still resolves when the stage re-read fails', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockResolvedValue(stateResult({ arc: null }));
+    mockLoadStages.mockRejectedValueOnce(new Error('network blip'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(result.current.relaunch()).resolves.toBeUndefined();
+    });
+
+    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(result.current.arc).toBeNull();
+  });
+
   it('a refused relaunch rejects, keeps the arc, and re-reads nothing', async () => {
     mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
     mockRelaunch.mockRejectedValue(new Error('409'));

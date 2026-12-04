@@ -172,7 +172,8 @@ function useArcLifecycle(
  * Begin the cycle again at Beige: the server moves the stage and sets the arc
  * down, then the stage store is re-read in the account zone so every surface
  * counts from the new start day (#3702's reason for passing ``tz``). A refusal
- * rejects before anything local moves.
+ * rejects before anything local moves; once the server has relaunched, a
+ * failed re-read never rejects.
  */
 function useRelaunch(
   current: () => boolean,
@@ -187,7 +188,12 @@ function useRelaunch(
     await mettaReturn.relaunch(token);
     if (!current()) return;
     setArc(null);
-    await stageService.loadStages(token, userTimezone);
+    try {
+      await stageService.loadStages(token, userTimezone);
+    } catch {
+      // The relaunch is already committed, so a failed re-read must not tell
+      // the person nothing changed; the next Map or Course read catches up.
+    }
   }, [current, token, setArc, beginMutation, userTimezone]);
 }
 
