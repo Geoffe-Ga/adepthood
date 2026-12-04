@@ -55,7 +55,12 @@ export interface ReturnHabitsMomentsProps {
   addFocusListener?: (_listener: () => void) => () => void;
 }
 
-/** A counter that moves each time the screen regains focus. */
+/**
+ * A counter that moves each time the screen regains focus. Not the shared
+ * ``useFocusRefreshKey``: that one needs a navigation context, and the Habits
+ * screen takes ``navigation`` as optional and renders without one in its tests,
+ * so the screen hands its own focus subscription in instead.
+ */
 function useFocusRefreshKey(addFocusListener?: ReturnHabitsMomentsProps['addFocusListener']) {
   const [refreshKey, setRefreshKey] = useState(0);
   const bump = useCallback((): void => setRefreshKey((key) => key + 1), []);
