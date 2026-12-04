@@ -92,6 +92,9 @@ jest.mock('@/features/Auth/ReauthSheet', () => {
 // #3776: RootStack mounts "Your vault", which reads on focus through
 // navigation hooks this navigator stub does not provide -- stub it out so this
 // suite stays focused on auth gating.
+// Every stack screen renders here under a bare navigation mock; the Return's
+// switch needs a focus-aware navigator and is pinned in ReturnModeRow.test.tsx.
+jest.mock('@/features/Settings/ReturnModeRow', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/features/Settings/VaultDashboardScreen', () => {
   const { Text } = require('react-native');
   return () => <Text>VaultDashboardScreen</Text>;

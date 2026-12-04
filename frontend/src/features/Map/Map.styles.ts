@@ -496,6 +496,18 @@ const styles = StyleSheet.create({
     color: ink.primary,
     textAlign: CENTER,
   },
+  // Begin again and, where one can begin, the Return share one row (#3950):
+  // two ways on from the end of the arc, neither taller than the other.
+  beginAgainActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: CENTER,
+    alignItems: CENTER,
+    gap: spacing(1),
+  },
+  beginAgainInline: {
+    alignItems: CENTER,
+  },
   beginAgainBody: {
     fontFamily: editorialType.serif,
     fontSize: CAPTION_SIZE,

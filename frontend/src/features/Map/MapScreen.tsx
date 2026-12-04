@@ -66,6 +66,7 @@ import {
   STAGE_PERSONA_LADDER,
 } from './mapLayout';
 import type { MapRow, StageDisplay } from './mapLayout';
+import MapReturnEntry from './MapReturnEntry';
 import { ProgressDoor } from './progress/ProgressDoor';
 import {
   stageService,
@@ -1161,16 +1162,20 @@ const BeginAgainBlock = ({
   <View style={styles.beginAgain} testID="begin-again">
     <Text style={styles.beginAgainHeading}>{BEGIN_AGAIN_COPY.heading}</Text>
     <Text style={styles.beginAgainBody}>{BEGIN_AGAIN_COPY.body}</Text>
-    <Button
-      label={BEGIN_AGAIN_COPY.action}
-      variant="tertiary"
-      onPress={onBeginAgain}
-      // Disable while the first POST is in flight so a double-press can't
-      // advance the cycle twice before ``loadStages`` hides this button.
-      disabled={beginning}
-      testID="begin-again-button"
-      accessibilityLabel="Begin again — start a new cycle through the arc"
-    />
+    <View style={styles.beginAgainActions}>
+      <Button
+        label={BEGIN_AGAIN_COPY.action}
+        variant="tertiary"
+        onPress={onBeginAgain}
+        // Disable while the first POST is in flight so a double-press can't
+        // advance the cycle twice before ``loadStages`` hides this button.
+        disabled={beginning}
+        testID="begin-again-button"
+        accessibilityLabel="Begin again — start a new cycle through the arc"
+      />
+      {/* The other way on from the end of the arc: step back instead (#3950). */}
+      <MapReturnEntry inline />
+    </View>
   </View>
 );
 
@@ -1540,7 +1545,7 @@ interface MapContentProps {
 }
 
 /**
- * The grid and Begin again, in the Map's one scroller: they scroll together
+ * The grid, the Return entry and Begin again, in the Map's one scroller: they scroll together
  * once the bands reach their content; while they fit, the content fills the
  * viewport and nothing moves.
  */
@@ -1574,8 +1579,12 @@ const MapScrollBody = ({
       onLensDragActiveChange={scroll.onLensDragActiveChange}
       onFocusAnchor={scroll.onFocusAnchor}
     />
-    {props.showBeginAgain && (
+    {/* The Return, chosen on purpose beside the climb it steps back from (#3950);
+        at the end of the arc it joins Begin again's row instead. */}
+    {props.showBeginAgain ? (
       <BeginAgainBlock onBeginAgain={props.onBeginAgain} beginning={props.beginning} />
+    ) : (
+      <MapReturnEntry />
     )}
   </ScrollView>
 );
