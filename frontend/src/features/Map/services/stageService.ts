@@ -231,11 +231,17 @@ export const stageService = {
    *
    * Unlike ``beginAgain`` this REJECTS on a refused restart: its caller is a
    * confirm that stays open with its own error, so the failure belongs there,
-   * not on the Map's banner. Nothing local moves before the server agrees.
+   * not on the Map's banner. Nothing local moves before the server agrees, and
+   * once it has, a failed re-read never rejects.
    */
   restartProgram: async (token: string, tz: string | null): Promise<void> => {
     const record = await stagesApi.restart(token);
     useStageStore.getState().setCycleNumber(record.cycle_number);
-    await stageService.loadStages(token, tz);
+    try {
+      await stageService.loadStages(token, tz);
+    } catch {
+      // The restart is already committed, so a failed re-read must not tell
+      // the person nothing changed; the next Map or Course read catches up.
+    }
   },
 };

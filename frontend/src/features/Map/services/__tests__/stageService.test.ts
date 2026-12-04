@@ -810,6 +810,23 @@ describe('stageService', () => {
       expect(useStageStore.getState().cycleNumber).toBe(1);
     });
 
+    it('a restart the server took still resolves when the re-read fails', async () => {
+      mockRestartClient.mockResolvedValueOnce(record);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+      const reread = jest
+        .spyOn(stageService, 'loadStages')
+        .mockRejectedValueOnce(new Error('network blip'));
+
+      await act(async () => {
+        await expect(stageService.restartProgram('tok', null)).resolves.toBeUndefined();
+      });
+
+      expect(reread).toHaveBeenCalledWith('tok', null);
+      expect(useStageStore.getState().cycleNumber).toBe(1);
+      reread.mockRestore();
+    });
+
     it('a refused restart rejects for its caller and re-reads nothing', async () => {
       mockRestartClient.mockRejectedValueOnce(new Error('boom'));
       const { stageService } = require('../stageService');
