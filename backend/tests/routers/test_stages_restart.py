@@ -39,6 +39,8 @@ _TZ = "Pacific/Kiritimati"
 _CURRENT_STAGE = 3
 _HIGHEST = 3
 _PASS_DAYS = 50
+# A scheduled re-run whose day came this many days ago, unsettled by any read.
+_PENDING_DAYS_AGO = 3
 
 
 async def _signup(client: AsyncClient, username: str) -> tuple[dict[str, str], int]:
@@ -140,6 +142,39 @@ async def test_restart_closes_the_pass_and_opens_a_restart_pass_today(
     assert incoming.origin == PassOrigin.RESTART
     assert incoming.started_on == _today()
     assert incoming.ended_on is None
+
+
+@pytest.mark.asyncio
+async def test_restart_over_an_arrived_pending_pass_keeps_the_cycle(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A re-run whose day came unread is recorded, but never loops the cycle.
+
+    Restart is the relaunch's own path, so the scheduled pass it is first to
+    open ends as a ``rescaffold`` pass while the cycle and its retained anchors
+    stay the Restart's own (ADR 0013).
+    """
+    headers, user_id = await _signup(async_client, "restart_pending")
+    before = await _mid_stage_three(db_session, user_id)
+    held_anchors = list(before.past_cycle_anchors or [])
+    before.pending_pass_starts_on = _today() - timedelta(days=_PENDING_DAYS_AGO)
+    db_session.add(before)
+    await db_session.commit()
+
+    resp = await async_client.post(_RESTART_URL, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["cycle_number"] == before.cycle_number
+    after = await _progress(db_session, user_id)
+    assert after.cycle_number == before.cycle_number
+    assert (after.past_cycle_anchors or []) == held_anchors
+    assert after.current_stage == 1
+    assert after.pending_pass_starts_on is None
+    _original, arrived, restarted = await _passes(db_session, user_id)
+    assert arrived.origin == PassOrigin.RESCAFFOLD
+    assert arrived.ended_on == _today() - timedelta(days=1)
+    assert restarted.origin == PassOrigin.RESTART
+    assert restarted.started_on == _today()
 
 
 @pytest.mark.asyncio
