@@ -182,6 +182,10 @@ const styles = StyleSheet.create({
   gridScrollContent: {
     flexGrow: 1,
   },
+  // Takes the grid's share of the scroll content, so the grid inside still fills it.
+  gridFrame: {
+    flexGrow: 1,
+  },
   grid: {
     flex: 1,
   },
@@ -495,6 +499,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: ink.primary,
     textAlign: CENTER,
+  },
+  // Begin again and, where one can begin, the Return share one row (#3950):
+  // two ways on from the end of the arc, neither taller than the other.
+  beginAgainActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: CENTER,
+    alignItems: CENTER,
+    gap: spacing(1),
+  },
+  beginAgainInline: {
+    alignItems: CENTER,
   },
   beginAgainBody: {
     fontFamily: editorialType.serif,

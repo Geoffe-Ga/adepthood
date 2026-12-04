@@ -8,6 +8,13 @@ const mockNavigate = jest.fn();
 const mockLogout = jest.fn(() => Promise.resolve());
 const mockOpenExternalUrl = jest.fn((_url: string) => Promise.resolve(true));
 
+// The Return's switch owns its state through ``useReturnMode`` and is pinned in
+// ``ReturnModeRow.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('@/features/Settings/ReturnModeRow', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
 }));

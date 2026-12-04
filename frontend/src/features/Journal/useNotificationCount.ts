@@ -12,9 +12,6 @@
  * holding it regains focus — a card dismissed inside the Notification Center is
  * gone from the count when the writer comes back.
  */
-import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useRef, useState } from 'react';
-
 import { useMorningPagesTipState } from './MorningPagesTip';
 import {
   useStagePromptPlace,
@@ -32,6 +29,7 @@ import { visibleInvitations } from '@/features/Invitations/InvitationStack';
 import { useInvitations } from '@/features/Invitations/useInvitations';
 import { returnSurfaceVisible } from '@/features/Return/ReturnStack';
 import { useMettaReturn } from '@/features/Return/useMettaReturn';
+import { useFocusRefreshKey } from '@/hooks/useFocusRefreshKey';
 import { todayInUserTZ } from '@/utils/dateUtils';
 
 /** What each source contributes to the count. */
@@ -63,22 +61,8 @@ export function countNotifications(tally: NotificationTally): number {
   );
 }
 
-/**
- * A number that moves each time the screen regains focus, and not on the first
- * focus — the sources already read once on mount, and a second read straight
- * after it would only double the requests.
- */
-export function useFocusRefreshKey(): number {
-  const [key, setKey] = useState(0);
-  const focusedBefore = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (focusedBefore.current) setKey((k) => k + 1);
-      focusedBefore.current = true;
-    }, []),
-  );
-  return key;
-}
+/** Re-exported where the Journal's callers first found it; it lives in ``@/hooks``. */
+export { useFocusRefreshKey };
 
 /** The number of items waiting in the Notification Center. */
 export function useNotificationCount(): number {

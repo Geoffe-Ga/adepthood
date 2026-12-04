@@ -66,6 +66,7 @@ import {
   STAGE_PERSONA_LADDER,
 } from './mapLayout';
 import type { MapRow, StageDisplay } from './mapLayout';
+import MapReturnEntry from './MapReturnEntry';
 import { ProgressDoor } from './progress/ProgressDoor';
 import {
   stageService,
@@ -1161,16 +1162,20 @@ const BeginAgainBlock = ({
   <View style={styles.beginAgain} testID="begin-again">
     <Text style={styles.beginAgainHeading}>{BEGIN_AGAIN_COPY.heading}</Text>
     <Text style={styles.beginAgainBody}>{BEGIN_AGAIN_COPY.body}</Text>
-    <Button
-      label={BEGIN_AGAIN_COPY.action}
-      variant="tertiary"
-      onPress={onBeginAgain}
-      // Disable while the first POST is in flight so a double-press can't
-      // advance the cycle twice before ``loadStages`` hides this button.
-      disabled={beginning}
-      testID="begin-again-button"
-      accessibilityLabel="Begin again — start a new cycle through the arc"
-    />
+    <View style={styles.beginAgainActions}>
+      <Button
+        label={BEGIN_AGAIN_COPY.action}
+        variant="tertiary"
+        onPress={onBeginAgain}
+        // Disable while the first POST is in flight so a double-press can't
+        // advance the cycle twice before ``loadStages`` hides this button.
+        disabled={beginning}
+        testID="begin-again-button"
+        accessibilityLabel="Begin again — start a new cycle through the arc"
+      />
+      {/* The other way on from the end of the arc: step back instead (#3950). */}
+      <MapReturnEntry inline />
+    </View>
   </View>
 );
 
@@ -1219,6 +1224,8 @@ const SCROLL_EVENT_THROTTLE_MS = 16;
 interface MapScroll {
   scrollRef: React.RefObject<ScrollView | null>;
   scrollEnabled: boolean;
+  /** The scroller's own measured height; zero until its first layout. */
+  viewportHeight: number;
   onLayout: (_event: LayoutChangeEvent) => void;
   onContentSizeChange: (_width: number, _height: number) => void;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -1237,8 +1244,10 @@ const useMapScroll = (): MapScroll => {
   const contentHeight = useRef(0);
   const scrollY = useRef(0);
   const [lensHeld, setLensHeld] = useState(false);
+  const [measuredViewport, setMeasuredViewport] = useState(0);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     viewportHeight.current = event.nativeEvent.layout.height;
+    setMeasuredViewport(event.nativeEvent.layout.height);
   }, []);
   const onContentSizeChange = useCallback((_width: number, height: number) => {
     contentHeight.current = height;
@@ -1259,6 +1268,7 @@ const useMapScroll = (): MapScroll => {
   return {
     scrollRef,
     scrollEnabled: !lensHeld,
+    viewportHeight: measuredViewport,
     onLayout,
     onContentSizeChange,
     onScroll,
@@ -1540,7 +1550,7 @@ interface MapContentProps {
 }
 
 /**
- * The grid and Begin again, in the Map's one scroller: they scroll together
+ * The grid, the Return entry and Begin again, in the Map's one scroller: they scroll together
  * once the bands reach their content; while they fit, the content fills the
  * viewport and nothing moves.
  */
@@ -1563,19 +1573,36 @@ const MapScrollBody = ({
     onScroll={scroll.onScroll}
     scrollEventThrottle={SCROLL_EVENT_THROTTLE_MS}
   >
-    <MapGrid
-      lookup={props.lookup}
-      fullnessByStage={props.fullnessByStage}
-      currentStage={props.currentStage}
-      focusedStage={props.focusedStage}
-      onSelectStage={props.onSelectStage}
-      onSettleStage={props.onSettleStage}
-      onOpenStage={props.onOpenStage}
-      onLensDragActiveChange={scroll.onLensDragActiveChange}
-      onFocusAnchor={scroll.onFocusAnchor}
-    />
-    {props.showBeginAgain && (
+    {/* The Return entry below loads after the grid, and the grid is flex: 1, so
+        without a floor the entry would take its height from the grid and squeeze
+        the wave into its annotations. Held to the viewport, the grid lays out as
+        if the entry were not there and the entry waits just below the fold.
+        Begin again is the exception: the finished Map keeps it in view. */}
+    <View
+      style={[
+        styles.gridFrame,
+        props.showBeginAgain ? undefined : { minHeight: scroll.viewportHeight },
+      ]}
+      testID="map-grid-frame"
+    >
+      <MapGrid
+        lookup={props.lookup}
+        fullnessByStage={props.fullnessByStage}
+        currentStage={props.currentStage}
+        focusedStage={props.focusedStage}
+        onSelectStage={props.onSelectStage}
+        onSettleStage={props.onSettleStage}
+        onOpenStage={props.onOpenStage}
+        onLensDragActiveChange={scroll.onLensDragActiveChange}
+        onFocusAnchor={scroll.onFocusAnchor}
+      />
+    </View>
+    {/* The Return, chosen on purpose beside the climb it steps back from (#3950);
+        at the end of the arc it joins Begin again's row instead. */}
+    {props.showBeginAgain ? (
       <BeginAgainBlock onBeginAgain={props.onBeginAgain} beginning={props.beginning} />
+    ) : (
+      <MapReturnEntry />
     )}
   </ScrollView>
 );
