@@ -1244,6 +1244,8 @@ const useMapScroll = (): MapScroll => {
   const contentHeight = useRef(0);
   const scrollY = useRef(0);
   const [lensHeld, setLensHeld] = useState(false);
+  // The viewport is kept twice on purpose: the ref feeds the focus scroll
+  // without a re-render, and the state re-renders the grid's floor (#3950).
   const [measuredViewport, setMeasuredViewport] = useState(0);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     viewportHeight.current = event.nativeEvent.layout.height;
