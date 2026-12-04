@@ -168,6 +168,17 @@ describe('SettingsHubScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('ProgramStartSettings');
   });
 
+  test('offers Restart the program to everyone, beside the program start date (#3954)', () => {
+    const { getByTestId } = render(<SettingsHubScreen />);
+
+    const account = getByTestId('settings-group-account');
+    expect(within(account).getByTestId('settings-row-restart')).toBeTruthy();
+    fireEvent.press(getByTestId('settings-row-restart'));
+
+    expect(getByTestId('restart-program-confirm-card')).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   test('tapping the time zone row navigates to TimezoneSettings', () => {
     const { getByTestId } = render(<SettingsHubScreen />);
 

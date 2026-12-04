@@ -2338,6 +2338,25 @@
     "coveredBy": "frontend/e2e/return-relaunch.browser.e2e.test.ts"
   },
   {
+    "id": "program.restart-at-beige-from-settings",
+    "description": "Anyone, at any stage, can begin the program again on purpose (#3954). Settings > Account carries 'Restart the program' beside the program start date for every signed-in person, whatever their stage, cycle or Return eligibility. It opens one confirm that says the cycle begins again at Beige today as a fresh pass, that the practice returns to Beige's and Energy Scaffolding follows, and that the journal, habits and their check-ins, practice sessions, readings and earlier passes are kept; 'Not now' and the scrim send nothing. Accepting POSTs /stages/restart, which sets down a running Return and then, like the finished Return's relaunch (ADR 0013), closes the running pass, opens a 'restart' pass today, holds the Course high-water mark and returns the record to stage 1 of the SAME cycle. The app re-reads its stage store in the account zone and hands on to Energy Scaffolding through the Course's session-bound handoff, or to the Map with the habits ring declined. A refused restart keeps the confirm open with a line saying nothing changed. The covering spec carries an account to Return eligibility, begins a Return over the wire, cancels and then accepts the confirm (asserting exactly the restart POSTs sent), finds Energy Scaffolding open, reads back the stage row (stage 1, same cycle, highest stage kept, a later start), the Return set down and a live 'restart' pass on /progress/overview, then closes the scaffolding and finds the Map on Beige in-app. The confirm holds to the 680px reading measure on wide web, and the row and confirm fit a 390px phone; screenshots land in e2e/artifacts/restart-program-3954.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/RestartProgramRow.tsx",
+      "client": ["auth", "stages", "mettaReturn", "progress"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /stages/restart",
+        "GET /progress/overview"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "programpass"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/restart-program.browser.e2e.test.ts"
+  },
+  {
     "id": "return.let-go-survives-same-account-renewal",
     "description": "A person begins a Return from the Journal shelf's offer card and is asked which habits to set down; while they are choosing, the app's own proactive timer renews the same account's token (#3374). Before the fix the let-go card's visibility reset on every credential rotation, because the Return hook mints a new staleness fence per token, so the renewal unmounted the card mid-choice and the active-arc card offered no way back. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses a habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the half-made choice survive the renewal (Release stays live), that the release then leaves with the renewed bearer and exactly the chosen habit id and is recorded on the server, and that Keep them all still closes the moment without a release. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px, normal and doubled card text, are written to e2e/artifacts/return-letgo-renewal-3374.",
     "crosses": {

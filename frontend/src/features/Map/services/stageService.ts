@@ -224,4 +224,18 @@ export const stageService = {
     }
     await stageService.loadStages(token, tz);
   },
+
+  /**
+   * Restart the program at Beige of this cycle, today (#3954), then reload the
+   * stages in the account zone so every surface counts from the new start day.
+   *
+   * Unlike ``beginAgain`` this REJECTS on a refused restart: its caller is a
+   * confirm that stays open with its own error, so the failure belongs there,
+   * not on the Map's banner. Nothing local moves before the server agrees.
+   */
+  restartProgram: async (token: string, tz: string | null): Promise<void> => {
+    const record = await stagesApi.restart(token);
+    useStageStore.getState().setCycleNumber(record.cycle_number);
+    await stageService.loadStages(token, tz);
+  },
 };

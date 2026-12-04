@@ -2696,6 +2696,7 @@ export const passOriginSchema = z.enum([
   'begin_again',
   'backfill',
   'metta_return',
+  'restart',
 ]);
 
 /** A habit's most recent unlock in one pass, at the program number it carried then. */
