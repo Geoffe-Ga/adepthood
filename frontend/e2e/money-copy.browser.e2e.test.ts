@@ -14,6 +14,7 @@ import {
 import { backendUrl, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { withoutBackgroundReads } from './vaultBackgroundReads';
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -636,7 +637,13 @@ for (const width of WIDTHS) {
       );
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
       expect(wallet()).toEqual(paidLetter);
-      expect(await vaultLedger(page)).toEqual(ledger);
+      // Reopening the cached letter dials the vault for nothing; the backend's
+      // own background reads of this owner's vault are set aside.
+      const reopened = await vaultLedger(page);
+      expect({ ...reopened, received: withoutBackgroundReads(reopened.received) }).toEqual({
+        ...ledger,
+        received: withoutBackgroundReads(ledger.received),
+      });
       await doubleText(page);
       await completeCopy(page.getByTestId('essay-text'));
       await capture(

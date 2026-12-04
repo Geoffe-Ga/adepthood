@@ -7,10 +7,13 @@
  * sets it aside for good, and only a fresh pass's new reflection resurfaces it.
  *
  * The ``return_offer`` variant is the one card that names the Return, so it is
- * also the one card that can begin one: while the Return is actually on offer
- * it carries an accept affordance behind a confirmation that says what the arc
- * materially is, and its "Not now" persists the same server-side decline the
- * Journal shelf's offer card uses, so declining here is honoured there.
+ * also the one card that can begin one: unless an arc is already running it
+ * ALWAYS carries an accept affordance behind a confirmation that says what the
+ * arc materially is (#3949) — a past "Not now" only quiets unprompted reminders,
+ * it never takes the door away. While an offer is live its "Not now" persists
+ * the same server-side decline the Journal shelf's offer card uses, so declining
+ * here is honoured there. Once an arc is running the card says so instead of
+ * naming an offer nobody can accept.
  *
  * Deliberately NOT a chatbot: no avatar, no sender, no reply, no Send. It is a
  * header-role title, the backend's own message, and one-tap answers.
@@ -38,6 +41,8 @@ import {
   RETURN_OFFER_ACCEPT,
   RETURN_OFFER_ACCEPT_A11Y,
   RETURN_START_ERROR,
+  RETURN_UNDERWAY_BODY,
+  RETURN_UNDERWAY_HEADING,
 } from '@/features/Return/returnCopy';
 import { useMettaReturn } from '@/features/Return/useMettaReturn';
 
@@ -49,6 +54,7 @@ const VARIANT_TITLES: Record<ContractionVariant, string> = {
 
 const DISMISS_LABEL = 'Not now';
 const DISMISS_A11Y = 'Set this reflection aside';
+const UNDERWAY_CLOSE_A11Y = 'Close this note about your Return';
 
 /** The raised card every variant shares: header-role title, the server's message, then answers. */
 function ReflectionCard({
@@ -79,6 +85,40 @@ function ReflectionNotice({ notice }: { notice: string | null }): React.JSX.Elem
     <Text style={styles.notice} testID="contraction-return-notice">
       {notice}
     </Text>
+  );
+}
+
+/**
+ * The card once a Return is running (#3949). It informs rather than asks, so it
+ * carries no "Not now" — only the corner X the other informational cards use
+ * (#2860) — and it never repeats the server's invitation, which names an offer
+ * nobody can accept now.
+ */
+function UnderwayReflection({
+  notice,
+  onDismiss,
+}: {
+  notice: string | null;
+  onDismiss: () => void;
+}): React.JSX.Element {
+  return (
+    <View style={reflectionCardStyles.root} testID="contraction-reflection">
+      <Text
+        style={[reflectionCardStyles.header, styles.underwayTitle]}
+        accessibilityRole="header"
+        testID="contraction-reflection-title"
+      >
+        {RETURN_UNDERWAY_HEADING}
+      </Text>
+      <Text style={styles.message}>{RETURN_UNDERWAY_BODY}</Text>
+      <ReflectionNotice notice={notice} />
+      <ReflectionDismiss
+        variant="close"
+        accessibilityLabel={UNDERWAY_CLOSE_A11Y}
+        testID="contraction-dismiss"
+        onPress={onDismiss}
+      />
+    </View>
   );
 }
 
@@ -125,7 +165,7 @@ interface Acceptance {
  */
 function useAcceptance(
   start: () => Promise<void>,
-  dismissOffer: () => Promise<void>,
+  dismissOffer: (() => Promise<void>) | null,
   onDismiss: () => void,
   onNotice: (_notice: string) => void,
 ): Acceptance {
@@ -148,9 +188,11 @@ function useAcceptance(
       });
   }, [start, onNotice]);
 
+  // Only a live offer has a server-side decline to persist; otherwise "Not now"
+  // just sets this one card aside.
   const decline = useCallback((): void => {
     onDismiss();
-    void dismissOffer().catch(() => onNotice(RETURN_DISMISS_ERROR));
+    if (dismissOffer !== null) void dismissOffer().catch(() => onNotice(RETURN_DISMISS_ERROR));
   }, [dismissOffer, onDismiss, onNotice]);
 
   return {
@@ -176,14 +218,17 @@ function DismissAction({ onPress }: { onPress: () => void }): React.JSX.Element 
 }
 
 /**
- * The ``return_offer`` reflection while the Return is genuinely on offer: the
- * card, an accept affordance, and a persisted decline.
+ * The ``return_offer`` reflection: the card, an accept affordance, and a decline.
  *
- * ``offerVisible`` — not a hand-rolled ``eligible && arc === null`` — is the
- * gate, because it is the single place the Return decides it may be offered at
- * all (eligible, a contraction observed, not already declined, no arc running).
- * When it is false there is no offer to accept OR to decline, so the card falls
- * back to the plain reflection and its "Not now" stays local.
+ * The gate is "no arc running", deliberately NOT ``offerVisible`` (#3949).
+ * ``offerVisible`` governs *unprompted* reminders — it also folds in a past
+ * decline and the live contraction signal — and gating this card on it is what
+ * left "The Return is open to you" standing with no way to begin. The server
+ * already chose this variant for an eligible caller with no active arc, and it
+ * re-checks both on ``start``, so a local read that has not landed (or failed)
+ * still offers the door; a refused start reports itself through the notice.
+ *
+ * Only a live offer is declined server-side; otherwise "Not now" stays local.
  */
 function ReturnOfferReflection({
   contraction,
@@ -191,16 +236,11 @@ function ReturnOfferReflection({
   onNotice,
   onDismiss,
 }: ReturnOfferReflectionProps): React.JSX.Element {
-  const { offerVisible, weeks, start, dismissOffer } = useMettaReturn();
-  const answer = useAcceptance(start, dismissOffer, onDismiss, onNotice);
+  const { offerVisible, arc, weeks, start, dismissOffer } = useMettaReturn();
+  const answer = useAcceptance(start, offerVisible ? dismissOffer : null, onDismiss, onNotice);
 
-  if (!offerVisible || answer.started) {
-    return (
-      <ReflectionCard contraction={contraction}>
-        <ReflectionNotice notice={notice} />
-        <DismissAction onPress={onDismiss} />
-      </ReflectionCard>
-    );
+  if (arc !== null || answer.started) {
+    return <UnderwayReflection notice={notice} onDismiss={onDismiss} />;
   }
 
   return (
@@ -273,6 +313,10 @@ const styles = StyleSheet.create({
   message: {
     ...editorialType.body,
     color: ink.primary,
+  },
+  // Keeps the title clear of the corner X's touch target.
+  underwayTitle: {
+    paddingRight: touchTarget.minimum,
   },
   notice: {
     ...editorialType.caption,

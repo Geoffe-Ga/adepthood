@@ -130,6 +130,17 @@ export function buildReturnConfirmWeekLine(weekNumber: number, title: string): s
   return `${String(weekNumber)}. ${title}`;
 }
 
+/**
+ * The journal's contraction card once a Return is already running (#3949): it
+ * must never call the Return "open" to someone already inside one, so it names
+ * the arc as underway instead, with nothing left to begin.
+ */
+export const RETURN_UNDERWAY_HEADING = 'Your Return is underway';
+
+/** The underway card's one line — a gentle word, no next step demanded. */
+export const RETURN_UNDERWAY_BODY =
+  'There is nothing more to begin here. Go gently, at whatever pace this week asks of you.';
+
 /** A start that did not go through — nothing changed, and the door is still open. */
 export const RETURN_START_ERROR =
   'The Return could not begin just now. Nothing has changed, and you can begin whenever you like.';
@@ -168,6 +179,8 @@ export const RETURN_COPY_ENTRIES: readonly string[] = [
   RETURN_CONFIRM_SCRIM_A11Y,
   RETURN_START_ERROR,
   RETURN_DISMISS_ERROR,
+  RETURN_UNDERWAY_HEADING,
+  RETURN_UNDERWAY_BODY,
   RETURN_ARC_PAUSE,
   RETURN_ARC_PAUSE_A11Y,
   RETURN_ARC_RESUME,
