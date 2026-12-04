@@ -96,6 +96,7 @@
   "/metta-return/arc/leave",
   "/metta-return/arc/pause",
   "/metta-return/arc/recommit",
+  "/metta-return/arc/relaunch",
   "/metta-return/arc/release",
   "/metta-return/arc/resume",
   "/metta-return/arc/sit",

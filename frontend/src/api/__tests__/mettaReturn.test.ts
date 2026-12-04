@@ -243,6 +243,24 @@ describe('mettaReturn.leave', () => {
   });
 });
 
+describe('mettaReturn.relaunch (#3952)', () => {
+  test('POSTs /metta-return/arc/relaunch and returns the state with no arc', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(state({ arc: null })));
+    const result = await mettaReturn.relaunch('tok');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/relaunch');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(result.arc).toBeNull();
+  });
+
+  test('a response that is not a Return state is rejected', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc()));
+    await expect(mettaReturn.relaunch('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+});
+
 describe('mettaReturn.sit (#3951)', () => {
   test('POSTs both instants to /metta-return/arc/sit and returns the marked arc', async () => {
     mockFetch.mockReturnValueOnce(jsonResponse(arc({ last_sat_on: '2026-12-04' })));

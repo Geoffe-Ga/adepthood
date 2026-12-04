@@ -64,6 +64,18 @@ const mockRelease = jest.fn() as jest.MockedFunction<
 const mockRecommit = jest.fn() as jest.MockedFunction<
   (_habitIds: number[], _token?: string) => Promise<ReleasedHabit[]>
 >;
+const mockRelaunch = jest.fn() as jest.MockedFunction<
+  (_token?: string) => Promise<MettaReturnState>
+>;
+const mockLoadStages = jest.fn() as jest.MockedFunction<
+  (_token?: string, _tz?: string | null) => Promise<void>
+>;
+jest.mock('@/features/Map/services/stageService', () => ({
+  stageService: {
+    loadStages: (...a: unknown[]) =>
+      (mockLoadStages as unknown as (...x: unknown[]) => unknown)(...a),
+  },
+}));
 const mockSit = jest.fn() as jest.MockedFunction<
   (_startedAt: string, _endedAt: string, _token?: string) => Promise<ReturnArc>
 >;
@@ -84,6 +96,8 @@ jest.mock('@/api', () => {
       recommit: (...a: unknown[]) =>
         (mockRecommit as unknown as (...x: unknown[]) => unknown)(...a),
       sit: (...a: unknown[]) => (mockSit as unknown as (...x: unknown[]) => unknown)(...a),
+      relaunch: (...a: unknown[]) =>
+        (mockRelaunch as unknown as (...x: unknown[]) => unknown)(...a),
     },
   };
 });
@@ -155,6 +169,9 @@ beforeEach(() => {
   mockDismissOffer.mockReset();
   mockRelease.mockReset();
   mockRecommit.mockReset();
+  mockRelaunch.mockReset();
+  mockLoadStages.mockReset();
+  mockLoadStages.mockResolvedValue(undefined);
   mockUseContractionSignalActive.mockReset();
   mockSaveDismissed.mockReset();
   mockLoadDismissed.mockReset();
@@ -393,6 +410,37 @@ describe('useMettaReturn', () => {
 
     expect(mockLeave).toHaveBeenCalledTimes(1);
     expect(result.current.arc).toBeNull();
+  });
+
+  it('relaunch begins again at Beige, clears the arc, and re-reads the stages in the account zone (#3952)', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockResolvedValue(stateResult({ arc: null }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await result.current.relaunch();
+    });
+
+    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockRelaunch).toHaveBeenCalledWith(mockToken);
+    expect(result.current.arc).toBeNull();
+    expect(mockLoadStages).toHaveBeenCalledTimes(1);
+    expect(mockLoadStages).toHaveBeenCalledWith(mockToken, 'Pacific/Kiritimati');
+  });
+
+  it('a refused relaunch rejects, keeps the arc, and re-reads nothing', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockRejectedValue(new Error('409'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(result.current.relaunch()).rejects.toThrow('409');
+    });
+
+    expect(result.current.arc?.complete).toBe(true);
+    expect(mockLoadStages).not.toHaveBeenCalled();
   });
 
   it('silently swallows a state-load failure (no crash, defaults stay empty)', async () => {

@@ -50,7 +50,43 @@ export const RETURN_COMPLETE_HEADING = 'The circle has come full round';
 
 /** The completion-card body — all five foci met, self through all beings; a soft close. */
 export const RETURN_COMPLETE_BODY =
-  'Five weeks of loving-kindness, from yourself outward to all beings — every focus met, gently and in your own time. There is nothing more to reach for here; you might simply rest in the warmth you have grown, and set the arc down whenever it feels finished.';
+  'Five weeks of loving-kindness, from yourself outward to all beings — every focus met, gently and in your own time. There is nothing more to reach for here; you might simply rest in the warmth you have grown. When it feels finished, you can begin again at Beige, or set the arc down and carry on where you are.';
+
+/** The completion card's way back into the course (#3952). */
+export const RETURN_RELAUNCH = 'Begin again at Beige';
+
+/** The accessibility label for beginning again at Beige. */
+export const RETURN_RELAUNCH_A11Y = 'Begin this cycle again at Beige, starting today';
+
+/** The relaunch confirm's question. */
+export const RETURN_RELAUNCH_HEADING = 'Begin again at Beige?';
+
+/** What beginning again does: same cycle, stage one, from today; the arc is set down. */
+export const RETURN_RELAUNCH_BODY =
+  'Your course starts this same cycle again at Beige, today, and the Return is set down. The stages open on their schedule from here.';
+
+/** What beginning again never touches. */
+export const RETURN_RELAUNCH_GUARANTEE =
+  'Every reading you have opened stays open. Your habits, journal and practice are kept as they are, and how far you reached before stays in your history.';
+
+/** The relaunch confirm's accept label. */
+export const RETURN_RELAUNCH_CONFIRM = 'Begin again';
+
+/** The accessibility label for the relaunch confirm's accept. */
+export const RETURN_RELAUNCH_CONFIRM_A11Y = 'Begin again at Beige, today';
+
+/** The relaunch confirm's decline label. */
+export const RETURN_RELAUNCH_CANCEL = 'Not yet';
+
+/** The accessibility label for declining the relaunch. */
+export const RETURN_RELAUNCH_CANCEL_A11Y = 'Keep the finished Return open for now';
+
+/** The accessibility label for the relaunch confirm's scrim. */
+export const RETURN_RELAUNCH_SCRIM_A11Y = 'Close without beginning again';
+
+/** Shown when the relaunch did not go through. */
+export const RETURN_RELAUNCH_ERROR =
+  "The new beginning didn't go through. Nothing has changed; you can try again.";
 
 /** The let-go picker heading — an invitation to rest what needs resting. */
 export const RETURN_LETGO_HEADING = 'Set anything down that needs rest';
@@ -189,6 +225,17 @@ export const RETURN_COPY_ENTRIES: readonly string[] = [
   RETURN_ARC_LEAVE_A11Y,
   RETURN_COMPLETE_HEADING,
   RETURN_COMPLETE_BODY,
+  RETURN_RELAUNCH,
+  RETURN_RELAUNCH_A11Y,
+  RETURN_RELAUNCH_HEADING,
+  RETURN_RELAUNCH_BODY,
+  RETURN_RELAUNCH_GUARANTEE,
+  RETURN_RELAUNCH_CONFIRM,
+  RETURN_RELAUNCH_CONFIRM_A11Y,
+  RETURN_RELAUNCH_CANCEL,
+  RETURN_RELAUNCH_CANCEL_A11Y,
+  RETURN_RELAUNCH_SCRIM_A11Y,
+  RETURN_RELAUNCH_ERROR,
   RETURN_LETGO_HEADING,
   RETURN_LETGO_BODY,
   RETURN_LETGO_RELEASE,

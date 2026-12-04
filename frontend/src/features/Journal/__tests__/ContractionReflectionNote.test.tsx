@@ -274,6 +274,7 @@ function returnHook(overrides: Partial<UseMettaReturnResult> = {}): UseMettaRetu
     pause: noopAsync,
     resume: noopAsync,
     leave: noopAsync,
+    relaunch: noopAsync,
     recordSit: noopAsync,
     release: noopAsync,
     recommit: noopAsync,

@@ -33,6 +33,8 @@ class PassOrigin(StrEnum):
     BEGIN_AGAIN = "begin_again"
     #: Reconstructed from ``past_cycle_anchors`` and the live anchor after the fact.
     BACKFILL = "backfill"
+    #: Finishing the Return relaunched the course at Beige of the same cycle (#3952).
+    METTA_RETURN = "metta_return"
 
 
 _ORIGIN_CONSTRAINT_SQL = "origin IN ({})".format(

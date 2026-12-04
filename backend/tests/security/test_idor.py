@@ -4049,3 +4049,62 @@ async def test_idor_operator_grant_steps_reach_only_the_callers_own_grant(
     assert events_after == events_before
     alice_list = await async_client.get("/vault/operator-grants", headers=alice_headers)
     assert alice_list.json()[0]["state"] == "open"
+
+
+# ── Return relaunch: the endpoint takes no ids, so it may only ever move the caller (#3952) ──
+
+
+_RETURN_RELAUNCH_URL = "/metta-return/arc/relaunch"
+_RELAUNCH_STAGE = 6
+
+
+async def _finished_return(db_session: AsyncSession, user_id: int) -> MettaReturnArc:
+    """Put ``user_id`` at stage 6 with a Return arc whose five weeks have closed."""
+    progress = StageProgress(
+        user_id=user_id,
+        current_stage=_RELAUNCH_STAGE,
+        completed_stages=list(range(1, _RELAUNCH_STAGE)),
+        highest_stage_reached=_RELAUNCH_STAGE,
+    )
+    arc = MettaReturnArc(user_id=user_id, started_at=datetime.now(UTC) - timedelta(days=40))
+    db_session.add_all([progress, arc])
+    await db_session.commit()
+    await db_session.refresh(arc)
+    return arc
+
+
+@pytest.mark.asyncio
+async def test_idor_return_relaunch_moves_only_the_callers_progress(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob's relaunch leaves Alice's stage, cycle and arc exactly where they were.
+
+    ``POST /metta-return/arc/relaunch`` reads no id from the request; both the
+    arc and the progress row it rewrites are resolved from the JWT. The
+    regression this pins is a lookup that ever drifts off the caller: Alice,
+    with her own finished arc, must see nothing move when Bob accepts his.
+    """
+    _alice_headers, alice_id = await _signup(async_client, "return_relaunch_alice")
+    bob_headers, bob_id = await _signup(async_client, "return_relaunch_bob")
+    alice_arc_id = (await _finished_return(db_session, alice_id)).id
+    await _finished_return(db_session, bob_id)
+
+    resp = await async_client.post(_RETURN_RELAUNCH_URL, headers=bob_headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert "user_id" not in resp.json()
+    db_session.expire_all()
+    rows = {
+        row.user_id: row
+        for row in (
+            await db_session.execute(
+                select(StageProgress).where(col(StageProgress.user_id).in_([alice_id, bob_id]))
+            )
+        ).scalars()
+    }
+    assert rows[bob_id].current_stage == 1
+    assert rows[alice_id].current_stage == _RELAUNCH_STAGE
+    assert rows[alice_id].completed_stages == list(range(1, _RELAUNCH_STAGE))
+    alice_arc = await db_session.get(MettaReturnArc, alice_arc_id)
+    assert alice_arc is not None
+    assert alice_arc.left_at is None

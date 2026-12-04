@@ -8,8 +8,9 @@
  * Return going at no cost. Presentational: the caller owns the lifecycle.
  */
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 
+import ReturnChoiceDialog from './ReturnChoiceDialog';
+import type { ReturnChoiceCopy } from './ReturnChoiceDialog';
 import {
   RETURN_LEAVE_BODY,
   RETURN_LEAVE_CANCEL,
@@ -21,15 +22,16 @@ import {
   RETURN_LEAVE_SCRIM_A11Y,
 } from './returnModeCopy';
 
-import {
-  BORDER_RADIUS,
-  colors,
-  editorialType,
-  journalLayout,
-  spacing,
-  touchTarget,
-} from '@/design/tokens';
-import JournalModalShell from '@/features/Journal/JournalModalShell';
+const LEAVE_COPY: ReturnChoiceCopy = {
+  heading: RETURN_LEAVE_HEADING,
+  body: RETURN_LEAVE_BODY,
+  guarantee: RETURN_LEAVE_GUARANTEE,
+  confirm: RETURN_LEAVE_CONFIRM,
+  confirmA11y: RETURN_LEAVE_CONFIRM_A11Y,
+  cancel: RETURN_LEAVE_CANCEL,
+  cancelA11y: RETURN_LEAVE_CANCEL_A11Y,
+  scrimA11y: RETURN_LEAVE_SCRIM_A11Y,
+};
 
 export interface ReturnLeaveDialogProps {
   visible: boolean;
@@ -49,104 +51,16 @@ function ReturnLeaveDialog({
   onCancel,
 }: ReturnLeaveDialogProps): React.JSX.Element {
   return (
-    <JournalModalShell
+    <ReturnChoiceDialog
       visible={visible}
-      onDismiss={onCancel}
-      scrimTestID="return-leave-confirm-scrim"
-      scrimLabel={RETURN_LEAVE_SCRIM_A11Y}
-      modalTestID="return-leave-confirm"
-      cardTestID="return-leave-confirm-card"
-      cardStyle={styles.measure}
-    >
-      <Text style={styles.title} accessibilityRole="header">
-        {RETURN_LEAVE_HEADING}
-      </Text>
-      {weekLine === null ? null : (
-        <Text style={styles.place} testID="return-leave-confirm-place">
-          {weekLine}
-        </Text>
-      )}
-      <Text style={styles.body}>{RETURN_LEAVE_BODY}</Text>
-      <Text style={styles.body}>{RETURN_LEAVE_GUARANTEE}</Text>
-      <TouchableOpacity
-        style={[styles.confirm, pending && styles.held]}
-        onPress={onConfirm}
-        disabled={pending}
-        accessibilityRole="button"
-        accessibilityLabel={RETURN_LEAVE_CONFIRM_A11Y}
-        accessibilityState={{ disabled: pending }}
-        testID="return-leave-confirm-accept"
-      >
-        <Text style={styles.confirmLabel}>{RETURN_LEAVE_CONFIRM}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={styles.cancel}
-        onPress={onCancel}
-        accessibilityRole="button"
-        accessibilityLabel={RETURN_LEAVE_CANCEL_A11Y}
-        testID="return-leave-confirm-cancel"
-      >
-        <Text style={styles.cancelLabel}>{RETURN_LEAVE_CANCEL}</Text>
-      </TouchableOpacity>
-    </JournalModalShell>
+      copy={LEAVE_COPY}
+      testID="return-leave-confirm"
+      place={weekLine}
+      pending={pending}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }
-
-/** A held confirm reads as resting, not gone. */
-const HELD_OPACITY = 0.6;
-
-const styles = StyleSheet.create({
-  // Hold the card to the journal's reading measure on wide web (#3950), so the
-  // weeks and the guarantee read as lines rather than a banner.
-  measure: {
-    width: '100%',
-    maxWidth: journalLayout.pageMaxWidth,
-    alignSelf: 'center',
-  },
-  title: {
-    ...editorialType.title,
-    color: colors.paper.ink,
-  },
-  place: {
-    ...editorialType.note,
-    color: colors.paper.ink,
-    paddingTop: spacing(0.5),
-  },
-  body: {
-    ...editorialType.note,
-    color: colors.paper.inkSoft,
-    paddingVertical: spacing(1),
-  },
-  // Leaving is a plain choice, not an alarm: the same quiet ink as any other
-  // confirm in the journal, never a warning red.
-  confirm: {
-    minHeight: touchTarget.minimum,
-    minWidth: touchTarget.minimum,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: colors.paper.ink,
-    marginTop: spacing(1),
-  },
-  held: {
-    opacity: HELD_OPACITY,
-  },
-  confirmLabel: {
-    ...editorialType.action,
-    color: colors.paper.background,
-  },
-  cancel: {
-    minHeight: touchTarget.minimum,
-    minWidth: touchTarget.minimum,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: spacing(0.5),
-  },
-  cancelLabel: {
-    ...editorialType.action,
-    color: colors.paper.inkSoft,
-    fontWeight: '400',
-  },
-});
 
 export default ReturnLeaveDialog;
