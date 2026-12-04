@@ -466,6 +466,42 @@ describe('MapScreen', () => {
     ).toHaveLength(0);
   });
 
+  // --- the grid's floor under the Return entry (#3950) ---
+
+  /** Report the scroller's own height, as its first layout pass does. */
+  const layOutScroller = (tree: ReturnType<typeof create>, height: number): void => {
+    act(() => {
+      tree.root
+        .findByProps({ testID: 'map-scroll' })
+        .props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } });
+    });
+  };
+
+  const frameMinHeight = (tree: ReturnType<typeof create>): unknown =>
+    (
+      StyleSheet.flatten(tree.root.findByProps({ testID: 'map-grid-frame' }).props.style) as {
+        minHeight?: unknown;
+      }
+    ).minHeight;
+
+  it('mid-cycle, holds the grid to the viewport so the Return entry below never squeezes it', () => {
+    mockMapState.isEndOfCycle = jest.fn<boolean, [Record<number, { progress: number }>, number]>(
+      () => false,
+    );
+    const tree = create(<MapScreen />);
+    layOutScroller(tree, 727);
+    expect(frameMinHeight(tree)).toBe(727);
+  });
+
+  it('at the end of the arc, sets no floor, so Begin again stays in view', () => {
+    mockMapState.isEndOfCycle = jest.fn<boolean, [Record<number, { progress: number }>, number]>(
+      () => true,
+    );
+    const tree = create(<MapScreen />);
+    layOutScroller(tree, 727);
+    expect(frameMinHeight(tree)).toBeUndefined();
+  });
+
   // --- cycle-indicator ---
 
   it('shows cycle-indicator with "Cycle 2" when cycleNumber is 2', () => {

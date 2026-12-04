@@ -182,6 +182,10 @@ const styles = StyleSheet.create({
   gridScrollContent: {
     flexGrow: 1,
   },
+  // Takes the grid's share of the scroll content, so the grid inside still fills it.
+  gridFrame: {
+    flexGrow: 1,
+  },
   grid: {
     flex: 1,
   },

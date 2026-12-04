@@ -118,14 +118,22 @@ function everyMeasured(ids: readonly string[]): boolean {
 }
 
 /**
- * Open the Map and wait until it has settled in `state`: the state's own
- * markers shown, the wave drawn, every fitted
+ * Open the Map and wait until it has settled in `state`: the Return state
+ * read, the state's own markers shown, the wave drawn, every fitted
  * text wrapper measured to a real width, so the fitted font sizes are final,
  * and the magnifier at rest on the current stage.
  * The frame itself is then taken by `mapMeasureScript`, two animation frames on.
  */
 export async function openSettledMap(page: Page, state: MapState): Promise<void> {
+  // The Return entry below the grid (#3950) arrives with its own read, after the
+  // grid: wait for that answer, so the frame measured is the one the person is
+  // left looking at whether or not the server opens the Return to them.
+  const returnRead = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname === '/metta-return',
+  );
   await page.goto(`${frontendUrl()}/map`);
+  await returnRead;
   // The state is established before anything is measured: the calendar's
   // current stage in the journey read and under the lens's YOU ARE HERE chip,
   // and the state's own marker.

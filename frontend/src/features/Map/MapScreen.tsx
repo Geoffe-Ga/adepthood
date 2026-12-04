@@ -1224,6 +1224,8 @@ const SCROLL_EVENT_THROTTLE_MS = 16;
 interface MapScroll {
   scrollRef: React.RefObject<ScrollView | null>;
   scrollEnabled: boolean;
+  /** The scroller's own measured height; zero until its first layout. */
+  viewportHeight: number;
   onLayout: (_event: LayoutChangeEvent) => void;
   onContentSizeChange: (_width: number, _height: number) => void;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -1242,8 +1244,10 @@ const useMapScroll = (): MapScroll => {
   const contentHeight = useRef(0);
   const scrollY = useRef(0);
   const [lensHeld, setLensHeld] = useState(false);
+  const [measuredViewport, setMeasuredViewport] = useState(0);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     viewportHeight.current = event.nativeEvent.layout.height;
+    setMeasuredViewport(event.nativeEvent.layout.height);
   }, []);
   const onContentSizeChange = useCallback((_width: number, height: number) => {
     contentHeight.current = height;
@@ -1264,6 +1268,7 @@ const useMapScroll = (): MapScroll => {
   return {
     scrollRef,
     scrollEnabled: !lensHeld,
+    viewportHeight: measuredViewport,
     onLayout,
     onContentSizeChange,
     onScroll,
@@ -1568,17 +1573,30 @@ const MapScrollBody = ({
     onScroll={scroll.onScroll}
     scrollEventThrottle={SCROLL_EVENT_THROTTLE_MS}
   >
-    <MapGrid
-      lookup={props.lookup}
-      fullnessByStage={props.fullnessByStage}
-      currentStage={props.currentStage}
-      focusedStage={props.focusedStage}
-      onSelectStage={props.onSelectStage}
-      onSettleStage={props.onSettleStage}
-      onOpenStage={props.onOpenStage}
-      onLensDragActiveChange={scroll.onLensDragActiveChange}
-      onFocusAnchor={scroll.onFocusAnchor}
-    />
+    {/* The Return entry below loads after the grid, and the grid is flex: 1, so
+        without a floor the entry would take its height from the grid and squeeze
+        the wave into its annotations. Held to the viewport, the grid lays out as
+        if the entry were not there and the entry waits just below the fold.
+        Begin again is the exception: the finished Map keeps it in view. */}
+    <View
+      style={[
+        styles.gridFrame,
+        props.showBeginAgain ? undefined : { minHeight: scroll.viewportHeight },
+      ]}
+      testID="map-grid-frame"
+    >
+      <MapGrid
+        lookup={props.lookup}
+        fullnessByStage={props.fullnessByStage}
+        currentStage={props.currentStage}
+        focusedStage={props.focusedStage}
+        onSelectStage={props.onSelectStage}
+        onSettleStage={props.onSettleStage}
+        onOpenStage={props.onOpenStage}
+        onLensDragActiveChange={scroll.onLensDragActiveChange}
+        onFocusAnchor={scroll.onFocusAnchor}
+      />
+    </View>
     {/* The Return, chosen on purpose beside the climb it steps back from (#3950);
         at the end of the arc it joins Begin again's row instead. */}
     {props.showBeginAgain ? (
