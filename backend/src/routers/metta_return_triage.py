@@ -35,6 +35,7 @@ from domain.habit_unlock_log import LockChange, record_lock_changes
 from domain.return_arc_lock import active_arc_for_update
 from error_responses import build_router
 from errors import not_found
+from models.habit import Habit
 from models.habit_unlock_event import UnlockSource
 from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from routers.auth import get_current_user
@@ -55,6 +56,12 @@ logger = logging.getLogger(__name__)
 router = build_router(prefix="/metta-return", tags=["metta-return"])
 
 
+async def _live_owned(session: AsyncSession, habit_ids: list[int], user_id: int) -> list[Habit]:
+    """The caller's habits among ``habit_ids`` that are not already let go."""
+    owned = await resolve_owned_habits(session, habit_ids, user_id)
+    return [habit for habit in owned if habit.archived_at is None]
+
+
 async def _let_go(
     session: AsyncSession,
     user_id: int,
@@ -67,8 +74,7 @@ async def _let_go(
     drops it, and a habit that was unlocked logs that flip like any re-lock.
     Nothing is deleted.
     """
-    owned = await resolve_owned_habits(session, habit_ids, user_id)
-    live = [habit for habit in owned if habit.archived_at is None]
+    live = await _live_owned(session, habit_ids, user_id)
     flipped = [habit for habit in live if habit.revealed]
     for habit in live:
         habit.archived_at = change.moment
@@ -76,6 +82,35 @@ async def _let_go(
         session.add(habit)
     await record_lock_changes(session, user_id, flipped, change)
     return len(live)
+
+
+async def _rescore_marks(
+    session: AsyncSession, arc_id: int, habit_ids: list[int]
+) -> dict[int, MettaReturnHabitRescore]:
+    """This arc's existing re-score marks for ``habit_ids``, keyed by habit id."""
+    result = await session.execute(
+        select(MettaReturnHabitRescore).where(
+            col(MettaReturnHabitRescore.arc_id) == arc_id,
+            col(MettaReturnHabitRescore.habit_id).in_(habit_ids),
+        ),
+    )
+    return {row.habit_id: row for row in result.scalars().all()}
+
+
+def _armed_mark(
+    existing: MettaReturnHabitRescore | None,
+    *,
+    user_id: int,
+    arc_id: int,
+    habit_id: int,
+    now: datetime,
+) -> MettaReturnHabitRescore:
+    """``existing`` re-armed, or a fresh mark when the habit has none on this arc."""
+    row = existing or MettaReturnHabitRescore(
+        user_id=user_id, arc_id=arc_id, habit_id=habit_id, marked_at=now
+    )
+    row.settled_at = None
+    return row
 
 
 async def _mark_rescore(
@@ -91,25 +126,15 @@ async def _mark_rescore(
     than inserting a second row, so the ``(arc_id, habit_id)`` constraint is
     never provoked under the arc lock the caller holds.
     """
-    owned = await resolve_owned_habits(session, habit_ids, user_id)
-    live = [habit.id for habit in owned if habit.archived_at is None and habit.id is not None]
+    live = [h.id for h in await _live_owned(session, habit_ids, user_id) if h.id is not None]
     if not live:
         return 0
-    result = await session.execute(
-        select(MettaReturnHabitRescore).where(
-            col(MettaReturnHabitRescore.arc_id) == arc_id,
-            col(MettaReturnHabitRescore.habit_id).in_(live),
-        ),
-    )
-    existing = {row.habit_id: row for row in result.scalars().all()}
+    existing = await _rescore_marks(session, arc_id, live)
     for habit_id in live:
-        row = existing.get(habit_id)
-        if row is None:
-            row = MettaReturnHabitRescore(
-                user_id=user_id, arc_id=arc_id, habit_id=habit_id, marked_at=now
-            )
-        row.settled_at = None
-        session.add(row)
+        mark = _armed_mark(
+            existing.get(habit_id), user_id=user_id, arc_id=arc_id, habit_id=habit_id, now=now
+        )
+        session.add(mark)
     return len(live)
 
 
