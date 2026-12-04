@@ -61,9 +61,6 @@ export function countNotifications(tally: NotificationTally): number {
   );
 }
 
-/** Re-exported where the Journal's callers first found it; it lives in ``@/hooks``. */
-export { useFocusRefreshKey };
-
 /** The number of items waiting in the Notification Center. */
 export function useNotificationCount(): number {
   const refreshKey = useFocusRefreshKey();

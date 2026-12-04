@@ -536,6 +536,7 @@ RETENTION: Mapping[str, RetentionRule] = {
     ),
     "mettareturnarc": until_account_deletion("The account's return arcs."),
     "mettareturnhabitrelease": until_account_deletion("Habits released during an arc."),
+    "mettareturnhabitrescore": until_account_deletion("Habits marked to re-weigh after an arc."),
     "mettareturnofferdismissal": until_account_deletion("Return offers waved away."),
     "mettareturnsit": until_account_deletion("Daily Metta sits finished during an arc."),
     "oauth_authorization_code": until_account_deletion(

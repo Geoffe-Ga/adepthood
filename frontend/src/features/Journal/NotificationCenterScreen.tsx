@@ -22,7 +22,6 @@ import StagePromptSection, {
 } from './StagePromptSection';
 import StatTileRow from './StatTileRow';
 import SupportAccessNotice from './SupportAccessNotice';
-import { useFocusRefreshKey } from './useNotificationCount';
 import VoiceReadinessBand from './VoiceReadinessBand';
 
 import type { PromptDetail, StagePromptDetail } from '@/api';
@@ -32,6 +31,7 @@ import { editorialType, ink, rhythm } from '@/design/tokens';
 import DepthGate from '@/features/Depth/DepthGate';
 import InvitationStack from '@/features/Invitations/InvitationStack';
 import ReturnStack from '@/features/Return/ReturnStack';
+import { useFocusRefreshKey } from '@/hooks/useFocusRefreshKey';
 import type { RootStackParamList } from '@/navigation/RootStack';
 
 /** The section headings, plain words in the order the sections stack. */

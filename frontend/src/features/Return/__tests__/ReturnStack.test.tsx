@@ -2,14 +2,15 @@
 import { jest, beforeEach, describe, it, expect } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import type * as ReactNative from 'react-native';
 
 const mockDismissOffer = jest.fn();
 const mockStart = jest.fn();
 const mockPause = jest.fn();
 const mockResume = jest.fn();
 const mockLeave = jest.fn();
-const mockSkipLetGo = jest.fn();
-const mockRelease = jest.fn();
+const mockAnswerTriage = jest.fn();
+const mockDeferTriage = jest.fn();
 const mockRecommit = jest.fn();
 const mockRecordSit = jest.fn();
 const mockRelaunch = jest.fn<() => Promise<void>>();
@@ -19,7 +20,9 @@ let mockMettaReturn: {
   arc: ReturnArc | null;
   satToday?: boolean;
   offerVisible: boolean;
-  letGoVisible?: boolean;
+  triageVisible?: boolean;
+  triagePending?: boolean;
+  triageError?: string | null;
   releasedHabits: ReleasedHabit[];
 };
 jest.mock('../useMettaReturn', () => ({
@@ -30,13 +33,37 @@ jest.mock('../useMettaReturn', () => ({
     pause: mockPause,
     resume: mockResume,
     leave: mockLeave,
-    skipLetGo: mockSkipLetGo,
-    release: mockRelease,
+    answerTriage: mockAnswerTriage,
+    deferTriage: mockDeferTriage,
     recommit: mockRecommit,
     recordSit: mockRecordSit,
     relaunch: mockRelaunch,
   }),
 }));
+
+// The triage card reads the habit list itself; its own suite covers that. Here
+// a stand-in proves only the wiring: which answer reaches the hook, and when.
+jest.mock('../HabitTriageCard', () => {
+  const { Text, TouchableOpacity, View } = jest.requireActual<typeof ReactNative>('react-native');
+  return {
+    __esModule: true,
+    default: (props: {
+      pending: boolean;
+      error: string | null;
+      onAnswer: (_answer: unknown) => void;
+      onDefer: () => void;
+    }) => (
+      <View testID="return-triage-card">
+        <Text testID="return-triage-state">{`${String(props.pending)}:${String(props.error)}`}</Text>
+        <TouchableOpacity
+          testID="return-triage-done"
+          onPress={() => props.onAnswer({ lock: [1], letGo: [], rescore: [] })}
+        />
+        <TouchableOpacity testID="return-triage-defer" onPress={props.onDefer} />
+      </View>
+    ),
+  };
+});
 
 import { RETURN_RELAUNCH_ERROR } from '../returnCopy';
 import ReturnStack from '../ReturnStack';
@@ -71,8 +98,8 @@ beforeEach(() => {
   mockPause.mockClear();
   mockResume.mockClear();
   mockLeave.mockClear();
-  mockSkipLetGo.mockClear();
-  mockRelease.mockClear();
+  mockAnswerTriage.mockClear();
+  mockDeferTriage.mockClear();
   mockRecommit.mockClear();
   mockRelaunch.mockReset();
   mockMettaReturn = {
@@ -80,7 +107,7 @@ beforeEach(() => {
     weeks: [],
     arc: null,
     offerVisible: false,
-    letGoVisible: false,
+    triageVisible: false,
     releasedHabits: [],
   };
 });
@@ -222,44 +249,56 @@ describe('ReturnStack', () => {
     expect(mockDismissOffer).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the let-go card ahead of the arc card when active, not complete, and letGoVisible', () => {
+  it('offers the habit triage above the arc card while the hook asks it (#3953)', () => {
     mockMettaReturn = {
       eligible: true,
       weeks: [makeWeek(1)],
       arc: makeArc(1),
       offerVisible: false,
-      letGoVisible: true,
+      triageVisible: true,
+      triagePending: true,
+      triageError: 'not saved',
+      releasedHabits: [],
+    };
+    const { getByTestId, toJSON } = render(<ReturnStack />);
+    expect(getByTestId('return-triage-card')).toBeTruthy();
+    // A declinable invitation never takes the arc away: the sit stays one tap off (#3949).
+    expect(getByTestId('return-arc-card')).toBeTruthy();
+    const tree = JSON.stringify(toJSON());
+    expect(tree.indexOf('return-triage-card')).toBeLessThan(tree.indexOf('return-arc-card'));
+    expect(getByTestId('return-triage-state').props.children).toBe('true:not saved');
+  });
+
+  it('hands the triage answer and the not-now to the hook', () => {
+    mockMettaReturn = {
+      eligible: true,
+      weeks: [makeWeek(1)],
+      arc: makeArc(1),
+      offerVisible: false,
+      triageVisible: true,
       releasedHabits: [],
     };
     const { getByTestId } = render(<ReturnStack />);
-    expect(getByTestId('return-letgo-card')).toBeTruthy();
+    fireEvent.press(getByTestId('return-triage-done'));
+    fireEvent.press(getByTestId('return-triage-defer'));
+    expect(mockAnswerTriage).toHaveBeenCalledWith({ lock: [1], letGo: [], rescore: [] });
+    expect(mockDeferTriage).toHaveBeenCalledTimes(1);
   });
 
-  it('does not show the let-go card once the arc is complete, even if letGoVisible is stale-true', () => {
-    mockMettaReturn = {
-      eligible: true,
-      weeks: [makeWeek(5)],
-      arc: makeArc(5, true),
-      offerVisible: false,
-      letGoVisible: true,
-      releasedHabits: [],
-    };
-    const { queryByTestId } = render(<ReturnStack />);
-    expect(queryByTestId('return-letgo-card')).toBeNull();
-  });
-
-  it('does not show the let-go card when letGoVisible is false', () => {
+  it('shows the arc card, not the triage, once the hook stops asking', () => {
     mockMettaReturn = {
       eligible: true,
       weeks: [makeWeek(1)],
       arc: makeArc(1),
       offerVisible: false,
-      letGoVisible: false,
+      triageVisible: false,
       releasedHabits: [],
     };
-    const { queryByTestId } = render(<ReturnStack />);
-    expect(queryByTestId('return-letgo-card')).toBeNull();
+    const { getByTestId, queryByTestId } = render(<ReturnStack />);
+    expect(getByTestId('return-arc-card')).toBeTruthy();
+    expect(queryByTestId('return-triage-card')).toBeNull();
   });
+
   it('offers a resting habit back when no arc is running', () => {
     mockMettaReturn = {
       eligible: true,

@@ -2262,7 +2262,7 @@
   },
   {
     "id": "return.recover-a-habit-set-down",
-    "description": "A person lets a habit rest during a Metta Return arc, then leaves the arc, and takes the habit up again from the Return surface -- no long-press on a locked tile, no 3-dot menu. The press is asserted on the server rather than on the card: the release row reads re-committed and the habit itself is unlocked again in the account's own habit list, which is the collection read that reconciles auto-reveals, so the pause is shown outranking the program's schedule while it holds and releasing it afterwards. That the row and not merely the habit recorded the re-commit is probed by locking the habit by hand from Habit Settings, which is the only thing that can tell the two halves of the reported flag apart. It runs in the browser lane because the journey is the card: the recovery affordance renders only on a shelf whose arc has ended while a release is outstanding, and the API lane cannot mount a React Native screen at all, so a spec there could only POST the route by hand. Deliberately under-claimed: only the recovery is pressed. Beginning the Return is its own journey (return.begin-a-return-from-the-journal-entry), and the let-go card that releases habits renders only in the session that started the arc, so release-then-leave is arranged over the same live wire -- every step read back, and Orange-stage eligibility asserted false before and true after the tests.e2e.program_anchor rewind, so an arrange that did nothing fails where it happened instead of leaving the press to test an empty shelf. The cross-tenant arm presses the same route from a second account holding an arc of its own: somebody else's habit id reads exactly like a nonexistent one, and the owner's own press afterwards proves that refusal is a refusal rather than a route that moves nothing. Verified to be a live gate: with recommit resolving the active arc again, as it did before the arc-spanning fix, the press 404s and the spec fails.",
+    "description": "A person lets a habit rest during a Metta Return arc, then leaves the arc, and takes the habit up again from the Return surface -- no long-press on a locked tile, no 3-dot menu. The press is asserted on the server rather than on the card: the release row reads re-committed and the habit itself is unlocked again in the account's own habit list, which is the collection read that reconciles auto-reveals, so the pause is shown outranking the program's schedule while it holds and releasing it afterwards. That the row and not merely the habit recorded the re-commit is probed by locking the habit by hand from Habit Settings, which is the only thing that can tell the two halves of the reported flag apart. It runs in the browser lane because the journey is the card: the recovery affordance renders only on a shelf whose arc has ended while a release is outstanding, and the API lane cannot mount a React Native screen at all, so a spec there could only POST the route by hand. Deliberately under-claimed: only the recovery is pressed. Beginning the Return is its own journey (return.begin-a-return-from-the-journal-entry), and the habit triage that rests habits is its own journey (return.habit-triage-on-entering-the-return), so release-then-leave is arranged over the same live wire -- every step read back, and Orange-stage eligibility asserted false before and true after the tests.e2e.program_anchor rewind, so an arrange that did nothing fails where it happened instead of leaving the press to test an empty shelf. The cross-tenant arm presses the same route from a second account holding an arc of its own: somebody else's habit id reads exactly like a nonexistent one, and the owner's own press afterwards proves that refusal is a refusal rather than a route that moves nothing. Verified to be a live gate: with recommit resolving the active arc again, as it did before the arc-spanning fix, the press 404s and the spec fails.",
     "crosses": {
       "screen": "frontend/src/features/Return/ReturnRestingCard.tsx",
       "client": ["auth", "habits", "stages", "mettaReturn"],
@@ -2274,7 +2274,6 @@
         "GET /stages",
         "GET /metta-return",
         "POST /metta-return/arc",
-        "POST /metta-return/arc/release",
         "POST /metta-return/arc/leave",
         "POST /metta-return/arc/recommit"
       ],
@@ -2357,10 +2356,10 @@
     "coveredBy": "frontend/e2e/restart-program.browser.e2e.test.ts"
   },
   {
-    "id": "return.let-go-survives-same-account-renewal",
-    "description": "A person begins a Return from the Journal shelf's offer card and is asked which habits to set down; while they are choosing, the app's own proactive timer renews the same account's token (#3374). Before the fix the let-go card's visibility reset on every credential rotation, because the Return hook mints a new staleness fence per token, so the renewal unmounted the card mid-choice and the active-arc card offered no way back. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses a habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the half-made choice survive the renewal (Release stays live), that the release then leaves with the renewed bearer and exactly the chosen habit id and is recorded on the server, and that Keep them all still closes the moment without a release. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px, normal and doubled card text, are written to e2e/artifacts/return-letgo-renewal-3374.",
+    "id": "return.habit-triage-on-entering-the-return",
+    "description": "A person entering a Return is asked one habit triage (#3953): every unlocked habit with Keep (the default), Rest (re-locked to the program's schedule), Let go (a soft archive, history kept) or Re-weigh later (its energy asked afresh once the Return ends). On the Journal shelf the card follows beginning a Return from the offer, and it must survive the app's own proactive same-account token renewal with the half-made choice (#3374): its visibility is the server's arc.triage, so the renewal re-reads it instead of closing it. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses Let go for one habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the chosen chip survive the renewal, that Done sends exactly that choice with the renewed bearer, that the arc reads answered and the let-go habit has left the account's habit list; and that Not now still sets the triage aside after a renewal, recorded as deferred with no answer sent. On the Habits screen the same card opens in a sheet while the triage is pending; Not now closes it on every device and leaves a quiet notice that reopens it, and an answer from there locks and marks over the live wire. Once the Return has ended (left here; a finished or relaunched arc reads the same) and the screen regains focus, the re-weigh sheet opens once for just the marked habits; its save writes the habit's new energy through the screen's own habit update and settles the mark, both read back from the server. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px -- the shelf card chosen, after the renewal and with doubled text, the Habits sheet, its quiet notice and the re-weigh sheet -- are written to e2e/artifacts/return-habit-triage-3953.",
     "crosses": {
-      "screen": "frontend/src/features/Return/ReturnLetGoCard.tsx",
+      "screen": "frontend/src/features/Return/HabitTriageCard.tsx",
       "client": ["auth", "habits", "journal", "resonance", "stages", "mettaReturn"],
       "routes": [
         "POST /auth/signup",
@@ -2369,12 +2368,17 @@
         "GET /stages",
         "POST /habits/",
         "GET /habits/",
+        "GET /habits/{habit_id}",
+        "PUT /habits/{habit_id}",
         "POST /journal/",
         "PATCH /journal/{entry_id}",
         "POST /journal/{entry_id}/resonance",
         "GET /metta-return",
         "POST /metta-return/arc",
-        "POST /metta-return/arc/release"
+        "POST /metta-return/arc/triage",
+        "POST /metta-return/arc/triage/defer",
+        "POST /metta-return/arc/leave",
+        "POST /metta-return/rescore/settle"
       ],
       "tables": [
         "user",
@@ -2382,11 +2386,12 @@
         "habit",
         "journalentry",
         "mettareturnarc",
-        "mettareturnhabitrelease"
+        "mettareturnhabitrelease",
+        "mettareturnhabitrescore"
       ]
     },
     "status": "covered",
-    "coveredBy": "frontend/e2e/return-letgo-token-renewal.browser.e2e.test.ts"
+    "coveredBy": "frontend/e2e/return-habit-triage.browser.e2e.test.ts"
   },
   {
     "id": "journal.payment-work-survives-same-account-renewal",

@@ -70,6 +70,8 @@ async def _unconsumed_candidates(session: AsyncSession, user_id: int) -> list[Ha
             Habit.user_id == user_id,
             col(Habit.is_carryover).is_(False),
             col(Habit.auto_revealed_at).is_(None),
+            # A let-go habit (#3953) never comes back on the schedule.
+            col(Habit.archived_at).is_(None),
         )
         .order_by(col(Habit.id))
     )
@@ -94,6 +96,8 @@ async def _locked_candidates(
             col(Habit.id).in_(habit_ids),
             col(Habit.is_carryover).is_(False),
             col(Habit.auto_revealed_at).is_(None),
+            # A let-go habit (#3953) never comes back on the schedule.
+            col(Habit.archived_at).is_(None),
         )
         .order_by(col(Habit.id))
         .with_for_update()

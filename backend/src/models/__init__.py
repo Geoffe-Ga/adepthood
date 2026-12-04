@@ -36,6 +36,7 @@ from .login_attempt import LoginAttempt
 from .marginalia import Marginalia
 from .metta_return_arc import MettaReturnArc
 from .metta_return_habit_release import MettaReturnHabitRelease
+from .metta_return_habit_rescore import MettaReturnHabitRescore
 from .metta_return_offer_dismissal import MettaReturnOfferDismissal
 from .metta_return_sit import MettaReturnSit
 from .oauth_authorization_code import OAuthAuthorizationCode
@@ -120,6 +121,7 @@ __all__ = [
     "Marginalia",
     "MettaReturnArc",
     "MettaReturnHabitRelease",
+    "MettaReturnHabitRescore",
     "MettaReturnOfferDismissal",
     "MettaReturnSit",
     "OAuthAuthorizationCode",

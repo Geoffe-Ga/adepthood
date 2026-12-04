@@ -6559,6 +6559,13 @@
             "title": "Released Habits",
             "type": "array"
           },
+          "rescore_habit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Rescore Habit Ids",
+            "type": "array"
+          },
           "weeks": {
             "items": {
               "$ref": "#/components/schemas/ReturnWeekResponse"
@@ -10263,6 +10270,16 @@
             "title": "Started At",
             "type": "string"
           },
+          "triage": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "deferred",
+              "answered"
+            ],
+            "title": "Triage",
+            "type": "string"
+          },
           "week": {
             "title": "Week",
             "type": "integer"
@@ -11851,6 +11868,44 @@
           "status"
         ],
         "title": "TransitionCommand",
+        "type": "object"
+      },
+      "TriageHabitsRequest": {
+        "additionalProperties": false,
+        "description": "The answer to the Return's habit triage (#3953).\n\n``lock`` rests a habit (the release path), ``let_go`` soft-archives it, and\n``rescore`` marks it to be re-weighed when the Return ends. A habit named in\nno bucket is kept as it is, so an empty body is a valid answer. A habit may\nsit in one bucket only, and each bucket is bounded like a release batch. An\nid the caller does not own, or that names nothing, is skipped silently.",
+        "properties": {
+          "let_go": {
+            "items": {
+              "maximum": 2147483647.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Let Go",
+            "type": "array"
+          },
+          "lock": {
+            "items": {
+              "maximum": 2147483647.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Lock",
+            "type": "array"
+          },
+          "rescore": {
+            "items": {
+              "maximum": 2147483647.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Rescore",
+            "type": "array"
+          }
+        },
+        "title": "TriageHabitsRequest",
         "type": "object"
       },
       "UiFlagsResponse": {
@@ -28256,6 +28311,216 @@
         ]
       }
     },
+    "/metta-return/arc/triage": {
+      "post": {
+        "description": "Carry out the caller's habit triage for their running arc and record the answer.\n\nRaises 404 when the caller has no running arc. Locks the arc first, the\norder every Return writer keeps. Lock, let go and re-score each skip an id\nthe caller does not own; a habit named in no bucket is kept as it is. The\nwhole answer commits at once and returns the Return state.",
+        "operationId": "answer_triage_metta_return_arc_triage_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageHabitsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MettaReturnStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Answer Triage",
+        "tags": [
+          "metta-return"
+        ]
+      }
+    },
+    "/metta-return/arc/triage/defer": {
+      "post": {
+        "description": "Record \"not now\" for the running arc's triage; idempotent, changes no habit.\n\nRaises 404 when the caller has no running arc. The first \"not now\" is the\none kept, and an answered triage stays answered.",
+        "operationId": "defer_triage_metta_return_arc_triage_defer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MettaReturnStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Defer Triage",
+        "tags": [
+          "metta-return"
+        ]
+      }
+    },
     "/metta-return/offer/dismiss": {
       "post": {
         "description": "Dismiss the Return offer for the caller's current episode; idempotent.\n\nRequires the opaque identity observed on GET, returning 409 for a stale\nor other-account identity. An omitted identity fails request validation.\nAn ineligible caller receives 409 because there is no episode to dismiss.\nStage progress is read (never provisioned) and no arc is opened.\nA repeat dismiss of the same episode collapses to the same success backed by\na single row, and any stage or cycle advance opens a fresh episode whose\noffer surfaces again.",
@@ -28371,6 +28636,116 @@
           }
         },
         "summary": "Dismiss Offer",
+        "tags": [
+          "metta-return"
+        ]
+      }
+    },
+    "/metta-return/rescore/settle": {
+      "post": {
+        "description": "Clear the re-score marks of the caller's habits the re-score has now covered.\n\nNeeds no arc: the re-score runs once the Return has ended. Ids the caller\ndoes not own are audited and skipped; marks on other habits are untouched.",
+        "operationId": "settle_rescore_metta_return_rescore_settle_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseHabitsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MettaReturnStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Settle Rescore",
         "tags": [
           "metta-return"
         ]

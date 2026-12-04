@@ -1,9 +1,10 @@
 /* eslint-env jest */
 /**
- * #3374: the mounted Return surface (real ``useMettaReturn`` + real
- * ``ReturnLetGoCard``) keeps the post-start let-go choice open, selection
- * intact, across a same-account token renewal, and still closes it on a
- * genuine session teardown.
+ * #3374, carried into the habit triage (#3953): the mounted Return surface
+ * (real ``useMettaReturn`` + real ``HabitTriageCard``) keeps the post-start
+ * triage open, choices intact, across a same-account token renewal, and still
+ * closes it on a genuine session teardown. Whether it is asked is the server's
+ * word, so a later session of the same account asks again until it is answered.
  */
 import { jest, beforeEach, it, expect } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -17,7 +18,8 @@ let mockEpoch = 1;
 let mockToken: string | null = 'account-1';
 const mockState = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
 const mockStart = jest.fn<(..._args: unknown[]) => Promise<ReturnArc>>();
-const mockRelease = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
+const mockTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
+const mockDeferTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
 const mockListAll = jest.fn<() => Promise<ApiHabitWithGoals[]>>();
 
 jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ token: mockToken }) }));
@@ -42,7 +44,8 @@ jest.mock('@/api', () => ({
   mettaReturn: {
     state: (...args: unknown[]) => mockState(...args),
     start: (...args: unknown[]) => mockStart(...args),
-    release: (...args: unknown[]) => mockRelease(...args),
+    triage: (...args: unknown[]) => mockTriage(...args),
+    deferTriage: (...args: unknown[]) => mockDeferTriage(...args),
   },
   habits: { listAll: () => mockListAll() },
 }));
@@ -56,6 +59,7 @@ const ARC: ReturnArc = {
   week: 1,
   focus: 'self',
   complete: false,
+  triage: 'pending',
 };
 
 const OFFER: MettaReturnState = {
@@ -89,7 +93,8 @@ beforeEach(() => {
   mockToken = 'account-1';
   mockState.mockReset().mockResolvedValue(OFFER);
   mockStart.mockReset().mockResolvedValue(ARC);
-  mockRelease.mockReset().mockResolvedValue([]);
+  mockTriage.mockReset().mockResolvedValue({ ...OFFER, arc: { ...ARC, triage: 'answered' } });
+  mockDeferTriage.mockReset().mockResolvedValue({ ...OFFER, arc: { ...ARC, triage: 'deferred' } });
   mockListAll.mockReset().mockResolvedValue([habit(1, 'Morning pages'), habit(2, 'Evening walk')]);
 });
 
@@ -98,44 +103,57 @@ async function renderMidChoice() {
   await waitFor(() => expect(view.getByTestId('return-offer-accept')).toBeTruthy());
   mockState.mockResolvedValue({ ...OFFER, arc: ARC });
   await act(async () => fireEvent.press(view.getByTestId('return-offer-accept')));
-  await waitFor(() => expect(view.getByTestId('return-letgo-habit-2')).toBeTruthy());
-  fireEvent.press(view.getByTestId('return-letgo-habit-2'));
+  await waitFor(() => expect(view.getByTestId('return-triage-2-lock')).toBeTruthy());
+  fireEvent.press(view.getByTestId('return-triage-2-lock'));
   return view;
 }
 
-it('keeps the let-go card and its in-progress selection across a same-account renewal', async () => {
+it('keeps the triage and its in-progress choices across a same-account renewal', async () => {
   const view = await renderMidChoice();
   mockToken = 'account-1:renewed';
   view.rerender(<ReturnStack />);
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:renewed'));
-  expect(view.getByTestId('return-letgo-card')).toBeTruthy();
-  await act(async () => fireEvent.press(view.getByTestId('return-letgo-release')));
-  expect(mockRelease).toHaveBeenCalledWith([2], 'account-1:renewed');
+  expect(view.getByTestId('return-triage-card')).toBeTruthy();
+  expect(view.getByTestId('return-triage-2-lock').props.accessibilityState).toEqual({
+    selected: true,
+  });
+  await act(async () => fireEvent.press(view.getByTestId('return-triage-done')));
+  expect(mockTriage).toHaveBeenCalledWith(
+    { lock: [2], letGo: [], rescore: [] },
+    'account-1:renewed',
+  );
   await waitFor(() => expect(view.getByTestId('return-arc-card')).toBeTruthy());
-  expect(view.queryByTestId('return-letgo-card')).toBeNull();
+  expect(view.queryByTestId('return-triage-card')).toBeNull();
 });
 
-it('lets the person keep them all after a same-account renewal', async () => {
+it('lets the person set it aside after a same-account renewal', async () => {
   const view = await renderMidChoice();
   mockToken = 'account-1:renewed';
   view.rerender(<ReturnStack />);
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:renewed'));
-  fireEvent.press(view.getByTestId('return-letgo-skip'));
+  await act(async () => fireEvent.press(view.getByTestId('return-triage-defer')));
   expect(view.getByTestId('return-arc-card')).toBeTruthy();
-  expect(mockRelease).not.toHaveBeenCalled();
+  expect(mockDeferTriage).toHaveBeenCalledWith('account-1:renewed');
+  expect(mockTriage).not.toHaveBeenCalled();
 });
 
-it('closes the let-go card on a genuine session teardown', async () => {
+it('closes the triage on a session teardown and asks again in the next session', async () => {
   const view = await renderMidChoice();
   mockToken = null;
   mockOwner = null;
   mockEpoch += 1;
   view.rerender(<ReturnStack />);
-  expect(view.queryByTestId('return-letgo-card')).toBeNull();
+  expect(view.queryByTestId('return-triage-card')).toBeNull();
   mockToken = 'account-1:next-session';
   mockOwner = 1;
   mockEpoch += 1;
   view.rerender(<ReturnStack />);
-  await waitFor(() => expect(view.getByTestId('return-arc-card')).toBeTruthy());
-  expect(view.queryByTestId('return-letgo-card')).toBeNull();
+  await waitFor(() => expect(view.getByTestId('return-triage-card')).toBeTruthy());
+  // A fresh card: the half-made choice of the torn-down session is not carried.
+  await waitFor(() =>
+    expect(view.getByTestId('return-triage-2-keep').props.accessibilityState).toEqual({
+      selected: true,
+    }),
+  );
+  expect(mockTriage).not.toHaveBeenCalled();
 });

@@ -130,7 +130,7 @@ async def gather_candidates(
     """
     result = await session.execute(
         select(Habit)
-        .where(Habit.user_id == user_id)
+        .where(Habit.user_id == user_id, col(Habit.archived_at).is_(None))
         .options(HABIT_WITH_GOALS)
         .order_by(col(Habit.id)),
     )

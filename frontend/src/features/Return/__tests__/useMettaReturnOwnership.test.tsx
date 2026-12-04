@@ -1,7 +1,7 @@
 import { jest, beforeEach, it, expect } from '@jest/globals';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
-import type { MettaReturnState, ReturnArc } from '@/api';
+import type { HabitTriageAnswer, MettaReturnState, ReturnArc } from '@/api';
 import type * as SessionToken from '@/api/sessionToken';
 import type * as UserScope from '@/storage/userScope';
 
@@ -12,7 +12,8 @@ let mockToken: string | null = 'account-1';
 const mockState = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
 const mockDismiss = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
 const mockStart = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
-const mockRelease = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
+const mockTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
+const mockDeferTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
 const mockLoad = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
 const mockSave = jest.fn<(..._args: unknown[]) => Promise<unknown>>();
 
@@ -54,12 +55,24 @@ jest.mock('@/api', () => ({
     state: (...args: unknown[]) => mockState(...args),
     dismissOffer: (...args: unknown[]) => mockDismiss(...args),
     start: (...args: unknown[]) => mockStart(...args),
-    release: (...args: unknown[]) => mockRelease(...args),
+    triage: (...args: unknown[]) => mockTriage(...args),
+    deferTriage: (...args: unknown[]) => mockDeferTriage(...args),
   },
 }));
 jest.mock('../contractionSignal', () => ({ useContractionSignalActive: () => true }));
 
 const { useMettaReturn } = require('../useMettaReturn');
+
+const ARC: ReturnArc = {
+  started_at: '2026-10-14T00:00:00Z',
+  paused: false,
+  week: 1,
+  focus: 'self',
+  complete: false,
+  triage: 'pending',
+};
+
+const ANSWER: HabitTriageAnswer = { lock: [9], letGo: [], rescore: [] };
 
 function state(episode = 'opaque-episode-A'): MettaReturnState {
   return {
@@ -88,7 +101,10 @@ beforeEach(() => {
   mockState.mockReset().mockResolvedValue(state());
   mockDismiss.mockReset().mockResolvedValue({ ...state(), offer_dismissed: true });
   mockStart.mockReset().mockResolvedValue(null);
-  mockRelease.mockReset().mockResolvedValue([]);
+  mockTriage.mockReset().mockResolvedValue({ ...state(), arc: { ...ARC, triage: 'answered' } });
+  mockDeferTriage
+    .mockReset()
+    .mockResolvedValue({ ...state(), arc: { ...ARC, triage: 'deferred' } });
   mockLoad.mockReset().mockResolvedValue(false);
   mockSave.mockReset().mockResolvedValue(undefined);
 });
@@ -164,10 +180,10 @@ it('does not execute old account lifecycle callbacks under a replacement credent
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-2'));
   await act(async () => {
     await old.start();
-    await old.release([9]);
+    await old.answerTriage(ANSWER);
   });
   expect(mockStart).not.toHaveBeenCalled();
-  expect(mockRelease).not.toHaveBeenCalled();
+  expect(mockTriage).not.toHaveBeenCalled();
 });
 
 it('passes the observed credential to same-account lifecycle requests', async () => {
@@ -175,10 +191,10 @@ it('passes the observed credential to same-account lifecycle requests', async ()
   await waitFor(() => expect(result.current.offerVisible).toBe(true));
   await act(async () => {
     await result.current.start();
-    await result.current.release([9]);
+    await result.current.answerTriage(ANSWER);
   });
   expect(mockStart).toHaveBeenCalledWith('account-1');
-  expect(mockRelease).toHaveBeenCalledWith([9], 'account-1');
+  expect(mockTriage).toHaveBeenCalledWith(ANSWER, 'account-1');
 });
 
 it('lands one held Return offer action across a proactive same-account renewal', async () => {
@@ -238,11 +254,11 @@ it('does not let a token-triggered read overwrite a completed start mutation', a
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:renewed'));
   await act(async () => result.current.start());
   expect(result.current.arc).toEqual(ARC);
-  expect(result.current.letGoVisible).toBe(true);
+  expect(result.current.triageVisible).toBe(true);
 
   await act(async () => renewalRead.resolve(state('stale-before-start')));
   expect(result.current.arc).toEqual(ARC);
-  expect(result.current.letGoVisible).toBe(true);
+  expect(result.current.triageVisible).toBe(true);
 });
 
 it.each<[string, () => void]>([
@@ -326,17 +342,11 @@ it('reads the fresh episode after an explicit stale-episode refusal without decl
   expect(mockDismiss).toHaveBeenCalledTimes(1);
 });
 
-it('does not hide the new account let-go moment through a retained skip callback', async () => {
-  mockStart.mockResolvedValue({
-    started_at: '2026-10-14T00:00:00Z',
-    paused: false,
-    week: 1,
-    focus: 'self',
-    complete: false,
-  });
+it('does not set aside the new account triage through a retained not-now callback', async () => {
+  mockStart.mockResolvedValue(ARC);
   const { result, rerender } = renderHook(() => useMettaReturn());
   await waitFor(() => expect(result.current.offerVisible).toBe(true));
-  const oldSkip = result.current.skipLetGo;
+  const oldDefer = result.current.deferTriage;
   mockOwner = 2;
   mockEpoch += 1;
   mockToken = 'account-2';
@@ -344,18 +354,11 @@ it('does not hide the new account let-go moment through a retained skip callback
   rerender({});
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-2'));
   await act(async () => result.current.start());
-  expect(result.current.letGoVisible).toBe(true);
-  act(() => oldSkip());
-  expect(result.current.letGoVisible).toBe(true);
+  expect(result.current.triageVisible).toBe(true);
+  await act(async () => oldDefer());
+  expect(result.current.triageVisible).toBe(true);
+  expect(mockDeferTriage).not.toHaveBeenCalled();
 });
-
-const ARC: ReturnArc = {
-  started_at: '2026-10-14T00:00:00Z',
-  paused: false,
-  week: 1,
-  focus: 'self',
-  complete: false,
-};
 
 async function renderStartedReturn() {
   mockStart.mockResolvedValue(ARC);
@@ -363,61 +366,61 @@ async function renderStartedReturn() {
   await waitFor(() => expect(rendered.result.current.offerVisible).toBe(true));
   mockState.mockResolvedValue({ ...state(), arc: ARC });
   await act(async () => rendered.result.current.start());
-  expect(rendered.result.current.letGoVisible).toBe(true);
+  expect(rendered.result.current.triageVisible).toBe(true);
   return rendered;
 }
 
-it('keeps the let-go moment open across a same-account token renewal', async () => {
+it('keeps the triage open across a same-account token renewal', async () => {
   const { result, rerender } = await renderStartedReturn();
   mockToken = 'account-1:renewed';
   rerender({});
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:renewed'));
   expect(result.current.arc).toEqual(ARC);
-  expect(result.current.letGoVisible).toBe(true);
-  await act(async () => result.current.release([9]));
-  expect(mockRelease).toHaveBeenCalledWith([9], 'account-1:renewed');
-  expect(result.current.letGoVisible).toBe(false);
+  expect(result.current.triageVisible).toBe(true);
+  await act(async () => result.current.answerTriage(ANSWER));
+  expect(mockTriage).toHaveBeenCalledWith(ANSWER, 'account-1:renewed');
+  expect(result.current.triageVisible).toBe(false);
 });
 
-it('still lets the person skip the let-go moment after a same-account renewal', async () => {
+it('still lets the person set the triage aside after a same-account renewal', async () => {
   const { result, rerender } = await renderStartedReturn();
   mockToken = 'account-1:renewed';
   rerender({});
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:renewed'));
-  expect(result.current.letGoVisible).toBe(true);
-  act(() => result.current.skipLetGo());
-  expect(result.current.letGoVisible).toBe(false);
-  expect(mockRelease).not.toHaveBeenCalled();
+  expect(result.current.triageVisible).toBe(true);
+  await act(async () => result.current.deferTriage());
+  expect(result.current.triageVisible).toBe(false);
+  expect(mockDeferTriage).toHaveBeenCalledWith('account-1:renewed');
+  expect(mockTriage).not.toHaveBeenCalled();
 });
 
-it('closes the let-go moment when the session is torn down, even for a returning account', async () => {
+it('closes the triage on teardown; the next session asks again as the server says', async () => {
   const { result, rerender } = await renderStartedReturn();
   mockToken = null;
   mockOwner = null;
   mockEpoch += 1;
   rerender({});
-  expect(result.current.letGoVisible).toBe(false);
+  expect(result.current.triageVisible).toBe(false);
   mockToken = 'account-1:next-session';
   mockOwner = 1;
   mockEpoch += 1;
   rerender({});
   await waitFor(() => expect(mockState).toHaveBeenCalledWith('account-1:next-session'));
   await waitFor(() => expect(result.current.arc).toEqual(ARC));
-  expect(result.current.letGoVisible).toBe(false);
+  expect(result.current.triageVisible).toBe(true);
 });
 
-it('closes the let-go moment across A to B to A without an intermediate render', async () => {
+it('fences a retained answer across A to B to A without an intermediate render', async () => {
   const { result, rerender } = await renderStartedReturn();
-  const oldRelease = result.current.release;
+  const oldAnswer = result.current.answerTriage;
   mockOwner = 2;
   mockEpoch += 1;
   mockOwner = 1;
   mockEpoch += 1;
   rerender({});
   await waitFor(() => expect(mockState).toHaveBeenCalledTimes(2));
-  expect(result.current.letGoVisible).toBe(false);
-  await act(async () => oldRelease([9]));
-  expect(mockRelease).not.toHaveBeenCalled();
+  await act(async () => oldAnswer(ANSWER));
+  expect(mockTriage).not.toHaveBeenCalled();
 });
 
 it('reads nothing for the outgoing account while its cleanup runs, then reads after commit (#3368)', async () => {

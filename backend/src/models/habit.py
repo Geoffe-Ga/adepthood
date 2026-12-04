@@ -65,6 +65,14 @@ class Habit(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
     is_carryover: bool = Field(default=False)
+    # Stamped when a person lets the habit go during the Return's triage
+    # (#3953). A soft archive: the row, its goals and its completions stay for
+    # Stats and export, but the habit leaves the list, the schedule never
+    # reveals it again, and its name is free for a new habit.
+    archived_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
     user: "User" = Relationship(back_populates="habits")
     goals: list["Goal"] = Relationship(
         back_populates="habit",

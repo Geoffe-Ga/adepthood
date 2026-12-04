@@ -1,9 +1,10 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
+import HabitTriageCard from './HabitTriageCard';
 import ReturnArcCard from './ReturnArcCard';
 import ReturnCompletionCard from './ReturnCompletionCard';
 import { RETURN_RELAUNCH_ERROR } from './returnCopy';
-import ReturnLetGoCard from './ReturnLetGoCard';
 import ReturnOfferCard from './ReturnOfferCard';
 import { restingHabits } from './ReturnRecommitSection';
 import ReturnRelaunchDialog from './ReturnRelaunchDialog';
@@ -11,6 +12,7 @@ import ReturnRestingCard from './ReturnRestingCard';
 import { useMettaReturn } from './useMettaReturn';
 
 import type { ReleasedHabit, ReturnArc } from '@/api';
+import { spacing } from '@/design/tokens';
 import { useReportNotificationPresence } from '@/features/Journal/notificationPresence';
 
 /**
@@ -129,7 +131,12 @@ function CompletedArc({ metta }: { metta: ReturnType<typeof useMettaReturn> }): 
   );
 }
 
-/** The running arc in its three moments: complete, choosing what to let go, or underway. */
+/**
+ * The running arc: complete, or underway with its habit triage (#3953) offered
+ * above it while the server still asks. The triage is a declinable invitation,
+ * so it never takes the arc card's place: the day's sit stays one tap away
+ * (#3949) whether or not the habits have been sorted yet.
+ */
 function ActiveArc({
   metta,
   arc,
@@ -138,21 +145,28 @@ function ActiveArc({
   arc: ReturnArc;
 }): React.JSX.Element {
   if (arc.complete) return <CompletedArc metta={metta} />;
-  if (metta.letGoVisible) {
-    return (
-      <ReturnLetGoCard onRelease={(ids) => void metta.release(ids)} onSkip={metta.skipLetGo} />
-    );
-  }
   return (
-    <ReturnArcCard
-      weeks={metta.weeks}
-      arc={arc}
-      onPause={() => void metta.pause()}
-      onResume={() => void metta.resume()}
-      onLeave={() => void metta.leave()}
-      onSit={metta.recordSit}
-      satToday={metta.satToday}
-    />
+    <>
+      {metta.triageVisible ? (
+        <HabitTriageCard
+          pending={metta.triagePending}
+          error={metta.triageError}
+          onAnswer={(answer) => void metta.answerTriage(answer)}
+          onDefer={() => void metta.deferTriage()}
+        />
+      ) : null}
+      <View style={metta.triageVisible ? styles.followsTriage : undefined}>
+        <ReturnArcCard
+          weeks={metta.weeks}
+          arc={arc}
+          onPause={() => void metta.pause()}
+          onResume={() => void metta.resume()}
+          onLeave={() => void metta.leave()}
+          onSit={metta.recordSit}
+          satToday={metta.satToday}
+        />
+      </View>
+    </>
   );
 }
 
@@ -170,5 +184,10 @@ const ReturnStack = (): React.JSX.Element | null => {
     />
   );
 };
+
+const styles = StyleSheet.create({
+  // The gap a second card in the stack keeps from the first, as the resting card does.
+  followsTriage: { marginTop: spacing(1) },
+});
 
 export default ReturnStack;

@@ -73,6 +73,7 @@ from routers.habits import router as habits_router
 from routers.invitations import router as invitations_router
 from routers.journal import router as journal_router
 from routers.metta_return import router as metta_return_router
+from routers.metta_return_triage import router as metta_return_triage_router
 from routers.oauth import router as oauth_router
 from routers.oauth_tokens import router as oauth_tokens_router
 from routers.practice_recipes import router as practice_recipes_router
@@ -1403,6 +1404,7 @@ app.include_router(depth_preferences_router)
 app.include_router(ui_flags_router)
 app.include_router(invitations_router)
 app.include_router(metta_return_router)
+app.include_router(metta_return_triage_router)
 app.include_router(vault_config_router)
 app.include_router(vault_agents_router)
 app.include_router(vault_pipeline_router)
