@@ -5,6 +5,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 
 import { backendUrl, bearer, frontendUrl, sessionFor, signUp } from './journalHabitsBrowserSupport';
 import { readLaneState, type LaneState } from './laneState';
+import { withoutBackgroundReads, type VaultArrival } from './vaultBackgroundReads';
 
 /**
  * #3073: someone who declines every optional depth can still keep a journal,
@@ -78,22 +79,16 @@ function lane(): LaneState {
 
 /** The fake vault's record: every `/v1` request by shape and digest, and what it holds. */
 interface VaultRecord {
-  received: { method: string }[];
+  received: VaultArrival[];
   [held: string]: unknown;
 }
 
 /**
  * Both fakes' arrival records, read so a later read can be compared whole.
  *
- * The vault's record is narrowed to the requests that can carry content out --
- * every method but `GET`. Only the lane's one vault-bound owner can reach the
- * vault at all, and the backend's 30-second recovery loop reads that owner's
- * vault on its own clock (the access-log copy of #3886 handshakes
- * `GET /v1/capabilities` each tick). Compared whole, the log therefore moved
- * whenever a tick happened to land inside this test -- whatever this writer did
- * -- so the check failed on timing rather than on egress. A read sends nothing
- * of anyone's; a write is what "nothing left the box" is about, and every write
- * is still compared in full, as is everything the vault holds.
+ * Whole except the backend's own background reads of the vault-bound owner's
+ * vault (see `vaultBackgroundReads.ts`): they land on the server's clock, and
+ * this writer is not that owner, so they say nothing about what it sent.
  */
 async function egressSnapshot(request: APIRequestContext): Promise<unknown[]> {
   const { providerUrl, vaultUrl, vaultApiKey } = lane();
@@ -104,8 +99,7 @@ async function egressSnapshot(request: APIRequestContext): Promise<unknown[]> {
   });
   expect(uploads.status()).toBe(HTTP_OK);
   const vault = (await uploads.json()) as VaultRecord;
-  const writes = vault.received.filter((arrival) => arrival.method !== 'GET');
-  return [await attempts.json(), { ...vault, received: writes }];
+  return [await attempts.json(), { ...vault, received: withoutBackgroundReads(vault.received) }];
 }
 
 /** The on-screen copy of a testID, when a hidden screen beneath also carries it. */
