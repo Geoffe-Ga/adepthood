@@ -163,12 +163,21 @@ async def relaunch_in_cycle(
 
     A pending pass whose day has already come is opened first, so it is
     recorded as the pass that ran rather than dropped; one still ahead is
-    dropped, since the relaunch replaces it. Before the record returns to stage
-    1 the Course mark holds how far it had dripped (issue #3744), and
+    dropped, since the relaunch replaces it. Opening it loops the cycle as a
+    side effect (:func:`loop_to_next_cycle`), which the relaunch then takes
+    back: its pass row stands, but the cycle and its retained anchors are the
+    relaunch's to keep, or a scheduled re-run nobody had read yet would turn
+    "Stage 11" into "Stage 21". Before the record returns to stage 1 the Course
+    mark holds how far it had dripped (issue #3744), and
     ``highest_stage_reached`` is never written. Mutates; the caller holds the
     ``FOR UPDATE`` lock and commits.
     """
-    await arrive_pending_pass(session, progress, now=now, tz=tz)
+    cycle_number = progress.cycle_number
+    past_cycle_anchors = progress.past_cycle_anchors
+    if await arrive_pending_pass(session, progress, now=now, tz=tz):
+        # A rebind, as the loop made: an untracked JSON column only sees rebinds.
+        progress.cycle_number = cycle_number
+        progress.past_cycle_anchors = past_cycle_anchors
     today = to_user_date(tz, ensure_aware(now))
     await open_next_pass(session, progress, started_on=today, origin=origin, tz=tz)
     hold_course_high_water(progress, now=now, tz=tz)

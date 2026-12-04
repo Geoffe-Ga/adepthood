@@ -38,6 +38,8 @@ _HIGHEST = 8
 _PASS_DAYS = 150
 _COMPLETE_ARC_DAYS = RETURN_TOTAL_DAYS + 1
 _UNFINISHED_ARC_DAYS = 10
+# A scheduled re-run whose day came this many days ago, unsettled by any read.
+_PENDING_DAYS_AGO = 3
 
 
 async def _signup(client: AsyncClient, username: str) -> tuple[dict[str, str], int]:
@@ -132,6 +134,41 @@ async def test_relaunch_lands_on_beige_of_the_same_cycle(
     assert ensure_aware(after.program_started_at) >= started
     assert after.stage_started_at == after.program_started_at
     assert after.pending_pass_starts_on is None
+
+
+@pytest.mark.asyncio
+async def test_relaunch_over_an_arrived_pending_pass_keeps_the_cycle(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A re-run whose day came before any read settled it never loops the cycle.
+
+    The relaunch is the first write to see the scheduled pass, so it records
+    that pass as the one that ran -- but the cycle and its retained anchors are
+    the relaunch's own to keep (ADR 0013): cycle 2 still reads "Stage 11".
+    """
+    headers, user_id = await _signup(async_client, "relaunch_pending")
+    before = await _mid_second_cycle(db_session, user_id)
+    held_anchors = list(before.past_cycle_anchors or [])
+    before.pending_pass_starts_on = _today() - timedelta(days=_PENDING_DAYS_AGO)
+    db_session.add(before)
+    await db_session.commit()
+    await _arc(db_session, user_id, days_ago=_COMPLETE_ARC_DAYS)
+
+    resp = await async_client.post(_RELAUNCH_URL, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    after = await _progress(db_session, user_id)
+    assert after.cycle_number == _CYCLE
+    assert after.past_cycle_anchors == held_anchors
+    assert after.current_stage == 1
+    assert after.pending_pass_starts_on is None
+    original, arrived, relaunched = await _passes(db_session, user_id)
+    assert original.ended_on == _today() - timedelta(days=_PENDING_DAYS_AGO + 1)
+    assert arrived.origin == PassOrigin.RESCAFFOLD
+    assert arrived.started_on == _today() - timedelta(days=_PENDING_DAYS_AGO)
+    assert arrived.ended_on == _today() - timedelta(days=1)
+    assert relaunched.origin == PassOrigin.METTA_RETURN
+    assert relaunched.started_on == _today()
 
 
 @pytest.mark.asyncio
