@@ -20,6 +20,10 @@
 
 [Green's Core Task: Find a Group to Practice Belonging With](#greens-core-task-find-a-group-to-practice-belonging-with)
 
+[Belonging in Practice: Help Yourself Fit In](#belonging-in-practice-help-yourself-fit-in)
+
+[What Belonging Can Feel Like, and What to Beware Of](#what-belonging-can-feel-like-and-what-to-beware-of)
+
 [The Default Habit of Green: Active Recovery](#the-default-habit-of-green-active-recovery)
 
 [Why Active Recovery is Essential for Shadow Work](#why-active-recovery-is-essential-for-shadow-work)

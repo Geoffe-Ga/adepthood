@@ -902,7 +902,7 @@ async def test_begin_again_second_loop_increments_to_cycle_3(
 # ── GET /stages/correspondence (#2665) ─────────────────────────────────
 
 _CORRESPONDENCE_PATH = "/stages/correspondence"
-_PINNED_CONTENT_SHA = "1dda3e75b28958ce87bf0fa5489513cac1fc0c4d"  # pragma: allowlist secret
+_PINNED_CONTENT_SHA = "14c5f400adfcfb2efee6b06c1b357eebb803956d"  # pragma: allowlist secret
 _ARTIFACT_FILE = (
     Path(__file__).resolve().parents[1] / "src" / "curriculum" / "stage_correspondence.json"
 )
