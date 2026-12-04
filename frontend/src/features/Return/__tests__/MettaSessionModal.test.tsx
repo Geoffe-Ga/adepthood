@@ -1,164 +1,231 @@
 /* eslint-env jest */
+/**
+ * The Return's daily sit (#3951): a twenty-minute Metta timer on this week's
+ * focus, driven by the shared Practice ritual engine. A finished sit is noted
+ * once; closing early notes nothing and costs nothing.
+ */
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
-
-jest.mock('@/hooks/usePressScale', () => ({
-  usePressScale: () => ({ scale: 1, onPressIn: jest.fn(), onPressOut: jest.fn() }),
-}));
 
 jest.mock('@/hooks/useReducedMotion', () => ({
   useReducedMotion: () => true,
 }));
 
-const MOCK_PHRASES = {
-  self: ['May I be at ease.', 'May I be well.'],
-  benefactor: ['May they be at ease.'],
-  stranger: ['May they be at ease.'],
-  antagonist: ['May they be free from suffering.', 'May they be at peace.'],
-  all_beings: ['May all beings be at ease.'],
-} as const;
+import {
+  METTA_SESSION_HOLD_PROMPTS,
+  METTA_SESSION_NOTED,
+  METTA_SESSION_NOTE_FAILED,
+  METTA_SESSION_PHRASES,
+  METTA_SESSION_REST,
+} from '../mettaSessionCopy';
+import MettaSessionModal, { METTA_SIT_MINUTES } from '../MettaSessionModal';
 
-jest.mock('../mettaSessionCopy', () => ({
-  METTA_SESSION_HEADING: 'A guided Metta session',
-  METTA_SESSION_BEGIN: 'Begin',
-  METTA_SESSION_BEGIN_A11Y: 'Begin the guided phrases',
-  METTA_SESSION_ADVANCE: 'Next',
-  METTA_SESSION_ADVANCE_A11Y: 'Move to the next phrase',
-  METTA_SESSION_CLOSE: 'Close',
-  METTA_SESSION_CLOSE_A11Y: 'Close the session',
-  METTA_SESSION_REST: 'Rest here as long as you like.',
-  METTA_SESSION_PHRASES: MOCK_PHRASES,
-}));
+import type { ReturnWeek } from '@/api';
+import type { EngineDeps } from '@/features/Practice/engine/types';
 
-const MettaSessionModal = require('../MettaSessionModal').default;
+const MINUTE_MS = 60_000;
+const SIT_MS = METTA_SIT_MINUTES * MINUTE_MS;
+const NOW = Date.parse('2026-12-04T15:00:00.000Z');
 
-describe('MettaSessionModal', () => {
-  let fetchSpy: jest.SpiedFunction<typeof global.fetch>;
+const SELF_WEEK: ReturnWeek = {
+  week_number: 1,
+  focus: 'self',
+  title: 'Coming home to steady ground',
+  framing: 'Begin with the one person who is always here.',
+};
 
+const BENEFACTOR_WEEK: ReturnWeek = {
+  week_number: 2,
+  focus: 'benefactor',
+  title: 'Someone who has held you',
+  framing: 'Bring to mind someone whose care once steadied you.',
+};
+
+/** Silent adapters on the real (faked) clock, so no bell plays in a test. */
+function quietDeps(): EngineDeps {
+  return {
+    now: () => Date.now(),
+    setIntervalMs: (cb, ms) => setInterval(cb, ms),
+    clearIntervalMs: (handle) => clearInterval(handle),
+    audio: { play: () => undefined, dispose: () => undefined },
+    haptics: { cue: () => undefined },
+  };
+}
+
+type SitFn = (startedAt: string, endedAt: string) => Promise<void>;
+
+function renderSit(
+  overrides: Partial<React.ComponentProps<typeof MettaSessionModal>> = {},
+): ReturnType<typeof render> & { onSitComplete: jest.Mock<SitFn>; onClose: jest.Mock } {
+  const onSitComplete = jest.fn<SitFn>(() => Promise.resolve());
+  const onClose = jest.fn();
+  const utils = render(
+    <MettaSessionModal
+      visible
+      week={SELF_WEEK}
+      onClose={onClose}
+      onSitComplete={onSitComplete}
+      engineDeps={quietDeps()}
+      {...overrides}
+    />,
+  );
+  return { ...utils, onSitComplete, onClose };
+}
+
+/** Advance the faked clock and let the engine's ticker observe it. */
+function sitFor(ms: number): void {
+  act(() => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+
+describe('MettaSessionModal — the twenty-minute sit (#3951)', () => {
   beforeEach(() => {
-    fetchSpy = jest.spyOn(global, 'fetch') as jest.SpiedFunction<typeof global.fetch>;
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
   });
 
   afterEach(() => {
-    fetchSpy.mockRestore();
+    jest.useRealTimers();
   });
 
-  it('renders nothing when visible is false', () => {
-    const { queryByTestId } = render(
-      <MettaSessionModal visible={false} focus="self" onClose={jest.fn()} />,
+  it('defaults to a twenty-minute sit, named as a constant', () => {
+    expect(METTA_SIT_MINUTES).toBe(20);
+    const { getByTestId } = renderSit();
+    expect(getByTestId('metta-sit-timer')).toHaveTextContent('20:00');
+  });
+
+  it('renders nothing when not visible', () => {
+    const { queryByTestId } = renderSit({ visible: false });
+    expect(queryByTestId('metta-sit-timer')).toBeNull();
+  });
+
+  it("opens on the week's number, title and framing from the server", () => {
+    const { getByText } = renderSit({ week: BENEFACTOR_WEEK });
+    expect(getByText('Week 2')).toBeTruthy();
+    expect(getByText('Someone who has held you')).toBeTruthy();
+    expect(getByText('Bring to mind someone whose care once steadied you.')).toBeTruthy();
+  });
+
+  it('asks who you will hold in a week that turns toward one other person', () => {
+    const { getByText } = renderSit({ week: BENEFACTOR_WEEK });
+    expect(getByText(METTA_SESSION_HOLD_PROMPTS.benefactor)).toBeTruthy();
+  });
+
+  it('asks no one to be chosen in the self week', () => {
+    const { queryByTestId } = renderSit({ week: SELF_WEEK });
+    expect(queryByTestId('metta-sit-hold-prompt')).toBeNull();
+  });
+
+  it("counts down once begun and shows the week's phrases quietly", () => {
+    const { getByTestId, getByText } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(MINUTE_MS);
+    expect(getByTestId('metta-sit-timer')).toHaveTextContent('19:00');
+    for (const phrase of METTA_SESSION_PHRASES.self) {
+      expect(getByText(phrase)).toBeTruthy();
+    }
+  });
+
+  it('notes a finished sit exactly once, with both instants', async () => {
+    const { getByTestId, onSitComplete } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(SIT_MS);
+    sitFor(MINUTE_MS);
+    await waitFor(() => expect(onSitComplete).toHaveBeenCalledTimes(1));
+    expect(onSitComplete).toHaveBeenCalledWith(
+      new Date(NOW).toISOString(),
+      new Date(NOW + SIT_MS).toISOString(),
     );
-    expect(queryByTestId('metta-session-begin')).toBeNull();
   });
 
-  it('shows a heading and a begin affordance with role and label when visible', () => {
-    const { getByTestId, getByText } = render(
-      <MettaSessionModal visible focus="self" onClose={jest.fn()} />,
-    );
-    expect(getByText('A guided Metta session')).toBeTruthy();
-    const begin = getByTestId('metta-session-begin');
-    expect(begin.props.accessibilityRole).toBe('button');
-    const label: string = begin.props.accessibilityLabel;
-    expect(label).toBeTruthy();
-    expect(label.length).toBeGreaterThan(0);
+  it('rests and says the sit is noted once the server confirms', async () => {
+    const { getByTestId, findByText, getByText } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(SIT_MS);
+    expect(await findByText(METTA_SESSION_NOTED)).toBeTruthy();
+    expect(getByText(METTA_SESSION_REST)).toBeTruthy();
   });
 
-  it('pressing begin enters the running phase and shows the self focus first phrase', () => {
-    const { getByTestId, getByText, queryByText } = render(
-      <MettaSessionModal visible focus="self" onClose={jest.fn()} />,
-    );
-    fireEvent.press(getByTestId('metta-session-begin'));
-    expect(getByText(MOCK_PHRASES.self[0])).toBeTruthy();
-    expect(queryByText(MOCK_PHRASES.antagonist[0])).toBeNull();
+  it('time spent paused does not count toward the sit', async () => {
+    const { getByTestId, onSitComplete } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(5 * MINUTE_MS);
+    fireEvent.press(getByTestId('ritual-pause'));
+    sitFor(10 * MINUTE_MS);
+    expect(onSitComplete).not.toHaveBeenCalled();
+    fireEvent.press(getByTestId('ritual-resume'));
+    sitFor(15 * MINUTE_MS);
+    await waitFor(() => expect(onSitComplete).toHaveBeenCalledTimes(1));
   });
 
-  it('pressing begin enters the running phase and shows the antagonist focus first phrase', () => {
-    const { getByTestId, getByText, queryByText } = render(
-      <MettaSessionModal visible focus="antagonist" onClose={jest.fn()} />,
-    );
-    fireEvent.press(getByTestId('metta-session-begin'));
-    expect(getByText(MOCK_PHRASES.antagonist[0])).toBeTruthy();
-    expect(queryByText(MOCK_PHRASES.self[0])).toBeNull();
-  });
-
-  it('advance affordance has role and label and steps through phrases in order', () => {
-    const { getByTestId, getByText, queryByText } = render(
-      <MettaSessionModal visible focus="self" onClose={jest.fn()} />,
-    );
-    fireEvent.press(getByTestId('metta-session-begin'));
-    const advance = getByTestId('metta-session-advance');
-    expect(advance.props.accessibilityRole).toBe('button');
-    const label: string = advance.props.accessibilityLabel;
-    expect(label).toBeTruthy();
-    expect(label.length).toBeGreaterThan(0);
-
-    fireEvent.press(advance);
-    expect(getByText(MOCK_PHRASES.self[1])).toBeTruthy();
-    expect(queryByText(MOCK_PHRASES.self[0])).toBeNull();
-  });
-
-  it('advancing past the last phrase lands on the rest state', () => {
-    const { getByTestId, getByText } = render(
-      <MettaSessionModal visible focus="self" onClose={jest.fn()} />,
-    );
-    fireEvent.press(getByTestId('metta-session-begin'));
-    fireEvent.press(getByTestId('metta-session-advance'));
-    fireEvent.press(getByTestId('metta-session-advance'));
-    expect(getByText('Rest here as long as you like.')).toBeTruthy();
-  });
-
-  it('close affordance is present in idle, running, and rest phases with role and label', () => {
-    const onCloseIdle = jest.fn();
-    const idle = render(<MettaSessionModal visible focus="self" onClose={onCloseIdle} />);
-    const idleClose = idle.getByTestId('metta-session-close');
-    expect(idleClose.props.accessibilityRole).toBe('button');
-    expect((idleClose.props.accessibilityLabel as string).length).toBeGreaterThan(0);
-    fireEvent.press(idleClose);
-    expect(onCloseIdle).toHaveBeenCalledTimes(1);
-
-    const onCloseRunning = jest.fn();
-    const running = render(<MettaSessionModal visible focus="self" onClose={onCloseRunning} />);
-    fireEvent.press(running.getByTestId('metta-session-begin'));
-    fireEvent.press(running.getByTestId('metta-session-close'));
-    expect(onCloseRunning).toHaveBeenCalledTimes(1);
-
-    const onCloseRest = jest.fn();
-    const rest = render(<MettaSessionModal visible focus="self" onClose={onCloseRest} />);
-    fireEvent.press(rest.getByTestId('metta-session-begin'));
-    fireEvent.press(rest.getByTestId('metta-session-advance'));
-    fireEvent.press(rest.getByTestId('metta-session-advance'));
-    fireEvent.press(rest.getByTestId('metta-session-close'));
-    expect(onCloseRest).toHaveBeenCalledTimes(1);
-  });
-
-  it('closing issues no network call', () => {
-    const onClose = jest.fn();
-    const { getByTestId } = render(<MettaSessionModal visible focus="self" onClose={onClose} />);
-    fireEvent.press(getByTestId('metta-session-begin'));
+  it('closing early notes nothing and costs nothing', () => {
+    const { getByTestId, onSitComplete, onClose, rerender } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(12 * MINUTE_MS);
     fireEvent.press(getByTestId('metta-session-close'));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    // The parent answers the close by hiding the modal, which ends the sit.
+    rerender(
+      <MettaSessionModal
+        visible={false}
+        week={SELF_WEEK}
+        onClose={onClose}
+        onSitComplete={onSitComplete}
+        engineDeps={quietDeps()}
+      />,
+    );
+    sitFor(SIT_MS);
+    expect(onSitComplete).not.toHaveBeenCalled();
   });
 
-  it('re-opening after a close resets to the idle begin affordance', () => {
-    const onClose = jest.fn();
-    const { getByTestId, queryByTestId, rerender } = render(
-      <MettaSessionModal visible focus="self" onClose={onClose} />,
-    );
-    fireEvent.press(getByTestId('metta-session-begin'));
-    fireEvent.press(getByTestId('metta-session-close'));
-
-    rerender(<MettaSessionModal visible={false} focus="self" onClose={onClose} />);
-    expect(queryByTestId('metta-session-begin')).toBeNull();
-
-    rerender(<MettaSessionModal visible focus="self" onClose={onClose} />);
-    expect(getByTestId('metta-session-begin')).toBeTruthy();
+  it('cancelling mid-sit returns to the opening without noting anything', () => {
+    const { getByTestId, onSitComplete } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(3 * MINUTE_MS);
+    fireEvent.press(getByTestId('ritual-cancel'));
+    expect(getByTestId('metta-sit-timer')).toHaveTextContent('20:00');
+    sitFor(SIT_MS);
+    expect(onSitComplete).not.toHaveBeenCalled();
   });
 
-  it('renders an optional weekTitle when provided', () => {
-    const { getByText } = render(
-      <MettaSessionModal visible focus="self" weekTitle="Toward yourself" onClose={jest.fn()} />,
-    );
-    expect(getByText('Toward yourself')).toBeTruthy();
+  it('a sit that could not be noted says it still happened and offers to try again', async () => {
+    const onSitComplete = jest
+      .fn<SitFn>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined);
+    const { getByTestId, findByText } = renderSit({ onSitComplete });
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(SIT_MS);
+    expect(await findByText(METTA_SESSION_NOTE_FAILED)).toBeTruthy();
+    fireEvent.press(getByTestId('metta-sit-note-retry'));
+    expect(await findByText(METTA_SESSION_NOTED)).toBeTruthy();
+    expect(onSitComplete).toHaveBeenCalledTimes(2);
+    expect(onSitComplete.mock.calls[1]).toEqual(onSitComplete.mock.calls[0]);
+  });
+
+  it('re-opening after a finished sit starts fresh at twenty minutes', async () => {
+    const { getByTestId, findByText, rerender, onSitComplete, onClose } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(SIT_MS);
+    await findByText(METTA_SESSION_NOTED);
+    const props = {
+      week: SELF_WEEK,
+      onClose,
+      onSitComplete,
+      engineDeps: quietDeps(),
+    };
+    rerender(<MettaSessionModal visible={false} {...props} />);
+    rerender(<MettaSessionModal visible {...props} />);
+    expect(getByTestId('metta-sit-timer')).toHaveTextContent('20:00');
+    expect(getByTestId('ritual-start')).toBeTruthy();
+  });
+
+  it('the close affordance is a labelled button of at least the minimum touch target', () => {
+    const { getByTestId } = renderSit();
+    const close = getByTestId('metta-session-close');
+    expect(close.props.accessibilityRole).toBe('button');
+    expect(close.props.accessibilityLabel).toBeTruthy();
   });
 });

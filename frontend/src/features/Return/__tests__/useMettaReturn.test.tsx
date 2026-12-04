@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import type { MettaReturnState, ReleasedHabit, ReturnArc, ReturnWeek } from '@/api';
 import type * as UserScope from '@/storage/userScope';
+import type * as DateUtils from '@/utils/dateUtils';
 
 // Construct a fixture credential from explicit non-secret claims, never a stored token.
 const mockToken = [
@@ -11,7 +12,9 @@ const mockToken = [
   Buffer.from(JSON.stringify({ sub: '1', exp: 4102444800 })).toString('base64url'),
   'test-signature',
 ].join('.');
-jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ token: mockToken }) }));
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({ token: mockToken, userTimezone: 'Pacific/Kiritimati' }),
+}));
 jest.mock('@/storage/userScope', () => ({
   ...jest.requireActual<typeof UserScope>('@/storage/userScope'),
   getActiveUser: () => 1,
@@ -61,6 +64,9 @@ const mockRelease = jest.fn() as jest.MockedFunction<
 const mockRecommit = jest.fn() as jest.MockedFunction<
   (_habitIds: number[], _token?: string) => Promise<ReleasedHabit[]>
 >;
+const mockSit = jest.fn() as jest.MockedFunction<
+  (_startedAt: string, _endedAt: string, _token?: string) => Promise<ReturnArc>
+>;
 
 jest.mock('@/api', () => {
   const actual = jest.requireActual('@/api') as Record<string, unknown>;
@@ -77,6 +83,7 @@ jest.mock('@/api', () => {
       release: (...a: unknown[]) => (mockRelease as unknown as (...x: unknown[]) => unknown)(...a),
       recommit: (...a: unknown[]) =>
         (mockRecommit as unknown as (...x: unknown[]) => unknown)(...a),
+      sit: (...a: unknown[]) => (mockSit as unknown as (...x: unknown[]) => unknown)(...a),
     },
   };
 });
@@ -96,6 +103,7 @@ jest.mock('@/storage/returnOfferStorage', () => ({
 }));
 
 const { useMettaReturn } = require('../useMettaReturn');
+const { todayInUserTZ } = require('@/utils/dateUtils') as typeof DateUtils;
 
 function week(overrides: Partial<ReturnWeek> = {}): ReturnWeek {
   return {
@@ -303,6 +311,60 @@ describe('useMettaReturn', () => {
 
     expect(mockPause).toHaveBeenCalledTimes(1);
     expect(result.current.arc?.paused).toBe(false);
+  });
+
+  it('recordSit notes the sit and marks today on the arc (#3951)', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    mockSit.mockResolvedValue(arc({ last_sat_on: '2026-12-04' }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await result.current.recordSit('2026-12-04T15:00:00.000Z', '2026-12-04T15:20:00.000Z');
+    });
+
+    expect(mockSit).toHaveBeenCalledWith(
+      '2026-12-04T15:00:00.000Z',
+      '2026-12-04T15:20:00.000Z',
+      expect.any(String),
+    );
+    expect(result.current.arc?.last_sat_on).toBe('2026-12-04');
+  });
+
+  it("satToday reads the arc's last sit against today in the user's own zone", async () => {
+    const today = todayInUserTZ('Pacific/Kiritimati');
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ last_sat_on: today }) }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.satToday).toBe(true));
+  });
+
+  it('satToday is false on a day not yet sat, and before any sit at all', async () => {
+    mockState.mockResolvedValue(
+      stateResult({ eligible: true, arc: arc({ last_sat_on: '2001-01-01' }) }),
+    );
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+    expect(result.current.satToday).toBe(false);
+
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    const fresh = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(fresh.result.current.arc).not.toBeNull());
+    expect(fresh.result.current.satToday).toBe(false);
+  });
+
+  it('recordSit surfaces a failed note and leaves the arc unmarked', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    mockSit.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(
+        result.current.recordSit('2026-12-04T15:00:00.000Z', '2026-12-04T15:20:00.000Z'),
+      ).rejects.toThrow('offline');
+    });
+
+    expect(result.current.arc?.last_sat_on ?? null).toBeNull();
   });
 
   it('resume calls the API and updates arc.paused', async () => {

@@ -1,13 +1,20 @@
 /**
  * ``ReturnArcCard`` — the active Return arc: this week's focus, a five-segment
- * progress indicator, and the pause/resume/leave affordances. The person can
+ * progress indicator, today's twenty-minute sit (with a gentle check once it
+ * is done, #3951), and the pause/resume/leave affordances. The person can
  * rest (pause), continue (resume), or set the arc down (leave) at any time with
  * no penalty. Presentational + reduced-motion-safe; tokens only.
  */
 import React, { useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import { METTA_SESSION_BEGIN, METTA_SESSION_BEGIN_A11Y } from './mettaSessionCopy';
+import {
+  METTA_SESSION_BEGIN,
+  METTA_SESSION_BEGIN_A11Y,
+  METTA_SESSION_SAT_TODAY,
+  METTA_SESSION_SIT_AGAIN,
+  METTA_SESSION_SIT_AGAIN_A11Y,
+} from './mettaSessionCopy';
 import MettaSessionModal from './MettaSessionModal';
 import {
   RETURN_ARC_LEAVE,
@@ -19,6 +26,7 @@ import {
 } from './returnCopy';
 
 import type { ReturnArc, ReturnWeek } from '@/api';
+import { decorativeHidden } from '@/components/a11yHidden';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -46,11 +54,23 @@ export interface ReturnArcCardProps {
   onPause: () => void;
   onResume: () => void;
   onLeave: () => void;
+  /** Note one finished daily sit (#3951); rejects when the note could not be made. */
+  onSit: (_startedAt: string, _endedAt: string) => Promise<void>;
+  /** Whether today's sit is already noted — a gentle check, never a streak. */
+  satToday?: boolean;
 }
 
 /** The current week's focus copy, guarding against an out-of-range week. */
 function currentWeek(weeks: ReturnWeek[], week: number): ReturnWeek | undefined {
   return weeks[week - 1];
+}
+
+/**
+ * The week the sit opens on: the server's copy for it, or — if the week list
+ * has not arrived — the arc's own week and focus with no title to show.
+ */
+function sitWeek(focusWeek: ReturnWeek | undefined, arc: ReturnArc): ReturnWeek {
+  return focusWeek ?? { week_number: arc.week, focus: arc.focus, title: '', framing: '' };
 }
 
 interface PressHandlers {
@@ -105,18 +125,38 @@ function RestToggle({
   );
 }
 
-/** The begin-a-session affordance: opens the optional guided Metta practice. */
-function BeginSessionButton({ onPress }: { onPress: () => void }): React.JSX.Element {
+/** Begin today's sit — or, on a day already sat, sit again. */
+function BeginSessionButton({
+  satToday,
+  onPress,
+}: {
+  satToday: boolean;
+  onPress: () => void;
+}): React.JSX.Element {
   return (
     <TouchableOpacity
       style={styles.action}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={METTA_SESSION_BEGIN_A11Y}
+      accessibilityLabel={satToday ? METTA_SESSION_SIT_AGAIN_A11Y : METTA_SESSION_BEGIN_A11Y}
       testID="return-arc-begin-session"
     >
-      <Text style={styles.actionText}>{METTA_SESSION_BEGIN}</Text>
+      <Text style={styles.actionText}>
+        {satToday ? METTA_SESSION_SIT_AGAIN : METTA_SESSION_BEGIN}
+      </Text>
     </TouchableOpacity>
+  );
+}
+
+/** The quiet mark for a day already sat: a check and a few words, no count. */
+function SatTodayMark(): React.JSX.Element {
+  return (
+    <View style={styles.satToday} testID="return-arc-sat-today">
+      <Text style={styles.satTodayCheck} {...decorativeHidden()}>
+        ✓
+      </Text>
+      <Text style={styles.satTodayText}>{METTA_SESSION_SAT_TODAY}</Text>
+    </View>
   );
 }
 
@@ -126,6 +166,8 @@ function ReturnArcCard({
   onPause,
   onResume,
   onLeave,
+  onSit,
+  satToday = false,
 }: ReturnArcCardProps): React.JSX.Element {
   const press = usePressScale(useReducedMotion());
   const focusWeek = currentWeek(weeks, arc.week);
@@ -140,8 +182,9 @@ function ReturnArcCard({
           </>
         ) : null}
         <WeekSegments week={arc.week} />
+        {satToday ? <SatTodayMark /> : null}
         <View style={styles.actions}>
-          <BeginSessionButton onPress={() => setSessionOpen(true)} />
+          <BeginSessionButton satToday={satToday} onPress={() => setSessionOpen(true)} />
           <RestToggle paused={arc.paused} onPause={onPause} onResume={onResume} press={press} />
           <TouchableOpacity
             style={styles.leave}
@@ -156,9 +199,9 @@ function ReturnArcCard({
       </View>
       <MettaSessionModal
         visible={sessionOpen}
-        focus={arc.focus}
-        weekTitle={focusWeek?.title}
+        week={sitWeek(focusWeek, arc)}
         onClose={() => setSessionOpen(false)}
+        onSitComplete={onSit}
       />
     </Animated.View>
   );
@@ -198,6 +241,20 @@ const styles = StyleSheet.create({
   segmentEmpty: {
     backgroundColor: colors.paper.inkSoft,
     opacity: 0.25,
+  },
+  satToday: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing(1.5),
+    gap: spacing(0.75),
+  },
+  satTodayCheck: {
+    ...editorialType.action,
+    color: colors.tier.clear,
+  },
+  satTodayText: {
+    ...editorialType.marginNote,
+    color: colors.paper.inkSoft,
   },
   actions: {
     flexDirection: 'row',

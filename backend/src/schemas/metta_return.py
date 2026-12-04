@@ -9,9 +9,9 @@ enumeration.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from bounds import RowIdField
 
@@ -50,6 +50,22 @@ class ReturnArcResponse(BaseModel):
     week: int
     focus: str
     complete: bool
+    # The local day of the arc's latest finished daily sit, or None before the
+    # first (#3951). A day, not a streak: the client compares it with today.
+    last_sat_on: date | None = None
+
+
+class RecordSitRequest(BaseModel):
+    """A finished daily Metta sit: when it began and ended, both timezone-aware.
+
+    The server derives the minutes and the local day from these instants rather
+    than trusting a client-sent duration.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
 
 
 class ReleaseHabitsRequest(BaseModel):

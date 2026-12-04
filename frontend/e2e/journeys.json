@@ -2284,6 +2284,24 @@
     "coveredBy": "frontend/e2e/return-recover-habit.browser.e2e.test.ts"
   },
   {
+    "id": "return.sit-the-daily-metta",
+    "description": "A person in a Return arc opens today's sit from the arc card on the Journal's Prompts shelf and sits twenty minutes of loving-kindness on the week's focus (#3951). The sit runs on the shared Practice ritual engine (no second timer): it opens on the week's number, title and framing from GET /metta-return, asks 'who will you hold this week?' only in the three weeks that turn toward one other person (owner decision '20 min, classic foci', sheet 2026-12-03-return-mode), and shows the week's phrases quietly under the running timer. A sit that runs its full length is posted once to POST /metta-return/arc/sit with both instants; the server files it on the user-local day of ended_at, one row per arc and day, and returns the arc with last_sat_on, which the card reads against today in the user's zone to show a gentle check and a 'Sit again' label -- never a count or a streak. Closing or cancelling early posts nothing. The covering browser spec runs the page on Playwright's clock, installed well behind real time so the fast-forwarded ended_at never lands in the server's future; it begins the arc over the wire (beginning a Return from the Journal entry is return.begin-a-return-from-the-journal-entry), asserts 20:00, the week-1 copy and no hold prompt, 19:00 with the phrases after a minute, the 200 sit POST spanning at least twenty minutes, the noted line, the card's check and 'Sit again', and last_sat_on on the server; a second arm closes at 08:00, fast-forwards past the would-be end and asserts no sit POST, a fresh 20:00 on reopening and last_sat_on still null. Screenshots of the card and the sit at 1280 and 390 pixels are the pixel check, and the phone sit is asserted to fit the viewport. Week 2-4 prompts, pause accounting, retry after a failed note and the re-open reset have focused Jest coverage; the route's validation, timezone filing and idempotence have backend coverage.",
+    "crosses": {
+      "screen": "frontend/src/features/Return/MettaSessionModal.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/sit"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "mettareturnsit"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-daily-sit.browser.e2e.test.ts"
+  },
+  {
     "id": "return.let-go-survives-same-account-renewal",
     "description": "A person begins a Return from the Journal shelf's offer card and is asked which habits to set down; while they are choosing, the app's own proactive timer renews the same account's token (#3374). Before the fix the let-go card's visibility reset on every credential rotation, because the Return hook mints a new staleness fence per token, so the renewal unmounted the card mid-choice and the active-arc card offered no way back. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses a habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the half-made choice survive the renewal (Release stays live), that the release then leaves with the renewed bearer and exactly the chosen habit id and is recorded on the server, and that Keep them all still closes the moment without a release. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px, normal and doubled card text, are written to e2e/artifacts/return-letgo-renewal-3374.",
     "crosses": {
