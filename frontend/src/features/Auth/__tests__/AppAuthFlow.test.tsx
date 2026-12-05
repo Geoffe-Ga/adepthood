@@ -126,6 +126,13 @@ jest.mock('@/features/Practice/screens/PracticeDetailScreen', () => {
   const Stub = () => <Text>PracticeDetailScreen</Text>;
   return { PracticeDetailScreen: Stub, default: Stub };
 });
+// #3973: the Return's week of Practice details reads ``route.params.week``;
+// stub it like the practice detail screen above.
+jest.mock('@/features/Return/ReturnPracticeDetailScreen', () => {
+  const { Text } = require('react-native');
+  const Stub = () => <Text>ReturnPracticeDetailScreen</Text>;
+  return { __esModule: true, default: Stub };
+});
 // #2898: RootStack mounts the feedback composer as a sibling of ``Tabs``; it
 // reads its route and the navigation state, which the navigator stub above
 // does not provide -- stub it like the other route-reading screens.

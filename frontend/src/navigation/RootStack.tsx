@@ -14,6 +14,7 @@ import { CreatePracticeWizard } from '../features/Practice/screens/CreatePractic
 import { PracticeCatalogScreen } from '../features/Practice/screens/PracticeCatalogScreen';
 import { PracticeDetailScreen } from '../features/Practice/screens/PracticeDetailScreen';
 import SharePreviewScreen from '../features/Practice/screens/SharePreviewScreen';
+import ReturnPracticeDetailScreen from '../features/Return/ReturnPracticeDetailScreen';
 import SeedCorpusScreen from '../features/Seed/SeedCorpusScreen';
 import ApiKeySettingsScreen from '../features/Settings/ApiKeySettingsScreen';
 import CorpusConsentScreen from '../features/Settings/CorpusConsentScreen';
@@ -36,7 +37,7 @@ import type { RootTabParamList } from './BottomTabs';
 import BottomTabs from './BottomTabs';
 import { NAV_SCREEN_OPTIONS } from './navScreenOptions';
 
-import type { JournalClassification, ReflectionLevel } from '@/api';
+import type { JournalClassification, ReflectionLevel, ReturnWeek } from '@/api';
 import type { ModeConfig } from '@/features/Practice/engine/types';
 
 export interface CreatePracticePrefill {
@@ -74,6 +75,8 @@ export type RootStackParamList = {
   VaultActivation: undefined;
   SharePreview: { token: string };
   PracticeDetail: { practiceId: number; assignError?: string };
+  /** Practice details for this week of a running Return (#3973). */
+  ReturnPracticeDetail: { week: ReturnWeek };
   /** The Map's Progress screen (#3528): a place, not a query. */
   Progress: undefined;
   CreatePractice: { prefill?: CreatePracticePrefill } | undefined;
@@ -300,6 +303,11 @@ const PracticeScreens = (): React.JSX.Element => (
     <Stack.Screen
       name="PracticeDetail"
       component={PracticeDetailScreen}
+      options={{ title: 'Practice' }}
+    />
+    <Stack.Screen
+      name="ReturnPracticeDetail"
+      component={ReturnPracticeDetailScreen}
       options={{ title: 'Practice' }}
     />
     <Stack.Screen

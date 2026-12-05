@@ -104,7 +104,9 @@ import PracticeCatalogSwitcher, {
   type PracticeTab,
 } from '@/features/Practice/components/PracticeCatalogSwitcher';
 import PracticeDetailSheet from '@/features/Practice/components/PracticeDetailSheet';
-import PracticeDrawer from '@/features/Practice/components/PracticeDrawer';
+import PracticeDrawer, {
+  ReturnPracticeDrawer,
+} from '@/features/Practice/components/PracticeDrawer';
 import PracticeHabitConnection from '@/features/Practice/components/PracticeHabitConnection';
 import {
   PracticeHabitSessionControls,
@@ -121,6 +123,10 @@ import {
 } from '@/features/Practice/hooks/useDetailOverlay';
 import { useWeeklyProgress } from '@/features/Practice/hooks/useWeeklyProgress';
 import PracticeCatalogList from '@/features/Practice/screens/PracticeCatalogList';
+import ReturnPracticePlayer, {
+  type ReturnPracticePlayerProps,
+} from '@/features/Return/ReturnPracticePlayer';
+import { useReturnPractice } from '@/features/Return/useReturnPractice';
 import { useTabCrossFade } from '@/hooks/useTabCrossFade';
 import { useThresholdFade } from '@/hooks/useThresholdFade';
 import { useAppRoute } from '@/navigation/hooks';
@@ -250,7 +256,6 @@ interface PracticeScreenModel extends PracticeTabsState {
   openConfigurator: () => void;
   drawer: ScreenDrawerState;
   hasActivePractice: boolean;
-  topInset: number;
   status: RitualStatus;
   setStatus: (_next: RitualStatus) => void;
   showSwitcher: boolean;
@@ -290,7 +295,6 @@ function usePracticeScreenModel(): PracticeScreenModel {
   useFocusRefresh(active.refresh);
   const drawer = useScreenDrawer('Practice');
   const sessionRef = useRef<ActiveRitualSessionHandle>(null);
-  const insets = useSafeAreaInsets();
   const tabs = usePracticeTabs(active.refresh);
   const detail = useDetailOverlay(tabs.tab, tabs.onCatalogActivated, active.refresh);
   const logSheet = useLogSheet();
@@ -321,7 +325,6 @@ function usePracticeScreenModel(): PracticeScreenModel {
     openConfigurator,
     drawer,
     hasActivePractice,
-    topInset: insets.top,
     status,
     setStatus,
     showSwitcher: status !== 'running' && status !== 'paused',
@@ -335,9 +338,81 @@ interface PracticeScreenProps {
   habitBindings?: PracticeHabitBindings;
 }
 
-const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.Element => {
-  const s = usePracticeScreenModel();
+/**
+ * The Practice tab: the person's own practice, or — while a Return runs —
+ * this week's metta in its place (#3973). The choice waits on the Return's
+ * first read, so the tab never flashes the practice the Return replaces; the
+ * person's own practice is untouched throughout and is back once the arc ends.
+ */
+const PracticeScreen = (props: PracticeScreenProps = {}): React.JSX.Element => {
+  const ret = useReturnPractice();
+  if (!ret.loaded) {
+    return (
+      <PracticeShell>
+        <LoadingView />
+      </PracticeShell>
+    );
+  }
+  if (ret.arc !== null && ret.week !== null) {
+    return (
+      <ReturnPracticeScreen
+        arc={ret.arc}
+        week={ret.week}
+        satToday={ret.satToday}
+        onSitComplete={ret.recordSit}
+      />
+    );
+  }
+  return <OwnPracticeScreen {...props} />;
+};
+
+/**
+ * The screen shell: the umber ground under the top inset, and the light
+ * overlay the threshold fade dissolves on focus over all of it.
+ */
+const PracticeShell = ({ children }: { children: React.ReactNode }): React.JSX.Element => {
   const { overlayOpacity } = useThresholdFade();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top }]} testID="practice-screen-safe-area">
+      {children}
+      {/* top: -insets.top extends the fade up over the safe-area strip the
+          shell pads for, so the whole ground dims together on focus. */}
+      <Animated.View
+        style={[styles.groundFade, { opacity: overlayOpacity, top: -insets.top }]}
+        pointerEvents="none"
+        testID="practice-ground-fade"
+      />
+    </View>
+  );
+};
+
+/**
+ * This week of a running Return in the player (#3973), with a drawer that
+ * opens its details. No tab switcher: the catalog would change the person's
+ * own practice, which waits untouched until the arc ends.
+ */
+const ReturnPracticeScreen = (props: ReturnPracticePlayerProps): React.JSX.Element => {
+  const drawer = useScreenDrawer('Practice');
+  return (
+    <PracticeShell>
+      <ReturnPracticePlayer {...props} />
+      <ScreenDrawer
+        visible={drawer.isOpen}
+        onClose={drawer.close}
+        screenName="Practice"
+        title="Practice"
+      >
+        <DrawerNavSection currentScreen="Practice" onNavigate={drawer.close} />
+        <ReturnPracticeDrawer week={props.week} onClose={drawer.close} />
+      </ScreenDrawer>
+    </PracticeShell>
+  );
+};
+
+/** The player for the person's own practice, with its catalog and drawer. */
+const OwnPracticeScreen = ({ habitBindings }: PracticeScreenProps): React.JSX.Element => {
+  const s = usePracticeScreenModel();
   const content = (
     <>
       <PracticeStage model={s} />
@@ -362,7 +437,7 @@ const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.
       content
     );
   return (
-    <View style={[styles.screen, { paddingTop: s.topInset }]} testID="practice-screen-safe-area">
+    <PracticeShell>
       {s.showSwitcher && (
         <PracticeCatalogSwitcher
           active={s.tab}
@@ -371,14 +446,7 @@ const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.
         />
       )}
       {connectedContent}
-      {/* top: -s.topInset extends the fade up over the safe-area strip the
-          shell pads for, so the whole ground dims together on focus. */}
-      <Animated.View
-        style={[styles.groundFade, { opacity: overlayOpacity, top: -s.topInset }]}
-        pointerEvents="none"
-        testID="practice-ground-fade"
-      />
-    </View>
+    </PracticeShell>
   );
 };
 

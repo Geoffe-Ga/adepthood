@@ -220,6 +220,48 @@ describe('useMettaReturn', () => {
     expect(result.current.arc).toBeNull();
   });
 
+  describe('loaded — whether the first read has settled (#3973)', () => {
+    it('is false before the read lands and true once it has', async () => {
+      let land: (_state: MettaReturnState) => void = () => undefined;
+      mockState.mockReturnValue(
+        new Promise<MettaReturnState>((resolve) => {
+          land = resolve;
+        }),
+      );
+      const { result } = renderHook(() => useMettaReturn());
+      expect(result.current.loaded).toBe(false);
+      await act(async () => {
+        land(stateResult({ eligible: true, arc: arc() }));
+      });
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      expect(result.current.arc).not.toBeNull();
+    });
+
+    it('settles on a failed read too, so a caller never waits on it forever', async () => {
+      mockState.mockRejectedValue(new Error('network error'));
+      const { result } = renderHook(() => useMettaReturn());
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      expect(result.current.arc).toBeNull();
+    });
+
+    it('is true at once when the read is disabled, since nothing will be read', () => {
+      const { result } = renderHook(() => useMettaReturn({ enabled: false }));
+      expect(result.current.loaded).toBe(true);
+      expect(mockState).not.toHaveBeenCalled();
+    });
+
+    it('stays true through a refresh, so a re-read never flashes a loading state', async () => {
+      const { result, rerender } = renderHook(
+        ({ refreshKey }: { refreshKey: number }) => useMettaReturn({ refreshKey }),
+        { initialProps: { refreshKey: 0 } },
+      );
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      mockState.mockReturnValue(new Promise<MettaReturnState>(() => undefined));
+      rerender({ refreshKey: 1 });
+      expect(result.current.loaded).toBe(true);
+    });
+  });
+
   it('offerVisible is false when the contraction signal is inactive, even if eligible', async () => {
     mockUseContractionSignalActive.mockReturnValue(false);
     mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));

@@ -123,6 +123,14 @@ const SKIPPED_ROUTES: readonly { name: string; reason: string }[] = [
       'screen is opened in vault-dashboard-praxis.browser.e2e.test.ts and pinned by ' +
       'VaultPraxisPageScreen.test.tsx',
   },
+  {
+    name: 'ReturnPracticeDetail',
+    reason:
+      'it opens only from the Practice drawer while a Return arc runs (#3973), which needs ' +
+      'an account seeded into Return eligibility; the walking account has no arc -- the ' +
+      'screen is opened at 1280 and 390 in return-daily-sit.browser.e2e.test.ts and ' +
+      'pinned by ReturnPracticeDetailScreen.test.tsx',
+  },
 ];
 
 /**

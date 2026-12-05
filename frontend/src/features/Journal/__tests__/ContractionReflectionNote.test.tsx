@@ -262,6 +262,7 @@ const mockDismissOffer = jest.fn() as jest.MockedFunction<() => Promise<void>>;
 function returnHook(overrides: Partial<UseMettaReturnResult> = {}): UseMettaReturnResult {
   const noopAsync = (): Promise<void> => Promise.resolve();
   return {
+    loaded: true,
     eligible: true,
     weeks: [...RETURN_WEEKS],
     arc: null,

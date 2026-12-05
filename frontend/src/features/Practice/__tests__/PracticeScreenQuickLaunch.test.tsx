@@ -75,6 +75,18 @@ const mockRootNavigate = jest.fn();
 const mockSessionToken = 'test-token';
 let mockUserTimezone = 'UTC';
 
+// No Return runs here: the tab plays the person's own practice (#3973). The
+// Return's branch has its own suite, PracticeScreenReturn.test.tsx.
+jest.mock('@/features/Return/useReturnPractice', () => ({
+  useReturnPractice: () => ({
+    loaded: true,
+    arc: null,
+    week: null,
+    satToday: false,
+    recordSit: () => Promise.resolve(),
+  }),
+}));
+
 jest.mock('react-native-safe-area-context', () => {
   // Structurally typed rather than `typeof import('react')`: a jest.mock
   // factory may not close over the file's own React import, and the repo bans
