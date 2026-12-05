@@ -504,9 +504,11 @@ const modeBadgeLabel = (mode: string | null | undefined): string =>
 
 interface DetailHeaderProps {
   practice: PracticeItem;
+  /** Overrides the "Stage N" badge for a practice that belongs to no stage. */
+  placeLabel?: string;
 }
 
-const DetailHeader = ({ practice }: DetailHeaderProps): React.JSX.Element => (
+const DetailHeader = ({ practice, placeLabel }: DetailHeaderProps): React.JSX.Element => (
   <View style={styles.headerBlock}>
     <Text style={styles.eyebrow}>PRACTICE</Text>
     <Text style={styles.heading} accessibilityRole="header" testID="practice-detail-name">
@@ -514,7 +516,10 @@ const DetailHeader = ({ practice }: DetailHeaderProps): React.JSX.Element => (
     </Text>
     <View style={styles.metaRow}>
       <BadgeChip label={modeBadgeLabel(practice.mode)} testID="practice-detail-mode-badge" />
-      <BadgeChip label={`Stage ${practice.stage_number}`} testID="practice-detail-stage-badge" />
+      <BadgeChip
+        label={placeLabel ?? `Stage ${practice.stage_number}`}
+        testID="practice-detail-stage-badge"
+      />
       <BadgeChip
         label={formatDuration(practice.default_duration_minutes)}
         testID="practice-detail-duration-badge"
@@ -541,6 +546,18 @@ const DetailBody = ({ practice }: DetailBodyProps): React.JSX.Element => (
     )}
     {practice.mode_config && <ConfigSummary config={practice.mode_config} />}
   </View>
+);
+
+/**
+ * A practice's header and body — name, badges, description, instructions and
+ * configuration — without the catalog's actions. The Return's week (#3973)
+ * shows its practice through this, so it reads exactly as any practice does.
+ */
+export const PracticeSummary = ({ practice, placeLabel }: DetailHeaderProps): React.JSX.Element => (
+  <>
+    <DetailHeader practice={practice} placeLabel={placeLabel} />
+    <DetailBody practice={practice} />
+  </>
 );
 
 interface BodySectionProps {

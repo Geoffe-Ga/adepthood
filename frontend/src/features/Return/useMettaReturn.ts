@@ -30,6 +30,12 @@ import { stageService } from '@/features/Map/services/stageService';
 import { todayInUserTZ } from '@/utils/dateUtils';
 
 export interface UseMettaReturnResult {
+  /**
+   * Whether the first read has finished, landed or failed alike (#3973). A
+   * surface that the Return would replace waits on it instead of flashing what
+   * it replaces; a refresh never moves it back to false.
+   */
+  loaded: boolean;
   eligible: boolean;
   weeks: ReturnWeek[];
   arc: ReturnArc | null;
@@ -294,6 +300,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     loaded.eligible && contractionActive && !loaded.dismissed && loaded.arc === null;
 
   return {
+    loaded: loaded.loaded,
     eligible: loaded.eligible,
     weeks: loaded.weeks,
     arc: loaded.arc,

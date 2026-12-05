@@ -13,15 +13,18 @@ import {
 } from './journalHabitsBrowserSupport';
 
 /**
- * The Return's daily sit (#3951): twenty minutes of loving-kindness on this
- * week's focus, from the active arc's card to a sit the server has noted.
+ * The Return's daily sit (#3951), played where practices play (#3973): from
+ * the Journal card's "Sit today" to the Practice tab, where this week's metta
+ * stands in for the person's own practice, through twenty minutes the server
+ * notes on today, and back to a card that says so.
  *
- * Jest pins the modal against a faked engine clock and a mocked hook, and the
+ * Jest pins the player against a faked engine clock and a mocked hook, and the
  * backend suites pin `POST /metta-return/arc/sit` with an in-process client.
- * Neither knows whether the card's Begin, the shared Practice timer and the
- * route meet on a real account: that the sit the browser times is the one the
- * server files on today, and that the card then says so. That stitch is what
- * this spec is for.
+ * Neither knows whether the card's button, the Practice tab, the shared timer
+ * and the route meet on a real account: that the sit the browser times is the
+ * one the server files on today, that the week's details are where any
+ * practice's are, and that the card then says the day's sit is done. That
+ * stitch is what this spec is for.
  *
  * Twenty real minutes is no test, so the page runs on Playwright's clock. It is
  * installed well behind real time, held still once the sit opens, and run
@@ -32,10 +35,6 @@ import {
  * The arc is begun over the wire: beginning a Return from the Journal entry is
  * its own journey (`journal-return-offer.browser.e2e.test.ts`). Every arrange
  * is read back before the browser leans on it.
- *
- * The sit is taken from the Journal landing, where a running Return's card
- * stands in the greeting hero's place (#3971): the same dark card, greeting
- * and all, naming the Return where the hero names the stage.
  */
 
 const SIT_MINUTES = 20;
@@ -58,10 +57,8 @@ const CREATED = 201;
 const OK = 200;
 const SIT_ROUTE = '/metta-return/arc/sit';
 const PHONE = { width: 390, height: 844 };
-/** The journal's reading measure (`journalLayout.pageMaxWidth`), which the sit never exceeds. */
-const READING_MEASURE = 680;
 
-const artifacts = join(process.cwd(), 'e2e/artifacts/return-3951');
+const artifacts = join(process.cwd(), 'e2e/artifacts/return-3973');
 
 /**
  * Sign up on a clock that starts behind real time, reach the Return, begin an
@@ -94,64 +91,69 @@ async function holdTheClock(page: Page): Promise<void> {
   await page.clock.pauseAt(now + PAUSE_AHEAD_MS);
 }
 
-/** The open sit, scoped so a Practice control elsewhere on the page can never answer. */
-function sit(page: Page): Locator {
-  return page.getByTestId('metta-session-container');
+/** The Return's player on the Practice tab, scoped so no other surface can answer. */
+function player(page: Page): Locator {
+  return page.getByTestId('return-practice-player');
 }
 
-async function shoot(target: Locator, name: string): Promise<void> {
+/** From the Journal card's "Sit today" to the week's practice on the Practice tab. */
+async function sitToday(page: Page): Promise<Locator> {
+  await page.getByTestId('return-arc-card').getByTestId('return-arc-begin-session').click();
+  const sit = player(page);
+  await expect(sit).toBeVisible();
+  // The tab arrives through its threshold fade; let it settle on the umber ground.
+  await expect(page.getByTestId('practice-ground-fade')).toHaveCSS('opacity', '0');
+  return sit;
+}
+
+/** Back to the Journal through the Practice drawer, as a person would. */
+async function backToJournal(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Open Practice menu' }).click();
+  await page.getByRole('dialog').getByTestId('drawer-nav-Journal').click();
+  await expect(page.getByTestId('return-arc-card')).toBeVisible();
+}
+
+async function shoot(target: Locator | Page, name: string): Promise<void> {
   mkdirSync(artifacts, { recursive: true });
   await target.screenshot({ path: join(artifacts, name), animations: 'disabled' });
 }
 
-test("a full sit is timed, noted on today, and the card says today's sit is done", async ({
+test('a full sit on the Practice tab is timed, noted on today, and the card says so', async ({
   page,
 }) => {
   const token = await beginAnArc(page, 'return-sit');
   const card = page.getByTestId('return-arc-card');
-  await expect(card).toBeVisible();
-  // One card: the greeting, and the Return named where the stage would be.
-  await expect(card.getByRole('heading')).toHaveText(/^Good (morning|afternoon|evening)$/);
   await expect(card.getByText('The Return · Week 1 of 5', { exact: true })).toBeVisible();
-  await expect(card.getByText('Coming home to steady ground')).toBeVisible();
   await expect(page.getByTestId('return-arc-sat-today')).toHaveCount(0);
-  await expect(page.getByTestId('return-arc-begin-session')).toHaveText('Sit today');
-  await shoot(card, 'card-not-yet-sat-1280.png');
+  await expect(card.getByTestId('return-arc-begin-session')).toHaveText('Sit today');
 
-  await page.getByTestId('return-arc-begin-session').click();
-  const opening = sit(page);
-  await expect(opening.getByTestId('metta-sit-timer')).toHaveText('20:00');
-  await expect(opening.getByText('Week 1')).toBeVisible();
-  await expect(opening.getByText('Coming home to steady ground')).toBeVisible();
+  // The sit is the Practice tab's active practice now, not a modal over the card.
+  const sit = await sitToday(page);
+  await expect(page.getByTestId('metta-session-modal')).toHaveCount(0);
+  await expect(sit.getByTestId('return-practice-position')).toHaveText('The Return · Week 1 of 5');
+  await expect(sit.getByTestId('return-practice-name')).toHaveText('Metta for yourself');
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('20:00');
   // Week 1 turns toward yourself, so no one else is asked for.
-  await expect(opening.getByTestId('metta-sit-hold-prompt')).toHaveCount(0);
-  // The week's practice (#3962): who to send metta to, how to sit, and what
-  // to do when someone else comes to mind — read before the bell.
-  await expect(opening.getByTestId('metta-sit-whom')).toContainText(
+  await expect(sit.getByTestId('metta-sit-whom')).toContainText(
     'Yourself, and only yourself, all week',
   );
-  await expect(opening.getByTestId('metta-sit-steps')).toContainText("Don't force the feeling.");
-  await expect(opening.getByTestId('metta-sit-come-to-mind')).toContainText(
-    'Then all beings, and go back to yourself.',
-  );
-  await shoot(opening, 'sit-opening-1280.png');
-  // On wide web the framing holds to the reading measure rather than the window.
-  const wide = await opening.boundingBox();
-  if (wide === null) throw new Error('the sit did not render');
-  expect(wide.width).toBeLessThanOrEqual(READING_MEASURE);
+  await expect(sit.getByTestId('metta-sit-hold-prompt')).toHaveCount(0);
+  // The person's own practice waits: no catalog switcher while the Return plays.
+  await expect(page.getByTestId('practice-tab-switcher')).toHaveCount(0);
+  await shoot(page, 'practice-opening-1280.png');
 
   await holdTheClock(page);
-  await opening.getByTestId('ritual-start').click();
+  await sit.getByTestId('ritual-start').click();
   await page.clock.runFor('01:00');
-  await expect(opening.getByTestId('metta-sit-timer')).toHaveText('19:00');
-  await expect(opening.getByText('May I be safe.')).toBeVisible();
-  await expect(opening.getByText('May I live with ease.')).toBeVisible();
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('19:00');
+  await expect(sit.getByText('May I be safe.')).toBeVisible();
+  await expect(sit.getByText('May I live with ease.')).toBeVisible();
   // Once begun, the guide folds away and one line keeps the refinement at hand.
-  await expect(opening.getByTestId('metta-sit-whom')).toHaveCount(0);
-  await expect(opening.getByTestId('metta-sit-come-to-mind-reminder')).toHaveText(
+  await expect(sit.getByTestId('metta-sit-whom')).toHaveCount(0);
+  await expect(sit.getByTestId('metta-sit-come-to-mind-reminder')).toHaveText(
     'Someone came to mind? Offer them a round, then go back to yourself.',
   );
-  await shoot(opening, 'sit-running-1280.png');
+  await shoot(page, 'practice-running-1280.png');
 
   const noted = page.waitForResponse(
     (response) =>
@@ -167,33 +169,67 @@ test("a full sit is timed, noted on today, and the card says today's sit is done
   const body = response.request().postDataJSON() as { started_at: string; ended_at: string };
   const sat = Date.parse(body.ended_at) - Date.parse(body.started_at);
   expect(sat).toBe(SIT_MINUTES * MINUTE_MS);
-  await expect(opening.getByText("Today's sit is noted.")).toBeVisible();
-  await shoot(opening, 'sit-complete-1280.png');
+  await expect(sit.getByText("Today's sit is noted.")).toBeVisible();
+  await expect(sit.getByTestId('return-practice-sat-today')).toHaveText("✓Today's sit is done");
+  await shoot(page, 'practice-complete-1280.png');
   await page.clock.resume();
 
-  await opening.getByTestId('metta-session-close').click();
-  await expect(page.getByTestId('return-arc-sat-today')).toHaveText("✓Today's sit is done");
-  await expect(page.getByTestId('return-arc-begin-session')).toHaveText('Sit again');
-  await shoot(card, 'card-sat-today-1280.png');
+  // Done sets the finished sit aside for a fresh one.
+  await sit.getByTestId('return-practice-done').click();
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('20:00');
 
   // The server filed the sit, on the day the card says.
   const arc = (await readReturnState(page.request, token)).arc;
   expect(arc?.last_sat_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-  await page.setViewportSize(PHONE);
-  await card.scrollIntoViewIfNeeded();
-  await shoot(card, 'card-sat-today-390.png');
-  await page.getByTestId('return-arc-begin-session').click();
-  await expect(sit(page).getByTestId('metta-sit-timer')).toHaveText('20:00');
-  await shoot(sit(page), 'sit-opening-390.png');
-  // The whole sit fits a phone: nothing spills past the viewport's sides.
-  const box = await sit(page).boundingBox();
-  if (box === null) throw new Error('the sit did not render');
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
+  await backToJournal(page);
+  await expect(page.getByTestId('return-arc-sat-today')).toHaveText("✓Today's sit is done");
+  await expect(card.getByTestId('return-arc-begin-session')).toHaveText('Sit again');
+  await shoot(card, 'card-sat-today-1280.png');
 });
 
-test('closing a sit early notes nothing, and the next opening starts fresh', async ({ page }) => {
+for (const width of [1280, PHONE.width] as const) {
+  test(`the week's instructions are in Practice details, as any practice's are, at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: PHONE.height });
+    await beginAnArc(page, `return-details-${String(width)}`);
+    const sit = await sitToday(page);
+    // The whole player fits: nothing spills past the viewport's sides.
+    const box = await sit.boundingBox();
+    if (box === null) throw new Error('the player did not render');
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await shoot(page, `practice-opening-${String(width)}.png`);
+
+    await page.getByRole('button', { name: 'Open Practice menu' }).click();
+    const drawer = page.getByRole('dialog');
+    // Nothing that would change or log the person's own practice.
+    await expect(drawer.getByTestId('practice-drawer-browse')).toHaveCount(0);
+    await expect(drawer.getByTestId('practice-drawer-log')).toHaveCount(0);
+    await drawer.getByTestId('practice-drawer-details').click();
+
+    const details = page.getByTestId('return-practice-detail-screen');
+    await expect(details).toBeVisible();
+    await expect(details.getByTestId('practice-detail-name')).toHaveText('Metta for yourself');
+    await expect(details.getByTestId('practice-detail-stage-badge')).toHaveText(
+      'The Return · Week 1',
+    );
+    await expect(details.getByTestId('practice-detail-duration-badge')).toHaveText('20 min');
+    await expect(details.getByTestId('practice-detail-description')).toContainText(
+      'Yourself, and only yourself, all week',
+    );
+    await expect(details.getByTestId('practice-detail-instructions')).toContainText(
+      "Don't force the feeling.",
+    );
+    await expect(details.getByTestId('practice-detail-instructions')).toContainText(
+      'Then all beings, and go back to yourself.',
+    );
+    await shoot(page, `practice-details-${String(width)}.png`);
+  });
+}
+
+test('cancelling a sit notes nothing, and the next one starts fresh', async ({ page }) => {
   const token = await beginAnArc(page, 'return-sit-early');
   const sitPosts: string[] = [];
   page.on('request', (request) => {
@@ -202,21 +238,22 @@ test('closing a sit early notes nothing, and the next opening starts fresh', asy
     }
   });
 
-  await page.getByTestId('return-arc-begin-session').click();
+  const sit = await sitToday(page);
   await holdTheClock(page);
-  await sit(page).getByTestId('ritual-start').click();
+  await sit.getByTestId('ritual-start').click();
   // A jump, not a tick-by-tick run: the engine reads the clock on each tick.
   await page.clock.fastForward('12:00');
-  await expect(sit(page).getByTestId('metta-sit-timer')).toHaveText('08:00');
-  await sit(page).getByTestId('metta-session-close').click();
-  await expect(sit(page)).toHaveCount(0);
-  // Past where the sit would have ended: a closed sit must not finish on its own.
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('08:00');
+  await sit.getByTestId('ritual-cancel').click();
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('20:00');
+  // Past where the sit would have ended: a cancelled sit must not finish on its own.
   await page.clock.runFor('10:00');
   await page.clock.resume();
 
-  await page.getByTestId('return-arc-begin-session').click();
-  await expect(sit(page).getByTestId('metta-sit-timer')).toHaveText('20:00');
+  await expect(sit.getByTestId('meditation-time-remaining')).toHaveText('20:00');
+  await expect(sit.getByTestId('ritual-start')).toBeVisible();
   expect(sitPosts).toEqual([]);
   expect((await readReturnState(page.request, token)).arc?.last_sat_on).toBeNull();
+  await backToJournal(page);
   await expect(page.getByTestId('return-arc-sat-today')).toHaveCount(0);
 });

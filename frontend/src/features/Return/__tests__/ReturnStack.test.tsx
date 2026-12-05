@@ -25,6 +25,16 @@ let mockMettaReturn: {
   triageError?: string | null;
   releasedHabits: ReleasedHabit[];
 };
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ navigate: mockNavigate }),
+}));
+
+let mockPracticesRing = true;
+jest.mock('@/features/Depth/depthRings', () => ({
+  useRingEnabled: (ring: string) => (ring === 'practices' ? mockPracticesRing : true),
+}));
+
 jest.mock('../useMettaReturn', () => ({
   useMettaReturn: () => ({
     ...mockMettaReturn,
@@ -157,6 +167,36 @@ describe('ReturnStack', () => {
     };
     const { getByTestId } = render(<ReturnStack />);
     expect(getByTestId('return-arc-sat-today')).toBeTruthy();
+  });
+
+  it("opens today's sit on the Practice tab, where the week's practice plays (#3973)", () => {
+    mockNavigate.mockClear();
+    mockPracticesRing = true;
+    mockMettaReturn = {
+      eligible: true,
+      weeks: [makeWeek(1)],
+      arc: makeArc(1),
+      offerVisible: false,
+      releasedHabits: [],
+    };
+    const { getByTestId } = render(<ReturnStack />);
+    fireEvent.press(getByTestId('return-arc-begin-session'));
+    expect(mockNavigate).toHaveBeenCalledWith('Tabs', { screen: 'Practice' });
+  });
+
+  it('offers no sit while the practices ring, and so the Practice tab, is declined (#3973)', () => {
+    mockPracticesRing = false;
+    mockMettaReturn = {
+      eligible: true,
+      weeks: [makeWeek(1)],
+      arc: makeArc(1),
+      offerVisible: false,
+      releasedHabits: [],
+    };
+    const { queryByTestId, getByTestId } = render(<ReturnStack />);
+    expect(queryByTestId('return-arc-begin-session')).toBeNull();
+    expect(getByTestId('return-arc-pause')).toBeTruthy();
+    mockPracticesRing = true;
   });
 
   it('leaves the arc card unmarked on a day not yet sat (#3951)', () => {

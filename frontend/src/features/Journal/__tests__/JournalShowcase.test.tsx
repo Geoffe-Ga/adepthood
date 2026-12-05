@@ -57,6 +57,7 @@ const resolved = (): Promise<void> => Promise.resolve();
 
 function metta(current: ReturnArc | null): UseMettaReturnResult {
   return {
+    loaded: true,
     eligible: true,
     weeks: WEEKS,
     arc: current,

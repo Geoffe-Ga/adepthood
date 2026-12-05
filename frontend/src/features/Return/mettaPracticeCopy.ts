@@ -51,9 +51,6 @@ export const METTA_PRACTICE_PEOPLE: Readonly<Record<Focus, readonly string[]>> =
   ],
 };
 
-/** The caption over the basic instructions. */
-export const METTA_PRACTICE_STEPS_LABEL = 'How to sit';
-
 /** Basic metta, in the order a sit unfolds. */
 export const METTA_PRACTICE_STEPS: readonly string[] = [
   'Sit comfortably. Close your eyes or soften your gaze, and let a few slow breaths settle you.',
@@ -106,7 +103,6 @@ const ALL_FOCI = Object.keys(HOME) as Focus[];
 /** Every user-facing string, flattened for the balance-not-altitude sweep. */
 export const METTA_PRACTICE_COPY_ENTRIES: readonly string[] = [
   METTA_PRACTICE_WHOM_LABEL,
-  METTA_PRACTICE_STEPS_LABEL,
   METTA_PRACTICE_COME_TO_MIND_LABEL,
   ...Object.values(METTA_PRACTICE_PEOPLE).flat(),
   ...METTA_PRACTICE_STEPS,

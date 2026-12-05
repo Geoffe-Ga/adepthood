@@ -13,11 +13,6 @@
 
 import type { ReturnWeek } from '@/api';
 
-/** The eyebrow over the week's title, e.g. "Week 2". */
-export function mettaSessionWeekLabel(week: number): string {
-  return `Week ${week}`;
-}
-
 /** The begin affordance label. */
 export const METTA_SESSION_BEGIN = 'Begin';
 
@@ -38,12 +33,6 @@ export const METTA_SESSION_SIT_AGAIN_A11Y = 'Sit again today; one sit a day is p
 
 /** The quiet caption over the phrases shown while the timer runs. */
 export const METTA_SESSION_PHRASES_LABEL = 'Rest with these words';
-
-/** The close affordance label, present in every phase. */
-export const METTA_SESSION_CLOSE = 'Close';
-
-/** The accessibility label for closing the session; closing changes nothing. */
-export const METTA_SESSION_CLOSE_A11Y = 'Close the session; nothing about your Return changes';
 
 /** The closing rest screen — an open invitation to linger. */
 export const METTA_SESSION_REST = 'Rest here for as long as you like.';
@@ -117,15 +106,12 @@ export const METTA_SESSION_PHRASES: Record<ReturnWeek['focus'], readonly string[
 
 /** Every fixed user-facing string, gathered for the balance-not-altitude sweep. */
 const STATIC_ENTRIES: readonly string[] = [
-  mettaSessionWeekLabel(1),
   METTA_SESSION_BEGIN,
   METTA_SESSION_BEGIN_A11Y,
   METTA_SESSION_SIT_TODAY,
   METTA_SESSION_SIT_AGAIN,
   METTA_SESSION_SIT_AGAIN_A11Y,
   METTA_SESSION_PHRASES_LABEL,
-  METTA_SESSION_CLOSE,
-  METTA_SESSION_CLOSE_A11Y,
   METTA_SESSION_REST,
   METTA_SESSION_NOTED,
   METTA_SESSION_NOTE_FAILED,

@@ -42,6 +42,12 @@ export function returnHeroPosition(week: number, paused: boolean): string {
   return paused ? `${base} · ${RETURN_HERO_PAUSED}` : base;
 }
 
+/** After a finished sit on the Practice tab (#3973): set it aside for a fresh one. */
+export const RETURN_PRACTICE_DONE = 'Done';
+
+/** The accessibility label for setting a finished sit aside. */
+export const RETURN_PRACTICE_DONE_A11Y = 'Done; the timer resets for another sit whenever you like';
+
 /** The pause affordance label on the active arc. */
 export const RETURN_ARC_PAUSE = 'Pause';
 
@@ -272,6 +278,8 @@ export const RETURN_WEEK_TITLES: readonly string[] = [
 
 /** Every user-facing Return string, gathered for the balance-not-altitude sweep. */
 export const RETURN_COPY_ENTRIES: readonly string[] = [
+  RETURN_PRACTICE_DONE,
+  RETURN_PRACTICE_DONE_A11Y,
   RETURN_OFFER_HEADING,
   RETURN_OFFER_BODY,
   RETURN_OFFER_ACCEPT,

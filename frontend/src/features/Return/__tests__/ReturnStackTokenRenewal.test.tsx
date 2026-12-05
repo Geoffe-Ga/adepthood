@@ -22,6 +22,9 @@ const mockTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>()
 const mockDeferTriage = jest.fn<(..._args: unknown[]) => Promise<MettaReturnState>>();
 const mockListAll = jest.fn<() => Promise<ApiHabitWithGoals[]>>();
 
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ navigate: () => undefined }),
+}));
 jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ token: mockToken }) }));
 jest.mock('@/utils/token', () => ({
   decodeJwtPayload: (token: string) =>

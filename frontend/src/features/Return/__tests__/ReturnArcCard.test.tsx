@@ -1,6 +1,6 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -17,7 +17,6 @@ import {
   METTA_SESSION_SIT_AGAIN,
   METTA_SESSION_SIT_AGAIN_A11Y,
 } from '../mettaSessionCopy';
-import { METTA_SIT_MINUTES } from '../MettaSessionModal';
 import ReturnArcCard, { RETURN_WEEK_COUNT } from '../ReturnArcCard';
 import { returnHeroPosition } from '../returnCopy';
 
@@ -80,7 +79,6 @@ function arc(overrides: Partial<ReturnArc> = {}): ReturnArc {
 }
 
 const noop = () => undefined;
-const noSit = (): Promise<void> => Promise.resolve();
 
 describe('ReturnArcCard', () => {
   it('week 1 renders the self focus title and framing', () => {
@@ -91,7 +89,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     expect(getByText('Toward yourself')).toBeTruthy();
@@ -106,7 +104,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     expect(getByText('Toward a stranger')).toBeTruthy();
@@ -121,7 +119,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     expect(RETURN_WEEK_COUNT).toBe(5);
@@ -145,7 +143,7 @@ describe('ReturnArcCard', () => {
         onPause={onPause}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-pause'));
@@ -161,7 +159,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={onResume}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-resume'));
@@ -177,7 +175,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={onLeave}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-leave'));
@@ -192,7 +190,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     const leaveBtn = getByTestId('return-arc-leave');
@@ -210,7 +208,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
-        onSit={noSit}
+        onSitToday={noop}
       />,
     );
     const beginSession = getByTestId('return-arc-begin-session');
@@ -220,61 +218,7 @@ describe('ReturnArcCard', () => {
     expect(label.length).toBeGreaterThan(0);
   });
 
-  it('pressing begin-session reveals the guided Metta session', () => {
-    const { getByTestId } = render(
-      <ReturnArcCard
-        weeks={fiveWeeks()}
-        arc={arc({ week: 1, focus: 'self' })}
-        onPause={noop}
-        onResume={noop}
-        onLeave={noop}
-        onSit={noSit}
-      />,
-    );
-    fireEvent.press(getByTestId('return-arc-begin-session'));
-    expect(getByTestId('metta-sit-timer')).toHaveTextContent('20:00');
-    expect(getByTestId('ritual-start')).toBeTruthy();
-  });
-
-  it('opening then closing the session calls none of onPause, onResume, or onLeave', () => {
-    const onPause = jest.fn();
-    const onResume = jest.fn();
-    const onLeave = jest.fn();
-    const { getByTestId } = render(
-      <ReturnArcCard
-        weeks={fiveWeeks()}
-        arc={arc({ week: 1, focus: 'self' })}
-        onPause={onPause}
-        onResume={onResume}
-        onLeave={onLeave}
-        onSit={noSit}
-      />,
-    );
-    fireEvent.press(getByTestId('return-arc-begin-session'));
-    fireEvent.press(getByTestId('metta-session-close'));
-    expect(onPause).not.toHaveBeenCalled();
-    expect(onResume).not.toHaveBeenCalled();
-    expect(onLeave).not.toHaveBeenCalled();
-  });
-
   describe("today's sit (#3951)", () => {
-    it("opens the sit on this week's title and framing from the server", () => {
-      const { getByTestId, getAllByText } = render(
-        <ReturnArcCard
-          weeks={fiveWeeks()}
-          arc={arc({ week: 2, focus: 'benefactor' })}
-          onPause={noop}
-          onResume={noop}
-          onLeave={noop}
-          onSit={noSit}
-        />,
-      );
-      fireEvent.press(getByTestId('return-arc-begin-session'));
-      // Once on the card and once in the open sit.
-      expect(getAllByText('Toward a benefactor')).toHaveLength(2);
-      expect(getAllByText('Frame two.')).toHaveLength(2);
-    });
-
     it('a day not yet sat offers today\'s sit, not "Begin", and marks nothing done', () => {
       const { getByTestId, queryByTestId } = render(
         <ReturnArcCard
@@ -283,7 +227,7 @@ describe('ReturnArcCard', () => {
           onPause={noop}
           onResume={noop}
           onLeave={noop}
-          onSit={noSit}
+          onSitToday={noop}
         />,
       );
       // The Return has already begun; the card's button opens the day's sit (#3971).
@@ -301,7 +245,7 @@ describe('ReturnArcCard', () => {
           onPause={noop}
           onResume={noop}
           onLeave={noop}
-          onSit={noSit}
+          onSitToday={noop}
         />,
       );
       expect(getByTestId('return-arc-sat-today')).toHaveTextContent(`✓${METTA_SESSION_SAT_TODAY}`);
@@ -310,29 +254,43 @@ describe('ReturnArcCard', () => {
       expect(again.props.accessibilityLabel).toBe(METTA_SESSION_SIT_AGAIN_A11Y);
     });
 
-    it('passes a finished sit through to onSit', async () => {
-      jest.useFakeTimers();
-      try {
-        const onSit = jest.fn((_startedAt: string, _endedAt: string) => Promise.resolve());
-        const { getByTestId } = render(
-          <ReturnArcCard
-            weeks={fiveWeeks()}
-            arc={arc()}
-            onPause={noop}
-            onResume={noop}
-            onLeave={noop}
-            onSit={onSit}
-          />,
-        );
-        fireEvent.press(getByTestId('return-arc-begin-session'));
-        fireEvent.press(getByTestId('ritual-start'));
-        act(() => {
-          jest.advanceTimersByTime(METTA_SIT_MINUTES * 60_000);
-        });
-        await waitFor(() => expect(onSit).toHaveBeenCalledTimes(1));
-      } finally {
-        jest.useRealTimers();
-      }
+    it("opens today's sit where it plays, and touches nothing else on the arc", () => {
+      const onSitToday = jest.fn();
+      const onPause = jest.fn();
+      const onResume = jest.fn();
+      const onLeave = jest.fn();
+      const { getByTestId, queryByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          onPause={onPause}
+          onResume={onResume}
+          onLeave={onLeave}
+          onSitToday={onSitToday}
+        />,
+      );
+      fireEvent.press(getByTestId('return-arc-begin-session'));
+      expect(onSitToday).toHaveBeenCalledTimes(1);
+      // The sit is on the Practice tab now (#3973), never a modal over the card.
+      expect(queryByTestId('metta-session-modal')).toBeNull();
+      expect(onPause).not.toHaveBeenCalled();
+      expect(onResume).not.toHaveBeenCalled();
+      expect(onLeave).not.toHaveBeenCalled();
+    });
+
+    it('offers no sit where there is no way to one', () => {
+      const { queryByTestId, getByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+        />,
+      );
+      expect(queryByTestId('return-arc-begin-session')).toBeNull();
+      expect(getByTestId('return-arc-pause')).toBeTruthy();
+      expect(getByTestId('return-arc-leave')).toBeTruthy();
     });
   });
 
@@ -345,7 +303,7 @@ describe('ReturnArcCard', () => {
           onPause={noop}
           onResume={noop}
           onLeave={noop}
-          onSit={noSit}
+          onSitToday={noop}
           onOpenMap={onOpenMap}
         />,
       );

@@ -7,7 +7,7 @@
  * person can rest (pause), continue (resume), or set the arc down (leave) at
  * any time with no penalty. Presentational + reduced-motion-safe; tokens only.
  */
-import React, { useState } from 'react';
+import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
@@ -17,7 +17,6 @@ import {
   METTA_SESSION_SIT_AGAIN_A11Y,
   METTA_SESSION_SIT_TODAY,
 } from './mettaSessionCopy';
-import MettaSessionModal from './MettaSessionModal';
 import {
   RETURN_ARC_LEAVE,
   RETURN_ARC_LEAVE_A11Y,
@@ -59,8 +58,11 @@ export interface ReturnArcCardProps {
   onPause: () => void;
   onResume: () => void;
   onLeave: () => void;
-  /** Note one finished daily sit (#3951); rejects when the note could not be made. */
-  onSit: (_startedAt: string, _endedAt: string) => Promise<void>;
+  /**
+   * Opens today's sit where the week's practice plays: the Practice tab
+   * (#3973). Without it — the practices ring declined — the card offers none.
+   */
+  onSitToday?: () => void;
   /** Whether today's sit is already noted — a gentle check, never a streak. */
   satToday?: boolean;
   /** Opens the map from the position line; without it the line names no cue. */
@@ -70,14 +72,6 @@ export interface ReturnArcCardProps {
 /** The current week's focus copy, guarding against an out-of-range week. */
 function currentWeek(weeks: ReturnWeek[], week: number): ReturnWeek | undefined {
   return weeks[week - 1];
-}
-
-/**
- * The week the sit opens on: the server's copy for it, or — if the week list
- * has not arrived — the arc's own week and focus with no title to show.
- */
-function sitWeek(focusWeek: ReturnWeek | undefined, arc: ReturnArc): ReturnWeek {
-  return focusWeek ?? { week_number: arc.week, focus: arc.focus, title: '', framing: '' };
 }
 
 interface PressHandlers {
@@ -188,13 +182,12 @@ function ReturnArcCard({
   onPause,
   onResume,
   onLeave,
-  onSit,
+  onSitToday,
   satToday = false,
   onOpenMap,
 }: ReturnArcCardProps): React.JSX.Element {
   const press = usePressScale(useReducedMotion());
   const focusWeek = currentWeek(weeks, arc.week);
-  const [sessionOpen, setSessionOpen] = useState(false);
   return (
     <Animated.View style={{ transform: [{ scale: press.scale }] }}>
       <ShowcaseCard testID="return-arc-card">
@@ -212,17 +205,11 @@ function ReturnArcCard({
         <WeekSegments week={arc.week} />
         {satToday ? <SatTodayMark /> : null}
         <View style={styles.actions}>
-          <BeginSessionButton satToday={satToday} onPress={() => setSessionOpen(true)} />
+          {onSitToday ? <BeginSessionButton satToday={satToday} onPress={onSitToday} /> : null}
           <RestToggle paused={arc.paused} onPause={onPause} onResume={onResume} press={press} />
           <LeaveButton onPress={onLeave} />
         </View>
       </ShowcaseCard>
-      <MettaSessionModal
-        visible={sessionOpen}
-        week={sitWeek(focusWeek, arc)}
-        onClose={() => setSessionOpen(false)}
-        onSitComplete={onSit}
-      />
     </Animated.View>
   );
 }
