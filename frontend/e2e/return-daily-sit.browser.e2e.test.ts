@@ -6,7 +6,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   backendUrl,
   bearer,
-  openPrompts,
   reachReturnEligibility,
   readReturnState,
   signUp,
@@ -33,6 +32,10 @@ import {
  * The arc is begun over the wire: beginning a Return from the Journal entry is
  * its own journey (`journal-return-offer.browser.e2e.test.ts`). Every arrange
  * is read back before the browser leans on it.
+ *
+ * The sit is taken from the Journal landing, where a running Return's card
+ * stands in the greeting hero's place (#3971): the same dark card, greeting
+ * and all, naming the Return where the hero names the stage.
  */
 
 const SIT_MINUTES = 20;
@@ -60,7 +63,10 @@ const READING_MEASURE = 680;
 
 const artifacts = join(process.cwd(), 'e2e/artifacts/return-3951');
 
-/** Sign up on a clock that starts behind real time, reach the Return, and begin an arc. */
+/**
+ * Sign up on a clock that starts behind real time, reach the Return, begin an
+ * arc, and land on the Journal, whose hero is now the Return's card.
+ */
 async function beginAnArc(page: Page, prefix: string): Promise<string> {
   await page.clock.install({ time: Date.now() - CLOCK_LEAD_MS });
   const email = await signUp(page, prefix);
@@ -73,7 +79,8 @@ async function beginAnArc(page: Page, prefix: string): Promise<string> {
   const arc = (await readReturnState(page.request, token)).arc;
   expect(arc).toEqual(expect.objectContaining({ week: 1, focus: 'self', last_sat_on: null }));
   await page.reload();
-  await openPrompts(page);
+  await expect(page.getByTestId('return-arc-card')).toBeVisible();
+  await expect(page.getByTestId('journal-hero')).toHaveCount(0);
   return token;
 }
 
@@ -103,8 +110,12 @@ test("a full sit is timed, noted on today, and the card says today's sit is done
   const token = await beginAnArc(page, 'return-sit');
   const card = page.getByTestId('return-arc-card');
   await expect(card).toBeVisible();
+  // One card: the greeting, and the Return named where the stage would be.
+  await expect(card.getByRole('heading')).toHaveText(/^Good (morning|afternoon|evening)$/);
+  await expect(card.getByText('The Return · Week 1 of 5', { exact: true })).toBeVisible();
+  await expect(card.getByText('Coming home to steady ground')).toBeVisible();
   await expect(page.getByTestId('return-arc-sat-today')).toHaveCount(0);
-  await expect(page.getByTestId('return-arc-begin-session')).toHaveText('Begin');
+  await expect(page.getByTestId('return-arc-begin-session')).toHaveText('Sit today');
   await shoot(card, 'card-not-yet-sat-1280.png');
 
   await page.getByTestId('return-arc-begin-session').click();

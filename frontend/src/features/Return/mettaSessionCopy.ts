@@ -24,6 +24,12 @@ export const METTA_SESSION_BEGIN = 'Begin';
 /** The accessibility label for beginning the timed sit. */
 export const METTA_SESSION_BEGIN_A11Y = "Begin today's twenty-minute loving-kindness sit";
 
+/**
+ * The card's label for today's sit. Not "Begin": by the time the card shows,
+ * the Return itself has already begun (#3971).
+ */
+export const METTA_SESSION_SIT_TODAY = 'Sit today';
+
 /** The card's label for a second sit on a day already sat. */
 export const METTA_SESSION_SIT_AGAIN = 'Sit again';
 
@@ -114,6 +120,7 @@ const STATIC_ENTRIES: readonly string[] = [
   mettaSessionWeekLabel(1),
   METTA_SESSION_BEGIN,
   METTA_SESSION_BEGIN_A11Y,
+  METTA_SESSION_SIT_TODAY,
   METTA_SESSION_SIT_AGAIN,
   METTA_SESSION_SIT_AGAIN_A11Y,
   METTA_SESSION_PHRASES_LABEL,

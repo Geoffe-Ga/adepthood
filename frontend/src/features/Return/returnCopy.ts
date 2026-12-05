@@ -27,6 +27,21 @@ export const RETURN_OFFER_DISMISS = 'Not now';
 /** The accessibility label for declining the offer. */
 export const RETURN_OFFER_DISMISS_A11Y = 'Set the Return offer aside for now';
 
+/** The Return runs five weeks — one Metta focus each. */
+export const RETURN_WEEK_COUNT = 5;
+
+/** The Return's name on the showcase hero, where the stage is otherwise named (#3971). */
+export const RETURN_HERO_NAME = 'The Return';
+
+/** Added to the hero's position line while the arc rests. */
+export const RETURN_HERO_PAUSED = 'Paused';
+
+/** The hero's position line: the Return, its week, and whether it rests. */
+export function returnHeroPosition(week: number, paused: boolean): string {
+  const base = `${RETURN_HERO_NAME} · Week ${week} of ${RETURN_WEEK_COUNT}`;
+  return paused ? `${base} · ${RETURN_HERO_PAUSED}` : base;
+}
+
 /** The pause affordance label on the active arc. */
 export const RETURN_ARC_PAUSE = 'Pause';
 
@@ -273,6 +288,8 @@ export const RETURN_COPY_ENTRIES: readonly string[] = [
   RETURN_DISMISS_ERROR,
   RETURN_UNDERWAY_HEADING,
   RETURN_UNDERWAY_BODY,
+  returnHeroPosition(1, false),
+  returnHeroPosition(1, true),
   RETURN_ARC_PAUSE,
   RETURN_ARC_PAUSE_A11Y,
   RETURN_ARC_RESUME,

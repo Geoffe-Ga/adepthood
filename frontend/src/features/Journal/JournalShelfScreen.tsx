@@ -11,8 +11,8 @@ import { deleteEntryLabel } from './deleteEntryCopy';
 import DeleteEntryDialog from './DeleteEntryDialog';
 import { excerpt } from './excerpt';
 import { JournalScreenDrawer } from './JournalDrawer';
-import JournalHero from './JournalHero';
 import styles from './JournalShelf.styles';
+import JournalShowcase from './JournalShowcase';
 import { usePressScale } from './motion';
 import { formatDate, groupByRecency, MONTH_DAYS, type ShelfSection } from './recency';
 import SearchBar from './SearchBar';
@@ -308,7 +308,7 @@ function ShelfTopMatter({
   return (
     <View>
       {notices}
-      <JournalHero />
+      <JournalShowcase />
       <StatTileRow />
       <View style={styles.actionRow}>
         <Button
