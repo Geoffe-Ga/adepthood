@@ -2,6 +2,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 const mockPressIn = jest.fn();
 const mockPressOut = jest.fn();
@@ -12,17 +13,20 @@ jest.mock('@/hooks/usePressScale', () => ({
 import {
   METTA_SESSION_BEGIN,
   METTA_SESSION_SAT_TODAY,
+  METTA_SESSION_SIT_TODAY,
   METTA_SESSION_SIT_AGAIN,
   METTA_SESSION_SIT_AGAIN_A11Y,
 } from '../mettaSessionCopy';
 import { METTA_SIT_MINUTES } from '../MettaSessionModal';
 import ReturnArcCard, { RETURN_WEEK_COUNT } from '../ReturnArcCard';
+import { returnHeroPosition } from '../returnCopy';
 
 jest.mock('@/features/Practice/engine/adapters/audio', () => ({
   createExpoAudioAdapter: () => ({ play: () => undefined, dispose: () => undefined }),
 }));
 
 import type { ReturnArc, ReturnWeek } from '@/api';
+import { showcase } from '@/design/tokens';
 
 function week(overrides: Partial<ReturnWeek> = {}): ReturnWeek {
   return {
@@ -271,7 +275,7 @@ describe('ReturnArcCard', () => {
       expect(getAllByText('Frame two.')).toHaveLength(2);
     });
 
-    it('a day not yet sat offers to begin and marks nothing done', () => {
+    it('a day not yet sat offers today\'s sit, not "Begin", and marks nothing done', () => {
       const { getByTestId, queryByTestId } = render(
         <ReturnArcCard
           weeks={fiveWeeks()}
@@ -282,7 +286,9 @@ describe('ReturnArcCard', () => {
           onSit={noSit}
         />,
       );
-      expect(getByTestId('return-arc-begin-session')).toHaveTextContent(METTA_SESSION_BEGIN);
+      // The Return has already begun; the card's button opens the day's sit (#3971).
+      expect(getByTestId('return-arc-begin-session')).toHaveTextContent(METTA_SESSION_SIT_TODAY);
+      expect(getByTestId('return-arc-begin-session')).not.toHaveTextContent(METTA_SESSION_BEGIN);
       expect(queryByTestId('return-arc-sat-today')).toBeNull();
     });
 
@@ -327,6 +333,75 @@ describe('ReturnArcCard', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  describe('the showcase hero, merged with the greeting (#3971)', () => {
+    function renderCard(overrides: Partial<ReturnArc> = {}, onOpenMap?: () => void) {
+      return render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc(overrides)}
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+          onSit={noSit}
+          onOpenMap={onOpenMap}
+        />,
+      );
+    }
+
+    it('sits on the dark showcase ground', () => {
+      const { getByTestId } = renderCard();
+      const style = StyleSheet.flatten(getByTestId('return-arc-card').props.style);
+      expect(style.backgroundColor).toBe(showcase.canvas);
+    });
+
+    it('greets the person under a "Today" eyebrow, as the Journal hero does', () => {
+      const { getByText, getByRole } = renderCard();
+      expect(getByText('Today')).toBeTruthy();
+      expect(getByRole('header')).toHaveTextContent(/^Good (morning|afternoon|evening)$/);
+    });
+
+    it('says the person is in the Return, and which of its five weeks', () => {
+      const { getByTestId } = renderCard({ week: 3, focus: 'stranger' });
+      expect(getByTestId('return-arc-position')).toHaveTextContent('The Return · Week 3 of 5');
+    });
+
+    it('says so when the Return is resting', () => {
+      expect(returnHeroPosition(2, true)).toBe('The Return · Week 2 of 5 · Paused');
+      const { getByTestId } = renderCard({ week: 2, paused: true });
+      expect(getByTestId('return-arc-position')).toHaveTextContent(returnHeroPosition(2, true));
+    });
+
+    it('keeps the week title, framing, five segments and all three buttons', () => {
+      const { getByText, getByTestId } = renderCard({ week: 2, focus: 'benefactor' });
+      expect(getByText('Toward a benefactor')).toBeTruthy();
+      expect(getByText('Frame two.')).toBeTruthy();
+      for (let index = 0; index < RETURN_WEEK_COUNT; index += 1) {
+        expect(getByTestId(`return-week-segment-${index}`)).toBeTruthy();
+      }
+      expect(getByTestId('return-arc-begin-session')).toBeTruthy();
+      expect(getByTestId('return-arc-pause')).toBeTruthy();
+      expect(getByTestId('return-arc-leave')).toBeTruthy();
+    });
+
+    it('opens the map from its position line when given the way there', () => {
+      const onOpenMap = jest.fn();
+      const { getByTestId } = renderCard({}, onOpenMap);
+      const position = getByTestId('return-arc-position');
+      expect(position.props.accessibilityRole).toBe('button');
+      expect(position.props.accessibilityLabel).toBe(
+        `${returnHeroPosition(1, false)}. Open the map`,
+      );
+      fireEvent.press(position);
+      expect(onOpenMap).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers no map cue where no way to the map is given', () => {
+      const { getByTestId, queryByText } = renderCard();
+      expect(getByTestId('return-arc-position').props.accessibilityRole).toBeUndefined();
+      expect(queryByText('Open the map')).toBeNull();
     });
   });
 });

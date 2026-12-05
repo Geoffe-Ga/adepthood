@@ -1,19 +1,21 @@
 /**
- * ``ReturnArcCard`` — the active Return arc: this week's focus, a five-segment
- * progress indicator, today's twenty-minute sit (with a gentle check once it
- * is done, #3951), and the pause/resume/leave affordances. The person can
- * rest (pause), continue (resume), or set the arc down (leave) at any time with
- * no penalty. Presentational + reduced-motion-safe; tokens only.
+ * ``ReturnArcCard`` — the active Return arc, on the showcase ground (#3971):
+ * the day's greeting and the reader's place in the Return, this week's focus,
+ * a five-segment progress indicator, today's twenty-minute sit (with a gentle
+ * check once it is done, #3951), and the pause/resume/leave affordances. It is
+ * the Journal hero while an arc runs, so the greeting is the hero's own. The
+ * person can rest (pause), continue (resume), or set the arc down (leave) at
+ * any time with no penalty. Presentational + reduced-motion-safe; tokens only.
  */
 import React, { useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
-  METTA_SESSION_BEGIN,
   METTA_SESSION_BEGIN_A11Y,
   METTA_SESSION_SAT_TODAY,
   METTA_SESSION_SIT_AGAIN,
   METTA_SESSION_SIT_AGAIN_A11Y,
+  METTA_SESSION_SIT_TODAY,
 } from './mettaSessionCopy';
 import MettaSessionModal from './MettaSessionModal';
 import {
@@ -23,24 +25,27 @@ import {
   RETURN_ARC_PAUSE_A11Y,
   RETURN_ARC_RESUME,
   RETURN_ARC_RESUME_A11Y,
+  RETURN_WEEK_COUNT,
+  returnHeroPosition,
 } from './returnCopy';
 
 import type { ReturnArc, ReturnWeek } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
+import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 import {
   BORDER_RADIUS,
   SPACING,
   colors,
   editorialType,
-  paperShadow,
+  onShowcase,
   spacing,
   touchTarget,
 } from '@/design/tokens';
+import { ShowcaseGreeting } from '@/features/Journal/ShowcaseGreeting';
 import { usePressScale } from '@/hooks/usePressScale';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
-/** The Return runs five weeks — one Metta focus each. */
-export const RETURN_WEEK_COUNT = 5;
+export { RETURN_WEEK_COUNT };
 
 /** Fixed segment indices so each elapsed week fills one visible block. */
 const SEGMENTS = Array.from({ length: RETURN_WEEK_COUNT }, (_, index) => index);
@@ -58,6 +63,8 @@ export interface ReturnArcCardProps {
   onSit: (_startedAt: string, _endedAt: string) => Promise<void>;
   /** Whether today's sit is already noted — a gentle check, never a streak. */
   satToday?: boolean;
+  /** Opens the map from the position line; without it the line names no cue. */
+  onOpenMap?: () => void;
 }
 
 /** The current week's focus copy, guarding against an out-of-range week. */
@@ -142,7 +149,7 @@ function BeginSessionButton({
       testID="return-arc-begin-session"
     >
       <Text style={styles.actionText}>
-        {satToday ? METTA_SESSION_SIT_AGAIN : METTA_SESSION_BEGIN}
+        {satToday ? METTA_SESSION_SIT_AGAIN : METTA_SESSION_SIT_TODAY}
       </Text>
     </TouchableOpacity>
   );
@@ -160,6 +167,21 @@ function SatTodayMark(): React.JSX.Element {
   );
 }
 
+/** Set the arc down — a quiet text affordance beside the two filled ones. */
+function LeaveButton({ onPress }: { onPress: () => void }): React.JSX.Element {
+  return (
+    <TouchableOpacity
+      style={styles.leave}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={RETURN_ARC_LEAVE_A11Y}
+      testID="return-arc-leave"
+    >
+      <Text style={styles.leaveText}>{RETURN_ARC_LEAVE}</Text>
+    </TouchableOpacity>
+  );
+}
+
 function ReturnArcCard({
   weeks,
   arc,
@@ -168,13 +190,19 @@ function ReturnArcCard({
   onLeave,
   onSit,
   satToday = false,
+  onOpenMap,
 }: ReturnArcCardProps): React.JSX.Element {
   const press = usePressScale(useReducedMotion());
   const focusWeek = currentWeek(weeks, arc.week);
   const [sessionOpen, setSessionOpen] = useState(false);
   return (
     <Animated.View style={{ transform: [{ scale: press.scale }] }}>
-      <View style={styles.card} testID="return-arc-card">
+      <ShowcaseCard testID="return-arc-card">
+        <ShowcaseGreeting
+          position={returnHeroPosition(arc.week, arc.paused)}
+          onOpenMap={onOpenMap}
+          positionTestID="return-arc-position"
+        />
         {focusWeek ? (
           <>
             <Text style={styles.title}>{focusWeek.title}</Text>
@@ -186,17 +214,9 @@ function ReturnArcCard({
         <View style={styles.actions}>
           <BeginSessionButton satToday={satToday} onPress={() => setSessionOpen(true)} />
           <RestToggle paused={arc.paused} onPause={onPause} onResume={onResume} press={press} />
-          <TouchableOpacity
-            style={styles.leave}
-            onPress={onLeave}
-            accessibilityRole="button"
-            accessibilityLabel={RETURN_ARC_LEAVE_A11Y}
-            testID="return-arc-leave"
-          >
-            <Text style={styles.leaveText}>{RETURN_ARC_LEAVE}</Text>
-          </TouchableOpacity>
+          <LeaveButton onPress={onLeave} />
         </View>
-      </View>
+      </ShowcaseCard>
       <MettaSessionModal
         visible={sessionOpen}
         week={sitWeek(focusWeek, arc)}
@@ -208,39 +228,34 @@ function ReturnArcCard({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: colors.paper.background,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.tier.clear,
-    ...paperShadow.card,
-  },
+  // The week's focus opens a second movement under the greeting.
   title: {
     ...editorialType.heading,
-    color: colors.paper.ink,
+    color: onShowcase.primary,
+    marginTop: SPACING.md,
   },
   framing: {
     ...editorialType.marginNote,
-    color: colors.paper.ink,
+    color: onShowcase.soft,
     marginTop: spacing(1),
   },
+  // A gap, not a trailing margin, so the last segment ends flush with the text.
   segmentRow: {
     flexDirection: 'row',
     marginTop: spacing(1.5),
+    gap: spacing(0.5),
   },
   segment: {
     flex: 1,
     height: SPACING.sm,
     borderRadius: BORDER_RADIUS.sm,
-    marginRight: spacing(0.5),
   },
   segmentFilled: {
     backgroundColor: colors.tier.clear,
   },
   segmentEmpty: {
-    backgroundColor: colors.paper.inkSoft,
-    opacity: 0.25,
+    backgroundColor: onShowcase.muted,
+    opacity: 0.35,
   },
   satToday: {
     flexDirection: 'row',
@@ -254,7 +269,7 @@ const styles = StyleSheet.create({
   },
   satTodayText: {
     ...editorialType.marginNote,
-    color: colors.paper.inkSoft,
+    color: onShowcase.soft,
   },
   actions: {
     flexDirection: 'row',
@@ -287,7 +302,7 @@ const styles = StyleSheet.create({
   },
   leaveText: {
     ...editorialType.action,
-    color: colors.paper.inkSoft,
+    color: onShowcase.soft,
   },
 });
 

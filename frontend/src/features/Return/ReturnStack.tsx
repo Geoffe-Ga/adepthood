@@ -2,13 +2,13 @@ import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import HabitTriageCard from './HabitTriageCard';
-import ReturnArcCard from './ReturnArcCard';
 import ReturnCompletionCard from './ReturnCompletionCard';
 import { RETURN_RELAUNCH_ERROR } from './returnCopy';
 import ReturnOfferCard from './ReturnOfferCard';
 import { restingHabits } from './ReturnRecommitSection';
 import ReturnRelaunchDialog from './ReturnRelaunchDialog';
 import ReturnRestingCard from './ReturnRestingCard';
+import RunningArcCard from './RunningArcCard';
 import { useMettaReturn } from './useMettaReturn';
 
 import type { ReleasedHabit, ReturnArc } from '@/api';
@@ -156,15 +156,7 @@ function ActiveArc({
         />
       ) : null}
       <View style={metta.triageVisible ? styles.followsTriage : undefined}>
-        <ReturnArcCard
-          weeks={metta.weeks}
-          arc={arc}
-          onPause={() => void metta.pause()}
-          onResume={() => void metta.resume()}
-          onLeave={() => void metta.leave()}
-          onSit={metta.recordSit}
-          satToday={metta.satToday}
-        />
+        <RunningArcCard metta={metta} arc={arc} />
       </View>
     </>
   );

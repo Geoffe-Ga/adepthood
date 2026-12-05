@@ -177,6 +177,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'revoked-entitlement-core-access.browser.e2e.test.ts',
   'money-copy.browser.e2e.test.ts',
   'return-habit-triage.browser.e2e.test.ts',
+  'return-journal-hero.browser.e2e.test.ts',
   'return-daily-sit.browser.e2e.test.ts',
   'return-recover-habit.browser.e2e.test.ts',
   'return-mode.browser.e2e.test.ts',

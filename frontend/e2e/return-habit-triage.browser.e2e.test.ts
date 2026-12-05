@@ -80,6 +80,15 @@ function shown(page: Page, testId: string): Locator {
   return page.getByTestId(testId).filter({ visible: true });
 }
 
+/**
+ * The Return's arc card on Prompts. The Journal landing carries the same card
+ * as its hero while an arc runs (#3971), and the Journal stays mounted beneath
+ * Prompts, so the card is read inside Prompts alone.
+ */
+function arcOnPrompts(page: Page, testId: string): Locator {
+  return shown(page, 'journal-notification-center').getByTestId(testId);
+}
+
 async function seedRevealedHabit(
   request: APIRequestContext,
   token: string,
@@ -262,7 +271,7 @@ for (const width of [390, 1280]) {
     await expect(shown(page, 'return-triage-card')).toBeVisible();
     await expect(letGo).toBeChecked();
     // The triage is offered above the arc, never in its place: the sit stays reachable (#3949).
-    await expect(shown(page, 'return-arc-begin-session')).toBeVisible();
+    await expect(arcOnPrompts(page, 'return-arc-begin-session')).toBeVisible();
     await capture(page, 'return-triage-card', `shelf-${String(width)}-after-renewal`);
     await enlargeTriageText(page);
     await capture(page, 'return-triage-card', `shelf-${String(width)}-after-renewal-200-text`);
@@ -272,7 +281,7 @@ for (const width of [390, 1280]) {
     const posted = await posting;
     expect(posted.headers().authorization).toBe(`Bearer ${renewed}`);
     expect(posted.postDataJSON()).toEqual({ lock: [], let_go: [restedId], rescore: [] });
-    await expect(shown(page, 'return-arc-card')).toBeVisible();
+    await expect(arcOnPrompts(page, 'return-arc-card')).toBeVisible();
     await expect(shown(page, 'return-triage-card')).toHaveCount(0);
     const after = await readReturnState(page.request, token);
     expect(after.arc?.triage).toBe('answered');
@@ -293,7 +302,7 @@ test('"Not now" still sets the triage aside after a same-account renewal', async
   await renewSameAccountToken(page);
   await expect(shown(page, 'return-triage-card')).toBeVisible();
   await shown(page, 'return-triage-defer').click();
-  await expect(shown(page, 'return-arc-card')).toBeVisible();
+  await expect(arcOnPrompts(page, 'return-arc-card')).toBeVisible();
   await expect(shown(page, 'return-triage-card')).toHaveCount(0);
   expect(triages).toHaveLength(0);
   await expect
