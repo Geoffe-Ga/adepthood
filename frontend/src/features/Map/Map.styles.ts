@@ -509,9 +509,6 @@ const styles = StyleSheet.create({
     alignItems: CENTER,
     gap: spacing(1),
   },
-  beginAgainInline: {
-    alignItems: CENTER,
-  },
   beginAgainBody: {
     fontFamily: editorialType.serif,
     fontSize: CAPTION_SIZE,
