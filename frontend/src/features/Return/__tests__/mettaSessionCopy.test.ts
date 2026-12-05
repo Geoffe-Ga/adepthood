@@ -42,6 +42,43 @@ describe('mettaSessionCopy — balance-not-altitude intent rule', () => {
   });
 });
 
+describe("METTA_SESSION_PHRASES — the course's wording (#3962)", () => {
+  it('turns the four wishes inward in the self week', () => {
+    expect(METTA_SESSION_PHRASES.self).toEqual([
+      'May I be safe.',
+      'May I be happy.',
+      'May I be healthy.',
+      'May I live with ease.',
+    ]);
+  });
+
+  it.each(['benefactor', 'stranger'] as const)(
+    'offers the four wishes outward in the %s week',
+    (focus) => {
+      expect(METTA_SESSION_PHRASES[focus]).toEqual([
+        'May you be safe.',
+        'May you be happy.',
+        'May you be healthy.',
+        'May you live with ease.',
+      ]);
+    },
+  );
+
+  it('adds the softer line in the difficult week, for when the full phrases will not come', () => {
+    expect(METTA_SESSION_PHRASES.antagonist).toEqual([
+      'May you be safe.',
+      'May you be happy.',
+      'May you be healthy.',
+      'May you live with ease.',
+      'May you be free from the suffering that makes you act this way.',
+    ]);
+  });
+
+  it('widens to all beings in the last week', () => {
+    expect(METTA_SESSION_PHRASES.all_beings.at(-1)).toBe('May all beings live with ease.');
+  });
+});
+
 describe('mettaHoldPrompt — "who will you hold?" in weeks 2-4 only (#3951)', () => {
   it.each(['benefactor', 'stranger', 'antagonist'] as const)(
     'the %s week asks who the person will hold',

@@ -13,6 +13,12 @@ jest.mock('@/hooks/useReducedMotion', () => ({
 }));
 
 import {
+  METTA_PRACTICE_PEOPLE,
+  METTA_PRACTICE_STEPS,
+  mettaComeToMind,
+  mettaComeToMindReminder,
+} from '../mettaPracticeCopy';
+import {
   METTA_SESSION_HOLD_PROMPTS,
   METTA_SESSION_NOTED,
   METTA_SESSION_NOTE_FAILED,
@@ -116,6 +122,41 @@ describe('MettaSessionModal — the twenty-minute sit (#3951)', () => {
   it('asks no one to be chosen in the self week', () => {
     const { queryByTestId } = renderSit({ week: SELF_WEEK });
     expect(queryByTestId('metta-sit-hold-prompt')).toBeNull();
+  });
+
+  it.each([SELF_WEEK, BENEFACTOR_WEEK])(
+    'lists who to send metta to in week $week_number before the sit begins',
+    (week) => {
+      const { getByTestId, getByText } = renderSit({ week });
+      expect(getByTestId('metta-sit-whom')).toBeTruthy();
+      for (const person of METTA_PRACTICE_PEOPLE[week.focus]) {
+        expect(getByText(person)).toBeTruthy();
+      }
+    },
+  );
+
+  it('offers the basic instructions and the come-to-mind guidance before the sit', () => {
+    const { getByTestId, getByText } = renderSit({ week: BENEFACTOR_WEEK });
+    expect(getByTestId('metta-sit-steps')).toBeTruthy();
+    for (const step of METTA_PRACTICE_STEPS) expect(getByText(step)).toBeTruthy();
+    expect(getByTestId('metta-sit-come-to-mind')).toBeTruthy();
+    expect(getByText(mettaComeToMind('benefactor'))).toBeTruthy();
+  });
+
+  it('folds the guidance away once begun, leaving the phrases and a one-line reminder', () => {
+    const { getByTestId, queryByTestId } = renderSit();
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(MINUTE_MS);
+    expect(queryByTestId('metta-sit-whom')).toBeNull();
+    expect(queryByTestId('metta-sit-steps')).toBeNull();
+    expect(getByTestId('metta-sit-come-to-mind-reminder')).toHaveTextContent(
+      mettaComeToMindReminder('self'),
+    );
+  });
+
+  it('shows no come-to-mind reminder before the sit begins', () => {
+    const { queryByTestId } = renderSit();
+    expect(queryByTestId('metta-sit-come-to-mind-reminder')).toBeNull();
   });
 
   it("counts down once begun and shows the week's phrases quietly", () => {
