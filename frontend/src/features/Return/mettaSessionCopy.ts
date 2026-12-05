@@ -63,8 +63,9 @@ export const METTA_SESSION_SAT_TODAY = "Today's sit is done";
 type HeldFocus = Extract<ReturnWeek['focus'], 'benefactor' | 'stranger' | 'antagonist'>;
 
 export const METTA_SESSION_HOLD_PROMPTS: Readonly<Record<HeldFocus, string>> = {
-  benefactor: 'Who will you hold this week? Bring to mind one person whose care once steadied you.',
-  stranger: 'Who will you hold this week? Bring to mind one face you pass but barely know.',
+  benefactor:
+    'Who will you hold this week? Choose one person your heart opens toward without effort.',
+  stranger: 'Who will you hold this week? Choose one face you pass but barely know.',
   antagonist:
     'Who will you hold this week? Choose someone mildly difficult, not the hardest. Go gently.',
 };
@@ -78,34 +79,33 @@ function isHeldFocus(focus: ReturnWeek['focus']): focus is HeldFocus {
   return focus === 'benefactor' || focus === 'stranger' || focus === 'antagonist';
 }
 
-/** The outward loving-kindness wish, shared by the benefactor and stranger weeks. */
+/** The four wishes, offered outward: shared by every week that holds one other person. */
 const TOWARD_ANOTHER: readonly string[] = [
   'May you be safe.',
   'May you be happy.',
   'May you be healthy.',
-  'May you be at ease.',
+  'May you live with ease.',
 ];
 
 /**
- * Loving-kindness phrases adapted to each week's focus. Self turns the wish
- * inward ("May I be…"); every other focus turns it outward ("May you be…"),
- * with the difficult-person week leaning on release rather than fondness.
+ * Loving-kindness phrases for each week, in the course's wording (#3962). Self
+ * turns the wish inward ("May I…"); every other focus turns it outward. The
+ * difficult-person week adds the course's softer line, for when the full
+ * phrases will not come.
  */
 export const METTA_SESSION_PHRASES: Record<ReturnWeek['focus'], readonly string[]> = {
-  self: ['May I be safe.', 'May I be happy.', 'May I be healthy.', 'May I be at ease.'],
+  self: ['May I be safe.', 'May I be happy.', 'May I be healthy.', 'May I live with ease.'],
   benefactor: TOWARD_ANOTHER,
   stranger: TOWARD_ANOTHER,
   antagonist: [
-    'May you be safe.',
-    'May you be free from suffering.',
-    'May you be at peace.',
-    'May you be at ease.',
+    ...TOWARD_ANOTHER,
+    'May you be free from the suffering that makes you act this way.',
   ],
   all_beings: [
     'May all beings be safe.',
     'May all beings be happy.',
     'May all beings be healthy.',
-    'May all beings be at ease.',
+    'May all beings live with ease.',
   ],
 };
 

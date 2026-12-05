@@ -114,6 +114,15 @@ test("a full sit is timed, noted on today, and the card says today's sit is done
   await expect(opening.getByText('Coming home to steady ground')).toBeVisible();
   // Week 1 turns toward yourself, so no one else is asked for.
   await expect(opening.getByTestId('metta-sit-hold-prompt')).toHaveCount(0);
+  // The week's practice (#3962): who to send metta to, how to sit, and what
+  // to do when someone else comes to mind — read before the bell.
+  await expect(opening.getByTestId('metta-sit-whom')).toContainText(
+    'Yourself, and only yourself, all week',
+  );
+  await expect(opening.getByTestId('metta-sit-steps')).toContainText("Don't force the feeling.");
+  await expect(opening.getByTestId('metta-sit-come-to-mind')).toContainText(
+    'Then all beings, and go back to yourself.',
+  );
   await shoot(opening, 'sit-opening-1280.png');
   // On wide web the framing holds to the reading measure rather than the window.
   const wide = await opening.boundingBox();
@@ -125,6 +134,12 @@ test("a full sit is timed, noted on today, and the card says today's sit is done
   await page.clock.runFor('01:00');
   await expect(opening.getByTestId('metta-sit-timer')).toHaveText('19:00');
   await expect(opening.getByText('May I be safe.')).toBeVisible();
+  await expect(opening.getByText('May I live with ease.')).toBeVisible();
+  // Once begun, the guide folds away and one line keeps the refinement at hand.
+  await expect(opening.getByTestId('metta-sit-whom')).toHaveCount(0);
+  await expect(opening.getByTestId('metta-sit-come-to-mind-reminder')).toHaveText(
+    'Someone came to mind? Offer them a round, then go back to yourself.',
+  );
   await shoot(opening, 'sit-running-1280.png');
 
   const noted = page.waitForResponse(

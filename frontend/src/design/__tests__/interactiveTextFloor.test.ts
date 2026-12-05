@@ -267,6 +267,7 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'features/Practice/screens/CreatePracticeWizard.tsx::noticeText',
   'features/Practice/screens/PracticeDetailScreen.tsx::eyebrow',
   'features/Return/MettaSessionModal.tsx::eyebrow',
+  'features/Return/MettaSessionModal.tsx::guideLabel',
   'features/Return/MettaSessionModal.tsx::phrasesLabel',
   'features/Settings/SupportCareScreen.tsx::limits',
   'features/Welcome/Welcome.styles.ts::eyebrow',
