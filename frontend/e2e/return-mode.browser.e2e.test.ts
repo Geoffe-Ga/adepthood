@@ -136,13 +136,37 @@ test('the Settings switch begins a Return after its confirm and leaves after its
   expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
 });
 
-test('the Map begins a Return, and Settings agrees', async ({ page }) => {
-  const { token } = await eligibleAccount(page, 'return-mode-map');
+/** Open the Map's side drawer, where the Return sits under Stats and progress. */
+async function openMapDrawer(page: Page): Promise<Locator> {
   await page.goto(`${frontendUrl()}/map`);
-  const entry = page.getByTestId('map-return');
-  await entry.scrollIntoViewIfNeeded();
-  await expect(entry.getByText('The Return', { exact: true })).toBeVisible();
-  await shoot(entry, 'map-open-1280.png');
+  await page.getByRole('button', { name: 'Open Map menu' }).click();
+  const drawer = page.getByTestId('screen-drawer-panel');
+  await expect(drawer.getByTestId('map-progress-door')).toBeVisible();
+  return drawer;
+}
+
+/** Assert the Return row sits directly under the Stats and progress row. */
+async function expectUnderStats(drawer: Locator, entry: Locator): Promise<void> {
+  const stats = await drawer.getByTestId('map-progress-door').boundingBox();
+  const row = await entry.boundingBox();
+  const divider = await drawer.getByTestId('map-progress-door-divider').boundingBox();
+  if (stats === null || row === null || divider === null) throw new Error('drawer rows missing');
+  expect(row.y).toBeGreaterThanOrEqual(stats.y + stats.height);
+  expect(divider.y).toBeGreaterThanOrEqual(row.y + row.height);
+}
+
+test('the Map drawer begins a Return under Stats and progress, and Settings agrees', async ({
+  page,
+}) => {
+  const { token } = await eligibleAccount(page, 'return-mode-map');
+  const drawer = await openMapDrawer(page);
+  const entry = drawer.getByTestId('map-return');
+  await expect(entry.getByTestId('map-return-icon')).toBeVisible();
+  await expect(entry.getByTestId('map-return-begin')).toHaveText('Begin a Return');
+  await expectUnderStats(drawer, entry);
+  await shoot(drawer, 'map-drawer-open-1280.png');
+  // The Return no longer waits at the bottom of the Map itself.
+  await expect(page.getByTestId('map-scroll').getByTestId('map-return')).toHaveCount(0);
 
   await entry.getByTestId('map-return-begin').click();
   await page.getByTestId('contraction-return-confirm-accept').click();
@@ -151,17 +175,18 @@ test('the Map begins a Return, and Settings agrees', async ({ page }) => {
   expect((await readReturnState(page.request, token)).arc).toEqual(
     expect.objectContaining({ week: 1 }),
   );
-  await shoot(entry, 'map-running-1280.png');
+  await shoot(drawer, 'map-drawer-running-1280.png');
 
   await openSettings(page);
   await expect(returnSwitch(page)).toBeChecked();
   await expect(page.getByTestId('return-mode-caption')).toHaveText(WEEK_ONE);
 
   await page.setViewportSize(PHONE);
-  await page.goto(`${frontendUrl()}/map`);
-  await entry.scrollIntoViewIfNeeded();
-  await expect(entry.getByTestId('map-return-week')).toHaveText(WEEK_ONE);
-  await shoot(entry, 'map-running-390.png');
+  const phoneDrawer = await openMapDrawer(page);
+  const phoneEntry = phoneDrawer.getByTestId('map-return');
+  await expect(phoneEntry.getByTestId('map-return-week')).toHaveText(WEEK_ONE);
+  await expectUnderStats(phoneDrawer, phoneEntry);
+  await shoot(phoneDrawer, 'map-drawer-running-390.png');
 });
 
 test('before Blue the switch is shut with its reason, and the Map offers nothing', async ({
@@ -174,7 +199,6 @@ test('before Blue the switch is shut with its reason, and the Map offers nothing
     'The Return opens once you have passed through Blue. Until then this stays off.',
   );
   await shoot(row, 'settings-closed-1280.png');
-  await page.goto(`${frontendUrl()}/map`);
-  await expect(page.getByTestId('map-grid')).toBeVisible();
-  await expect(page.getByTestId('map-return')).toHaveCount(0);
+  const drawer = await openMapDrawer(page);
+  await expect(drawer.getByTestId('map-return')).toHaveCount(0);
 });

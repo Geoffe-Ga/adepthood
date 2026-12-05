@@ -21,8 +21,18 @@ const DOOR_ICON_SIZE = 20;
  * and all, when neither the habits nor the practice ring is on: with both off
  * there is no rhythm, arc birth or energy to show, and the door would open onto
  * nothing chosen.
+ *
+ * ``children`` sit directly under the door and above its divider — the Map's
+ * Return row lives there. That row needs the habits ring, which keeps this door
+ * shown, so it is never stranded by the door hiding.
  */
-export function ProgressDoor({ onOpen }: { onOpen?: () => void }): React.JSX.Element | null {
+export function ProgressDoor({
+  onOpen,
+  children,
+}: {
+  onOpen?: () => void;
+  children?: React.ReactNode;
+}): React.JSX.Element | null {
   const habits = useDepthPreferencesStore(selectEnableHabits);
   const practices = useDepthPreferencesStore(selectEnablePractices);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -38,6 +48,7 @@ export function ProgressDoor({ onOpen }: { onOpen?: () => void }): React.JSX.Ele
           navigation.navigate('Progress');
         }}
       />
+      {children}
       <DrawerDivider testID="map-progress-door-divider" />
     </>
   );

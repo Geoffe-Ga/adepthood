@@ -16,8 +16,17 @@ import MapScreen from '../MapScreen';
 import { mockMakeStage, mockMapState, mockSetOptions, resetMapMocks } from './mapTestHarness';
 
 // The Return entry owns its state through ``useReturnMode`` and is pinned in
-// ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
-jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
+// ``MapReturnEntry.test.tsx``; here a marker stands in so its place — a row of
+// the drawer, under Stats and progress — can be asserted (#3950).
+jest.mock('../MapReturnEntry', () => {
+  const { Text: MockText } = jest.requireActual<{
+    Text: React.ComponentType<{ testID?: string; children?: React.ReactNode }>;
+  }>('react-native');
+  return {
+    __esModule: true,
+    default: () => <MockText testID="map-return-stub">The Return</MockText>,
+  };
+});
 jest.mock('react-native/Libraries/Interaction/InteractionManager', () =>
   jest.requireActual('./mapTestHarness').mockInteractionManagerModule(),
 );
@@ -115,6 +124,20 @@ describe('MapScreen header drawer', () => {
     expect(tree.root.findByProps({ testID: 'map-drawer' })).toBeTruthy();
     expect(tree.root.findByProps({ testID: 'map-drawer-stage-1' })).toBeTruthy();
     expect(tree.root.findByProps({ testID: 'map-drawer-stage-10' })).toBeTruthy();
+  });
+
+  it('keeps the Return off the bottom of the Map, as a drawer row under Stats and progress', () => {
+    const tree = create(<MapScreen />);
+    expect(tree.root.findAllByProps({ testID: 'map-return-stub' })).toHaveLength(0);
+    openDrawer();
+    expect(tree.root.findAllByProps({ testID: 'map-return-stub' }).length).toBeGreaterThan(0);
+    const json = JSON.stringify(tree.toJSON());
+    const door = json.indexOf('"map-progress-door"');
+    const entry = json.indexOf('map-return-stub');
+    expect(door).toBeGreaterThan(-1);
+    expect(entry).toBeGreaterThan(door);
+    expect(json.indexOf('map-progress-door-divider')).toBeGreaterThan(entry);
+    act(() => tree.unmount());
   });
 
   it('installs the toggle but keeps the drawer unrendered until pressed', () => {

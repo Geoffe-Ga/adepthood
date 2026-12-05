@@ -146,7 +146,11 @@ test("a full sit is timed, noted on today, and the card says today's sit is done
     (response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === SIT_ROUTE,
   );
-  await page.clock.runFor('19:00');
+  // Jump to the sit's last second, then play it out. The engine reads the
+  // clock on each tick, so the jump keeps the window exact, while playing all
+  // 19 minutes tick by tick (11,400 renders) ran the test into its timeout.
+  await page.clock.fastForward('18:59');
+  await page.clock.runFor('00:01');
   const response = await noted;
   expect(response.status()).toBe(OK);
   const body = response.request().postDataJSON() as { started_at: string; ended_at: string };
@@ -190,7 +194,8 @@ test('closing a sit early notes nothing, and the next opening starts fresh', asy
   await page.getByTestId('return-arc-begin-session').click();
   await holdTheClock(page);
   await sit(page).getByTestId('ritual-start').click();
-  await page.clock.runFor('12:00');
+  // A jump, not a tick-by-tick run: the engine reads the clock on each tick.
+  await page.clock.fastForward('12:00');
   await expect(sit(page).getByTestId('metta-sit-timer')).toHaveText('08:00');
   await sit(page).getByTestId('metta-session-close').click();
   await expect(sit(page)).toHaveCount(0);

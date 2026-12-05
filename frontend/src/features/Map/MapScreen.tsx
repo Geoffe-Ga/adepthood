@@ -1173,8 +1173,6 @@ const BeginAgainBlock = ({
         testID="begin-again-button"
         accessibilityLabel="Begin again — start a new cycle through the arc"
       />
-      {/* The other way on from the end of the arc: step back instead (#3950). */}
-      <MapReturnEntry inline />
     </View>
   </View>
 );
@@ -1519,7 +1517,10 @@ const MapScreenDrawer = ({
 }: MapScreenDrawerProps): React.JSX.Element => (
   <ScreenDrawer visible={drawer.isOpen} onClose={drawer.close} screenName="Map" title="Map">
     <DrawerNavSection currentScreen="Map" onNavigate={drawer.close} />
-    <ProgressDoor onOpen={drawer.close} />
+    <ProgressDoor onOpen={drawer.close}>
+      {/* The Return, chosen on purpose, under Stats and progress (#3950). */}
+      <MapReturnEntry />
+    </ProgressDoor>
     <MapDrawer
       lookup={lookup}
       currentStage={currentStage}
@@ -1575,11 +1576,8 @@ const MapScrollBody = ({
     onScroll={scroll.onScroll}
     scrollEventThrottle={SCROLL_EVENT_THROTTLE_MS}
   >
-    {/* The Return entry below loads after the grid, and the grid is flex: 1, so
-        without a floor the entry would take its height from the grid and squeeze
-        the wave into its annotations. Held to the viewport, the grid lays out as
-        if the entry were not there and the entry waits just below the fold.
-        Begin again is the exception: the finished Map keeps it in view. */}
+    {/* Held to the viewport, the grid lays out at full height whatever follows
+        it. Begin again is the exception: the finished Map keeps it in view. */}
     <View
       style={[
         styles.gridFrame,
@@ -1599,13 +1597,9 @@ const MapScrollBody = ({
         onFocusAnchor={scroll.onFocusAnchor}
       />
     </View>
-    {/* The Return, chosen on purpose beside the climb it steps back from (#3950);
-        at the end of the arc it joins Begin again's row instead. */}
     {props.showBeginAgain ? (
       <BeginAgainBlock onBeginAgain={props.onBeginAgain} beginning={props.beginning} />
-    ) : (
-      <MapReturnEntry />
-    )}
+    ) : null}
   </ScrollView>
 );
 
