@@ -203,6 +203,27 @@ Feature work that extends the catalog or product surface, not part of the
 refactor roadmap. Each epic owns its own sub-issues and can ship
 independently.
 
+### Orange Habit Goblin MCP integration
+
+Expose the existing owner-scoped Habit domain through authenticated MCP tools
+without creating a second source of truth. The nine dependency-ordered slices
+cover the transport-neutral contract, lifecycle, effective-time event ledger,
+authoritative due calculation, experiment reviews, persisted reminders,
+official-SDK stdio transport, Expo/offline parity, and privacy hardening.
+
+| # | Issue | Scope | GitHub |
+| --- | --- | --- | --- |
+| — | [Implementation map](habit-goblin/README.md) | Epic | [#3982–#3990](https://github.com/Geoffe-Ga/adepthood/issues/3982) |
+| 01 | [Contract and baseline](habit-goblin/habit-goblin-01-contract-baseline.md) | Contract/docs | [#3982](https://github.com/Geoffe-Ga/adepthood/issues/3982) |
+| 02 | [Lifecycle foundation](habit-goblin/habit-goblin-02-lifecycle.md) | Backend | [#3983](https://github.com/Geoffe-Ga/adepthood/issues/3983) |
+| 03 | [Event ledger and idempotency](habit-goblin/habit-goblin-03-events.md) | Backend | [#3984](https://github.com/Geoffe-Ga/adepthood/issues/3984) |
+| 04 | [Authoritative today calculation](habit-goblin/habit-goblin-04-today.md) | Backend | [#3985](https://github.com/Geoffe-Ga/adepthood/issues/3985) |
+| 05 | [Atomic experiment reviews](habit-goblin/habit-goblin-05-reviews.md) | Backend | [#3986](https://github.com/Geoffe-Ga/adepthood/issues/3986) |
+| 06 | [Persisted reminders](habit-goblin/habit-goblin-06-reminders.md) | Backend | [#3987](https://github.com/Geoffe-Ga/adepthood/issues/3987) |
+| 07 | [Official-SDK MCP transport](habit-goblin/habit-goblin-07-mcp.md) | Backend | [#3988](https://github.com/Geoffe-Ga/adepthood/issues/3988) |
+| 08 | [Habit UI and offline parity](habit-goblin/habit-goblin-08-ui-offline.md) | Full-stack | [#3989](https://github.com/Geoffe-Ga/adepthood/issues/3989) |
+| 09 | [Privacy acceptance and hardening](habit-goblin/habit-goblin-09-privacy-acceptance.md) | Full-stack | [#3990](https://github.com/Geoffe-Ga/adepthood/issues/3990) |
+
 ### Customizable practices, catalog browse, and share links
 
 Two new modes (`random_interval_bell`, `card_meditation`) round out the engine to 11; users can browse a global catalog, create custom practices in any mode, assign customs to any stage, and share a practice via private link. Rider-Waite-Smith deck content ships bundled.

@@ -8,7 +8,10 @@ Inventory every existing Habit-screen action, map it to MCP parity, document dec
 Authoritative spec: Orange Habit Goblin (`fafce796...`). Adepthood FastAPI/PostgreSQL and Expo services remain authoritative. Inspect existing auth, recurrence, APTITUDE, notification, offline queue, schema, and UI before changing contracts.
 
 # Output
-`docs/acceptance.md`, `docs/decisions.md`, initial `docs/mcp.md`, contract types/tests, and recorded baseline commands/results. No disconnected database or invented APTITUDE/cadence semantics.
+`docs/habit-goblin-acceptance.md`, ADR 0014, initial
+`docs/habit-goblin-mcp-contract.md`, contract types/tests, and recorded baseline
+commands/results. No disconnected database or invented APTITUDE/cadence
+semantics.
 
 # Example
 The acceptance map explicitly links “create habit in UI” and `habit_create` to the same owner-scoped service and stable record ID.

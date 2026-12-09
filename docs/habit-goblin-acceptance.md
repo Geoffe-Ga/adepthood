@@ -4,6 +4,8 @@ This document is the executable build map for the Orange Habit Goblin spec
 (SHA-256 `fafce796208a6bca09c0e9f55bc3f7e2f9f0fdfbe2caaf0bbf901cb00d3f699d`).
 Adepthood is authoritative: MCP, HTTP, and Expo must resolve the authenticated
 owner and call the same domain services over the same PostgreSQL records.
+The governing architecture boundaries are recorded in
+[ADR 0014](adr/0014-habit-goblin-contract-boundaries.md).
 
 ## Existing Habit action inventory
 

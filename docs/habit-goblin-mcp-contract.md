@@ -3,6 +3,8 @@
 Status: contract inventory for issue #3982. The transport and domain bindings
 land in dependency order through issues #3983–#3990; this document must not be
 read as a claim that unmerged tools already run.
+Ownership, persistence, reminder, deletion, and sensitive-content boundaries
+are fixed by [ADR 0014](adr/0014-habit-goblin-contract-boundaries.md).
 
 ## Connection and identity
 

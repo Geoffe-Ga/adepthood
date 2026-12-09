@@ -8,7 +8,9 @@ Expose the complete authenticated `habit_*` tool surface over official MCP stdio
 Depends on Issues 2–6. A user ID in tool arguments is never authorization. Transport remains separate from domain logic.
 
 # Output
-Official SDK server, auth configuration, explicit input/output schemas and annotations, complete `docs/mcp.md`, connection example, and real SDK client/transport tests.
+Official SDK server, auth configuration, explicit input/output schemas and
+annotations, complete `docs/habit-goblin-mcp-contract.md`, connection example,
+and real SDK client/transport tests.
 
 # Example
 An authenticated agent calls `habit_record_event`; the existing UI immediately reads the same event ID from Adepthood.
