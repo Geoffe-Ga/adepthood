@@ -58,7 +58,9 @@ from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.metta_return_offer_dismissal import MettaReturnOfferDismissal
+from models.metta_return_sit import MettaReturnSit
 from models.practice import Practice
 from models.practice_recipe import PracticeRecipe, PracticeRecipeStep
 from models.practice_session import PracticeSession
@@ -399,11 +401,21 @@ MANIFEST: Mapping[str, ExportRule] = {
         MettaReturnHabitRelease,
         "Habits the account chose to let go of during a return.",
     ),
+    "mettareturnhabitrescore": _include(
+        "habits_marked_for_rescore",
+        MettaReturnHabitRescore,
+        "Habits the account chose to re-weigh when a return ends.",
+    ),
     "mettareturnofferdismissal": _include(
         "declined_return_offers",
         MettaReturnOfferDismissal,
         "Returns the account was offered and declined — a choice it made, "
         "not a measurement taken of it.",
+    ),
+    "mettareturnsit": _include(
+        "return_sits",
+        MettaReturnSit,
+        "The days the account finished its Return's daily Metta sit, and for how long.",
     ),
     "oauth_authorization_code": Omitted(
         "Unspent one-time codes waiting for an agent to exchange them, gone "

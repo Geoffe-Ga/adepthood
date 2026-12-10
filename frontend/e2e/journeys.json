@@ -2262,7 +2262,7 @@
   },
   {
     "id": "return.recover-a-habit-set-down",
-    "description": "A person lets a habit rest during a Metta Return arc, then leaves the arc, and takes the habit up again from the Return surface -- no long-press on a locked tile, no 3-dot menu. The press is asserted on the server rather than on the card: the release row reads re-committed and the habit itself is unlocked again in the account's own habit list, which is the collection read that reconciles auto-reveals, so the pause is shown outranking the program's schedule while it holds and releasing it afterwards. That the row and not merely the habit recorded the re-commit is probed by locking the habit by hand from Habit Settings, which is the only thing that can tell the two halves of the reported flag apart. It runs in the browser lane because the journey is the card: the recovery affordance renders only on a shelf whose arc has ended while a release is outstanding, and the API lane cannot mount a React Native screen at all, so a spec there could only POST the route by hand. Deliberately under-claimed: only the recovery is pressed. Beginning the Return is its own journey (return.begin-a-return-from-the-journal-entry), and the let-go card that releases habits renders only in the session that started the arc, so release-then-leave is arranged over the same live wire -- every step read back, and Orange-stage eligibility asserted false before and true after the tests.e2e.program_anchor rewind, so an arrange that did nothing fails where it happened instead of leaving the press to test an empty shelf. The cross-tenant arm presses the same route from a second account holding an arc of its own: somebody else's habit id reads exactly like a nonexistent one, and the owner's own press afterwards proves that refusal is a refusal rather than a route that moves nothing. Verified to be a live gate: with recommit resolving the active arc again, as it did before the arc-spanning fix, the press 404s and the spec fails.",
+    "description": "A person lets a habit rest during a Metta Return arc, then leaves the arc, and takes the habit up again from the Return surface -- no long-press on a locked tile, no 3-dot menu. The press is asserted on the server rather than on the card: the release row reads re-committed and the habit itself is unlocked again in the account's own habit list, which is the collection read that reconciles auto-reveals, so the pause is shown outranking the program's schedule while it holds and releasing it afterwards. That the row and not merely the habit recorded the re-commit is probed by locking the habit by hand from Habit Settings, which is the only thing that can tell the two halves of the reported flag apart. It runs in the browser lane because the journey is the card: the recovery affordance renders only on a shelf whose arc has ended while a release is outstanding, and the API lane cannot mount a React Native screen at all, so a spec there could only POST the route by hand. Deliberately under-claimed: only the recovery is pressed. Beginning the Return is its own journey (return.begin-a-return-from-the-journal-entry), and the habit triage that rests habits is its own journey (return.habit-triage-on-entering-the-return), so release-then-leave is arranged over the same live wire -- every step read back, and Orange-stage eligibility asserted false before and true after the tests.e2e.program_anchor rewind, so an arrange that did nothing fails where it happened instead of leaving the press to test an empty shelf. The cross-tenant arm presses the same route from a second account holding an arc of its own: somebody else's habit id reads exactly like a nonexistent one, and the owner's own press afterwards proves that refusal is a refusal rather than a route that moves nothing. Verified to be a live gate: with recommit resolving the active arc again, as it did before the arc-spanning fix, the press 404s and the spec fails.",
     "crosses": {
       "screen": "frontend/src/features/Return/ReturnRestingCard.tsx",
       "client": ["auth", "habits", "stages", "mettaReturn"],
@@ -2274,7 +2274,6 @@
         "GET /stages",
         "GET /metta-return",
         "POST /metta-return/arc",
-        "POST /metta-return/arc/release",
         "POST /metta-return/arc/leave",
         "POST /metta-return/arc/recommit"
       ],
@@ -2284,10 +2283,101 @@
     "coveredBy": "frontend/e2e/return-recover-habit.browser.e2e.test.ts"
   },
   {
-    "id": "return.let-go-survives-same-account-renewal",
-    "description": "A person begins a Return from the Journal shelf's offer card and is asked which habits to set down; while they are choosing, the app's own proactive timer renews the same account's token (#3374). Before the fix the let-go card's visibility reset on every credential rotation, because the Return hook mints a new staleness fence per token, so the renewal unmounted the card mid-choice and the active-arc card offered no way back. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses a habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the half-made choice survive the renewal (Release stays live), that the release then leaves with the renewed bearer and exactly the chosen habit id and is recorded on the server, and that Keep them all still closes the moment without a release. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px, normal and doubled card text, are written to e2e/artifacts/return-letgo-renewal-3374.",
+    "id": "return.sit-the-daily-metta",
+    "description": "A person in a Return arc opens today's sit from the arc card ('Sit today', since the Return itself has already begun; #3971) and sits twenty minutes of loving-kindness on the week's focus (#3951) on the Practice tab, where this week's metta stands in for the person's own practice while the arc runs (#3973) -- not a modal over the card. The person's own practice is untouched server-side and returns when the arc ends; the tab holds its loading state until GET /metta-return settles so it never flashes the practice the Return replaces, and offers no catalog switcher while the Return plays. The player names the Return's place ('The Return · Week N of 5') over the week's practice ('Metta for yourself' ... 'Metta for all beings'), lists who to send metta to before the bell, asks 'who will you hold this week?' only in the three weeks that turn toward one other person (owner decision '20 min, classic foci', sheet 2026-12-03-return-mode), and shows the week's phrases quietly under the running timer. The sit runs on the shared Practice ritual engine (no second timer). Its full instructions live where any practice's do: the Practice drawer's 'Practice details' opens the week's details (description: framing and who to send metta to; instructions: the steps and what to do when someone comes to mind), badged with the Return's week instead of a stage, with none of the catalog's actions. A sit that runs its full length is posted once to POST /metta-return/arc/sit with both instants (never as a practice session, so the weekly count and linked habits are unaffected); the server files it on the user-local day of ended_at, one row per arc and day, and returns the arc with last_sat_on, which the player and card read against today in the user's zone to show a gentle check and a 'Sit again' label -- never a count or a streak. Cancelling posts nothing. With the practices ring declined there is no Practice tab, so the card offers no sit. The covering browser spec runs the page on Playwright's clock, installed well behind real time so the fast-forwarded ended_at never lands in the server's future; it begins the arc over the wire (beginning a Return from the Journal entry is return.begin-a-return-from-the-journal-entry), takes 'Sit today' from the card on the Journal landing (return.see-the-return-as-the-journal-hero) to the Practice tab, asserts 20:00, the week-1 name and copy, no hold prompt and no catalog switcher, 19:00 with the phrases after a minute, the 200 sit POST spanning exactly twenty minutes, the noted line and the player's check, a fresh 20:00 after Done, last_sat_on on the server, and the card's check and 'Sit again' back on the Journal; a second arm opens Practice details from the drawer at 1280 and 390 pixels and asserts the name, the Return-week badge, 20 min, the description and the instructions, with the player fitting the viewport; a third cancels at 08:00, runs past the would-be end and asserts no sit POST, a fresh 20:00 and last_sat_on still null. Screenshots of the player, the details and the card at 1280 and 390 pixels are the pixel check. Week 2-4 prompts, pause accounting, retry after a failed note and the loading gate have focused Jest coverage; the route's validation, timezone filing and idempotence have backend coverage.",
     "crosses": {
-      "screen": "frontend/src/features/Return/ReturnLetGoCard.tsx",
+      "screen": "frontend/src/features/Return/ReturnPracticePlayer.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/sit"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "mettareturnsit"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-daily-sit.browser.e2e.test.ts"
+  },
+  {
+    "id": "return.see-the-return-as-the-journal-hero",
+    "description": "While a Return arc runs, the Journal landing's showcase hero becomes the Return's own card (#3971), so the landing never says two things about where the person is. The card keeps the hero's dark ground, 'Today' eyebrow and time-of-day greeting, and names the Return where the hero names the stage ('The Return · Week N of 5', with '· Paused' while it rests), and its position line still opens the map. Under the greeting it keeps the week's title and framing from GET /metta-return, the five-segment progress bar, today's-sit check and its three buttons: 'Sit today' (then 'Sit again'), Pause or Resume, and Set it down. The Prompts shelf shows the same card in its Return section. With no arc, a finished arc, or the habits ring declined, the plain greeting hero stays and, for the declined ring, nothing is read. The covering browser spec begins an arc over the wire and lands on the Journal at 1280 and 390 pixels; it asserts the card is visible and the plain hero absent, the eyebrow, the greeting heading, the Return position line, the week-1 title, the fifth segment and all three buttons, that the card sits within the page's sides and above the stat tiles, and that its position line opens the Map. A second arm pauses from the Journal hero, sees the 200 POST /metta-return/arc/pause, the '· Paused' line and Resume, reads paused on the server, then opens Prompts and finds its card agreeing. Screenshots of the landing at both widths and paused are the pixel check. The declined ring, the finished arc and the focus re-read have focused Jest coverage (JournalShowcase.test.tsx); the day's sit from this card is return.sit-the-daily-metta.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalShowcase.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/pause"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-journal-hero.browser.e2e.test.ts"
+  },
+  {
+    "id": "return.choose-return-mode-from-settings-and-the-map",
+    "description": "A person steps into the Return on purpose, without waiting for the app to notice a contraction (#3950). Settings > Choose your depths ends on a 'Return mode' switch that shows the Return's own state (on while an arc runs, captioned with the arc's week and focus). Turning it on opens the same ReturnConfirmDialog the Journal uses and POSTs /metta-return/arc only on accept; turning it off opens a leave confirm that names the week it would end and what leaving never touches, and POSTs /metta-return/arc/leave only on accept (owner decision: toggle off = leave). Cancelling either sends nothing. Before Blue (the server's eligibility) the switch is shown shut with a one-line reason; with the habits ring declined it is absent. The Map's side drawer carries the Return as a row directly under Stats and progress (#3963), with a hand-heart icon and a one-line caption: 'Begin a Return' while one can begin, opening the same confirm over the drawer, or 'The Return' with the running arc's week and focus beneath; nothing of the Return sits on the Map itself. Both surfaces read one useMettaReturn state, re-read on focus, and neither is gated on a contraction or a set-aside offer. The covering spec reaches eligibility with the program anchor and no contraction, cancels and then accepts both Settings confirms (asserting exactly the arc POSTs sent and the arc read back from GET /metta-return after each), opens the Map drawer and asserts the Return row sits under Stats and progress and above its divider (and nowhere in the Map's scroller), begins a Return from that row and finds Settings switched on with the same week, re-checks the running row at 390 px, and holds a pre-Blue account's switch shut with its reason and its Map drawer without a Return row. Both confirms are asserted to hold to the 680px reading measure on wide web; screenshots at 1280 and 390 px (the Map drawer's open and running rows among them) land in e2e/artifacts/return-mode-3950.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/ReturnModeRow.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/leave"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-mode.browser.e2e.test.ts"
+  },
+  {
+    "id": "return.begin-again-at-beige-when-the-return-is-finished",
+    "description": "A person who has lived through all five weeks of a Return is offered the way back into the course (#3952). The finished card (ReturnCompletionCard, in the Journal's Prompts) carries 'Begin again at Beige' beside 'Set it down'. Begin again opens one confirm that says the course starts this same cycle again at Beige, today, and what it never touches; 'Not yet' and the scrim send nothing. Accepting POSTs /metta-return/arc/relaunch, which closes the running pass, opens a metta_return pass, holds the Course high-water mark, sets stage 1 of the SAME cycle (owner decision: same cycle, ADR 0013) and sets the arc down; the app then re-reads its stage store in the account zone so the Map moves without a reload. A failed relaunch keeps the confirm open with a line saying nothing changed. The covering spec reaches eligibility with the program anchor, begins an arc over the wire and finishes it on the lane database (tests.e2e.return_arc), loads the Map into the store, cancels and then accepts the confirm (asserting exactly the relaunch POSTs sent), reads the stage row back (stage 1, same cycle, highest stage kept, a later program start) and the arc gone, then opens the Map in-app and finds the second stage closed again. The confirm holds to the 680px reading measure on wide web and both buttons and the confirm fit a 390px phone; screenshots land in e2e/artifacts/return-relaunch-3952.",
+    "crosses": {
+      "screen": "frontend/src/features/Return/ReturnCompletionCard.tsx",
+      "client": ["auth", "stages", "mettaReturn"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /metta-return/arc/relaunch"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "programpass"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/return-relaunch.browser.e2e.test.ts"
+  },
+  {
+    "id": "program.restart-at-beige-from-settings",
+    "description": "Anyone, at any stage, can begin the program again on purpose (#3954). Settings > Account carries 'Restart the program' beside the program start date for every signed-in person, whatever their stage, cycle or Return eligibility. It opens one confirm that says the cycle begins again at Beige today as a fresh pass, that the practice returns to Beige's and Energy Scaffolding follows, and that the journal, habits and their check-ins, practice sessions, readings and earlier passes are kept; 'Not now' and the scrim send nothing. Accepting POSTs /stages/restart, which sets down a running Return and then, like the finished Return's relaunch (ADR 0013), closes the running pass, opens a 'restart' pass today, holds the Course high-water mark and returns the record to stage 1 of the SAME cycle. The app re-reads its stage store in the account zone and hands on to Energy Scaffolding through the Course's session-bound handoff, or to the Map with the habits ring declined. A refused restart keeps the confirm open with a line saying nothing changed. The covering spec carries an account to Return eligibility, begins a Return over the wire, cancels and then accepts the confirm (asserting exactly the restart POSTs sent), finds Energy Scaffolding open, reads back the stage row (stage 1, same cycle, highest stage kept, a later start), the Return set down and a live 'restart' pass on /progress/overview, then closes the scaffolding and finds the Map on Beige in-app. The confirm holds to the 680px reading measure on wide web, and the row and confirm fit a 390px phone; screenshots land in e2e/artifacts/restart-program-3954.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/RestartProgramRow.tsx",
+      "client": ["auth", "stages", "mettaReturn", "progress"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /stages",
+        "GET /metta-return",
+        "POST /metta-return/arc",
+        "POST /stages/restart",
+        "GET /progress/overview"
+      ],
+      "tables": ["user", "stageprogress", "mettareturnarc", "programpass"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/restart-program.browser.e2e.test.ts"
+  },
+  {
+    "id": "return.habit-triage-on-entering-the-return",
+    "description": "A person entering a Return is asked one habit triage (#3953): every unlocked habit with Keep (the default), Rest (re-locked to the program's schedule), Let go (a soft archive, history kept) or Re-weigh later (its energy asked afresh once the Return ends). On the Journal shelf the card follows beginning a Return from the offer, and it must survive the app's own proactive same-account token renewal with the half-made choice (#3374): its visibility is the server's arc.triage, so the renewal re-reads it instead of closing it. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses Let go for one habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the chosen chip survive the renewal, that Done sends exactly that choice with the renewed bearer, that the arc reads answered and the let-go habit has left the account's habit list; and that Not now still sets the triage aside after a renewal, recorded as deferred with no answer sent. On the Habits screen the same card opens in a sheet while the triage is pending; Not now closes it on every device and leaves a quiet notice that reopens it, and an answer from there locks and marks over the live wire. Once the Return has ended (left here; a finished or relaunched arc reads the same) and the screen regains focus, the re-weigh sheet opens once for just the marked habits; its save writes the habit's new energy through the screen's own habit update and settles the mark, both read back from the server. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px -- the shelf card chosen, after the renewal and with doubled text, the Habits sheet, its quiet notice and the re-weigh sheet -- are written to e2e/artifacts/return-habit-triage-3953.",
+    "crosses": {
+      "screen": "frontend/src/features/Return/HabitTriageCard.tsx",
       "client": ["auth", "habits", "journal", "resonance", "stages", "mettaReturn"],
       "routes": [
         "POST /auth/signup",
@@ -2296,12 +2386,17 @@
         "GET /stages",
         "POST /habits/",
         "GET /habits/",
+        "GET /habits/{habit_id}",
+        "PUT /habits/{habit_id}",
         "POST /journal/",
         "PATCH /journal/{entry_id}",
         "POST /journal/{entry_id}/resonance",
         "GET /metta-return",
         "POST /metta-return/arc",
-        "POST /metta-return/arc/release"
+        "POST /metta-return/arc/triage",
+        "POST /metta-return/arc/triage/defer",
+        "POST /metta-return/arc/leave",
+        "POST /metta-return/rescore/settle"
       ],
       "tables": [
         "user",
@@ -2309,11 +2404,12 @@
         "habit",
         "journalentry",
         "mettareturnarc",
-        "mettareturnhabitrelease"
+        "mettareturnhabitrelease",
+        "mettareturnhabitrescore"
       ]
     },
     "status": "covered",
-    "coveredBy": "frontend/e2e/return-letgo-token-renewal.browser.e2e.test.ts"
+    "coveredBy": "frontend/e2e/return-habit-triage.browser.e2e.test.ts"
   },
   {
     "id": "journal.payment-work-survives-same-account-renewal",
@@ -2338,7 +2434,7 @@
   },
   {
     "id": "return.begin-a-return-from-the-journal-entry",
-    "description": "A journal entry whose resonance pass offers the Return is the card a person can begin one from: \"Begin the Return\" opens a confirmation naming the arc's five weekly foci as the server sent them, confirming opens an arc that lands on week one, and \"Not now\" persists the same decline the Journal shelf's offer card writes, so declining in the entry is honoured there. It runs in the browser lane because the journey is the card: the offer surfaces only while a resonance pass has just raised the in-memory contraction signal (src/store/useContractionSignalStore.ts) that useMettaReturn reads, and that store is fed by the screen's own pass -- the API lane cannot mount a screen at all, so a spec there could only call the two routes by hand. Both preconditions are arranged honestly: the contraction over the wire, from a habit whose foundation has been quiet past the detection window, and the Orange-stage eligibility by rewinding program_started_at through tests.e2e.program_anchor (no request schema accepts it) and then reading GET /stages, which is what records the entry -- eligibility is asserted false before and true after, so an arrange that did nothing fails rather than silently testing the simple_ease_off card. The double-tap latch is the one arm left to the Jest spec beside the component (src/features/Journal/__tests__/ContractionReflectionNote.test.tsx), which drives it deterministically; a browser cannot dispatch the second press without racing the first request. Verified to be a live gate: with confirmStart no longer calling start(), the spec fails on the arc POST that never leaves the browser. Return declines round-trip the opaque account-bound offer identity observed from the real server (#3299, a bounded child of #3073). The entry posts that exact identity and its observed browser credential. At 390 and 1280 pixels, targeted 200% Return-card text stays within the card and viewport, decline targets retain 44px geometry, and a focused keyboard Enter sets aside the card. Refusing only the real dismissal endpoint with 503 through all three normal transport attempts retains the exact account/episode local pending choice; after the interceptor is removed, returning to the shelf retries that same episode to a real 200, and the following real reload honors its confirmed choice without opening an arc. A held real POST reaches the normal server after the isolated database calendar advances and GET /stages records the later eligible stage; it receives 409, and the next real consumer mount observes the new episode undismissed and offers it through a fresh journal resonance pass. The entry decline unmounts its own hook, so this browser case does not claim an immediate refresh from that removed lifecycle. Real A/B/A/B sign-out and sign-in preserve A's confirmed episode choice while B remains offered its distinct episode. Eligibility is arranged only through the existing isolated program-anchor helper and verified through the real API, while contraction is produced by real habit/journal/resonance handlers. Backend controls cover stale, missing, cross-account, idempotent and commit-boundary progress changes; normal frontend controls cover unknown old global bytes, failed storage, captured identities, A-to-B-to-A late completions, retained callbacks and mounted-consumer 409 refresh. Those delayed-promise controls are not represented as browser-held account-response coverage. Existing server history, eligibility and cadence remain unchanged.",
+    "description": "A past decline never takes the door away (#3949): it only quiets unprompted reminders, so a later pass that names the Return still carries Begin the Return, and starting from it lands the arc; once an arc is running the card says the Return is underway, behind the corner X, instead of calling it open, and the 390 and 1280 frames are saved for inspection. A journal entry whose resonance pass offers the Return is the card a person can begin one from: \"Begin the Return\" opens a confirmation naming the arc's five weekly foci as the server sent them, confirming opens an arc that lands on week one, and \"Not now\" persists the same decline the Journal shelf's offer card writes, so declining in the entry is honoured there. It runs in the browser lane because the journey is the card: the offer surfaces only while a resonance pass has just raised the in-memory contraction signal (src/store/useContractionSignalStore.ts) that useMettaReturn reads, and that store is fed by the screen's own pass -- the API lane cannot mount a screen at all, so a spec there could only call the two routes by hand. Both preconditions are arranged honestly: the contraction over the wire, from a habit whose foundation has been quiet past the detection window, and the Orange-stage eligibility by rewinding program_started_at through tests.e2e.program_anchor (no request schema accepts it) and then reading GET /stages, which is what records the entry -- eligibility is asserted false before and true after, so an arrange that did nothing fails rather than silently testing the simple_ease_off card. The double-tap latch is the one arm left to the Jest spec beside the component (src/features/Journal/__tests__/ContractionReflectionNote.test.tsx), which drives it deterministically; a browser cannot dispatch the second press without racing the first request. Verified to be a live gate: with confirmStart no longer calling start(), the spec fails on the arc POST that never leaves the browser. Return declines round-trip the opaque account-bound offer identity observed from the real server (#3299, a bounded child of #3073). The entry posts that exact identity and its observed browser credential. At 390 and 1280 pixels, targeted 200% Return-card text stays within the card and viewport, decline targets retain 44px geometry, and a focused keyboard Enter sets aside the card. Refusing only the real dismissal endpoint with 503 through all three normal transport attempts retains the exact account/episode local pending choice; after the interceptor is removed, returning to the shelf retries that same episode to a real 200, and the following real reload honors its confirmed choice without opening an arc. A held real POST reaches the normal server after the isolated database calendar advances and GET /stages records the later eligible stage; it receives 409, and the next real consumer mount observes the new episode undismissed and offers it through a fresh journal resonance pass. The entry decline unmounts its own hook, so this browser case does not claim an immediate refresh from that removed lifecycle. Real A/B/A/B sign-out and sign-in preserve A's confirmed episode choice while B remains offered its distinct episode. Eligibility is arranged only through the existing isolated program-anchor helper and verified through the real API, while contraction is produced by real habit/journal/resonance handlers. Backend controls cover stale, missing, cross-account, idempotent and commit-boundary progress changes; normal frontend controls cover unknown old global bytes, failed storage, captured identities, A-to-B-to-A late completions, retained callbacks and mounted-consumer 409 refresh. Those delayed-promise controls are not represented as browser-held account-response coverage. Existing server history, eligibility and cadence remain unchanged.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["auth", "journal", "resonance", "mettaReturn"],

@@ -44,6 +44,7 @@ import { HabitStorySheet } from './story/HabitStorySheet';
 
 import { DrawerNavSection, ScreenDrawer, useScreenDrawer } from '@/components/drawer';
 import { ContentContainer } from '@/components/layout/ContentContainer';
+import ReturnHabitsMoments from '@/features/Return/ReturnHabitsMoments';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
 
 /** Habits per page — the ceiling that fills the screen 1-up on mobile and 2x5 on landscape/desktop. */
@@ -810,6 +811,30 @@ const CourseEnergyHandoffNotice = ({
   />
 );
 
+/** The Return's habit triage and re-weigh (#3953), re-read whenever this tab regains focus. */
+const HabitsReturnMoments = ({
+  state,
+  navigation,
+}: {
+  state: ReturnType<typeof useHabitsScreenState>;
+  navigation: BottomTabScreenProps<RootTabParamList, 'Habits'>['navigation'] | undefined;
+}) => {
+  const addFocusListener = useCallback(
+    (listener: () => void) => navigation?.addListener('focus', listener) ?? (() => undefined),
+    [navigation],
+  );
+  const { actions, modals } = state;
+  return (
+    <ReturnHabitsMoments
+      habits={state.habits}
+      onUpdateHabit={actions.updateHabit}
+      onOpenReorder={() => modals.open('reorder')}
+      onHabitsChanged={() => void actions.loadHabits()}
+      addFocusListener={addFocusListener}
+    />
+  );
+};
+
 const HabitsScreen = ({
   route,
   navigation,
@@ -827,6 +852,7 @@ const HabitsScreen = ({
     <SafeAreaView style={[styles.container, { padding: spacing(isLG || isXL ? 2 : 1, scale) }]}>
       <ContentContainer fill>
         <CourseEnergyHandoffNotice handoff={energyHandoff} state={state} />
+        <HabitsReturnMoments state={state} navigation={navigation} />
         <HabitsContentSection
           state={state}
           columns={columns}

@@ -227,7 +227,7 @@ async def test_get_state_reads_active_arc_without_row_lock(
     """GET projects the active arc via the lock-free reader, never ``FOR UPDATE``.
 
     ``GET`` never writes, so it must use ``_active_arc`` (a plain ``select``) and
-    never ``_active_arc_for_update`` (``SELECT ... FOR UPDATE``), which would
+    never ``active_arc_for_update`` (``SELECT ... FOR UPDATE``), which would
     serialize concurrent reads from one caller. Poison the write-lock reader so
     any accidental call from the read path fails loudly.
     """
@@ -240,7 +240,7 @@ async def test_get_state_reads_active_arc_without_row_lock(
         message = "GET must not acquire a row lock"
         raise AssertionError(message)
 
-    monkeypatch.setattr(metta_return_router, "_active_arc_for_update", _forbidden)
+    monkeypatch.setattr(metta_return_router, "active_arc_for_update", _forbidden)
 
     resp = await async_client.get(_BASE_URL, headers=headers)
 
@@ -378,7 +378,7 @@ async def test_start_arc_losing_a_concurrent_race_returns_409(
     async def _pretend_no_active_arc(*_args: object, **_kwargs: object) -> None:
         return None
 
-    monkeypatch.setattr(metta_return_router, "_active_arc_for_update", _pretend_no_active_arc)
+    monkeypatch.setattr(metta_return_router, "active_arc_for_update", _pretend_no_active_arc)
 
     resp = await async_client.post(_START_URL, headers=headers)
 

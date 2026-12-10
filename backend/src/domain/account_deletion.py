@@ -307,7 +307,11 @@ POLICY: Mapping[str, TablePolicy] = {
     ),
     "mettareturnarc": _erase("user_id", "The account's return arcs."),
     "mettareturnhabitrelease": _erase("user_id", "Habits the account released during an arc."),
+    "mettareturnhabitrescore": _erase(
+        "user_id", "Habits the account marked to re-weigh after an arc."
+    ),
     "mettareturnofferdismissal": _erase("user_id", "Return offers the account waved away."),
+    "mettareturnsit": _erase("user_id", "Daily Metta sits finished during an arc."),
     "oauth_authorization_code": _erase(
         "user_id",
         "Unspent one-time codes an agent was sent back with. Each names the "

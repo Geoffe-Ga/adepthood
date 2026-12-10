@@ -83,7 +83,6 @@ let mockNotificationCount = 0;
 jest.mock('../ImportNoticeStack', () => ({ __esModule: true, default: () => null }));
 jest.mock('../useNotificationCount', () => ({
   useNotificationCount: () => mockNotificationCount,
-  useFocusRefreshKey: () => 0,
 }));
 
 jest.mock('../SearchBar', () => {

@@ -119,12 +119,14 @@ function everyMeasured(ids: readonly string[]): boolean {
 
 /**
  * Open the Map and wait until it has settled in `state`: the state's own
- * markers shown, the wave drawn, every fitted
- * text wrapper measured to a real width, so the fitted font sizes are final,
- * and the magnifier at rest on the current stage.
+ * markers shown, the wave drawn, every fitted text wrapper measured to a real
+ * width, so the fitted font sizes are final, and the magnifier at rest on the
+ * current stage.
  * The frame itself is then taken by `mapMeasureScript`, two animation frames on.
  */
 export async function openSettledMap(page: Page, state: MapState): Promise<void> {
+  // The Return lives in the Map drawer (#3963), not on the Map, so the frame
+  // measured never waits on the Return's own read.
   await page.goto(`${frontendUrl()}/map`);
   // The state is established before anything is measured: the calendar's
   // current stage in the journey read and under the lens's YOU ARE HERE chip,

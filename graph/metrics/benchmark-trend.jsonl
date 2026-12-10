@@ -123,3 +123,9 @@
 {"date": "2026-11-30", "reduction_avg": 13.8, "nodes": 66697, "edges": 173690}
 {"date": "2026-12-01", "reduction_avg": 13.8, "nodes": 66891, "edges": 174255}
 {"date": "2026-12-03", "reduction_avg": 13.8, "nodes": 68161, "edges": 177756}
+{"date": "2026-12-04", "reduction_avg": 13.9, "nodes": 69270, "edges": 180751}
+{"date": "2026-12-05", "reduction_avg": 11.0, "nodes": 69980, "edges": 182803}
+{"date": "2026-12-06", "reduction_avg": 10.9, "nodes": 70075, "edges": 183099}
+{"date": "2026-12-07", "reduction_avg": 10.9, "nodes": 70075, "edges": 183099}
+{"date": "2026-12-08", "reduction_avg": 10.9, "nodes": 70075, "edges": 183099}
+{"date": "2026-12-09", "reduction_avg": 10.9, "nodes": 70112, "edges": 183160}

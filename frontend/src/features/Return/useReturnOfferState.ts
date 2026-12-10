@@ -192,6 +192,10 @@ function useObservation(scope: ReturnScope, { enabled = true, refreshKey = 0 }: 
   const cell = useObservationCell(scope);
   const { observation, latest, publish, invalidate, update, beginRead } = cell;
   const state = current() && observation.generation === generation ? observation.state : EMPTY;
+  // The generation whose first read has finished, landed or failed alike, so a
+  // surface can wait for the Return instead of flashing what it would replace
+  // (#3973). A refresh never moves it back: a re-read keeps what is shown.
+  const [settledFor, setSettledFor] = useState<number | null>(null);
   // Token renewal starts a fresh read inside the same auth lineage. A
   // monotonic lease orders those reads without rejecting surviving mutations.
   useEffect(() => {
@@ -207,9 +211,12 @@ function useObservation(scope: ReturnScope, { enabled = true, refreshKey = 0 }: 
         credentials: userId === undefined || token === undefined ? null : { userId, token },
       },
       publishRead,
-    );
+    ).finally(() => {
+      if (current()) setSettledFor(generation);
+    });
   }, [generation, current, userId, token, enabled, refreshKey, beginRead]);
-  return { state, latest, publish, invalidate, update };
+  const settled = !enabled || settledFor === generation;
+  return { state, settled, latest, publish, invalidate, update };
 }
 
 function useDeclineEpisode(scope: ReturnScope, observation: ReturnType<typeof useObservation>) {
@@ -252,7 +259,20 @@ function useStateWriters(scope: ReturnScope, update: ReturnType<typeof useObserv
     },
     [current, update],
   );
-  return { setArc, setReleasedHabits };
+  /** Take the arc and the habit marks from a triage or settle answer (#3953). */
+  const applyHabitState = useCallback(
+    (next: MettaReturnState): void => {
+      if (current())
+        update((state) => ({
+          ...state,
+          arc: next.arc,
+          released_habits: next.released_habits,
+          rescore_habit_ids: next.rescore_habit_ids,
+        }));
+    },
+    [current, update],
+  );
+  return { setArc, setReleasedHabits, applyHabitState };
 }
 
 /** Load and decline only an observed server episode, never a guessed coordinate. */
@@ -264,8 +284,10 @@ export function useReturnOfferState(options: ReadOptions = {}) {
   const state = observation.state;
   return {
     ...state,
+    loaded: observation.settled,
     dismissed: state.offer_dismissed,
     releasedHabits: state.released_habits,
+    rescoreHabitIds: state.rescore_habit_ids ?? [],
     current: scope.current,
     session: scope.session,
     token: scope.credentials?.token ?? null,

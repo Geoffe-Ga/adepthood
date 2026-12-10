@@ -29,6 +29,7 @@ from domain.dates import day_bounds_in_tz, to_user_date_bucket, today_in_tz
 from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from models.habit import Habit
+from models.metta_return_arc import MettaReturnArc
 
 # The furthest back the day-walk ever looks. It is the wider of the two windows:
 # once a walk reaches this many consecutive qualifying days the habit is already
@@ -187,3 +188,21 @@ async def gather_contraction_aggregates(
             for habit_id in habit_start
         )
     )
+
+
+async def has_active_return_arc(session: AsyncSession, user_id: int) -> bool:
+    """Return True when the user has a Return arc that has not been left.
+
+    Read-only, one bounded ``SELECT``: it decides only whether the contraction
+    reflection may name the Return as open, so it takes no row lock (the write
+    handlers in ``routers.metta_return`` own those).
+    """
+    result = await session.execute(
+        select(col(MettaReturnArc.id))
+        .where(
+            col(MettaReturnArc.user_id) == user_id,
+            col(MettaReturnArc.left_at).is_(None),
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None

@@ -8,6 +8,13 @@ const mockNavigate = jest.fn();
 const mockLogout = jest.fn(() => Promise.resolve());
 const mockOpenExternalUrl = jest.fn((_url: string) => Promise.resolve(true));
 
+// The Return's switch owns its state through ``useReturnMode`` and is pinned in
+// ``ReturnModeRow.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('@/features/Settings/ReturnModeRow', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
 }));
@@ -159,6 +166,17 @@ describe('SettingsHubScreen', () => {
     fireEvent.press(getByTestId('settings-row-program-start'));
 
     expect(mockNavigate).toHaveBeenCalledWith('ProgramStartSettings');
+  });
+
+  test('offers Restart the program to everyone, beside the program start date (#3954)', () => {
+    const { getByTestId } = render(<SettingsHubScreen />);
+
+    const account = getByTestId('settings-group-account');
+    expect(within(account).getByTestId('settings-row-restart')).toBeTruthy();
+    fireEvent.press(getByTestId('settings-row-restart'));
+
+    expect(getByTestId('restart-program-confirm-card')).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   test('tapping the time zone row navigates to TimezoneSettings', () => {

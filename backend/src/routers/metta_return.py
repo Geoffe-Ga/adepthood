@@ -4,8 +4,10 @@ The Return is a declinable five-week Metta arc, offered only once Blue stage has
 been passed (see :func:`domain.metta_return.is_return_eligible`). Accepting it
 starts a guided arc the caller can pause, resume, or leave at any time with no
 penalty. Every action is scoped to the caller resolved from the JWT — no
-``user_id`` is ever accepted from the body or path, nor returned — and none of
-the lifecycle actions mutate :class:`StageProgress`.
+``user_id`` is ever accepted from the body or path, nor returned — and only one
+lifecycle action mutates :class:`StageProgress`: accepting the relaunch a
+finished arc offers (``POST /arc/relaunch``, #3952), which begins the current
+cycle again at Beige.
 
 ``GET`` is read-only: it reads (never provisions) stage progress to report
 eligibility and projects the caller's active arc, if any. The write handlers
@@ -16,10 +18,12 @@ missing one — both raise the same 404.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, status
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -27,8 +31,10 @@ from sqlmodel import col, select
 from database import get_session
 from dependencies.ownership import resolve_owned_habits
 from dependencies.timezone import current_user_timezone
+from domain.dates import ensure_aware, to_user_date
 from domain.habit_unlock_log import LockChange, record_lock_changes
 from domain.metta_return import (
+    METTA_SIT_MAX_MINUTES,
     RETURN_SEQUENCE,
     active_return_week,
     current_offer_episode,
@@ -37,27 +43,40 @@ from domain.metta_return import (
     offer_episode_identity,
     resumed_start,
 )
-from domain.pass_rescaffold import settle_pending_pass
-from domain.stage_progress import get_user_progress
+from domain.pass_rescaffold import relaunch_in_cycle, settle_pending_pass
+from domain.return_arc_lock import active_arc_for_update
+from domain.stage_progress import get_user_progress, get_user_progress_for_update
 from error_responses import build_router
-from errors import conflict, not_found
+from errors import conflict, not_found, unprocessable
 from models.habit import Habit
 from models.habit_unlock_event import UnlockSource
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.metta_return_offer_dismissal import MettaReturnOfferDismissal
+from models.metta_return_sit import MettaReturnSit
+from models.program_pass import PassOrigin
 from routers.auth import get_current_user
 from schemas.metta_return import (
     DismissReturnOfferRequest,
     MettaReturnStateResponse,
+    RecordSitRequest,
     ReleasedHabitResponse,
     ReleaseHabitsRequest,
     ReturnArcResponse,
     ReturnWeekResponse,
+    TriageStatus,
 )
 
 if TYPE_CHECKING:
     from models.stage_progress import StageProgress
+
+# A finished sit may report an end a little ahead of the server's clock (device
+# skew); anything further ahead is not a sit that has happened.
+_SIT_CLOCK_SKEW = timedelta(minutes=5)
+_SECONDS_PER_MINUTE = 60
+
+logger = logging.getLogger(__name__)
 
 router = build_router(
     prefix="/metta-return", tags=["metta-return"], extra_statuses=(status.HTTP_409_CONFLICT,)
@@ -69,7 +88,18 @@ def _week_focus(week: int) -> str:
     return RETURN_SEQUENCE[week - 1].focus.value
 
 
-def _to_arc_response(arc: MettaReturnArc, now: datetime) -> ReturnArcResponse:
+def _triage_status(arc: MettaReturnArc) -> TriageStatus:
+    """Where the arc's habit triage stands (#3953): an answer outranks a "not now"."""
+    if arc.triage_answered_at is not None:
+        return "answered"
+    if arc.triage_deferred_at is not None:
+        return "deferred"
+    return "pending"
+
+
+def _to_arc_response(
+    arc: MettaReturnArc, now: datetime, last_sat_on: date | None = None
+) -> ReturnArcResponse:
     """Project an arc row onto its owner-key-free DTO with the current week."""
     week = active_return_week(arc.started_at, arc.paused_at, now)
     return ReturnArcResponse(
@@ -78,7 +108,26 @@ def _to_arc_response(arc: MettaReturnArc, now: datetime) -> ReturnArcResponse:
         week=week,
         focus=_week_focus(week),
         complete=is_return_complete(arc.started_at, arc.paused_at, now),
+        last_sat_on=last_sat_on,
+        triage=_triage_status(arc),
     )
+
+
+async def _last_sat_on(session: AsyncSession, arc_id: int | None) -> date | None:
+    """Return the local day of the arc's latest finished sit, or None; no row lock."""
+    if arc_id is None:
+        return None
+    result = await session.execute(
+        select(func.max(col(MettaReturnSit.sat_on))).where(col(MettaReturnSit.arc_id) == arc_id),
+    )
+    return result.scalar_one_or_none()
+
+
+async def _arc_response(
+    session: AsyncSession, arc: MettaReturnArc, now: datetime
+) -> ReturnArcResponse:
+    """Project an arc with the day of its latest finished sit (#3951)."""
+    return _to_arc_response(arc, now, await _last_sat_on(session, arc.id))
 
 
 def _sequence_response() -> list[ReturnWeekResponse]:
@@ -101,32 +150,13 @@ async def _active_arc(session: AsyncSession, user_id: int) -> MettaReturnArc | N
     the exclusive ``FOR UPDATE`` lock the write handlers use, or concurrent GETs
     from one caller would serialize on that caller's arc row for no reason.
     Selecting by owner *and* active-ness means another user's arc is invisible
-    here, mirroring :func:`_active_arc_for_update`.
+    here, mirroring :func:`active_arc_for_update`.
     """
     result = await session.execute(
         select(MettaReturnArc).where(
             col(MettaReturnArc.user_id) == user_id,
             col(MettaReturnArc.left_at).is_(None),
         ),
-    )
-    return result.scalars().first()
-
-
-async def _active_arc_for_update(session: AsyncSession, user_id: int) -> MettaReturnArc | None:
-    """Return the caller's active (``left_at IS NULL``) arc under a row lock, or None.
-
-    Selecting by owner *and* active-ness in one ``FOR UPDATE`` query means a
-    caller can only ever lock their own arc: another user's arc is invisible
-    here, so cross-user lifecycle calls fall through to the same 404 as a
-    genuinely missing arc.
-    """
-    result = await session.execute(
-        select(MettaReturnArc)
-        .where(
-            col(MettaReturnArc.user_id) == user_id,
-            col(MettaReturnArc.left_at).is_(None),
-        )
-        .with_for_update()
     )
     return result.scalars().first()
 
@@ -157,7 +187,10 @@ async def _released_habits(session: AsyncSession, user_id: int) -> list[Released
     result = await session.execute(
         select(MettaReturnHabitRelease, Habit)
         .join(Habit, col(Habit.id) == col(MettaReturnHabitRelease.habit_id))
-        .where(col(MettaReturnHabitRelease.user_id) == user_id)
+        .where(
+            col(MettaReturnHabitRelease.user_id) == user_id,
+            col(Habit.archived_at).is_(None),
+        )
         .order_by(
             col(MettaReturnHabitRelease.released_at),
             col(MettaReturnHabitRelease.habit_id),
@@ -174,7 +207,7 @@ async def _released_habits(session: AsyncSession, user_id: int) -> list[Released
     return list(latest.values())
 
 
-async def _releasable_habits(
+async def releasable_habits(
     session: AsyncSession,
     user_id: int,
     habit_ids: list[int],
@@ -237,6 +270,8 @@ async def _live_releases(
             col(MettaReturnHabitRelease.user_id) == user_id,
             col(MettaReturnHabitRelease.recommitted_at).is_(None),
             col(MettaReturnHabitRelease.habit_id).in_(habit_ids),
+            # A let-go habit (#3953) is archived for good, not resting.
+            col(Habit.archived_at).is_(None),
         ),
     )
     return [(release, habit) for release, habit in result.all()]
@@ -302,23 +337,53 @@ async def _record_dismissal(session: AsyncSession, user_id: int, episode: str) -
         await session.rollback()
 
 
-def _build_state(
+async def _pending_rescore_ids(session: AsyncSession, user_id: int) -> list[int]:
+    """The caller's habits marked "re-score on resume" and not yet re-scored (#3953).
+
+    Spans arcs, because a mark waits for the end of the Return and the arc has
+    closed by then. A habit since let go is archived, so it is never offered.
+    """
+    result = await session.execute(
+        select(col(MettaReturnHabitRescore.habit_id))
+        .join(Habit, col(Habit.id) == col(MettaReturnHabitRescore.habit_id))
+        .where(
+            col(MettaReturnHabitRescore.user_id) == user_id,
+            col(MettaReturnHabitRescore.settled_at).is_(None),
+            col(Habit.archived_at).is_(None),
+        )
+        .distinct()
+        .order_by(col(MettaReturnHabitRescore.habit_id)),
+    )
+    return list(result.scalars().all())
+
+
+async def _build_state(
+    session: AsyncSession,
+    user_id: int,
     progress: StageProgress | None,
-    arc: MettaReturnArc | None,
+    arc: ReturnArcResponse | None,
     *,
     offer_dismissed: bool,
-    released: list[ReleasedHabitResponse],
-    now: datetime,
 ) -> MettaReturnStateResponse:
-    """Project the caller's progress and arc onto the full Return state DTO."""
+    """Project the caller's progress, arc and habit marks onto the full Return state DTO."""
     return MettaReturnStateResponse(
         eligible=is_return_eligible(progress),
         offer_episode=offer_episode_identity(progress),
         weeks=_sequence_response(),
-        arc=_to_arc_response(arc, now) if arc is not None else None,
+        arc=arc,
         offer_dismissed=offer_dismissed,
-        released_habits=released,
+        released_habits=await _released_habits(session, user_id),
+        rescore_habit_ids=await _pending_rescore_ids(session, user_id),
     )
+
+
+async def current_state(session: AsyncSession, user_id: int) -> MettaReturnStateResponse:
+    """Read the caller's whole Return state without a row lock or provisioning."""
+    progress = await get_user_progress(session, user_id)
+    arc = await _active_arc(session, user_id)
+    dismissed = await _offer_dismissed(session, user_id, current_offer_episode(progress))
+    arc_response = await _arc_response(session, arc, datetime.now(UTC)) if arc is not None else None
+    return await _build_state(session, user_id, progress, arc_response, offer_dismissed=dismissed)
 
 
 @router.get("", response_model=MettaReturnStateResponse)
@@ -333,12 +398,7 @@ async def get_state(
     arc projected to its current week, or ``None`` when there is none, and
     ``offer_dismissed`` reflects any dismissal of the current offer episode.
     """
-    progress = await get_user_progress(session, user_id)
-    arc = await _active_arc(session, user_id)
-    dismissed = await _offer_dismissed(session, user_id, current_offer_episode(progress))
-    released = await _released_habits(session, user_id)
-    now = datetime.now(UTC)
-    return _build_state(progress, arc, offer_dismissed=dismissed, released=released, now=now)
+    return await current_state(session, user_id)
 
 
 @router.post("/arc", status_code=status.HTTP_201_CREATED, response_model=ReturnArcResponse)
@@ -359,7 +419,7 @@ async def start_arc(
     progress = await get_user_progress(session, user_id)
     if not is_return_eligible(progress):
         raise conflict("return_not_eligible")
-    if await _active_arc_for_update(session, user_id) is not None:
+    if await active_arc_for_update(session, user_id) is not None:
         raise conflict("return_arc_already_active")
     now = datetime.now(UTC)
     arc = MettaReturnArc(user_id=user_id, started_at=now)
@@ -384,7 +444,7 @@ async def pause_arc(
     is a 200 no-op that keeps the original pause instant, so the frozen week
     does not drift.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -393,7 +453,7 @@ async def pause_arc(
         session.add(arc)
         await session.commit()
         await session.refresh(arc)
-    return _to_arc_response(arc, now)
+    return await _arc_response(session, arc, now)
 
 
 @router.post("/arc/resume", response_model=ReturnArcResponse)
@@ -407,7 +467,7 @@ async def resume_arc(
     forward by the paused duration so no elapsed weeks are lost, then clears the
     pause. Resuming an arc that is not paused is a 200 no-op.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -417,7 +477,7 @@ async def resume_arc(
         session.add(arc)
         await session.commit()
         await session.refresh(arc)
-    return _to_arc_response(arc, now)
+    return await _arc_response(session, arc, now)
 
 
 @router.post("/arc/leave", response_model=ReturnArcResponse)
@@ -431,7 +491,7 @@ async def leave_arc(
     partial-unique slot, so the arc no longer counts as active and a fresh arc
     can be started afterward.
     """
-    arc = await _active_arc_for_update(session, user_id)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None:
         raise not_found("return_arc")
     now = datetime.now(UTC)
@@ -439,7 +499,48 @@ async def leave_arc(
     session.add(arc)
     await session.commit()
     await session.refresh(arc)
-    return _to_arc_response(arc, now)
+    return await _arc_response(session, arc, now)
+
+
+@router.post("/arc/relaunch", response_model=MettaReturnStateResponse)
+async def relaunch_at_beige(
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> MettaReturnStateResponse:
+    """Accept a finished Return's relaunch: Beige of this cycle, as a new pass (#3952).
+
+    Only on accept and only once the five weeks have closed (owner decision,
+    sheet 2026-12-03-return-mode): 404 with no active arc, 409
+    ``return_not_complete`` while weeks remain. The arc row and then the
+    progress row are taken ``FOR UPDATE`` -- the same order every other arc
+    writer uses -- and the relaunch stamps ``left_at`` in the same commit, so
+    a second accept finds no active arc and relaunches nothing.
+
+    The cycle is kept; see :func:`domain.pass_rescaffold.relaunch_in_cycle`
+    for what moves and what holds. Answers with the Return state, which now
+    has no arc.
+    """
+    arc = await active_arc_for_update(session, user_id)
+    if arc is None:
+        raise not_found("return_arc")
+    now = datetime.now(UTC)
+    if not is_return_complete(arc.started_at, arc.paused_at, now):
+        raise conflict("return_not_complete")
+    progress = await get_user_progress_for_update(session, user_id)
+    if progress is None:
+        raise not_found("stage_progress")
+    await relaunch_in_cycle(session, progress, origin=PassOrigin.METTA_RETURN, now=now, tz=user_tz)
+    arc.left_at = now
+    session.add_all([arc, progress])
+    await session.commit()
+    await session.refresh(progress)
+    logger.info(
+        "metta_return_relaunched",
+        extra={"user_id": user_id, "cycle_number": progress.cycle_number},
+    )
+    dismissed = await _offer_dismissed(session, user_id, current_offer_episode(progress))
+    return await _build_state(session, user_id, progress, None, offer_dismissed=dismissed)
 
 
 def _apply_release(
@@ -472,7 +573,7 @@ def _apply_release(
         session.add(row)
 
 
-async def _record_releases(
+async def record_releases(
     session: AsyncSession,
     user_id: int,
     arc_id: int,
@@ -497,7 +598,7 @@ async def _record_releases(
     await record_lock_changes(session, user_id, habits, change)
 
 
-async def _settle_before_logging(session: AsyncSession, user_id: int, user_tz: str) -> None:
+async def settle_before_logging(session: AsyncSession, user_id: int, user_tz: str) -> None:
     """Open a pending pass whose day has come, before a release or recommit logs a flip.
 
     The unlock log tags each event with the live pass, so a flip on or after
@@ -526,7 +627,7 @@ async def release_habits(
     the arc; ids that are unowned, unknown, or already locked are skipped
     silently. Returns the arc's full released list.
 
-    The arc is locked ``FOR UPDATE`` (:func:`_active_arc_for_update`) so two
+    The arc is locked ``FOR UPDATE`` (:func:`active_arc_for_update`) so two
     releases for the same arc fully serialize: the second waits on the arc row,
     and by the time it runs its ``_existing_releases_by_habit`` pre-check already
     sees the first's committed rows, so it never re-inserts. The
@@ -537,14 +638,14 @@ async def release_habits(
 
     Each flip is logged as a ``metta_return`` re-lock (#3745) in the same commit.
     """
-    await _settle_before_logging(session, user_id, user_tz)
-    arc = await _active_arc_for_update(session, user_id)
+    await settle_before_logging(session, user_id, user_tz)
+    arc = await active_arc_for_update(session, user_id)
     if arc is None or arc.id is None:
         raise not_found("return_arc")
     arc_id = arc.id
-    habits = await _releasable_habits(session, user_id, request.habit_ids)
+    habits = await releasable_habits(session, user_id, request.habit_ids)
     change = LockChange(UnlockSource.METTA_RETURN, datetime.now(UTC), user_tz)
-    await _record_releases(session, user_id, arc_id, habits, change)
+    await record_releases(session, user_id, arc_id, habits, change)
     await session.commit()
     return await _released_habits(session, user_id)
 
@@ -609,7 +710,7 @@ async def recommit_habits(
     (#3745) in the same commit; one already unlocked elsewhere is stamped but
     not logged, because its lock did not move.
     """
-    await _settle_before_logging(session, user_id, user_tz)
+    await settle_before_logging(session, user_id, user_tz)
     if not await _caller_has_arc_for_update(session, user_id):
         raise not_found("return_arc")
     change = LockChange(UnlockSource.METTA_RETURN, datetime.now(UTC), user_tz)
@@ -647,9 +748,71 @@ async def dismiss_offer(
     # so the response projection never touches an expired attribute.
     progress = await get_user_progress(session, user_id)
     arc = await _active_arc(session, user_id)
-    released = await _released_habits(session, user_id)
     now = datetime.now(UTC)
     # Progress can advance around the dismissal commit. Report the episode in
     # this response, not unconditional success for the originally chosen one.
     dismissed = await _offer_dismissed(session, user_id, current_offer_episode(progress))
-    return _build_state(progress, arc, offer_dismissed=dismissed, released=released, now=now)
+    arc_response = await _arc_response(session, arc, now) if arc is not None else None
+    return await _build_state(session, user_id, progress, arc_response, offer_dismissed=dismissed)
+
+
+def _sit_minutes(request: RecordSitRequest, now: datetime) -> int:
+    """Validate a finished sit's instants and return its whole minutes.
+
+    Refused with 422 when it ends before it starts, ends in the future beyond a
+    small clock skew, or runs past :data:`METTA_SIT_MAX_MINUTES` (a timer left
+    running, not a sit). A sit shorter than a minute still counts as zero
+    minutes: the person chose when to stop, and nothing here grades it.
+    """
+    started, ended = ensure_aware(request.started_at), ensure_aware(request.ended_at)
+    if ended <= started:
+        raise unprocessable("return_sit_ends_before_start")
+    if ended > now + _SIT_CLOCK_SKEW:
+        raise unprocessable("return_sit_in_future")
+    minutes = int((ended - started).total_seconds()) // _SECONDS_PER_MINUTE
+    if minutes > METTA_SIT_MAX_MINUTES:
+        raise unprocessable("return_sit_too_long")
+    return minutes
+
+
+@router.post("/arc/sit", response_model=ReturnArcResponse)
+async def record_sit(
+    request: RecordSitRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> ReturnArcResponse:
+    """Record a finished daily Metta sit on the caller's active arc (#3951).
+
+    Raises 404 when the caller has no active arc. The sit is filed under the
+    local day it ended in the caller's own time zone; a second finished sit the
+    same day is a 200 no-op that keeps the first, so the day reads as sat
+    without counting anything. The response is the arc, carrying
+    ``last_sat_on``. No stage progress is read or written.
+    """
+    arc = await active_arc_for_update(session, user_id)
+    if arc is None or arc.id is None:
+        raise not_found("return_arc")
+    now = datetime.now(UTC)
+    minutes = _sit_minutes(request, now)
+    sat_on = to_user_date(user_tz, ensure_aware(request.ended_at))
+    existing = await session.execute(
+        select(col(MettaReturnSit.id)).where(
+            col(MettaReturnSit.arc_id) == arc.id,
+            col(MettaReturnSit.sat_on) == sat_on,
+        ),
+    )
+    if existing.scalar_one_or_none() is None:
+        session.add(
+            MettaReturnSit(
+                user_id=user_id,
+                arc_id=arc.id,
+                sat_on=sat_on,
+                started_at=request.started_at,
+                ended_at=request.ended_at,
+                minutes=minutes,
+            ),
+        )
+        await session.commit()
+        await session.refresh(arc)
+    return await _arc_response(session, arc, now)

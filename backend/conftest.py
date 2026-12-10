@@ -116,10 +116,11 @@ _SQLITE_ALWAYS_INDEXES: tuple[str, ...] = (
     # habit: one row per (user_id, normalized name) so the duplicate-name
     # TOCTOU in ``create_habit`` is closed at the DB layer.  Mirrors the
     # production migration ``b5c6d7e8f9a0``; SQLite supports
-    # ``lower()`` / ``trim()`` in functional indexes natively.
+    # ``lower()`` / ``trim()`` in functional indexes natively.  A let-go
+    # (archived) habit frees its name (#3953), as in ``b7c3953e1a2f``.
     (
         'CREATE UNIQUE INDEX IF NOT EXISTS "ix_habit_user_lower_name_unique_test" '
-        "ON habit (user_id, lower(trim(name)))"
+        "ON habit (user_id, lower(trim(name))) WHERE archived_at IS NULL"
     ),
     # practice presets: one preset row per (stage_number, normalized name).
     # Closes the seeder-race duplication noted in PR fixing the

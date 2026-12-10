@@ -238,11 +238,16 @@ async def _ensure_under_quota(session: AsyncSession, current_user: int) -> None:
 
 
 async def _ensure_unique_name(session: AsyncSession, current_user: int, name: str) -> None:
-    """Raise 409 if the caller already owns a habit with the same normalized name."""
+    """Raise 409 if the caller already owns a live habit with the same normalized name.
+
+    A let-go (archived) habit frees its name (#3953), matching the partial unique
+    index underneath.
+    """
     candidate_name = name.lower()
     duplicate = await session.scalar(
         select(Habit.id).where(
             Habit.user_id == current_user,
+            col(Habit.archived_at).is_(None),
             func.lower(func.trim(Habit.name)) == candidate_name,
         )
     )
@@ -407,7 +412,8 @@ async def list_habits(
     # Eager-load goals + completions; dropping this triggers MissingGreenlet downstream.
     query = (
         select(Habit)
-        .where(Habit.user_id == current_user)
+        # A let-go habit (#3953) is archived: kept for Stats, gone from the list.
+        .where(Habit.user_id == current_user, col(Habit.archived_at).is_(None))
         .options(habit_with_recent_completions(_recent_completions_cutoff(), current_user))
         # See _get_habit_with_completions: keep the windowed view authoritative
         # even when an unwindowed loader ran earlier on this session.

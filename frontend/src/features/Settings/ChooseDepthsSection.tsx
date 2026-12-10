@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import ReturnModeRow from './ReturnModeRow';
 import { sanghaInviteUrl } from './sanghaInvite';
 import { SettingsSwitch } from './shared/SettingsSwitch';
 
@@ -35,6 +36,10 @@ import {
  *
  * State is read straight from the depth-preferences store (no local mirror) and
  * loaded once on mount; each toggle dispatches a single-key partial update.
+ *
+ * The section closes on the Return's own switch (``ReturnModeRow``, #3950),
+ * which owns its state through ``useReturnMode`` and is absent while habits
+ * are declined.
  */
 
 const SECTION_TITLE = 'Choose your depths';
@@ -185,6 +190,8 @@ const ChooseDepthsSection = (): React.JSX.Element => {
           onValueChange={(value) => void update({ [depth.enableKey]: value }, token ?? undefined)}
         />
       ))}
+      {/* The Return is a way back into habits, so it sits with them (#3950). */}
+      <ReturnModeRow />
     </EditorialSection>
   );
 };

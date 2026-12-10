@@ -27,6 +27,27 @@ export const RETURN_OFFER_DISMISS = 'Not now';
 /** The accessibility label for declining the offer. */
 export const RETURN_OFFER_DISMISS_A11Y = 'Set the Return offer aside for now';
 
+/** The Return runs five weeks — one Metta focus each. */
+export const RETURN_WEEK_COUNT = 5;
+
+/** The Return's name on the showcase hero, where the stage is otherwise named (#3971). */
+export const RETURN_HERO_NAME = 'The Return';
+
+/** Added to the hero's position line while the arc rests. */
+export const RETURN_HERO_PAUSED = 'Paused';
+
+/** The hero's position line: the Return, its week, and whether it rests. */
+export function returnHeroPosition(week: number, paused: boolean): string {
+  const base = `${RETURN_HERO_NAME} · Week ${week} of ${RETURN_WEEK_COUNT}`;
+  return paused ? `${base} · ${RETURN_HERO_PAUSED}` : base;
+}
+
+/** After a finished sit on the Practice tab (#3973): set it aside for a fresh one. */
+export const RETURN_PRACTICE_DONE = 'Done';
+
+/** The accessibility label for setting a finished sit aside. */
+export const RETURN_PRACTICE_DONE_A11Y = 'Done; the timer resets for another sit whenever you like';
+
 /** The pause affordance label on the active arc. */
 export const RETURN_ARC_PAUSE = 'Pause';
 
@@ -50,38 +71,130 @@ export const RETURN_COMPLETE_HEADING = 'The circle has come full round';
 
 /** The completion-card body — all five foci met, self through all beings; a soft close. */
 export const RETURN_COMPLETE_BODY =
-  'Five weeks of loving-kindness, from yourself outward to all beings — every focus met, gently and in your own time. There is nothing more to reach for here; you might simply rest in the warmth you have grown, and set the arc down whenever it feels finished.';
+  'Five weeks of loving-kindness, from yourself outward to all beings — every focus met, gently and in your own time. There is nothing more to reach for here; you might simply rest in the warmth you have grown. When it feels finished, you can begin again at Beige, or set the arc down and carry on where you are.';
 
-/** The let-go picker heading — an invitation to rest what needs resting. */
-export const RETURN_LETGO_HEADING = 'Set anything down that needs rest';
+/** The completion card's way back into the course (#3952). */
+export const RETURN_RELAUNCH = 'Begin again at Beige';
 
-/** The let-go picker body — releasing framed as tending the foundation, not failing. */
-export const RETURN_LETGO_BODY =
-  'Returning is a good moment to tend the foundation. Choose any habits to let rest for now — they simply pause, waiting for you, and nothing you have already grown is undone.';
+/** The accessibility label for beginning again at Beige. */
+export const RETURN_RELAUNCH_A11Y = 'Begin this cycle again at Beige, starting today';
 
-/** The release affordance label on the let-go picker. */
-export const RETURN_LETGO_RELEASE = 'Let these rest';
+/** The relaunch confirm's question. */
+export const RETURN_RELAUNCH_HEADING = 'Begin again at Beige?';
 
-/** The accessibility label for releasing the chosen habits. */
-export const RETURN_LETGO_RELEASE_A11Y = 'Let the chosen habits rest for now';
+/** What beginning again does: same cycle, stage one, from today; the arc is set down. */
+export const RETURN_RELAUNCH_BODY =
+  'Your course starts this same cycle again at Beige, today, and the Return is set down. The stages open on their schedule from here.';
 
-/** The skip affordance label on the let-go picker. */
-export const RETURN_LETGO_SKIP = 'Keep them all';
+/** What beginning again never touches. */
+export const RETURN_RELAUNCH_GUARANTEE =
+  'Every reading you have opened stays open. Your habits, journal and practice are kept as they are, and how far you reached before stays in your history.';
 
-/** The accessibility label for skipping the let-go picker. */
-export const RETURN_LETGO_SKIP_A11Y = 'Leave every habit as it is for now';
+/** The relaunch confirm's accept label. */
+export const RETURN_RELAUNCH_CONFIRM = 'Begin again';
 
-/** The let-go empty state — shown when no revealed habits are available to rest. */
-export const RETURN_LETGO_EMPTY = 'There are no active habits to set down right now.';
+/** The accessibility label for the relaunch confirm's accept. */
+export const RETURN_RELAUNCH_CONFIRM_A11Y = 'Begin again at Beige, today';
 
-/** The let-go load-error line — a flaky fetch, distinct from having nothing to rest. */
-export const RETURN_LETGO_ERROR =
-  'These could not load just now — keep everything as it is, or check back in a moment.';
+/** The relaunch confirm's decline label. */
+export const RETURN_RELAUNCH_CANCEL = 'Not yet';
 
-/** Build the per-habit selection label for the let-go picker, naming the habit warmly. */
-export function buildReturnLetGoHabitA11y(name: string): string {
-  return `Let ${name} rest for now`;
+/** The accessibility label for declining the relaunch. */
+export const RETURN_RELAUNCH_CANCEL_A11Y = 'Keep the finished Return open for now';
+
+/** The accessibility label for the relaunch confirm's scrim. */
+export const RETURN_RELAUNCH_SCRIM_A11Y = 'Close without beginning again';
+
+/** Shown when the relaunch did not go through. */
+export const RETURN_RELAUNCH_ERROR =
+  "The new beginning didn't go through. Nothing has changed; you can try again.";
+
+/** The habit triage heading (#3953): asked once on entering the Return. */
+export const RETURN_TRIAGE_HEADING = 'What should your habits do while you rest?';
+
+/** The triage body — every choice declinable, nothing grown is undone. */
+export const RETURN_TRIAGE_BODY =
+  'Entering the Return is a good moment to tend the foundation. Each habit stays as it is unless you choose otherwise, and nothing you have already grown is undone.';
+
+/** The four choices a habit row offers, in the order they read. */
+export const RETURN_TRIAGE_KEEP = 'Keep';
+export const RETURN_TRIAGE_LOCK = 'Rest';
+export const RETURN_TRIAGE_LET_GO = 'Let go';
+export const RETURN_TRIAGE_RESCORE = 'Re-weigh later';
+
+/** What each choice does, said once under the list so the short labels stay honest. */
+export const RETURN_TRIAGE_LEGEND =
+  'Rest pauses a habit until the program reaches it again. Let go sets it down for good; its history stays in your records. Re-weigh later keeps it, and asks its energy afresh when the Return ends.';
+
+/** The answer affordance: carries out the choices (all Keep is a whole answer too). */
+export const RETURN_TRIAGE_DONE = 'Done';
+export const RETURN_TRIAGE_DONE_A11Y = 'Carry out these choices for your habits';
+
+/** Setting the question aside; it waits quietly on the Habits screen. */
+export const RETURN_TRIAGE_DEFER = 'Not now';
+export const RETURN_TRIAGE_DEFER_A11Y =
+  'Set this aside; it waits on the Habits screen whenever you want it';
+
+/** Tapping outside the triage on the Habits screen sets it aside, like Not now. */
+export const RETURN_TRIAGE_SCRIM_A11Y = 'Set the habit triage aside for now';
+
+/** The triage empty state — no unlocked habits to sort. */
+export const RETURN_TRIAGE_EMPTY = 'There are no active habits to sort right now.';
+
+/** The triage load-error line — a flaky fetch, distinct from having nothing to sort. */
+export const RETURN_TRIAGE_LOAD_ERROR =
+  'Your habits could not load just now — everything stays as it is. Check back in a moment.';
+
+/** The triage save-error line — the answer did not land, so nothing moved. */
+export const RETURN_TRIAGE_SAVE_ERROR =
+  'These choices could not be saved just now, so nothing has changed. Try again in a moment.';
+
+/** The quiet Habits-screen entry once the triage was set aside. */
+export const RETURN_TRIAGE_WAITING =
+  'Your habits are ready to be sorted for the Return, whenever you are.';
+export const RETURN_TRIAGE_OPEN = 'Sort habits';
+export const RETURN_TRIAGE_OPEN_A11Y = 'Choose what each habit does during the Return';
+
+/** Build one choice's accessibility label, naming the habit and what the choice does. */
+export function buildReturnTriageChoiceA11y(
+  name: string,
+  choice: 'keep' | 'lock' | 'letGo' | 'rescore',
+): string {
+  switch (choice) {
+    case 'keep':
+      return `Keep ${name} as it is`;
+    case 'lock':
+      return `Let ${name} rest until the program reaches it again`;
+    case 'letGo':
+      return `Let ${name} go; its history stays in your records`;
+    default:
+      return `Weigh ${name} afresh when the Return ends`;
+  }
 }
+
+/** The re-weigh sheet (#3953): the habits marked "Re-weigh later", once the Return has ended. */
+export const RETURN_RESCORE_HEADING = 'Weigh these habits afresh';
+export const RETURN_RESCORE_BODY =
+  "You chose to weigh these again when the Return ended. Set each one's energy cost and return as it feels now.";
+export const RETURN_RESCORE_SAVE = 'Save';
+export const RETURN_RESCORE_SAVE_A11Y = 'Save these energy values';
+export const RETURN_RESCORE_REORDER = 'Save and re-order';
+export const RETURN_RESCORE_REORDER_A11Y =
+  'Save these energy values, then put your habits in order';
+export const RETURN_RESCORE_DEFER = 'Not now';
+export const RETURN_RESCORE_DEFER_A11Y = 'Set this aside; it waits on the Habits screen';
+export const RETURN_RESCORE_SCRIM_A11Y = 'Set the re-weighing aside for now';
+export const RETURN_RESCORE_SAVE_ERROR =
+  'These values could not be saved just now, so nothing has changed. Try again in a moment.';
+
+/** The quiet Habits-screen entry while marked habits wait to be weighed. */
+export function buildReturnRescoreWaiting(count: number): string {
+  return count === 1
+    ? 'One habit is waiting to be weighed afresh after the Return.'
+    : `${String(count)} habits are waiting to be weighed afresh after the Return.`;
+}
+export const RETURN_RESCORE_OPEN = 'Weigh them';
+export const RETURN_RESCORE_OPEN_A11Y = 'Weigh the habits you marked during the Return afresh';
 
 /** The re-commit section heading — the habits resting from this Return. */
 export const RETURN_RECOMMIT_HEADING = 'Habits resting from this Return';
@@ -130,6 +243,17 @@ export function buildReturnConfirmWeekLine(weekNumber: number, title: string): s
   return `${String(weekNumber)}. ${title}`;
 }
 
+/**
+ * The journal's contraction card once a Return is already running (#3949): it
+ * must never call the Return "open" to someone already inside one, so it names
+ * the arc as underway instead, with nothing left to begin.
+ */
+export const RETURN_UNDERWAY_HEADING = 'Your Return is underway';
+
+/** The underway card's one line — a gentle word, no next step demanded. */
+export const RETURN_UNDERWAY_BODY =
+  'There is nothing more to begin here. Go gently, at whatever pace this week asks of you.';
+
 /** A start that did not go through — nothing changed, and the door is still open. */
 export const RETURN_START_ERROR =
   'The Return could not begin just now. Nothing has changed, and you can begin whenever you like.';
@@ -154,6 +278,8 @@ export const RETURN_WEEK_TITLES: readonly string[] = [
 
 /** Every user-facing Return string, gathered for the balance-not-altitude sweep. */
 export const RETURN_COPY_ENTRIES: readonly string[] = [
+  RETURN_PRACTICE_DONE,
+  RETURN_PRACTICE_DONE_A11Y,
   RETURN_OFFER_HEADING,
   RETURN_OFFER_BODY,
   RETURN_OFFER_ACCEPT,
@@ -168,6 +294,10 @@ export const RETURN_COPY_ENTRIES: readonly string[] = [
   RETURN_CONFIRM_SCRIM_A11Y,
   RETURN_START_ERROR,
   RETURN_DISMISS_ERROR,
+  RETURN_UNDERWAY_HEADING,
+  RETURN_UNDERWAY_BODY,
+  returnHeroPosition(1, false),
+  returnHeroPosition(1, true),
   RETURN_ARC_PAUSE,
   RETURN_ARC_PAUSE_A11Y,
   RETURN_ARC_RESUME,
@@ -176,14 +306,47 @@ export const RETURN_COPY_ENTRIES: readonly string[] = [
   RETURN_ARC_LEAVE_A11Y,
   RETURN_COMPLETE_HEADING,
   RETURN_COMPLETE_BODY,
-  RETURN_LETGO_HEADING,
-  RETURN_LETGO_BODY,
-  RETURN_LETGO_RELEASE,
-  RETURN_LETGO_RELEASE_A11Y,
-  RETURN_LETGO_SKIP,
-  RETURN_LETGO_SKIP_A11Y,
-  RETURN_LETGO_EMPTY,
-  RETURN_LETGO_ERROR,
+  RETURN_RELAUNCH,
+  RETURN_RELAUNCH_A11Y,
+  RETURN_RELAUNCH_HEADING,
+  RETURN_RELAUNCH_BODY,
+  RETURN_RELAUNCH_GUARANTEE,
+  RETURN_RELAUNCH_CONFIRM,
+  RETURN_RELAUNCH_CONFIRM_A11Y,
+  RETURN_RELAUNCH_CANCEL,
+  RETURN_RELAUNCH_CANCEL_A11Y,
+  RETURN_RELAUNCH_SCRIM_A11Y,
+  RETURN_RELAUNCH_ERROR,
+  RETURN_TRIAGE_HEADING,
+  RETURN_TRIAGE_BODY,
+  RETURN_TRIAGE_KEEP,
+  RETURN_TRIAGE_LOCK,
+  RETURN_TRIAGE_LET_GO,
+  RETURN_TRIAGE_RESCORE,
+  RETURN_TRIAGE_LEGEND,
+  RETURN_TRIAGE_DONE,
+  RETURN_TRIAGE_DONE_A11Y,
+  RETURN_TRIAGE_DEFER,
+  RETURN_TRIAGE_DEFER_A11Y,
+  RETURN_TRIAGE_SCRIM_A11Y,
+  RETURN_TRIAGE_EMPTY,
+  RETURN_TRIAGE_LOAD_ERROR,
+  RETURN_TRIAGE_SAVE_ERROR,
+  RETURN_TRIAGE_WAITING,
+  RETURN_TRIAGE_OPEN,
+  RETURN_TRIAGE_OPEN_A11Y,
+  RETURN_RESCORE_HEADING,
+  RETURN_RESCORE_BODY,
+  RETURN_RESCORE_SAVE,
+  RETURN_RESCORE_SAVE_A11Y,
+  RETURN_RESCORE_REORDER,
+  RETURN_RESCORE_REORDER_A11Y,
+  RETURN_RESCORE_DEFER,
+  RETURN_RESCORE_DEFER_A11Y,
+  RETURN_RESCORE_SCRIM_A11Y,
+  RETURN_RESCORE_SAVE_ERROR,
+  RETURN_RESCORE_OPEN,
+  RETURN_RESCORE_OPEN_A11Y,
   RETURN_RECOMMIT_HEADING,
   RETURN_RECOMMIT_BODY,
   RETURN_RECOMMIT_ACTION,

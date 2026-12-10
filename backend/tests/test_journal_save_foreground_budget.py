@@ -41,9 +41,11 @@ from tests.vault_client_doubles import bind_every_account_to_a_recorded_vault
 
 #: A budget a test can wait past in a moment.
 _TEST_BUDGET: Final = 0.05
-#: Long enough that a save still waiting on the vault is unmistakable, short
-#: enough that the unfixed code fails this module rather than hanging it.
-_SAFETY_RELEASE_SECONDS: Final = 2.0
+#: How long the save may take to answer while the vault is held. The vault is
+#: released only after the save answers, so a save that waits on it never
+#: answers and fails here rather than hanging the module. Generous, because it
+#: bounds only a broken save: a slow runner cannot make a correct one fail.
+_SAVE_ANSWER_TIMEOUT_SECONDS: Final = 30.0
 
 
 class _StarvedVault(SequencedVaultClient):
@@ -89,14 +91,22 @@ async def test_a_save_answers_before_a_starved_vault_and_replicates_after(
     vault = _StarvedVault()
     app.dependency_overrides[get_creek_vault_client] = lambda: vault
     headers = await _signup(async_client, "starved_save")
-    asyncio.get_running_loop().call_later(_SAFETY_RELEASE_SECONDS, vault.answer.set)
 
-    resp = await async_client.post(
-        "/journal/", json={"message": "Written while the vault starved."}, headers=headers
-    )
+    # The vault stays held until the save has answered: a wall-clock release
+    # raced a slow runner's save and failed a correct one. A save that waits on
+    # the vault cannot answer at all, so it fails on the timeout instead.
+    try:
+        resp = await asyncio.wait_for(
+            async_client.post(
+                "/journal/", json={"message": "Written while the vault starved."}, headers=headers
+            ),
+            timeout=_SAVE_ANSWER_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        vault.answer.set()
+        pytest.fail("the save waited for the vault")
 
     assert resp.status_code == HTTPStatus.CREATED
-    assert not vault.answer.is_set(), "the save waited for the vault"
     assert vault.ingest_calls == []
     entry_id = int(resp.json()["id"])
     vault.answer.set()

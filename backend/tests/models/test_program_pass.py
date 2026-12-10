@@ -29,13 +29,15 @@ def test_programpass_schema_is_registered() -> None:
     assert table.c.completed.nullable is False
 
 
-def test_the_origin_vocabulary_is_the_four_ways_a_pass_begins() -> None:
-    """``rescaffold`` is accepted now even though nothing in this issue writes it."""
+def test_the_origin_vocabulary_is_the_six_ways_a_pass_begins() -> None:
+    """Each way a pass can begin: ``metta_return`` (#3952) and ``restart`` (#3954) included."""
     assert {origin.value for origin in PassOrigin} == {
         "first_run",
         "rescaffold",
         "begin_again",
         "backfill",
+        "metta_return",
+        "restart",
     }
 
 

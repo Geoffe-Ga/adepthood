@@ -9,9 +9,10 @@ enumeration.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from bounds import RowIdField
 
@@ -36,6 +37,9 @@ class ReturnWeekResponse(BaseModel):
     framing: str
 
 
+TriageStatus = Literal["pending", "deferred", "answered"]
+
+
 class ReturnArcResponse(BaseModel):
     """The caller's active Return arc, without any owner key.
 
@@ -50,6 +54,26 @@ class ReturnArcResponse(BaseModel):
     week: int
     focus: str
     complete: bool
+    # The local day of the arc's latest finished daily sit, or None before the
+    # first (#3951). A day, not a streak: the client compares it with today.
+    last_sat_on: date | None = None
+    # The habit triage asked on entering the Return (#3953): ``pending`` opens
+    # the sheet once, ``deferred`` ("not now") leaves only a quiet entry, and
+    # ``answered`` asks nothing more in this arc.
+    triage: TriageStatus = "pending"
+
+
+class RecordSitRequest(BaseModel):
+    """A finished daily Metta sit: when it began and ended, both timezone-aware.
+
+    The server derives the minutes and the local day from these instants rather
+    than trusting a client-sent duration.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
 
 
 class ReleaseHabitsRequest(BaseModel):
@@ -62,6 +86,32 @@ class ReleaseHabitsRequest(BaseModel):
     """
 
     habit_ids: list[RowIdField] = Field(min_length=1, max_length=MAX_RELEASE_BATCH)
+
+
+class TriageHabitsRequest(BaseModel):
+    """The answer to the Return's habit triage (#3953).
+
+    ``lock`` rests a habit (the release path), ``let_go`` soft-archives it, and
+    ``rescore`` marks it to be re-weighed when the Return ends. A habit named in
+    no bucket is kept as it is, so an empty body is a valid answer. A habit may
+    sit in one bucket only, and each bucket is bounded like a release batch. An
+    id the caller does not own, or that names nothing, is skipped silently.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock: list[RowIdField] = Field(default_factory=list, max_length=MAX_RELEASE_BATCH)
+    let_go: list[RowIdField] = Field(default_factory=list, max_length=MAX_RELEASE_BATCH)
+    rescore: list[RowIdField] = Field(default_factory=list, max_length=MAX_RELEASE_BATCH)
+
+    @model_validator(mode="after")
+    def _one_bucket_per_habit(self) -> Self:
+        """Refuse an answer that puts one habit in two buckets."""
+        named = [*self.lock, *self.let_go, *self.rescore]
+        if len(named) != len(set(named)):
+            msg = "a habit may be in only one of lock, let_go and rescore"
+            raise ValueError(msg)
+        return self
 
 
 class ReleasedHabitResponse(BaseModel):
@@ -105,6 +155,9 @@ class MettaReturnStateResponse(BaseModel):
     arc: ReturnArcResponse | None
     offer_dismissed: bool
     released_habits: list[ReleasedHabitResponse]
+    # Habits marked "re-score on resume" whose re-score has not run (#3953).
+    # They outlive the arc: the client opens the re-score once it has ended.
+    rescore_habit_ids: list[int] = Field(default_factory=list)
 
 
 class DismissReturnOfferRequest(BaseModel):

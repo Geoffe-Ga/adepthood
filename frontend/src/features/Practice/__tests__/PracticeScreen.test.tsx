@@ -29,6 +29,18 @@ import { storyFixture } from '../testSupport/practiceStoryFixture';
 
 // PracticeScreen reads useSafeAreaInsets; stub it with non-zero insets (no
 // SafeAreaProvider in tests) so the safe-area padding is observable.
+// No Return runs here: the tab plays the person's own practice (#3973). The
+// Return's branch has its own suite, PracticeScreenReturn.test.tsx.
+jest.mock('@/features/Return/useReturnPractice', () => ({
+  useReturnPractice: () => ({
+    loaded: true,
+    arc: null,
+    week: null,
+    satToday: false,
+    recordSit: () => Promise.resolve(),
+  }),
+}));
+
 jest.mock('react-native-safe-area-context', () => {
   const ReactMod = require('react');
   const passthrough = ({ children }: { children: unknown }) =>

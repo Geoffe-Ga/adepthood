@@ -18,7 +18,14 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import JournalModalShell from './JournalModalShell';
 
 import type { ReturnWeek } from '@/api';
-import { BORDER_RADIUS, colors, editorialType, spacing, touchTarget } from '@/design/tokens';
+import {
+  BORDER_RADIUS,
+  colors,
+  editorialType,
+  journalLayout,
+  spacing,
+  touchTarget,
+} from '@/design/tokens';
 import {
   RETURN_CONFIRM_BODY,
   RETURN_CONFIRM_CANCEL,
@@ -70,6 +77,7 @@ function ReturnConfirmDialog({
       scrimLabel={RETURN_CONFIRM_SCRIM_A11Y}
       modalTestID="contraction-return-confirm"
       cardTestID="contraction-return-confirm-card"
+      cardStyle={styles.measure}
     >
       <Text style={styles.title} accessibilityRole="header">
         {RETURN_CONFIRM_HEADING}
@@ -100,6 +108,13 @@ function ReturnConfirmDialog({
 }
 
 const styles = StyleSheet.create({
+  // Hold the card to the journal's reading measure on wide web (#3950), so the
+  // weeks and the guarantee read as lines rather than a banner.
+  measure: {
+    width: '100%',
+    maxWidth: journalLayout.pageMaxWidth,
+    alignSelf: 'center',
+  },
   title: {
     ...editorialType.title,
     color: colors.paper.ink,

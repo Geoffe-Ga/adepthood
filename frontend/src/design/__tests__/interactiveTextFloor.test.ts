@@ -266,7 +266,10 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'features/Practice/screens/CreatePracticeWizard.tsx::indicatorStep',
   'features/Practice/screens/CreatePracticeWizard.tsx::noticeText',
   'features/Practice/screens/PracticeDetailScreen.tsx::eyebrow',
-  'features/Return/MettaSessionModal.tsx::weekTitle',
+  // Audited (#3973): the captions over "Send metta to" and the phrases in the
+  // Return's player are plain Text, read, never tapped; its two tap targets
+  // (try noting again, Done) sit at editorialType.action.
+  'features/Return/ReturnPracticePlayer.tsx::label',
   'features/Settings/SupportCareScreen.tsx::limits',
   'features/Welcome/Welcome.styles.ts::eyebrow',
   'features/Welcome/Welcome.styles.ts::note',

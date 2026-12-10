@@ -92,6 +92,9 @@ jest.mock('@/features/Auth/ReauthSheet', () => {
 // #3776: RootStack mounts "Your vault", which reads on focus through
 // navigation hooks this navigator stub does not provide -- stub it out so this
 // suite stays focused on auth gating.
+// Every stack screen renders here under a bare navigation mock; the Return's
+// switch needs a focus-aware navigator and is pinned in ReturnModeRow.test.tsx.
+jest.mock('@/features/Settings/ReturnModeRow', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/features/Settings/VaultDashboardScreen', () => {
   const { Text } = require('react-native');
   return () => <Text>VaultDashboardScreen</Text>;
@@ -122,6 +125,13 @@ jest.mock('@/features/Practice/screens/PracticeDetailScreen', () => {
   const { Text } = require('react-native');
   const Stub = () => <Text>PracticeDetailScreen</Text>;
   return { PracticeDetailScreen: Stub, default: Stub };
+});
+// #3973: the Return's week of Practice details reads ``route.params.week``;
+// stub it like the practice detail screen above.
+jest.mock('@/features/Return/ReturnPracticeDetailScreen', () => {
+  const { Text } = require('react-native');
+  const Stub = () => <Text>ReturnPracticeDetailScreen</Text>;
+  return { __esModule: true, default: Stub };
 });
 // #2898: RootStack mounts the feedback composer as a sibling of ``Tabs``; it
 // reads its route and the navigation state, which the navigator stub above

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import { Text } from 'react-native';
 
 import { ProgressDoor } from '../ProgressDoor';
 
@@ -45,6 +46,19 @@ describe('ProgressDoor', () => {
     expect(json.indexOf('map-progress-door-divider')).toBeGreaterThan(
       json.indexOf('"map-progress-door"'),
     );
+  });
+
+  it('holds what is passed to it under the door and above its divider', () => {
+    const tree = render(
+      <ProgressDoor>
+        <Text testID="under-the-door">The Return</Text>
+      </ProgressDoor>,
+    );
+    const json = JSON.stringify(tree.toJSON());
+    const door = json.indexOf('"map-progress-door"');
+    const held = json.indexOf('under-the-door');
+    expect(held).toBeGreaterThan(door);
+    expect(json.indexOf('map-progress-door-divider')).toBeGreaterThan(held);
   });
 
   it('is hidden, divider and all, when both the habits and practice rings are off', () => {

@@ -188,3 +188,29 @@ describe('PracticeDrawer empty state (no active practice)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ReturnPracticeDrawer — while a Return plays in the player (#3973)', () => {
+  const { ReturnPracticeDrawer } = require('../PracticeDrawer');
+  const week = {
+    week_number: 2,
+    focus: 'benefactor',
+    title: 'Someone who has held you',
+    framing: 'Two.',
+  };
+
+  it("offers only the week's practice details, nothing that changes the person's own", () => {
+    const { getAllByRole } = render(<ReturnPracticeDrawer week={week} onClose={noop} />);
+    const labels = getAllByRole('button').map(
+      (r: { props: { accessibilityLabel: string } }) => r.props.accessibilityLabel,
+    );
+    expect(labels).toEqual(['Practice details']);
+  });
+
+  it("opens the week's details and closes the drawer", () => {
+    const onClose = jest.fn();
+    const { getByTestId } = render(<ReturnPracticeDrawer week={week} onClose={onClose} />);
+    fireEvent.press(getByTestId('practice-drawer-details'));
+    expect(mockNavigate).toHaveBeenCalledWith('ReturnPracticeDetail', { week });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

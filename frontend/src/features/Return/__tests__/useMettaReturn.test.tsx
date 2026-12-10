@@ -2,8 +2,17 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
-import type { MettaReturnState, ReleasedHabit, ReturnArc, ReturnWeek } from '@/api';
+import { RETURN_TRIAGE_SAVE_ERROR } from '../returnCopy';
+
+import type {
+  HabitTriageAnswer,
+  MettaReturnState,
+  ReleasedHabit,
+  ReturnArc,
+  ReturnWeek,
+} from '@/api';
 import type * as UserScope from '@/storage/userScope';
+import type * as DateUtils from '@/utils/dateUtils';
 
 // Construct a fixture credential from explicit non-secret claims, never a stored token.
 const mockToken = [
@@ -11,7 +20,9 @@ const mockToken = [
   Buffer.from(JSON.stringify({ sub: '1', exp: 4102444800 })).toString('base64url'),
   'test-signature',
 ].join('.');
-jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ token: mockToken }) }));
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => ({ token: mockToken, userTimezone: 'Pacific/Kiritimati' }),
+}));
 jest.mock('@/storage/userScope', () => ({
   ...jest.requireActual<typeof UserScope>('@/storage/userScope'),
   getActiveUser: () => 1,
@@ -55,11 +66,32 @@ const mockLeave = jest.fn() as jest.MockedFunction<(_token?: string) => Promise<
 const mockDismissOffer = jest.fn() as jest.MockedFunction<
   (_token?: string) => Promise<MettaReturnState>
 >;
-const mockRelease = jest.fn() as jest.MockedFunction<
-  (_habitIds: number[], _token?: string) => Promise<ReleasedHabit[]>
+const mockTriage = jest.fn() as jest.MockedFunction<
+  (_answer: HabitTriageAnswer, _token?: string) => Promise<MettaReturnState>
+>;
+const mockDeferTriage = jest.fn() as jest.MockedFunction<
+  (_token?: string) => Promise<MettaReturnState>
+>;
+const mockSettleRescore = jest.fn() as jest.MockedFunction<
+  (_habitIds: number[], _token?: string) => Promise<MettaReturnState>
 >;
 const mockRecommit = jest.fn() as jest.MockedFunction<
   (_habitIds: number[], _token?: string) => Promise<ReleasedHabit[]>
+>;
+const mockRelaunch = jest.fn() as jest.MockedFunction<
+  (_token?: string) => Promise<MettaReturnState>
+>;
+const mockLoadStages = jest.fn() as jest.MockedFunction<
+  (_token?: string, _tz?: string | null) => Promise<void>
+>;
+jest.mock('@/features/Map/services/stageService', () => ({
+  stageService: {
+    loadStages: (...a: unknown[]) =>
+      (mockLoadStages as unknown as (...x: unknown[]) => unknown)(...a),
+  },
+}));
+const mockSit = jest.fn() as jest.MockedFunction<
+  (_startedAt: string, _endedAt: string, _token?: string) => Promise<ReturnArc>
 >;
 
 jest.mock('@/api', () => {
@@ -74,9 +106,16 @@ jest.mock('@/api', () => {
       leave: (...a: unknown[]) => (mockLeave as unknown as (...x: unknown[]) => unknown)(...a),
       dismissOffer: (...a: unknown[]) =>
         (mockDismissOffer as unknown as (...x: unknown[]) => unknown)(...a),
-      release: (...a: unknown[]) => (mockRelease as unknown as (...x: unknown[]) => unknown)(...a),
+      triage: (...a: unknown[]) => (mockTriage as unknown as (...x: unknown[]) => unknown)(...a),
+      deferTriage: (...a: unknown[]) =>
+        (mockDeferTriage as unknown as (...x: unknown[]) => unknown)(...a),
+      settleRescore: (...a: unknown[]) =>
+        (mockSettleRescore as unknown as (...x: unknown[]) => unknown)(...a),
       recommit: (...a: unknown[]) =>
         (mockRecommit as unknown as (...x: unknown[]) => unknown)(...a),
+      sit: (...a: unknown[]) => (mockSit as unknown as (...x: unknown[]) => unknown)(...a),
+      relaunch: (...a: unknown[]) =>
+        (mockRelaunch as unknown as (...x: unknown[]) => unknown)(...a),
     },
   };
 });
@@ -96,6 +135,7 @@ jest.mock('@/storage/returnOfferStorage', () => ({
 }));
 
 const { useMettaReturn } = require('../useMettaReturn');
+const { todayInUserTZ } = require('@/utils/dateUtils') as typeof DateUtils;
 
 function week(overrides: Partial<ReturnWeek> = {}): ReturnWeek {
   return {
@@ -145,8 +185,13 @@ beforeEach(() => {
   mockResume.mockReset();
   mockLeave.mockReset();
   mockDismissOffer.mockReset();
-  mockRelease.mockReset();
+  mockTriage.mockReset();
+  mockDeferTriage.mockReset();
+  mockSettleRescore.mockReset();
   mockRecommit.mockReset();
+  mockRelaunch.mockReset();
+  mockLoadStages.mockReset();
+  mockLoadStages.mockResolvedValue(undefined);
   mockUseContractionSignalActive.mockReset();
   mockSaveDismissed.mockReset();
   mockLoadDismissed.mockReset();
@@ -157,7 +202,6 @@ beforeEach(() => {
   mockResume.mockResolvedValue(arc({ paused: false }));
   mockLeave.mockResolvedValue(arc());
   mockDismissOffer.mockResolvedValue(stateResult({ offer_dismissed: true }));
-  mockRelease.mockResolvedValue([]);
   mockRecommit.mockResolvedValue([]);
   mockUseContractionSignalActive.mockReturnValue(false);
   mockSaveDismissed.mockResolvedValue(undefined);
@@ -174,6 +218,48 @@ describe('useMettaReturn', () => {
     await waitFor(() => expect(result.current.eligible).toBe(true));
     expect(result.current.weeks).toHaveLength(5);
     expect(result.current.arc).toBeNull();
+  });
+
+  describe('loaded — whether the first read has settled (#3973)', () => {
+    it('is false before the read lands and true once it has', async () => {
+      let land: (_state: MettaReturnState) => void = () => undefined;
+      mockState.mockReturnValue(
+        new Promise<MettaReturnState>((resolve) => {
+          land = resolve;
+        }),
+      );
+      const { result } = renderHook(() => useMettaReturn());
+      expect(result.current.loaded).toBe(false);
+      await act(async () => {
+        land(stateResult({ eligible: true, arc: arc() }));
+      });
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      expect(result.current.arc).not.toBeNull();
+    });
+
+    it('settles on a failed read too, so a caller never waits on it forever', async () => {
+      mockState.mockRejectedValue(new Error('network error'));
+      const { result } = renderHook(() => useMettaReturn());
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      expect(result.current.arc).toBeNull();
+    });
+
+    it('is true at once when the read is disabled, since nothing will be read', () => {
+      const { result } = renderHook(() => useMettaReturn({ enabled: false }));
+      expect(result.current.loaded).toBe(true);
+      expect(mockState).not.toHaveBeenCalled();
+    });
+
+    it('stays true through a refresh, so a re-read never flashes a loading state', async () => {
+      const { result, rerender } = renderHook(
+        ({ refreshKey }: { refreshKey: number }) => useMettaReturn({ refreshKey }),
+        { initialProps: { refreshKey: 0 } },
+      );
+      await waitFor(() => expect(result.current.loaded).toBe(true));
+      mockState.mockReturnValue(new Promise<MettaReturnState>(() => undefined));
+      rerender({ refreshKey: 1 });
+      expect(result.current.loaded).toBe(true);
+    });
   });
 
   it('offerVisible is false when the contraction signal is inactive, even if eligible', async () => {
@@ -305,6 +391,60 @@ describe('useMettaReturn', () => {
     expect(result.current.arc?.paused).toBe(false);
   });
 
+  it('recordSit notes the sit and marks today on the arc (#3951)', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    mockSit.mockResolvedValue(arc({ last_sat_on: '2026-12-04' }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await result.current.recordSit('2026-12-04T15:00:00.000Z', '2026-12-04T15:20:00.000Z');
+    });
+
+    expect(mockSit).toHaveBeenCalledWith(
+      '2026-12-04T15:00:00.000Z',
+      '2026-12-04T15:20:00.000Z',
+      expect.any(String),
+    );
+    expect(result.current.arc?.last_sat_on).toBe('2026-12-04');
+  });
+
+  it("satToday reads the arc's last sit against today in the user's own zone", async () => {
+    const today = todayInUserTZ('Pacific/Kiritimati');
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ last_sat_on: today }) }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.satToday).toBe(true));
+  });
+
+  it('satToday is false on a day not yet sat, and before any sit at all', async () => {
+    mockState.mockResolvedValue(
+      stateResult({ eligible: true, arc: arc({ last_sat_on: '2001-01-01' }) }),
+    );
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+    expect(result.current.satToday).toBe(false);
+
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    const fresh = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(fresh.result.current.arc).not.toBeNull());
+    expect(fresh.result.current.satToday).toBe(false);
+  });
+
+  it('recordSit surfaces a failed note and leaves the arc unmarked', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc() }));
+    mockSit.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(
+        result.current.recordSit('2026-12-04T15:00:00.000Z', '2026-12-04T15:20:00.000Z'),
+      ).rejects.toThrow('offline');
+    });
+
+    expect(result.current.arc?.last_sat_on ?? null).toBeNull();
+  });
+
   it('resume calls the API and updates arc.paused', async () => {
     mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ paused: true }) }));
     mockResume.mockResolvedValue(arc({ paused: false }));
@@ -331,6 +471,52 @@ describe('useMettaReturn', () => {
 
     expect(mockLeave).toHaveBeenCalledTimes(1);
     expect(result.current.arc).toBeNull();
+  });
+
+  it('relaunch begins again at Beige, clears the arc, and re-reads the stages in the account zone (#3952)', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockResolvedValue(stateResult({ arc: null }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await result.current.relaunch();
+    });
+
+    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockRelaunch).toHaveBeenCalledWith(mockToken);
+    expect(result.current.arc).toBeNull();
+    expect(mockLoadStages).toHaveBeenCalledTimes(1);
+    expect(mockLoadStages).toHaveBeenCalledWith(mockToken, 'Pacific/Kiritimati');
+  });
+
+  it('a relaunch the server took still resolves when the stage re-read fails', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockResolvedValue(stateResult({ arc: null }));
+    mockLoadStages.mockRejectedValueOnce(new Error('network blip'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(result.current.relaunch()).resolves.toBeUndefined();
+    });
+
+    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(result.current.arc).toBeNull();
+  });
+
+  it('a refused relaunch rejects, keeps the arc, and re-reads nothing', async () => {
+    mockState.mockResolvedValue(stateResult({ eligible: true, arc: arc({ complete: true }) }));
+    mockRelaunch.mockRejectedValue(new Error('409'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+
+    await act(async () => {
+      await expect(result.current.relaunch()).rejects.toThrow('409');
+    });
+
+    expect(result.current.arc?.complete).toBe(true);
+    expect(mockLoadStages).not.toHaveBeenCalled();
   });
 
   it('silently swallows a state-load failure (no crash, defaults stay empty)', async () => {
@@ -405,100 +591,137 @@ describe('useMettaReturn', () => {
   });
 });
 
-describe('useMettaReturn — let-go and re-commit', () => {
-  it('letGoVisible starts false and flips true once start() resolves', async () => {
-    mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));
-    mockStart.mockResolvedValue(arc({ week: 1, focus: 'self' }));
+describe('useMettaReturn — habit triage (#3953) and re-commit', () => {
+  const answer: HabitTriageAnswer = { lock: [7], letGo: [8], rescore: [9] };
+
+  it('asks the triage while the running arc reads pending, as the server says', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: arc({ triage: 'pending' }) }));
     const { result } = renderHook(() => useMettaReturn());
-    await waitFor(() => expect(result.current.eligible).toBe(true));
-    expect(result.current.letGoVisible).toBe(false);
-
-    await act(async () => {
-      await result.current.start();
-    });
-
-    expect(result.current.letGoVisible).toBe(true);
+    await waitFor(() => expect(result.current.triageVisible).toBe(true));
+    expect(result.current.triageDeferred).toBe(false);
   });
 
-  it('skipLetGo clears letGoVisible without calling the release api', async () => {
+  it('a freshly started arc asks the triage on the answer to start', async () => {
     mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));
+    mockStart.mockResolvedValue(arc({ triage: 'pending' }));
     const { result } = renderHook(() => useMettaReturn());
     await waitFor(() => expect(result.current.eligible).toBe(true));
+    expect(result.current.triageVisible).toBe(false);
 
     await act(async () => {
       await result.current.start();
     });
-    expect(result.current.letGoVisible).toBe(true);
 
+    expect(result.current.triageVisible).toBe(true);
+  });
+
+  it.each([
+    ['answered', arc({ triage: 'answered' })],
+    ['complete', arc({ triage: 'pending', complete: true })],
+    ['predating triage', arc()],
+  ])('asks nothing when the arc is %s', async (_label, shown) => {
+    mockState.mockResolvedValue(stateResult({ arc: shown }));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.arc).not.toBeNull());
+    expect(result.current.triageVisible).toBe(false);
+  });
+
+  it('answering sends the buckets, then takes the arc, rests and marks from the reply', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: arc({ triage: 'pending' }) }));
+    mockTriage.mockResolvedValue(
+      stateResult({
+        arc: arc({ triage: 'answered' }),
+        released_habits: [releasedHabit({ habit_id: 7 })],
+        rescore_habit_ids: [9],
+      }),
+    );
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.triageVisible).toBe(true));
+
+    await act(async () => {
+      await expect(result.current.answerTriage(answer)).resolves.toBe(true);
+    });
+
+    expect(mockTriage).toHaveBeenCalledWith(answer, mockToken);
+    expect(result.current.triageVisible).toBe(false);
+    expect(result.current.releasedHabits.map((h: ReleasedHabit) => h.habit_id)).toEqual([7]);
+    expect(result.current.rescoreHabitIds).toEqual([9]);
+    expect(result.current.triagePending).toBe(false);
+  });
+
+  it('a failed answer keeps the triage open and says nothing changed', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: arc({ triage: 'pending' }) }));
+    mockTriage.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.triageVisible).toBe(true));
+
+    await act(async () => {
+      await expect(result.current.answerTriage(answer)).resolves.toBe(false);
+    });
+
+    expect(result.current.triageVisible).toBe(true);
+    expect(result.current.triageError).toBe(RETURN_TRIAGE_SAVE_ERROR);
+    expect(result.current.triagePending).toBe(false);
+  });
+
+  it('not now closes the triage at once and records the deferral', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: arc({ triage: 'pending' }) }));
+    let resolveDefer: (_state: MettaReturnState) => void = () => undefined;
+    mockDeferTriage.mockReturnValue(
+      new Promise((resolve) => {
+        resolveDefer = resolve;
+      }),
+    );
+    const { result } = renderHook(() => useMettaReturn());
+    await waitFor(() => expect(result.current.triageVisible).toBe(true));
+
+    let deferring: Promise<void> = Promise.resolve();
     act(() => {
-      result.current.skipLetGo();
+      deferring = result.current.deferTriage();
     });
+    expect(result.current.triageVisible).toBe(false);
+    expect(result.current.triageDeferred).toBe(true);
 
-    expect(result.current.letGoVisible).toBe(false);
-    expect(mockRelease).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveDefer(stateResult({ arc: arc({ triage: 'deferred' }) }));
+      await deferring;
+    });
+    expect(mockDeferTriage).toHaveBeenCalledWith(mockToken);
+    expect(result.current.triageDeferred).toBe(true);
   });
 
-  it('release calls the api, replaces releasedHabits with the response, and clears letGoVisible', async () => {
-    mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));
-    mockRelease.mockResolvedValue([releasedHabit({ habit_id: 7, name: 'Cold plunge' })]);
+  it('a failed not now still leaves the card closed for now', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: arc({ triage: 'pending' }) }));
+    mockDeferTriage.mockRejectedValue(new Error('offline'));
     const { result } = renderHook(() => useMettaReturn());
-    await waitFor(() => expect(result.current.eligible).toBe(true));
+    await waitFor(() => expect(result.current.triageVisible).toBe(true));
 
     await act(async () => {
-      await result.current.start();
-    });
-    expect(result.current.letGoVisible).toBe(true);
-
-    await act(async () => {
-      await result.current.release([7]);
+      await expect(result.current.deferTriage()).resolves.toBeUndefined();
     });
 
-    expect(mockRelease).toHaveBeenCalledWith([7], mockToken);
-    expect(result.current.releasedHabits).toEqual([
-      releasedHabit({ habit_id: 7, name: 'Cold plunge' }),
-    ]);
-    expect(result.current.letGoVisible).toBe(false);
+    expect(result.current.triageVisible).toBe(false);
   });
 
-  it('release stays silent and still closes the card when the api rejects', async () => {
-    mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));
-    mockRelease.mockRejectedValue(new Error('network error'));
+  it('reads the re-weigh marks and clears the ones a settle covered', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: null, rescore_habit_ids: [4, 5] }));
+    mockSettleRescore.mockResolvedValue(stateResult({ arc: null, rescore_habit_ids: [5] }));
     const { result } = renderHook(() => useMettaReturn());
-    await waitFor(() => expect(result.current.eligible).toBe(true));
+    await waitFor(() => expect(result.current.rescoreHabitIds).toEqual([4, 5]));
 
     await act(async () => {
-      await result.current.start();
-    });
-    expect(result.current.letGoVisible).toBe(true);
-
-    await act(async () => {
-      await expect(result.current.release([7])).resolves.toBeUndefined();
+      await result.current.settleRescore([4]);
     });
 
-    expect(mockRelease).toHaveBeenCalledWith([7], mockToken);
-    expect(result.current.letGoVisible).toBe(false);
-    expect(result.current.releasedHabits).toEqual([]);
+    expect(mockSettleRescore).toHaveBeenCalledWith([4], mockToken);
+    expect(result.current.rescoreHabitIds).toEqual([5]);
   });
 
-  it('an empty selection at the API boundary never strands the card (backend 422)', async () => {
-    // The backend rejects habit_ids=[] with a 422; the hook must decline the
-    // moment gracefully rather than throwing an unhandled rejection or sticking.
-    mockState.mockResolvedValue(stateResult({ eligible: true, arc: null }));
-    mockRelease.mockRejectedValue(new Error('422 Unprocessable Entity'));
+  it('a state with no marks reads as none to weigh', async () => {
+    mockState.mockResolvedValue(stateResult({ arc: null }));
     const { result } = renderHook(() => useMettaReturn());
-    await waitFor(() => expect(result.current.eligible).toBe(true));
-
-    await act(async () => {
-      await result.current.start();
-    });
-    expect(result.current.letGoVisible).toBe(true);
-
-    await act(async () => {
-      await expect(result.current.release([])).resolves.toBeUndefined();
-    });
-
-    expect(result.current.letGoVisible).toBe(false);
-    expect(result.current.releasedHabits).toEqual([]);
+    await waitFor(() => expect(mockState).toHaveBeenCalled());
+    expect(result.current.rescoreHabitIds).toEqual([]);
   });
 
   it('recommit calls the api and updates releasedHabits from the response', async () => {
@@ -524,8 +747,8 @@ describe('useMettaReturn — let-go and re-commit', () => {
   });
 
   it('recommit stays silent when the api rejects, never throwing an unhandled rejection', async () => {
-    // Mirrors release's deliberate hardening: a rejected recommit (called as a
-    // fire-and-forget `void recommit(...)`) must resolve gently and leave the
+    // A rejected recommit (called as a fire-and-forget `void recommit(...)`)
+    // must resolve gently and leave the
     // resting list untouched rather than surfacing an unhandled rejection.
     mockState.mockResolvedValue(
       stateResult({

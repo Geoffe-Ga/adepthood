@@ -34,6 +34,13 @@ const setMockState = (patch: Partial<MockState>): void => {
   mockStoreState = { ...mockStoreState, ...patch };
 };
 
+// The Return's switch owns its state through ``useReturnMode`` and is pinned in
+// ``ReturnModeRow.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('@/features/Settings/ReturnModeRow', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('@/store/useDepthPreferencesStore', () => ({
   useDepthPreferencesStore: jest.fn((selector: (_s: MockState) => unknown) =>
     selector(mockStoreState),

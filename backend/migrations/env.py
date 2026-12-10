@@ -66,7 +66,7 @@ _RAW_SQL_MANAGED_INDEXES: frozenset[str] = frozenset(
         "ix_goal_completion_unique_per_day",  # f7a8b9c0d1e3: (goal_id, user_id, local_day)
         "ix_goal_completion_goal_user_timestamp",  # d4e5f6a7b8c9: composite
         "ix_user_practice_active_stage",  # f6a7b8c9d0e1: partial unique
-        "ix_habit_user_lower_name_unique",  # b5c6d7e8f9a0: lower(trim(name))
+        "ix_habit_user_lower_name_unique",  # b7c3953e1a2f: lower(trim(name)) WHERE archived_at IS NULL
         "ix_practice_preset_stage_lower_name_unique",  # d2e3f4a5b6c7: lower(trim(name)) WHERE submitted_by_user_id IS NULL
         "ix_coursestage_stage_number_unique",  # e8f9a0b1c2d3: (stage_number)
         "ix_coursestage_stage_key_unique",  # d7f9b1c3e5a2: (stage_key), batch-created
@@ -105,11 +105,7 @@ def _include_object(
     """
     if type_ == "index" and name in _RAW_SQL_MANAGED_INDEXES:
         return False
-    if (
-        type_ == "table"
-        and name is not None
-        and name.startswith(_MIGRATION_ARCHIVE_TABLE_PREFIXES)
-    ):
+    if type_ == "table" and name is not None and name.startswith(_MIGRATION_ARCHIVE_TABLE_PREFIXES):
         return False
     return True
 

@@ -5,6 +5,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 
 import { backendUrl, bearer, frontendUrl, sessionFor, signUp } from './journalHabitsBrowserSupport';
 import { readLaneState, type LaneState } from './laneState';
+import { withoutBackgroundReads, type VaultArrival } from './vaultBackgroundReads';
 
 /**
  * #3073: someone who declines every optional depth can still keep a journal,
@@ -76,7 +77,19 @@ function lane(): LaneState {
   return state;
 }
 
-/** Both fakes' arrival records, read so a later read can be compared whole. */
+/** The fake vault's record: every `/v1` request by shape and digest, and what it holds. */
+interface VaultRecord {
+  received: VaultArrival[];
+  [held: string]: unknown;
+}
+
+/**
+ * Both fakes' arrival records, read so a later read can be compared whole.
+ *
+ * Whole except the backend's own background reads of the vault-bound owner's
+ * vault (see `vaultBackgroundReads.ts`): they land on the server's clock, and
+ * this writer is not that owner, so they say nothing about what it sent.
+ */
 async function egressSnapshot(request: APIRequestContext): Promise<unknown[]> {
   const { providerUrl, vaultUrl, vaultApiKey } = lane();
   const attempts = await request.get(`${providerUrl}/__lane/attempts`);
@@ -85,7 +98,8 @@ async function egressSnapshot(request: APIRequestContext): Promise<unknown[]> {
     headers: bearer(vaultApiKey),
   });
   expect(uploads.status()).toBe(HTTP_OK);
-  return [await attempts.json(), await uploads.json()];
+  const vault = (await uploads.json()) as VaultRecord;
+  return [await attempts.json(), { ...vault, received: withoutBackgroundReads(vault.received) }];
 }
 
 /** The on-screen copy of a testID, when a hidden screen beneath also carries it. */

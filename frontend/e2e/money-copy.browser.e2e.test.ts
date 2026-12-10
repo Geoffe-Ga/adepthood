@@ -14,6 +14,7 @@ import {
 import { backendUrl, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { withoutBackgroundReads } from './vaultBackgroundReads';
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -262,11 +263,6 @@ async function removeKeyFrames(page: Page, width: number): Promise<void> {
 interface VaultLedger {
   received: Array<{ method: string; path: string }>;
   fragments: unknown[];
-}
-
-/** The letter requests the lane vault received, in order. */
-function lettersIn(ledger: VaultLedger): VaultLedger['received'] {
-  return ledger.received.filter((item) => item.path.startsWith('/v1/letters/'));
 }
 
 async function vaultLedger(page: Page): Promise<VaultLedger> {
@@ -628,7 +624,9 @@ for (const width of WIDTHS) {
         await (await page.request.get(`${lane().providerUrl}/__lane/attempts`)).json(),
       ).toEqual(providerBefore);
       const ledger = await vaultLedger(page);
-      expect(lettersIn(ledger)).toHaveLength(lettersIn(vaultBefore).length + 1);
+      expect(ledger.received.filter((item) => item.path.startsWith('/v1/letters/'))).toHaveLength(
+        vaultBefore.received.filter((item) => item.path.startsWith('/v1/letters/')).length + 1,
+      );
       await page.getByTestId('essay-close').click();
       await expect(page.getByTestId('essay-modal')).toHaveCount(0);
       const cachedOpen = page.getByTestId(`margin-note-open-${note!.id}`);
@@ -639,10 +637,13 @@ for (const width of WIDTHS) {
       );
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
       expect(wallet()).toEqual(paidLetter);
-      // Only the letters: vault work the saved entry started off-request may
-      // handshake (`GET /v1/capabilities`) at any moment; a reopen that asked
-      // the vault for a letter again would add a `/v1/letters/` row.
-      expect(lettersIn(await vaultLedger(page))).toEqual(lettersIn(ledger));
+      // Reopening the cached letter dials the vault for nothing; the backend's
+      // own background reads of this owner's vault are set aside.
+      const reopened = await vaultLedger(page);
+      expect({ ...reopened, received: withoutBackgroundReads(reopened.received) }).toEqual({
+        ...ledger,
+        received: withoutBackgroundReads(ledger.received),
+      });
       await doubleText(page);
       await completeCopy(page.getByTestId('essay-text'));
       await capture(

@@ -59,7 +59,7 @@ jest.mock('../JournalPrimaryInvitation', () => {
   };
 });
 jest.mock('../PromptHistoryList', () => ({ __esModule: true, default: () => null }));
-jest.mock('../useNotificationCount', () => ({ useFocusRefreshKey: () => 0 }));
+jest.mock('@/hooks/useFocusRefreshKey', () => ({ useFocusRefreshKey: () => 0 }));
 
 jest.mock('../StatTileRow', () => ({
   __esModule: true,
