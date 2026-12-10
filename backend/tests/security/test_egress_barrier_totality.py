@@ -79,16 +79,17 @@ _Route = tuple[str, str]
 #: Egress entry points that belong to no route. Each opens its own session and
 #: dials outside any request, so no route-table walk and no request-scoped guard
 #: can reach them; they are checked here with the routes because the property is
-#: the same one. ``resume_vault_pipeline_runs`` is the boot-time replay of
-#: durable runs, which reaches the ladder by a different door than a request
-#: does -- naming it separately is what keeps that door from being covered only
-#: by accident.
+#: the same one. ``tick_vault_passes`` is the vault pass tick (#3879): every
+#: durable run a recovery scan hands over, and every rung after it, is advanced
+#: there, which reaches the ladder by a different door than a request does --
+#: naming it separately is what keeps that door from being covered only by
+#: accident. The recovery scan itself no longer dials anything.
 DETACHED_ENTRY_POINTS: Mapping[str, Site] = {
     "the detached ontologization ladder": Site(
         "services.creek_vault_pipeline", "_continue_ladder_body"
     ),
-    "the boot-time resume of durable pipeline runs": Site(
-        "services.creek_vault_pipeline", "resume_vault_pipeline_runs"
+    "the vault pass tick over durable pipeline runs": Site(
+        "services.vault_pass_tick", "tick_vault_passes"
     ),
     "the recovery-loop resume of bulk upload passes": Site(
         "services.vault_bulk_import_run", "resume_bulk_import_runs"

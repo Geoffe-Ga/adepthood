@@ -139,13 +139,40 @@ WINDOW_FREE_TRIGGERS: frozenset[VaultPipelineTrigger] = frozenset(
 #:
 #: * a ~13,000-fragment managed vault's LLM classification ran past the old
 #:   thirty-minute ceiling, and corpora grow;
-#: * the polls are what keep that vault up. Fly's proxy auto-stops a Machine
-#:   about four minutes after proxied traffic stops and cannot see work inside
-#:   it, so abandoning the poll stopped the vault mid-pass four minutes later;
+#: * the checks are paced to keep that vault up while it works
+#:   (:data:`KEEP_AWAKE_MAX_CHECK_SECONDS`), so a ceiling too short would stop
+#:   a long pass's vault mid-pass;
 #: * it is still a bound: a job Creek lost track of cannot hold this account's
 #:   continuation, or keep its vault awake, for ever. Past it, the row is left
 #:   as before -- ``ambiguous``, never a duplicate admission.
 LONG_JOB_POLL_CEILING_SECONDS: Final = 6 * 60 * 60
+
+#: How soon a freshly submitted job is first checked (#3879): a small pass, a
+#: single document's, lands within seconds of the request that started it.
+FIRST_CHECK_SECONDS: Final = 5.0
+
+#: The longest the vault pass tick lets a job that is still going go unchecked
+#: (#3879). Each check is proxied traffic to the vault, and Fly's proxy
+#: auto-stops a Machine about four minutes (240 s) after proxied traffic stops,
+#: seeing nothing of the work inside it. Sixty seconds leaves room for three
+#: missed or late ticks inside that window, so a check that finds the vault
+#: still working is also what keeps it from being stopped mid-pass. Raise it only
+#: once the vault keeps itself up for its own job (Geoffe-Ga/Creek-Vault#2204).
+KEEP_AWAKE_MAX_CHECK_SECONDS: Final = 60.0
+
+
+def next_check_delay(elapsed: timedelta) -> timedelta:
+    """How long to wait before checking again a job ``elapsed`` into its row's life.
+
+    The wait equals the time already spent, bounded below by
+    :data:`FIRST_CHECK_SECONDS` and above by :data:`KEEP_AWAKE_MAX_CHECK_SECONDS`.
+    A check at ``t`` is therefore followed by one at ``2t``: checks at 5 s, 10 s,
+    20 s, 40 s, 80 s, then every 60 s -- a doubling interval, read off the row's
+    own stamp, so no process has to remember the last one.
+    """
+    seconds = min(max(elapsed.total_seconds(), FIRST_CHECK_SECONDS), KEEP_AWAKE_MAX_CHECK_SECONDS)
+    return timedelta(seconds=seconds)
+
 
 # How long a stage stands down for after an attempt, successful or not.
 #

@@ -267,14 +267,14 @@ async def test_pipeline_recovery_that_cannot_connect_is_logged_and_the_loop_goes
 async def test_the_recovery_loop_resumes_vault_passes_whose_task_died() -> None:
     """#3864: a pass is taken back on every tick, not only when a process starts.
 
-    The tick leaves an unclaimed row to the request that may still be driving
-    it for the stale horizon, so a timer in every worker never adopts a live
-    foreground climb.
+    The scan leaves an unclaimed row to the request that may still be driving
+    it for the stale horizon, so a timer in every worker never hands a live
+    foreground climb to the vault pass tick (#3879).
     """
-    seen: list[tuple[object, object, dict[str, object]]] = []
+    seen: list[tuple[object, dict[str, object]]] = []
 
-    async def _recorded(factory: object, resolve: object, **kwargs: object) -> None:
-        seen.append((factory, resolve, kwargs))
+    async def _recorded(factory: object, **kwargs: object) -> None:
+        seen.append((factory, kwargs))
 
     async def _stop_after_one_pass(_seconds: float) -> None:
         raise asyncio.CancelledError
@@ -295,11 +295,7 @@ async def test_the_recovery_loop_resumes_vault_passes_whose_task_died() -> None:
         await _recover_provisioning_until_shutdown()
 
     assert seen == [
-        (
-            main_module.async_session_factory,
-            main_module.resolve_creek_vault_client,
-            {"unowned_grace": VAULT_PIPELINE_UNOWNED_GRACE},
-        )
+        (main_module.async_session_factory, {"unowned_grace": VAULT_PIPELINE_UNOWNED_GRACE})
     ]
 
 
@@ -443,7 +439,7 @@ async def test_lifespan_never_waits_for_optional_provisioning_recovery(
         ),
     ):
         async with _isolated_factory_patch(), lifespan(app):
-            assert scheduled_names == ["creek-provisioning-recovery"]
+            assert scheduled_names == ["creek-provisioning-recovery", "creek-vault-pass-tick"]
 
 
 @pytest.mark.asyncio

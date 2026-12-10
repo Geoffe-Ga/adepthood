@@ -112,6 +112,7 @@ from tests.support.egress_recorders import (
     record_provider_dials,
     recording_telemetry,
 )
+from tests.support.tick_vault import recover_on_ticks
 from tests.vault_client_doubles import RECORDED_VAULT, bind_every_account_to_a_recorded_vault
 
 if TYPE_CHECKING:
@@ -412,7 +413,7 @@ async def _seed_attempted_run(h: Harness) -> int:
 async def _restart(h: Harness) -> None:
     """Stop in-process work, then run what a fresh process runs before traffic.
 
-    The boot-time resume of durable pipeline runs (``main.lifespan``) and the
+    The recovery hand-off and vault pass tick over durable pipeline runs, and the
     recovery loop's withdrawal and retraction sweep, both against this vault.
     """
     await pipeline.close_vault_pipeline_tasks()
@@ -424,8 +425,7 @@ async def _restart(h: Harness) -> None:
     async def _destination(_session: AsyncSession, _user_id: int) -> str | None:
         return RECORDED_VAULT
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
     await resume_voice_draft_retractions(h.factory, _client, _destination)
 
 
@@ -532,8 +532,7 @@ async def _act_resume(h: Harness, _entry_id: int) -> None:
     async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:
         return h.vault
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
 
 
 async def _act_bulk_complete(h: Harness, _entry_id: int) -> None:
@@ -757,7 +756,7 @@ ROWS: Final[tuple[Row, ...]] = (
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
-        "the boot-time resume of durable pipeline runs",
+        "the vault pass tick over durable pipeline runs",
         "",
         _act_resume,
         {Recorder.VAULT: Expect.FIRES},
