@@ -14,7 +14,9 @@ the import path treats as private and never logs; ``external_id``
 is the digest adepthood addressed the upload by (:func:`
 services.creek_vault_upload.upload_external_id`), which is how a receipt is
 matched to the stages Creek reports for that upload; ``vault_ref`` is Creek's
-opaque handle. No byte of the document is stored, and an Intimate document --
+opaque handle; ``upload_run`` is the client's opaque id for the upload run the
+document came in, so a run whose client went away can still be given its pass
+(#3810). No byte of the document is stored, and an Intimate document --
 which never leaves adepthood -- earns no receipt at all.
 
 The receipt is the account's own record of what it sent, so it is carried in the
@@ -27,7 +29,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index
+from sqlalchemy import CheckConstraint, Column, DateTime, Index, text
 from sqlmodel import Field, SQLModel
 
 from domain.corpus_import import ImportDestination
@@ -43,6 +45,9 @@ _BATCH_WIDTH = 16
 _EXTERNAL_ID_WIDTH = 64
 _VAULT_REF_WIDTH = 512
 _VOCABULARY_WIDTH = 32
+#: The client's ``upload_run`` id, whose schema caps it at 64 characters -- the
+#: width ``vaultbulkimportrun.batch_id`` keeps it at, since a run's press names it.
+_UPLOAD_RUN_WIDTH = 64
 
 
 #: Outcomes that are a wait rather than an answer, so no receipt is kept for them.
@@ -69,6 +74,14 @@ RECEIPT_VAULT_STATUSES: Final = tuple(
 #: which take each document's newest receipt from it (#3883).
 ACCOUNT_RECEIPTS_INDEX: Final = "ix_uploadreceipt_user_id_id"
 
+#: The receipts of upload runs by when they were written, for the recovery
+#: loop's sweep (#3810), which reads only the recent ones on every tick. Partial,
+#: so a document sent on its own costs the index nothing.
+UPLOAD_RUN_SWEEP_INDEX: Final = "ix_uploadreceipt_upload_run_created_at"
+
+#: The rows :data:`UPLOAD_RUN_SWEEP_INDEX` covers.
+UPLOAD_RUN_CONDITION: Final = "upload_run IS NOT NULL"
+
 
 def _quoted(values: tuple[str, ...]) -> str:
     """Render enum values as the quoted SQL literal list a CHECK reads."""
@@ -86,6 +99,12 @@ class UploadReceipt(SQLModel, table=True):
     # composite serves it as a prefix.
     __table_args__ = (
         Index(ACCOUNT_RECEIPTS_INDEX, "user_id", "id"),
+        Index(
+            UPLOAD_RUN_SWEEP_INDEX,
+            "created_at",
+            postgresql_where=text(UPLOAD_RUN_CONDITION),
+            sqlite_where=text(UPLOAD_RUN_CONDITION),
+        ),
         CheckConstraint(
             f"destination IN ({_quoted(tuple(d.value for d in ImportDestination))})",
             name="ck_uploadreceipt_destination_valid",
@@ -107,6 +126,10 @@ class UploadReceipt(SQLModel, table=True):
     vault_ref: str | None = Field(default=None, max_length=_VAULT_REF_WIDTH)
     destination: str = Field(max_length=_VOCABULARY_WIDTH)
     vault_status: str = Field(max_length=_VOCABULARY_WIDTH)
+    #: The client's opaque id for the upload run the document was sent in, or
+    #: ``None`` for a document sent on its own (#3810). It lets the server tell
+    #: which runs exist and which went quiet without their press.
+    upload_run: str | None = Field(default=None, max_length=_UPLOAD_RUN_WIDTH)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),

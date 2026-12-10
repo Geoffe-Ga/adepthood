@@ -141,6 +141,7 @@ from services.managed_vault_rollout import (
 )
 from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
+from services.upload_run_sweep import finish_quiet_upload_runs
 from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
 from services.vault_operator_grants import GrantMailer, advance_operator_grants
@@ -227,6 +228,12 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             resume_bulk_import_runs(async_session_factory, resolve_creek_vault_client),
             "bulk import recovery could not read its durable state",
+        )
+        # An upload run whose client went away before pressing (a closed tab,
+        # a reload) gets the same one pass once it has gone quiet (#3810).
+        await _recover_step(
+            finish_quiet_upload_runs(async_session_factory, resolve_creek_vault_client),
+            "upload run sweep could not read its durable state",
         )
         # A journal entry whose vault copy is missing or holds older text --
         # a send or an edit's re-send that did not land -- is re-sent here, a
