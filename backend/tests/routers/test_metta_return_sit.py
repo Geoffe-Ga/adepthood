@@ -9,6 +9,7 @@ other lifecycle handlers raise.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
@@ -139,29 +140,36 @@ async def test_no_active_arc_is_a_404_and_writes_nothing(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("payload", "reason"),
+    ("make_payload", "reason"),
     [
         (
-            {
+            lambda: {
                 "started_at": "2026-12-01T10:20:00+00:00",
                 "ended_at": "2026-12-01T10:00:00+00:00",
             },
             "return_sit_ends_before_start",
         ),
-        (_sit(20, ended=datetime.now(UTC) + timedelta(hours=1)), "return_sit_in_future"),
-        (_sit(METTA_SIT_MAX_MINUTES + 1), "return_sit_too_long"),
+        (
+            lambda: _sit(20, ended=datetime.now(UTC) + timedelta(hours=1)),
+            "return_sit_in_future",
+        ),
+        (lambda: _sit(METTA_SIT_MAX_MINUTES + 1), "return_sit_too_long"),
     ],
 )
 async def test_an_impossible_sit_is_refused(
     async_client: AsyncClient,
     db_session: AsyncSession,
-    payload: dict[str, str],
+    make_payload: Callable[[], dict[str, str]],
     reason: str,
 ) -> None:
-    """A sit that ends before it starts, ends in the future, or never ended is refused."""
+    """A sit that ends before it starts, ends in the future, or never ended is refused.
+
+    Each payload is built when the case runs, not at collection: a long suite
+    would otherwise age the "an hour from now" end into the past (#3956).
+    """
     headers, user_id = await _sitter(async_client, db_session, f"bad{reason[-8:]}")
 
-    resp = await async_client.post(_SIT_URL, json=payload, headers=headers)
+    resp = await async_client.post(_SIT_URL, json=make_payload(), headers=headers)
 
     assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert reason in resp.text
