@@ -13,7 +13,14 @@ namespace would put it in every statement log a database driver writes. A
 receipt carries :func:`batch_digest` instead: the same opaque value for every
 document of one import, which is all grouping needs.
 
-Three imports earn no receipt. A busy vault (``vault_busy``, #3770) is a wait,
+A ``keep_both`` import that landed under a sibling name (#3869) is listed
+under that name and its own id, so the dashboard shows ``notes (2).md``.
+
+A name conflict (``name_conflict``, #3869) earns none either: it stored nothing
+and waits on the writer, and the name's identity still belongs to the
+different document already there.
+
+Three more imports earn no receipt. A busy vault (``vault_busy``, #3770) is a wait,
 not an answer: it kept nothing and the client sends the same document again, so
 the resend that settles is the receipt and the refusal before it is not. An
 account with no vault was answered ``vault_required`` and nothing was sent
@@ -81,11 +88,13 @@ def record_upload_receipt(
         return None
     if not admits_egress(document.classification):
         return None
+    # A kept-both document is listed under the sibling name it landed on (#3869).
+    filename = result.stored_as or document.filename
     receipt = UploadReceipt(
         user_id=document.owner_user_id,
-        filename=document.filename,
+        filename=filename,
         batch=batch_digest(document.owner_user_id, document.source),
-        external_id=upload_external_id(document.owner_user_id, document.filename, document.source),
+        external_id=upload_external_id(document.owner_user_id, filename, document.source),
         vault_ref=result.vault_ref,
         destination=ImportDestination.VAULT.value,
         vault_status=result.status.value,

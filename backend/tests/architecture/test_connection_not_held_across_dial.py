@@ -109,6 +109,9 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # alone and never sends anything.
         "services.creek_vault_journal_revision",
         "services.creek_vault_pinned_transport",
+        # Reads contract 0.57's ``document_exists`` refusal of an upload (#3869),
+        # importing httpx for the response type alone; it never sends anything.
+        "services.creek_vault_upload_if_exists",
         "services.creek_vault_url_resolution",
         "services.email",
         # These three reach a provider through PyJWKClient rather than through an

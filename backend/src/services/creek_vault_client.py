@@ -163,6 +163,7 @@ from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
+from domain.vault_upload_conflict import UPLOAD_IF_EXISTS_SINCE_MINOR
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -231,6 +232,11 @@ from services.creek_vault_telemetry import (
     code_for_error,
     outcome_for_error,
     record_vault_outcome,
+)
+from services.creek_vault_upload_if_exists import (
+    require_if_exists_served,
+    upload_failure_for,
+    with_if_exists,
 )
 from services.creek_vault_upload_limits import guard_managed_upload_body
 from services.creek_vault_url import (
@@ -1057,6 +1063,12 @@ _UPLOAD_DEADLINE_SECONDS = 300.0
 # The departures one upload runs under. Not keyed: an upload spends no
 # provider key, and that is unchanged here.
 _UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
+
+# An upload that carries ``if_exists`` declares the minor that published it,
+# 0.57 (#3869), on the same budget; one that carries none keeps the call above.
+_IF_EXISTS_UPLOAD_CALL = _CallDepartures(
+    contract_minor=UPLOAD_IF_EXISTS_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
+)
 
 
 def _widened_phase_budgets(deadline: float) -> httpx.Timeout:
@@ -2131,7 +2143,9 @@ class HttpCreekVaultClient:
         silence.
         """
         ceiling = wire_ceiling_for(request.tier_ceiling)
-        body = _upload_document_body(request, wire_ceiling_for(request.tier))
+        body = with_if_exists(
+            _upload_document_body(request, wire_ceiling_for(request.tier)), request.if_exists
+        )
         guard_managed_upload_body(body, managed=self._managed)
         try:
             return await self._authorized_request(
@@ -2139,7 +2153,7 @@ class HttpCreekVaultClient:
                 f"{self._url}{_UPLOADS_PATH}",
                 body,
                 ceiling=ceiling,
-                departures=_UPLOAD_CALL,
+                departures=_UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL,
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
@@ -2187,9 +2201,10 @@ class HttpCreekVaultClient:
         """
         if not self.supports(CreekCapability.UPLOAD):
             raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.UPLOAD))
+        require_if_exists_served(self._last_handshake, request.if_exists)
         response = await self._post_document(request)
         if not response.is_success:
-            raise _upload_failure(response) from None
+            raise upload_failure_for(response, request.if_exists, _upload_failure) from None
         try:
             payload = response.json()
         except ValueError:

@@ -88,6 +88,11 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   vault_unresponsive:
     "Your Corpus was too slow to answer, so we couldn't tell whether this one arrived. " +
     "Send it again once it's settled — the same file updates in place.",
+  // The vault declined to replace a different document with this name (#3869),
+  // so nothing was stored and the first is untouched.
+  name_conflict:
+    'A different document with this name is already in your Corpus, so nothing was changed. ' +
+    'It is still with you.',
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,

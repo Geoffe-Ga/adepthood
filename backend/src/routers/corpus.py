@@ -98,6 +98,7 @@ from dependencies.document_payload import guard_document_payload
 from domain.corpus_import import ImportDestination
 from domain.creek_vault import CreekVaultPipelineClient
 from domain.dates import ensure_aware
+from domain.vault_upload_conflict import UploadOnConflict
 from error_responses import build_router
 from errors import payload_too_large
 from models.corpus_fragment import CorpusSource
@@ -472,6 +473,7 @@ def _vault_response(
         vault_ref=result.vault_ref,
         tags=list(result.tags),
         retry_after_seconds=result.retry_after_seconds,
+        stored_as=result.stored_as,
         vault_pass_running=pass_running,
         message=UPLOAD_MESSAGES[result.status],
     )
@@ -590,6 +592,7 @@ async def import_corpus_document(
         created_at=datetime.now(UTC),
         source=_folder_source(payload),
         run_id=payload.upload_run,
+        on_conflict=payload.on_conflict or UploadOnConflict.REPLACE,
     )
     async with hold_account(session, user_id):
         await ensure_account_live(session, user_id)
