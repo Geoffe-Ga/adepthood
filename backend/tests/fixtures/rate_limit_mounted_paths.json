@@ -20,6 +20,7 @@
   "/admin/users/{user_id}/summary",
   "/admin/users/{user_id}/tokens",
   "/admin/vault-operator-grants",
+  "/admin/vault-operator-grants/monthly-counts",
   "/admin/vault-operator-grants/{grant_id}/token",
   "/admin/vault-teardowns",
   "/auth/login",

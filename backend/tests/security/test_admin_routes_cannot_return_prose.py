@@ -310,7 +310,17 @@ def _driven(seeded: _Seeded) -> dict[tuple[str, str], _Call]:
         ("POST", "/admin/vault-operator-grants/{grant_id}/token"): _Call(
             "POST", f"/admin/vault-operator-grants/{seeded.grant_id}/token"
         ),
+        # The transparency report (#3999): counts by reason, read from the
+        # content-free event log, with the open grant above among them.
+        ("GET", "/admin/vault-operator-grants/monthly-counts"): _Call(
+            "GET", f"/admin/vault-operator-grants/monthly-counts?month={_this_month()}"
+        ),
     }
+
+
+def _this_month() -> str:
+    """The current calendar month, ``YYYY-MM``, which holds the grant the drive opens."""
+    return datetime.now(UTC).strftime("%Y-%m")
 
 
 _NOT_SEEDED: Final = _Seeded(target_id=1, entitlement_id=1)
