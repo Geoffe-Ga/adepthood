@@ -15,6 +15,7 @@ from services.habit_goblin_client import (
     HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR,
     HABIT_GOBLIN_URL_ENV_VAR,
     HabitGoblinConfig,
+    HabitGoblinUnavailableError,
     HttpHabitGoblinClient,
 )
 
@@ -88,6 +89,38 @@ async def test_get_habit_maps_the_authenticated_user_to_a_short_lived_owner_toke
         "iss": "habit-goblin",
         "sub": "adepthood:user:42",
     }
+
+
+@pytest.mark.asyncio
+async def test_account_erasure_uses_the_authenticated_owner_only() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"rows_erased": 7})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        result = await client.erase_account(user_id=42)
+
+    assert result == {"rows_erased": 7}
+    request = requests.pop()
+    assert request.method == "DELETE"
+    assert request.url == httpx.URL(f"{_BASE_URL}/v1/account")
+    assert request.content == b""
+    _, token = request.headers["Authorization"].split(" ", maxsplit=1)
+    assert _decode_owner_token(token)["sub"] == "adepthood:user:42"
+
+
+@pytest.mark.asyncio
+async def test_account_erasure_translates_transport_failure() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("service unavailable", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        with pytest.raises(HabitGoblinUnavailableError):
+            await client.erase_account(user_id=42)
 
 
 @pytest.mark.asyncio

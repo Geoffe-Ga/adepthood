@@ -26,7 +26,7 @@ from database import get_session
 from dependencies.auth import get_current_user_model
 from dependencies.creek_vault import account_has_configured_vault
 from error_responses import build_router
-from errors import bad_request
+from errors import bad_request, service_unavailable
 from models.user import User
 from models.vault_activation import VaultActivationState
 from schemas.account_deletion import (
@@ -51,6 +51,12 @@ from services.creek_provisioning_client import (
     CreekProvisioningClient,
     get_creek_provisioning_client,
 )
+from services.habit_goblin_client import (
+    HabitGoblinUnavailableError,
+    HttpHabitGoblinClient,
+    get_habit_goblin_client,
+    habit_goblin_is_configured,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +69,22 @@ router = build_router(prefix="/users", tags=["users"])
 _ACCOUNT_DELETION_IS_RECOVERABLE = False
 
 _CONFIRMATION_MISMATCH = "confirmation_email_mismatch"
+
+
+async def _erase_authoritative_habits(
+    client: HttpHabitGoblinClient | None,
+    *,
+    user_id: int,
+) -> None:
+    """Require authoritative Habit erasure before committing the local receipt."""
+    if client is None:
+        if habit_goblin_is_configured():
+            raise service_unavailable("habit_goblin_unavailable")
+        return
+    try:
+        await client.erase_account(user_id=user_id)
+    except HabitGoblinUnavailableError:
+        raise service_unavailable("habit_goblin_unavailable") from None
 
 
 @router.put("/me/timezone", response_model=TimezoneRead)
@@ -185,6 +207,10 @@ async def delete_my_account(
         CreekProvisioningClient,
         Depends(get_creek_provisioning_client),
     ],
+    habit_goblin: Annotated[
+        HttpHabitGoblinClient | None,
+        Depends(get_habit_goblin_client),
+    ],
 ) -> AccountDeletionReceipt:
     """Erase the authenticated caller's account and personal data, irreversibly.
 
@@ -196,8 +222,9 @@ async def delete_my_account(
     The response enumerates the tables erased, the ones that survive with the
     account's name cleared off them, and what a user with a Creek Vault still
     has to purge themselves. Nothing here calls the vault, so an unreachable
-    one cannot delay or block the erasure — the barrier below waits on the
-    database and never on Creek, so that stays true of it too.
+    one cannot delay or block the erasure. When the independently deployed
+    Habit Goblin is configured, however, it owns those records and must confirm
+    their erasure before Adepthood commits its own content-free receipt.
 
     Erasure now also waits for this account's own in-flight outbound writes
     (:mod:`services.account_egress_barrier`), so no content is handed outward
@@ -212,6 +239,7 @@ async def delete_my_account(
         raise bad_request("account_not_persisted")
     async with hold_account(session, user_id, on_unavailable="proceed"):
         try:
+            await _erase_authoritative_habits(habit_goblin, user_id=user_id)
             vault_disposition = await _resolve_account_vault_disposition(
                 session,
                 user_id,

@@ -35,6 +35,10 @@ HabitTransition = Literal["pause", "resume", "archive"]
 JsonObject = dict[str, object]
 
 
+class HabitGoblinUnavailableError(RuntimeError):
+    """The authoritative service could not confirm a required operation."""
+
+
 @dataclass(frozen=True, slots=True)
 class _RequestOptions:
     payload: JsonObject | None = None
@@ -154,6 +158,17 @@ class HttpHabitGoblinClient:
             method="GET",
             path=f"/v1/habits/{quote(habit_id, safe='')}",
         )
+
+    async def erase_account(self, *, user_id: int) -> JsonObject:
+        """Erase all Habit-domain data owned by one Adepthood account."""
+        try:
+            return await self._request(
+                user_id=user_id,
+                method="DELETE",
+                path="/v1/account",
+            )
+        except (httpx.HTTPError, TypeError, ValueError) as error:
+            raise HabitGoblinUnavailableError from error
 
     async def list_habits(self, *, user_id: int) -> list[JsonObject]:
         """List Habits from the authoritative owner-scoped service."""
@@ -485,6 +500,11 @@ def get_habit_goblin_client() -> HttpHabitGoblinClient | None:
     if _HTTP_POOL.client is None:
         _HTTP_POOL.client = httpx.AsyncClient(timeout=10.0)
     return HttpHabitGoblinClient(config, http_client=_HTTP_POOL.client)
+
+
+def habit_goblin_is_configured() -> bool:
+    """Return whether this deployment declares the authoritative integration."""
+    return bool(os.environ.get(HABIT_GOBLIN_URL_ENV_VAR, "").strip())
 
 
 async def close_habit_goblin_http_pool() -> None:
