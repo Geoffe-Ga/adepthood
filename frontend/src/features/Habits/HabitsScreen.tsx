@@ -2,7 +2,14 @@
 
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import React, { useCallback, useMemo } from 'react';
-import { ActivityIndicator, FlatList, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '../../context/AuthContext';
@@ -550,7 +557,7 @@ const HabitsBody = ({
     {showEmpty && (
       <HabitsEmptyState onAdd={onAddHabit} stageStart={emptyStageStart} stageEnd={emptyStageEnd} />
     )}
-    {!showEmpty && (
+    {!showEmpty && habits.length > 0 && (
       <HabitList
         habits={habits}
         columns={columns}
@@ -575,6 +582,16 @@ const HabitsBody = ({
   </>
 );
 
+const ZeroHabitScroller = ({ children }: { children: React.ReactNode }) => (
+  <ScrollView
+    style={styles.zeroHabitScroll}
+    contentContainerStyle={styles.zeroHabitScrollContent}
+    testID="habits-zero-state-scroll"
+  >
+    {children}
+  </ScrollView>
+);
+
 export const HabitsContent = ({
   habits,
   loading,
@@ -591,7 +608,7 @@ export const HabitsContent = ({
 }: HabitsContentProps) => {
   // First-run guidance; suppressed during loading/error (audit-ux-07).
   const showEmpty = !loading && !error && habits.length === 0;
-  return (
+  const content = (
     <>
       {error && <ErrorBanner error={error} onRetry={onRetry} />}
       {/* Self-suppressing: renders nothing unless a queued check-in was lost. */}
@@ -619,6 +636,14 @@ export const HabitsContent = ({
       )}
     </>
   );
+  // The authoritative panel and first-run guidance can exceed the bounded
+  // screen at 200% zoom. Keep that zero-habit composition in one real scroller
+  // so its CTA remains above (and reachable past) the in-flow Energy footer.
+  // Populated pages retain their FlatList as the sole scroll owner.
+  if (!loading && habits.length === 0) {
+    return <ZeroHabitScroller>{content}</ZeroHabitScroller>;
+  }
+  return content;
 };
 
 /**

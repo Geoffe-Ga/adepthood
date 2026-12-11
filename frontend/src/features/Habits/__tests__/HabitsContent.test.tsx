@@ -122,6 +122,7 @@ describe('HabitsContent', () => {
         pagination={null}
       />,
     );
+    expect(getByTestId('habits-zero-state-scroll')).toBeTruthy();
     expect(queryByTestId('habits-list')).toBeNull();
     fireEvent.press(getByTestId('habits-empty-add'));
     expect(onAddHabit).toHaveBeenCalledTimes(1);
@@ -129,7 +130,7 @@ describe('HabitsContent', () => {
 
   it('renders the pagination bar when pagination is supplied', () => {
     const habits = [makeHabit(1), makeHabit(2)];
-    const { getByTestId } = render(
+    const { getByTestId, queryByTestId } = render(
       <HabitsContent
         habits={habits}
         loading={false}
@@ -143,6 +144,7 @@ describe('HabitsContent', () => {
       />,
     );
     expect(getByTestId('habits-pagination')).toBeTruthy();
+    expect(queryByTestId('habits-zero-state-scroll')).toBeNull();
   });
 
   it('omits the pagination bar when none is supplied', () => {
