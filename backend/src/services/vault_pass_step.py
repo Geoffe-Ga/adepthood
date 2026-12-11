@@ -42,7 +42,7 @@ from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Final, TypeVar
 
 from sqlalchemy import true, update
 from sqlalchemy.exc import IntegrityError
@@ -122,6 +122,11 @@ class PassStep:
     now: datetime
 
 
+# The awaited result type a shielded submit hands back unchanged. A TypeVar, not
+# PEP 695 syntax, because the backend still runs on Python 3.11 (backend-compat).
+_T = TypeVar("_T")
+
+
 async def advance_claimed_run(step: PassStep, run: VaultPipelineRun) -> None:
     """Advance ``run``, which ``step.claim_id`` leases, by exactly one bounded step."""
     stage = VaultPipelineStage(run.stage)
@@ -135,7 +140,9 @@ async def advance_claimed_run(step: PassStep, run: VaultPipelineRun) -> None:
     await _check_job(step, run, stage, job)
 
 
-async def _finish_despite_cancellation[T](work: Awaitable[T]) -> T:
+async def _finish_despite_cancellation(  # noqa: UP047  # backend-compat runs 3.11
+    work: Awaitable[_T],
+) -> _T:
     """Let a job-admitting submit reach its own answer even when the step's budget expires.
 
     Creek creates a job before it answers, so cancelling the submit, or the commit
