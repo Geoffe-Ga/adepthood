@@ -21,6 +21,15 @@ docker run -d --name adepthood-e2e-pg \
   -e POSTGRES_USER=aptitude -e POSTGRES_PASSWORD=aptitude -e POSTGRES_DB=aptitude \
   -p 5432:5432 postgres:16
 
+git clone https://github.com/rubotpaul-assistant/habit-goblin.git habit-goblin-service
+git -C habit-goblin-service checkout 8136b5e91ca0f276f65455e2b1e4f467b3d43100
+uv venv habit-goblin-service/.venv --python 3.12
+uv pip install --python habit-goblin-service/.venv/bin/python \
+  -r habit-goblin-service/requirements.txt
+
+export HABIT_GOBLIN_E2E_SOURCE="$PWD/habit-goblin-service"
+export HABIT_GOBLIN_E2E_PYTHON="$PWD/habit-goblin-service/.venv/bin/python"
+
 cd frontend
 TEST_POSTGRES_URL=postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude npm run test:e2e  # pragma: allowlist secret
 
@@ -81,12 +90,21 @@ A separate success-only barrier preserves earlier failures when a maintainer
 selectively reruns one matrix job; the aggregate validates that barrier instead
 of reading the matrix result directly.
 
-## What is real, and the four external boundaries that are not
+## What is real, and the five external boundaries around it
 
 Real: the routers, the middleware stack, CORS, session handling, the Pydantic
 schemas, the migrations, the startup seeders, the JWTs, bcrypt password hashing,
 Postgres constraints — and, on the client side, every wrapper, header, query
 string and Zod schema in `src/api/index.ts`.
+
+Habit Goblin is also real and out of process. The lane checks out an exact
+service commit, installs it in an isolated Python environment, composes its
+production FastAPI/domain/SQLite stack with a per-run signing key, and points
+Adepthood's production `HttpHabitGoblinClient` at its loopback socket. Its
+SQLite database and credential file are deleted at teardown. The separate
+interpreter is required because the two independently deployable services pin
+different FastAPI versions; sharing one environment would make the test unlike
+either deployment.
 
 Stubbed in-process: exactly one function, `routers.auth.verify_aptitude_license`. Signup is
 gated on a live HTTPS call to Gumroad's license API, and an e2e lane that

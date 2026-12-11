@@ -31,6 +31,10 @@ const DATABASE_SUFFIX_BYTES = 6;
 const CREDENTIAL_BYTES = 32;
 const PROVIDER_KEY_BYTES = 24;
 const PROBE_TOKEN_BYTES = 24;
+const HABIT_GOBLIN_TOKEN_BYTES = 32;
+const HABIT_GOBLIN_SOURCE_ENV = 'HABIT_GOBLIN_E2E_SOURCE';
+const HABIT_GOBLIN_PYTHON_ENV = 'HABIT_GOBLIN_E2E_PYTHON';
+const HABIT_GOBLIN_READY_PREFIX = 'HABIT_GOBLIN_E2E_READY port=';
 // The prefixes each provider's key format requires, and which
 // `botmason.provider_for_api_key` routes on: a BYOK key selects its own
 // provider, so these are what send the caller's-key branch to OpenAI and leave
@@ -146,6 +150,85 @@ async function assertHealthy(baseUrl: string): Promise<void> {
 interface Launch {
   pid: number;
   port: number;
+}
+
+interface HabitGoblinFixture {
+  pid: number;
+  port: number;
+  fixtureDir: string;
+  tokenSecret: string;
+}
+
+interface HabitGoblinResources {
+  fixtureDir: string;
+  tokenFile: string;
+  tokenSecret: string;
+}
+
+function createHabitGoblinResources(): HabitGoblinResources {
+  const fixtureDir = mkdtempSync(join(tmpdir(), 'adepthood-e2e-habit-goblin-'));
+  const tokenFile = join(fixtureDir, 'owner-token-key');
+  const tokenSecret = randomBytes(HABIT_GOBLIN_TOKEN_BYTES).toString('base64url');
+  writeFileSync(tokenFile, tokenSecret, { encoding: 'utf8', mode: 0o600 });
+  return { fixtureDir, tokenFile, tokenSecret };
+}
+
+function habitGoblinRuntime(): { source: string; python: string } {
+  const source = process.env[HABIT_GOBLIN_SOURCE_ENV]?.trim();
+  const python = process.env[HABIT_GOBLIN_PYTHON_ENV]?.trim();
+  if (!source || !python) {
+    throw new Error(
+      `${HABIT_GOBLIN_SOURCE_ENV} and ${HABIT_GOBLIN_PYTHON_ENV} must name the pinned ` +
+        'Habit Goblin checkout and its isolated interpreter',
+    );
+  }
+  return { source, python };
+}
+
+function launchHabitGoblin(): Promise<HabitGoblinFixture> {
+  const { source, python } = habitGoblinRuntime();
+  const { fixtureDir, tokenFile, tokenSecret } = createHabitGoblinResources();
+  const child = spawn(python, [join(__dirname, 'habitGoblinServer.py')], {
+    cwd: source,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      PYTHONPATH: source,
+      HABIT_GOBLIN_E2E_DATABASE: join(fixtureDir, 'habits.sqlite3'),
+      HABIT_GOBLIN_E2E_TOKEN_FILE: tokenFile,
+    },
+  });
+
+  return new Promise<HabitGoblinFixture>((resolvePort, reject) => {
+    let log = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), BOOT_TIMEOUT_MS);
+    const fail = (reason: string): void => {
+      clearTimeout(timer);
+      rmSync(fixtureDir, { recursive: true, force: true });
+      reject(new Error(`${reason}\n--- Habit Goblin output ---\n${log}`));
+    };
+    const onChunk = (chunk: Buffer): void => {
+      log += chunk.toString();
+      const match = /HABIT_GOBLIN_E2E_READY port=(\d+)/u.exec(log);
+      if (!match?.[1]) return;
+      clearTimeout(timer);
+      resolvePort({
+        pid: child.pid ?? 0,
+        port: Number(match[1]),
+        fixtureDir,
+        tokenSecret,
+      });
+    };
+    child.stdout.on('data', onChunk);
+    child.stderr.on('data', onChunk);
+    child.on('exit', (code, signal) =>
+      fail(
+        `Habit Goblin exited (${String(code)}, ${String(signal)}) before ${HABIT_GOBLIN_READY_PREFIX}`,
+      ),
+    );
+    child.on('error', (error: Error) => fail(`could not start Habit Goblin: ${error.message}`));
+  });
 }
 
 /** Where the server's captured outbound mail lands, and the origin its links use. */
@@ -439,10 +522,21 @@ function launchFakeVault(): Promise<VaultFixture> {
 /** The four out-of-process fixtures one run owns, passed around as one value. */
 interface LaneFixtures {
   creek: CreekFixture;
+  habitGoblin: HabitGoblinFixture;
   mail: MailFixture;
   provider: ProviderFixture;
   vault: VaultFixture;
   serverLog: ServerLogFixture;
+}
+
+async function launchLaneFixtures(): Promise<LaneFixtures> {
+  const mail = createMailFixture();
+  const creek = await launchFakeCreek();
+  const provider = await launchFakeProvider();
+  const vault = await launchFakeVault();
+  const habitGoblin = await launchHabitGoblin();
+  const serverLog = createServerLogFixture();
+  return { creek, habitGoblin, mail, provider, vault, serverLog };
 }
 
 /** Where the server's own output is kept for the run. */
@@ -470,7 +564,7 @@ function createServerLogFixture(): ServerLogFixture {
 function serverEnvironment(
   databaseUrl: string,
   adminUrl: string,
-  { creek, mail, provider, vault }: LaneFixtures,
+  { creek, habitGoblin, mail, provider, vault }: LaneFixtures,
 ): typeof process.env {
   return {
     ...process.env,
@@ -527,6 +621,8 @@ function serverEnvironment(
     CREEK_VAULT_URL: vaultOrigin(vault),
     CREEK_VAULT_API_KEY: vault.apiKey,
     CREEK_VAULT_OWNER_USER_ID: String(VAULT_OWNER_USER_ID),
+    HABIT_GOBLIN_URL: `http://127.0.0.1:${habitGoblin.port}`,
+    HABIT_GOBLIN_TOKEN_SECRET: habitGoblin.tokenSecret,
   };
 }
 
@@ -643,18 +739,17 @@ export default async function globalSetup(): Promise<void> {
     `adepthood_e2e_${randomBytes(DATABASE_SUFFIX_BYTES).toString('hex')}`,
   );
 
-  const mail = createMailFixture();
-  const creek = await launchFakeCreek();
-  const provider = await launchFakeProvider();
-  const vault = await launchFakeVault();
-  const serverLog = createServerLogFixture();
-  const fixtures: LaneFixtures = { creek, mail, provider, vault, serverLog };
+  const fixtures = await launchLaneFixtures();
+  const { creek, habitGoblin, mail, provider, vault, serverLog } = fixtures;
   const fixtureState = {
     ...serverLog,
     creekPid: creek.pid,
     databaseUrl,
     adminUrl,
     credentialDir: creek.credentialDir,
+    habitGoblinPid: habitGoblin.pid,
+    habitGoblinUrl: `http://127.0.0.1:${habitGoblin.port}`,
+    habitGoblinDir: habitGoblin.fixtureDir,
     mailDir: mail.mailDir,
     emailCaptureFile: mail.captureFile,
     webBaseUrl: mail.webBaseUrl,

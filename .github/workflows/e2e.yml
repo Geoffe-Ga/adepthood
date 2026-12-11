@@ -101,8 +101,18 @@ jobs:
       # globalSetup rather than a skip -- a lane that silently tests nothing is
       # the defect this whole job exists to remove.
       TEST_POSTGRES_URL: postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude # pragma: allowlist secret
+      HABIT_GOBLIN_E2E_SOURCE: ${{ github.workspace }}/habit-goblin-service
+      HABIT_GOBLIN_E2E_PYTHON: ${{ github.workspace }}/habit-goblin-service/.venv/bin/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out pinned Habit Goblin service
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rubotpaul-assistant/habit-goblin
+          ref: 8136b5e91ca0f276f65455e2b1e4f467b3d43100
+          path: habit-goblin-service
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -119,6 +129,11 @@ jobs:
         # Runtime only: the launcher boots the app and runs alembic, neither of
         # which needs the dev toolchain.
         run: uv pip install --system -r backend/requirements-lock.txt
+
+      - name: Install pinned Habit Goblin runtime
+        run: |
+          uv venv habit-goblin-service/.venv --python 3.12
+          uv pip install --python habit-goblin-service/.venv/bin/python -r habit-goblin-service/requirements.txt
 
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -173,8 +188,18 @@ jobs:
           --health-retries=5
     env:
       TEST_POSTGRES_URL: postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude # pragma: allowlist secret
+      HABIT_GOBLIN_E2E_SOURCE: ${{ github.workspace }}/habit-goblin-service
+      HABIT_GOBLIN_E2E_PYTHON: ${{ github.workspace }}/habit-goblin-service/.venv/bin/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out pinned Habit Goblin service
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rubotpaul-assistant/habit-goblin
+          ref: 8136b5e91ca0f276f65455e2b1e4f467b3d43100
+          path: habit-goblin-service
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -189,6 +214,11 @@ jobs:
 
       - name: Install backend runtime deps
         run: uv pip install --system -r backend/requirements-lock.txt
+
+      - name: Install pinned Habit Goblin runtime
+        run: |
+          uv venv habit-goblin-service/.venv --python 3.12
+          uv pip install --python habit-goblin-service/.venv/bin/python -r habit-goblin-service/requirements.txt
 
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
