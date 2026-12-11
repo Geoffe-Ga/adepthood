@@ -19,7 +19,7 @@ from services.habit_goblin_client import (
 )
 
 _NOW = datetime(2026, 12, 11, 10, tzinfo=UTC)
-_SECRET = "test-only-habit-goblin-secret"
+_SECRET = "test-only-habit-goblin-secret"  # pragma: allowlist secret
 _BASE_URL = "https://habit-goblin.example.test"
 
 
@@ -60,7 +60,7 @@ def test_configured_habit_goblin_requires_a_strong_shared_secret() -> None:
         HabitGoblinConfig.from_environment(
             {
                 HABIT_GOBLIN_URL_ENV_VAR: _BASE_URL,
-                HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR: "short",
+                HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR: "short",  # pragma: allowlist secret
             }
         )
 

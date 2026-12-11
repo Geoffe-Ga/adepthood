@@ -69,6 +69,7 @@ from routers.goal_groups import router as goal_groups_router
 from routers.goal_groups import seed_goal_group_templates
 from routers.goals import router as goals_router
 from routers.gumroad import router as gumroad_router
+from routers.habit_goblin import router as habit_goblin_router
 from routers.habits import router as habits_router
 from routers.invitations import router as invitations_router
 from routers.journal import router as journal_router
@@ -131,6 +132,7 @@ from services.creek_vault_pipeline import (
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
+from services.habit_goblin_client import close_habit_goblin_http_pool
 from services.journal_vault_landing_recovery import resume_journal_vault_landings
 from services.journal_vault_resend import resend_owed_journal_entries
 from services.journal_vault_write import close_deferred_journal_writes
@@ -1286,6 +1288,7 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # vault was ever contacted, since the pool builds lazily.
     await close_creek_vault_http_pool()
     await close_creek_provisioning_http_pool()
+    await close_habit_goblin_http_pool()
 
     # Switching off the SDK's default integrations also switched off its atexit
     # flush, so the queue has to be drained here -- otherwise the report for the
@@ -1394,6 +1397,7 @@ app.include_router(user_practices_router)
 app.include_router(practice_sessions_router)
 app.include_router(progress_router)
 app.include_router(habits_router)
+app.include_router(habit_goblin_router)
 app.include_router(journal_router)
 app.include_router(transcription_router)
 app.include_router(reflections_router)

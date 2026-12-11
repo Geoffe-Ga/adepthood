@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -20,7 +21,9 @@ from urllib.parse import quote
 import httpx
 
 HABIT_GOBLIN_URL_ENV_VAR = "HABIT_GOBLIN_URL"
-HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR = "HABIT_GOBLIN_TOKEN_SECRET"  # noqa: S105  # nosec B105
+HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR = (  # pragma: allowlist secret
+    "HABIT_GOBLIN_TOKEN_SECRET"  # noqa: S105  # nosec B105
+)
 HABIT_GOBLIN_TOKEN_ISSUER_ENV_VAR = "HABIT_GOBLIN_TOKEN_ISSUER"  # noqa: S105  # nosec B105
 HABIT_GOBLIN_TOKEN_AUDIENCE_ENV_VAR = "HABIT_GOBLIN_TOKEN_AUDIENCE"  # noqa: S105  # nosec B105
 
@@ -40,6 +43,14 @@ class _RequestOptions:
 
 
 _DEFAULT_REQUEST_OPTIONS = _RequestOptions()
+
+
+@dataclass(slots=True)
+class _HttpPool:
+    client: httpx.AsyncClient | None = None
+
+
+_HTTP_POOL = _HttpPool()
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,3 +463,23 @@ class HttpHabitGoblinClient:
             hashlib.sha256,
         ).digest()
         return f"{encoded_payload}.{_base64url(signature)}"
+
+
+def get_habit_goblin_client() -> HttpHabitGoblinClient | None:
+    """Resolve the optional backend-only adapter with one shared transport pool."""
+    try:
+        config = HabitGoblinConfig.from_environment(os.environ)
+    except ValueError:
+        return None
+    if config is None:
+        return None
+    if _HTTP_POOL.client is None:
+        _HTTP_POOL.client = httpx.AsyncClient(timeout=10.0)
+    return HttpHabitGoblinClient(config, http_client=_HTTP_POOL.client)
+
+
+async def close_habit_goblin_http_pool() -> None:
+    """Close the lazily allocated Habit Goblin transport on app shutdown."""
+    client, _HTTP_POOL.client = _HTTP_POOL.client, None
+    if client is not None:
+        await client.aclose()
