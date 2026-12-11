@@ -36,6 +36,33 @@ test('the Habits UI transitions the exact record owned by Habit Goblin', async (
   await expect(record).toContainText(HABIT_NAME);
   await expect(record).toContainText('active');
 
+  const completion = page.waitForResponse((response) => {
+    const path = new URL(response.url()).pathname;
+    return (
+      response.request().method() === 'POST' && path === `/habit-goblin/habits/${created.id}/events`
+    );
+  });
+  await record.getByRole('button', { name: `Mark ${HABIT_NAME} done` }).click();
+  expect((await completion).status()).toBe(201);
+
+  const eventsResponse = await page.request.get(
+    `${backendUrl()}/habit-goblin/habits/${created.id}/events`,
+    { headers: bearer(session.token) },
+  );
+  expect(eventsResponse.status()).toBe(200);
+  const events = (await eventsResponse.json()) as Array<{
+    habit_id: string;
+    kind: string;
+    occurred_at: string;
+  }>;
+  expect(events).toEqual([
+    expect.objectContaining({
+      habit_id: created.id,
+      kind: 'completion',
+      occurred_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    }),
+  ]);
+
   const transition = page.waitForResponse((response) => {
     const path = new URL(response.url()).pathname;
     return (

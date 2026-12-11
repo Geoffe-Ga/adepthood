@@ -53,8 +53,8 @@ it('queues completion for the exact authoritative record and drains while online
       kind: 'create_event',
       habit_id: 'habit-1',
       payload: {
-        kind: 'completed',
-        observed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        kind: 'completion',
+        occurred_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       },
     }),
   );

@@ -89,7 +89,7 @@ function useRecordCompletion(
         await enqueueHabitGoblinMutation({
           kind: 'create_event',
           habit_id: habit.id,
-          payload: { kind: 'completed', observed_at: new Date().toISOString() },
+          payload: { kind: 'completion', occurred_at: new Date().toISOString() },
         });
         if (isOnline) await drainHabitGoblinQueue();
       } catch {
