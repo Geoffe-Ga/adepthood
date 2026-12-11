@@ -79,3 +79,24 @@ class OperatorGrantTokenResponse(BaseModel):
 
     access_token: str = Field(repr=False)
     expires_at: datetime
+
+
+class OperatorGrantReasonCounts(BaseModel):
+    """One reason's numbers in a month's transparency count: counts and nothing else."""
+
+    model_config = _CLOSED
+
+    reason: VaultOperatorReason
+    requested: int
+    given_by_the_writer: int
+    opened: int
+    declined: int
+
+
+class OperatorGrantMonthlyCountsResponse(BaseModel):
+    """A month's operator-grant counts, one row for every reason in the closed set (#3999)."""
+
+    model_config = _CLOSED
+
+    month: str
+    reasons: list[OperatorGrantReasonCounts]

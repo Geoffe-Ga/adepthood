@@ -62,6 +62,7 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "journalentry.vault_ref",
             "uploadreceipt.batch",
             "uploadreceipt.external_id",
+            "uploadreceipt.upload_run",
             "uploadreceipt.vault_ref",
             "licensebinding.gumroad_sale_id",
             "licensebinding.product_id",

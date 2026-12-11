@@ -266,24 +266,22 @@ the service, and this tool is never the way to answer one quietly.
 
 ### Monthly count for the transparency report
 
-Content-free: grants by reason and how each ended, for one calendar month.
-Run read-only against the production database:
+Content-free: grants by reason and how each ended, for one calendar month
+(UTC). Call `GET /admin/vault-operator-grants/monthly-counts?month=YYYY-MM`
+with an admin JWT -- no database console:
 
-```sql
-SELECT r.reason,
-       COUNT(*) AS requested,
-       COUNT(*) FILTER (WHERE r.requester_id IS NULL) AS given_by_the_writer,
-       COUNT(o.id) AS opened,
-       COUNT(d.id) AS declined
-FROM vaultoperatorgrantevent r
-LEFT JOIN vaultoperatorgrantevent o ON o.grant_id = r.grant_id AND o.event = 'opened'
-LEFT JOIN vaultoperatorgrantevent d ON d.grant_id = r.grant_id AND d.event = 'declined'
-WHERE r.event = 'requested'
-  AND r.at >= date_trunc('month', DATE :'month')
-  AND r.at < date_trunc('month', DATE :'month') + INTERVAL '1 month'
-GROUP BY r.reason
-ORDER BY r.reason;
+```bash
+curl -fsS -H "Authorization: Bearer $ADMIN_JWT" \
+  "$API/admin/vault-operator-grants/monthly-counts?month=2027-01"
 ```
+
+It answers one row per reason in the closed set (`owner_data_recovery`,
+`owner_requested_support`, `security_incident`), zeros where there were none,
+for the grants **requested** in that month: `requested`,
+`given_by_the_writer` (the writer gave it themselves), `opened` and
+`declined`. Numbers and the reason only -- no grant id, account, requester or
+note. A missing or malformed month is `422`; the current month is simply
+partial.
 
 The table is append-only in the database (`vault_access_eraser` alone may
 delete, and only account deletion assumes it), so the count cannot be edited

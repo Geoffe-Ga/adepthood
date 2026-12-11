@@ -6930,6 +6930,63 @@
         "title": "OperatorGrantAdminResponse",
         "type": "object"
       },
+      "OperatorGrantMonthlyCountsResponse": {
+        "additionalProperties": false,
+        "description": "A month's operator-grant counts, one row for every reason in the closed set (#3999).",
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/OperatorGrantReasonCounts"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "month",
+          "reasons"
+        ],
+        "title": "OperatorGrantMonthlyCountsResponse",
+        "type": "object"
+      },
+      "OperatorGrantReasonCounts": {
+        "additionalProperties": false,
+        "description": "One reason's numbers in a month's transparency count: counts and nothing else.",
+        "properties": {
+          "declined": {
+            "title": "Declined",
+            "type": "integer"
+          },
+          "given_by_the_writer": {
+            "title": "Given By The Writer",
+            "type": "integer"
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/VaultOperatorReason"
+          },
+          "requested": {
+            "title": "Requested",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "requested",
+          "given_by_the_writer",
+          "opened",
+          "declined"
+        ],
+        "title": "OperatorGrantReasonCounts",
+        "type": "object"
+      },
       "OperatorGrantRequest": {
         "additionalProperties": false,
         "description": "An operator asks to read one account's vault: whose, why, for how long, and a note.",
@@ -16765,6 +16822,126 @@
           }
         },
         "summary": "Request Operator Grant",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/vault-operator-grants/monthly-counts": {
+      "get": {
+        "description": "The transparency report's numbers for one month: by reason, counts only.\n\nGrants requested in the month, each reason in the closed set with zeros\nwhere there were none; the current month is simply partial.",
+        "operationId": "operator_grant_monthly_counts_admin_vault_operator_grants_monthly_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorGrantMonthlyCountsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Operator Grant Monthly Counts",
         "tags": [
           "admin"
         ]

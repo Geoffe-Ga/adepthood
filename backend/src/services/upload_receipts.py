@@ -89,6 +89,7 @@ def record_upload_receipt(
         vault_ref=result.vault_ref,
         destination=ImportDestination.VAULT.value,
         vault_status=result.status.value,
+        upload_run=document.run_id,
     )
     session.add(receipt)
     return receipt
