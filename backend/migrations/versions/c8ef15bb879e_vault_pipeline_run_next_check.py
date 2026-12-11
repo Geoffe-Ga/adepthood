@@ -1,7 +1,7 @@
 """Give every vault pipeline row a time the pass tick advances it at.
 
 Revision ID: c8ef15bb879e
-Revises: b7c3953e1a2f
+Revises: e1dfa6a8feb7
 Create Date: 2026-12-10 12:00:00.000000
 
 A vault pass is advanced one bounded step at a time from its durable row (#3879)
@@ -31,7 +31,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c8ef15bb879e"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "b7c3953e1a2f"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "e1dfa6a8feb7"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
