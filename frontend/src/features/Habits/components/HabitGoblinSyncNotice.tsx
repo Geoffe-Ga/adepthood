@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import { drainHabitGoblinQueue } from '../services/habitGoblinOfflineQueue';
+import {
+  discardRejectedHabitGoblinOperation,
+  drainHabitGoblinQueue,
+} from '../services/habitGoblinOfflineQueue';
 
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { accent, ink, radius, SPACING, surface, touchTarget } from '@/design/tokens';
@@ -14,11 +17,20 @@ import {
 interface QueueStatus {
   pending: number;
   syncing: boolean;
+  rejected?: {
+    operationId: string;
+    status: number;
+  };
 }
 
 const INITIAL_STATUS: QueueStatus = { pending: 0, syncing: false };
 
-function useHabitGoblinQueueStatus(): QueueStatus & { refresh: () => Promise<void> } {
+interface QueueStatusActions {
+  discardRejected: (_operationId: string) => Promise<void>;
+  refresh: () => Promise<void>;
+}
+
+function useHabitGoblinQueueStatus(): QueueStatus & QueueStatusActions {
   const { isOnline } = useNetworkStatus();
   const [status, setStatus] = useState<QueueStatus>(INITIAL_STATUS);
   const mounted = useRef(true);
@@ -37,9 +49,11 @@ function useHabitGoblinQueueStatus(): QueueStatus & { refresh: () => Promise<voi
       // flash inside the incoming account's Habits screen.
       captureHabitGoblinQueueScope();
       setStatus((current) => ({ ...current, syncing: isOnline }));
-      if (isOnline) await drainHabitGoblinQueue();
+      const result = isOnline ? await drainHabitGoblinQueue() : undefined;
       const pending = (await loadHabitGoblinQueue()).length;
-      if (mounted.current) setStatus({ pending, syncing: false });
+      if (mounted.current) {
+        setStatus({ pending, syncing: false, rejected: result?.rejected });
+      }
     } catch (error) {
       // Auth/account transitions make the queue intentionally unreadable. The
       // next authenticated render will retry under the settled owner scope.
@@ -55,7 +69,35 @@ function useHabitGoblinQueueStatus(): QueueStatus & { refresh: () => Promise<voi
     void refresh();
   }, [refresh]);
 
-  return { ...status, refresh };
+  const discardRejected = useCallback(
+    async (operationId: string): Promise<void> => {
+      try {
+        setStatus((current) => ({ ...current, syncing: true }));
+        await discardRejectedHabitGoblinOperation(operationId);
+        await refresh();
+      } catch (error) {
+        if (error instanceof HabitGoblinQueueUnavailableError) {
+          if (mounted.current) setStatus(INITIAL_STATUS);
+          return;
+        }
+        if (mounted.current) setStatus((current) => ({ ...current, syncing: false }));
+      }
+    },
+    [refresh],
+  );
+
+  return { ...status, discardRejected, refresh };
+}
+
+function syncNoticeCopy(pending: number, rejected: boolean): string {
+  const noun = pending === 1 ? 'change' : 'changes';
+  if (!rejected) return `${pending} habit ${noun} waiting to sync.`;
+  return `${pending} habit ${noun} waiting. One change could not be accepted. Check the habit details, then discard that attempt to sync newer changes.`;
+}
+
+function syncActionLabel(syncing: boolean, rejected: boolean): string {
+  if (syncing) return 'Syncing…';
+  return rejected ? 'Discard' : 'Retry';
 }
 
 /**
@@ -70,23 +112,28 @@ export function HabitGoblinSyncNotice(): React.JSX.Element | null {
   const status = useHabitGoblinQueueStatus();
 
   if (status.pending === 0) return null;
-  const noun = status.pending === 1 ? 'change' : 'changes';
+  const rejected = status.rejected;
+  const hasRejection = rejected !== undefined;
+  const handlePress = (): void => {
+    if (rejected) void status.discardRejected(rejected.operationId);
+    else void status.refresh();
+  };
   return (
     <View style={styles.notice} accessibilityRole="alert" testID="habit-goblin-sync-notice">
-      <Text style={styles.copy}>
-        {status.pending} habit {noun} waiting to sync.
-      </Text>
+      <Text style={styles.copy}>{syncNoticeCopy(status.pending, hasRejection)}</Text>
       {isOnline ? (
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel="Retry syncing habit changes"
+          accessibilityLabel={
+            rejected ? 'Discard rejected habit change' : 'Retry syncing habit changes'
+          }
           accessibilityState={{ disabled: status.syncing }}
           disabled={status.syncing}
-          onPress={() => void status.refresh()}
+          onPress={handlePress}
           style={[styles.button, status.syncing && styles.disabled]}
-          testID="habit-goblin-sync-retry"
+          testID={rejected ? 'habit-goblin-sync-discard' : 'habit-goblin-sync-retry'}
         >
-          <Text style={styles.buttonText}>{status.syncing ? 'Syncing…' : 'Retry'}</Text>
+          <Text style={styles.buttonText}>{syncActionLabel(status.syncing, hasRejection)}</Text>
         </TouchableOpacity>
       ) : (
         <Text style={styles.offline}>We’ll sync when you’re back online.</Text>

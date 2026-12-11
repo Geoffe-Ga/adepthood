@@ -1,3 +1,5 @@
+import { classifyReplayFailure } from './replayPolicy';
+
 import { habitGoblin } from '@/api';
 import {
   captureAuthScope,
@@ -111,6 +113,44 @@ async function sendQueuedMutation(
 export interface HabitGoblinQueueDrainResult {
   sent: number;
   remaining: number;
+  rejected?: {
+    operationId: string;
+    status: number;
+  };
+}
+
+type MutationAttempt =
+  { kind: 'sent' } | { kind: 'blocked' } | { kind: 'rejected'; status: number };
+
+async function attemptQueuedMutation(
+  operation: QueuedHabitGoblinMutation,
+  token: string,
+  send: HabitGoblinQueueSender,
+): Promise<MutationAttempt> {
+  try {
+    await send(operation, token);
+    return { kind: 'sent' };
+  } catch (error) {
+    const failure = classifyReplayFailure(error);
+    return failure.kind === 'permanent'
+      ? { kind: 'rejected', status: failure.status }
+      : { kind: 'blocked' };
+  }
+}
+
+async function sendAndSettleQueuedMutation(
+  operation: QueuedHabitGoblinMutation,
+  token: string,
+  send: HabitGoblinQueueSender,
+  queueScope: HabitGoblinQueueScope,
+  authScope: AuthScope,
+): Promise<MutationAttempt> {
+  if (!isDrainScopeCurrent(queueScope, authScope)) return { kind: 'blocked' };
+  const attempt = await attemptQueuedMutation(operation, token, send);
+  if (!isDrainScopeCurrent(queueScope, authScope)) return { kind: 'blocked' };
+  if (attempt.kind !== 'sent') return attempt;
+  await removeHabitGoblinQueueOperations([operation.operation_id], queueScope);
+  return attempt;
 }
 
 function isDrainScopeCurrent(queueScope: HabitGoblinQueueScope, authScope: AuthScope): boolean {
@@ -138,18 +178,31 @@ export async function drainHabitGoblinQueue(
 
   let sent = 0;
   for (const operation of queue) {
-    if (!isDrainScopeCurrent(queueScope, authScope)) break;
-    try {
-      await send(operation, token);
-    } catch {
-      break;
+    const attempt = await sendAndSettleQueuedMutation(
+      operation,
+      token,
+      send,
+      queueScope,
+      authScope,
+    );
+    if (attempt.kind === 'blocked') break;
+    if (attempt.kind === 'rejected') {
+      return {
+        sent,
+        remaining: (await loadHabitGoblinQueue(queueScope)).length,
+        rejected: { operationId: operation.operation_id, status: attempt.status },
+      };
     }
-    if (!isDrainScopeCurrent(queueScope, authScope)) break;
-    await removeHabitGoblinQueueOperations([operation.operation_id], queueScope);
     sent += 1;
   }
   if (!isHabitGoblinQueueScopeCurrent(queueScope)) {
     return { sent, remaining: queue.length - sent };
   }
   return { sent, remaining: (await loadHabitGoblinQueue(queueScope)).length };
+}
+
+/** Remove one explicitly rejected attempt without touching newer queued work. */
+export async function discardRejectedHabitGoblinOperation(operationId: string): Promise<void> {
+  const queueScope = captureHabitGoblinQueueScope();
+  await removeHabitGoblinQueueOperations([operationId], queueScope);
 }

@@ -5,11 +5,15 @@ import React from 'react';
 import { HabitGoblinSyncNotice } from '../HabitGoblinSyncNotice';
 
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
-import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import {
+  discardRejectedHabitGoblinOperation,
+  drainHabitGoblinQueue,
+} from '@/features/Habits/services/habitGoblinOfflineQueue';
 import { loadHabitGoblinQueue } from '@/storage/habitGoblinQueueStorage';
 
 jest.mock('@/context/NetworkStatusContext', () => ({ useNetworkStatus: jest.fn() }));
 jest.mock('@/features/Habits/services/habitGoblinOfflineQueue', () => ({
+  discardRejectedHabitGoblinOperation: jest.fn(),
   drainHabitGoblinQueue: jest.fn(),
 }));
 jest.mock('@/storage/habitGoblinQueueStorage', () => {
@@ -26,12 +30,14 @@ jest.mock('@/storage/habitGoblinQueueStorage', () => {
 });
 
 const mockNetwork = jest.mocked(useNetworkStatus);
+const mockDiscard = jest.mocked(discardRejectedHabitGoblinOperation);
 const mockDrain = jest.mocked(drainHabitGoblinQueue);
 const mockLoad = jest.mocked(loadHabitGoblinQueue);
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockNetwork.mockReturnValue({ isOnline: true });
+  mockDiscard.mockResolvedValue();
   mockDrain.mockResolvedValue({ sent: 0, remaining: 0 });
   mockLoad.mockResolvedValue([]);
 });
@@ -78,4 +84,42 @@ it('keeps a retry control visible when the upstream leaves work queued', async (
 
   expect(mockDrain).toHaveBeenCalledTimes(2);
   expect(screen.getByLabelText('Retry syncing habit changes')).toBeTruthy();
+});
+
+it('lets the person discard a permanently rejected head and then syncs later work', async () => {
+  mockLoad
+    .mockResolvedValueOnce([
+      {
+        kind: 'create_reminder',
+        habit_id: 'habit-1',
+        payload: { timezone: 'America/Los_Angles', local_time: '09:00' },
+        operation_id: 'rejected-reminder',
+        queued_at: '2026-12-11T11:59:00.000Z',
+      },
+      {
+        kind: 'create_event',
+        habit_id: 'habit-1',
+        payload: { kind: 'completion' },
+        operation_id: 'later-completion',
+        queued_at: '2026-12-11T12:00:00.000Z',
+      },
+    ])
+    .mockResolvedValue([]);
+  mockDrain
+    .mockResolvedValueOnce({
+      sent: 0,
+      remaining: 2,
+      rejected: { operationId: 'rejected-reminder', status: 422 },
+    })
+    .mockResolvedValueOnce({ sent: 1, remaining: 0 });
+
+  render(<HabitGoblinSyncNotice />);
+  const discard = await screen.findByLabelText('Discard rejected habit change');
+  expect(screen.getByText(/could not be accepted/iu)).toBeTruthy();
+
+  await act(async () => fireEvent.press(discard));
+
+  expect(mockDiscard).toHaveBeenCalledWith('rejected-reminder');
+  expect(mockDrain).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(screen.queryByTestId('habit-goblin-sync-notice')).toBeNull());
 });

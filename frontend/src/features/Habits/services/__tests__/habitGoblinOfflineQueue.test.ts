@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { ApiError } from '@/api';
 import {
   beginAuthSession,
   captureAuthScope,
@@ -9,6 +10,7 @@ import {
   isAuthScopeCurrent,
 } from '@/api/sessionToken';
 import {
+  discardRejectedHabitGoblinOperation,
   drainHabitGoblinQueue,
   type HabitGoblinQueueSender,
 } from '@/features/Habits/services/habitGoblinOfflineQueue';
@@ -95,5 +97,38 @@ describe('Habit Goblin offline queue replay', () => {
     expect((await loadHabitGoblinQueue()).map((entry) => entry.operation_id)).toEqual([
       'habit-operation',
     ]);
+  });
+
+  it('surfaces a permanent rejection until the person discards it, then drains later work', async () => {
+    const send = jest
+      .fn<HabitGoblinQueueSender>()
+      .mockRejectedValueOnce(new ApiError(422, 'invalid_timezone'))
+      .mockResolvedValueOnce();
+    await enqueueHabitGoblinMutation(
+      {
+        kind: 'create_reminder',
+        habit_id: 'habit-1',
+        payload: { timezone: 'America/Los_Angles', local_time: '09:00' },
+      },
+      { operationId: 'rejected-reminder' },
+    );
+    await enqueueHabitGoblinMutation(
+      { kind: 'create_event', habit_id: 'habit-1', payload: { kind: 'completion' } },
+      { operationId: 'later-completion' },
+    );
+
+    await expect(drainHabitGoblinQueue(send)).resolves.toEqual({
+      sent: 0,
+      remaining: 2,
+      rejected: { operationId: 'rejected-reminder', status: 422 },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await discardRejectedHabitGoblinOperation('rejected-reminder');
+    await expect(drainHabitGoblinQueue(send)).resolves.toEqual({ sent: 1, remaining: 0 });
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation_id: 'later-completion' }),
+      'session-token',
+    );
   });
 });
