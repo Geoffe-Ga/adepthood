@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: surface.raised,
     borderColor: surface.hairline,
-    borderRadius: radius.card,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: SPACING.sm,

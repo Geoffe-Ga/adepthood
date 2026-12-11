@@ -3985,6 +3985,21 @@
     "coveredBy": "frontend/e2e/vault-keyword-sort-refused.e2e.test.ts"
   },
   {
+    "id": "habits.habit-goblin-authoritative-lifecycle",
+    "description": "An authenticated person can see Habit Goblin's owner-scoped authoritative experiment records on the Habits screen and pause, resume, or archive the exact selected record through Adepthood's thin proxy. The controls are explicit, accessible, and online-only until Habit Goblin owns durable lifecycle idempotency, so Adepthood neither recreates lifecycle rules nor queues a transition that could be applied twice. Uncovered across the live two-service seam while issue #3989 completes deployment coverage; pinned below it by HabitGoblinAuthoritativePanel.test.tsx, habits-api.test.ts, and backend/tests/routers/test_habit_goblin.py.",
+    "crosses": {
+      "screen": "frontend/src/features/Habits/HabitsScreen.tsx",
+      "client": ["habitGoblin"],
+      "routes": [
+        "GET /habit-goblin/habits",
+        "POST /habit-goblin/habits/{habit_id}/transitions/{transition}"
+      ],
+      "tables": ["user"]
+    },
+    "status": "uncovered",
+    "issue": 3989
+  },
+  {
     "id": "habits.habit-goblin-offline-sync",
     "description": "An authenticated person can leave an idempotent Habit Goblin write in the owner-scoped device queue while disconnected. Opening Habits shows the pending count without attempting the network; reconnecting replays the queue in FIFO order through Adepthood's authenticated proxy, and work the authoritative service still cannot accept remains visible behind an accessible Retry control rather than being discarded. Private review prose is not eligible for this unencrypted queue. Uncovered across the live seam while issue #3989 completes the authoritative Habit controls; pinned below the seam by HabitGoblinSyncNotice.test.tsx plus the queue storage and replay suites.",
     "crosses": {

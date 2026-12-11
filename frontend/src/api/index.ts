@@ -1902,6 +1902,29 @@ export type HabitGoblinJson = Record<string, unknown>;
  * transport safe to retry.
  */
 export const habitGoblin = {
+  listHabits(token?: string): Promise<HabitGoblinJson[]> {
+    return request<HabitGoblinJson[]>('/habit-goblin/habits', { token });
+  },
+  getHabit(habitId: string, token?: string): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}`, { token });
+  },
+  today(timezone: string, localDate?: string, token?: string): Promise<HabitGoblinJson> {
+    const query = new URLSearchParams({ timezone });
+    if (localDate !== undefined) query.set('local_date', localDate);
+    return request<HabitGoblinJson>(`/habit-goblin/habits/today?${query.toString()}`, { token });
+  },
+  transitionHabit(
+    habitId: string,
+    transition: 'pause' | 'resume' | 'archive',
+    occurredAt: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/transitions/${transition}`, {
+      method: 'POST',
+      body: { occurred_at: occurredAt },
+      token,
+    });
+  },
   createHabit(
     payload: HabitGoblinJson,
     operationId: string,
