@@ -91,6 +91,33 @@ async def test_get_habit_maps_the_authenticated_user_to_a_short_lived_owner_toke
 
 
 @pytest.mark.asyncio
+async def test_list_and_idempotent_create_use_the_authoritative_service() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json=[{"id": "habit-1"}])
+        return httpx.Response(201, json={"id": "habit-1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        listed = await client.list_habits(user_id=42)
+        created = await client.create_habit(
+            user_id=42,
+            payload={"name": "Morning pages"},
+            idempotency_key="offline-create-1",
+        )
+
+    assert listed == [{"id": "habit-1"}]
+    assert created == {"id": "habit-1"}
+    list_request, create_request = requests
+    assert list_request.url == httpx.URL(f"{_BASE_URL}/v1/habits")
+    assert create_request.headers["Idempotency-Key"] == "offline-create-1"
+    assert b"owner" not in create_request.content
+
+
+@pytest.mark.asyncio
 async def test_transition_forwards_only_domain_input_and_never_caller_selected_owner() -> None:
     requests: list[httpx.Request] = []
 

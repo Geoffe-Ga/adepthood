@@ -33,6 +33,16 @@ JsonObject = dict[str, object]
 
 
 @dataclass(frozen=True, slots=True)
+class _RequestOptions:
+    payload: JsonObject | None = None
+    params: Mapping[str, str] | None = None
+    idempotency_key: str | None = None
+
+
+_DEFAULT_REQUEST_OPTIONS = _RequestOptions()
+
+
+@dataclass(frozen=True, slots=True)
 class HabitGoblinConfig:
     """Validated connection details for the optional Habit Goblin adapter."""
 
@@ -125,13 +135,34 @@ class HttpHabitGoblinClient:
             path=f"/v1/habits/{quote(habit_id, safe='')}",
         )
 
-    async def create_habit(self, *, user_id: int, payload: JsonObject) -> JsonObject:
+    async def list_habits(self, *, user_id: int) -> list[JsonObject]:
+        """List Habits from the authoritative owner-scoped service."""
+        body = await self._request_json(
+            user_id=user_id,
+            method="GET",
+            path="/v1/habits",
+        )
+        if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
+            msg = "Habit Goblin returned a non-list response"
+            raise TypeError(msg)
+        return cast("list[JsonObject]", body)
+
+    async def create_habit(
+        self,
+        *,
+        user_id: int,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
         """Forward a validated creation payload to the owning service."""
         return await self._request(
             user_id=user_id,
             method="POST",
             path="/v1/habits",
-            payload=payload,
+            options=_RequestOptions(
+                payload=payload,
+                idempotency_key=idempotency_key,
+            ),
         )
 
     async def transition_habit(
@@ -147,7 +178,7 @@ class HttpHabitGoblinClient:
             user_id=user_id,
             method="POST",
             path=(f"/v1/habits/{quote(habit_id, safe='')}/transitions/{transition}"),
-            payload={"occurred_at": occurred_at.isoformat()},
+            options=_RequestOptions(payload={"occurred_at": occurred_at.isoformat()}),
         )
 
     async def today(
@@ -165,7 +196,7 @@ class HttpHabitGoblinClient:
             user_id=user_id,
             method="GET",
             path="/v1/habits/today",
-            params=params,
+            options=_RequestOptions(params=params),
         )
 
     async def _request(
@@ -174,22 +205,39 @@ class HttpHabitGoblinClient:
         user_id: int,
         method: str,
         path: str,
-        payload: JsonObject | None = None,
-        params: Mapping[str, str] | None = None,
+        options: _RequestOptions = _DEFAULT_REQUEST_OPTIONS,
     ) -> JsonObject:
-        response = await self._http_client.request(
-            method,
-            f"{self._config.base_url}{path}",
-            headers={"Authorization": f"Bearer {self._owner_token(user_id)}"},
-            json=payload,
-            params=params,
+        body = await self._request_json(
+            user_id=user_id,
+            method=method,
+            path=path,
+            options=options,
         )
-        response.raise_for_status()
-        body = response.json()
         if not isinstance(body, dict):
             msg = "Habit Goblin returned a non-object response"
             raise TypeError(msg)
         return cast("JsonObject", body)
+
+    async def _request_json(
+        self,
+        *,
+        user_id: int,
+        method: str,
+        path: str,
+        options: _RequestOptions = _DEFAULT_REQUEST_OPTIONS,
+    ) -> object:
+        headers = {"Authorization": f"Bearer {self._owner_token(user_id)}"}
+        if options.idempotency_key is not None:
+            headers["Idempotency-Key"] = options.idempotency_key
+        response = await self._http_client.request(
+            method,
+            f"{self._config.base_url}{path}",
+            headers=headers,
+            json=options.payload,
+            params=options.params,
+        )
+        response.raise_for_status()
+        return response.json()
 
     def _owner_token(self, user_id: int) -> str:
         now = self._now().astimezone(UTC)
