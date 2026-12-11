@@ -828,6 +828,8 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.auth.signup": ("3 per 1 minute",),
     "routers.botmason.add_balance": ("5 per 1 minute",),
     "routers.corpus.import_corpus_document": ("20 per 1 minute",),
+    # A folder's bundle shares the lone upload's budget, keyed per account (#3884).
+    "routers.corpus.import_corpus_bundle": ("20 per 1 minute",),
     "routers.corpus.put_corpus_consent": ("5 per 1 minute",),
     # The resume a repeated consent grant used to be, keyed per account (#3498).
     "routers.corpus.run_corpus_sweep": ("5 per 1 minute",),

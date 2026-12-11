@@ -163,6 +163,13 @@ from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
+from domain.vault_upload_bundle import (
+    UPLOAD_BUNDLE_SINCE_MINOR,
+    VaultUploadBundleRequest,
+    VaultUploadBundleResult,
+    upload_bundle_offered,
+)
+from domain.vault_upload_conflict import UPLOAD_IF_EXISTS_SINCE_MINOR
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -231,6 +238,12 @@ from services.creek_vault_telemetry import (
     code_for_error,
     outcome_for_error,
     record_vault_outcome,
+)
+from services.creek_vault_upload_bundle_wire import UploadBundleRoute, send_upload_bundle
+from services.creek_vault_upload_if_exists import (
+    require_if_exists_served,
+    upload_failure_for,
+    with_if_exists,
 )
 from services.creek_vault_upload_limits import guard_managed_upload_body
 from services.creek_vault_url import (
@@ -827,6 +840,13 @@ _JOURNAL_WITHDRAW_CREDENTIAL_MESSAGE = _capability_message(
 _UPLOAD_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.UPLOAD)
 _UPLOAD_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.UPLOAD)
 _UPLOAD_CREDENTIAL_MESSAGE = _capability_message(_CREDENTIAL_REJECTED, CreekCapability.UPLOAD)
+_UPLOAD_BUNDLE_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.UPLOAD_BUNDLE)
+_UPLOAD_BUNDLE_REJECTED_MESSAGE = _capability_message(
+    _REQUEST_REJECTED, CreekCapability.UPLOAD_BUNDLE
+)
+_UPLOAD_BUNDLE_CREDENTIAL_MESSAGE = _capability_message(
+    _CREDENTIAL_REJECTED, CreekCapability.UPLOAD_BUNDLE
+)
 _VOICE_DRAFT_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.VOICE_DRAFTS)
 _VOICE_DRAFT_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.VOICE_DRAFTS)
 _VOICE_DRAFT_CREDENTIAL_MESSAGE = _capability_message(
@@ -1057,6 +1077,20 @@ _UPLOAD_DEADLINE_SECONDS = 300.0
 # The departures one upload runs under. Not keyed: an upload spends no
 # provider key, and that is unchanged here.
 _UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
+
+# An upload that carries ``if_exists`` declares the minor that published it,
+# 0.57 (#3869), on the same budget; one that carries none keeps the call above.
+_IF_EXISTS_UPLOAD_CALL = _CallDepartures(
+    contract_minor=UPLOAD_IF_EXISTS_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
+)
+
+# The departures one bundle upload runs under (#3884): 0.58, on this call
+# alone, and the upload's own budget. A bundle is held to the upload's managed
+# body ceiling, so it is no larger than one upload, and Creek answers it within
+# its own 45 s soft budget by deferring any member that budget did not reach.
+_UPLOAD_BUNDLE_CALL = _CallDepartures(
+    contract_minor=UPLOAD_BUNDLE_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
+)
 
 
 def _widened_phase_budgets(deadline: float) -> httpx.Timeout:
@@ -1439,6 +1473,16 @@ def _upload_failure(response: httpx.Response) -> CreekVaultError:
         call_failed=_UPLOAD_FAILED_MESSAGE,
         request_rejected=_UPLOAD_REJECTED_MESSAGE,
         credential_rejected=_UPLOAD_CREDENTIAL_MESSAGE,
+    )
+
+
+def _upload_bundle_failure(response: httpx.Response) -> CreekVaultError:
+    """Classify a failed bundle upload as a document upload's, under its own capability."""
+    return _write_failure(
+        response,
+        call_failed=_UPLOAD_BUNDLE_FAILED_MESSAGE,
+        request_rejected=_UPLOAD_BUNDLE_REJECTED_MESSAGE,
+        credential_rejected=_UPLOAD_BUNDLE_CREDENTIAL_MESSAGE,
     )
 
 
@@ -2131,7 +2175,9 @@ class HttpCreekVaultClient:
         silence.
         """
         ceiling = wire_ceiling_for(request.tier_ceiling)
-        body = _upload_document_body(request, wire_ceiling_for(request.tier))
+        body = with_if_exists(
+            _upload_document_body(request, wire_ceiling_for(request.tier)), request.if_exists
+        )
         guard_managed_upload_body(body, managed=self._managed)
         try:
             return await self._authorized_request(
@@ -2139,7 +2185,7 @@ class HttpCreekVaultClient:
                 f"{self._url}{_UPLOADS_PATH}",
                 body,
                 ceiling=ceiling,
-                departures=_UPLOAD_CALL,
+                departures=_UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL,
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
@@ -2187,9 +2233,10 @@ class HttpCreekVaultClient:
         """
         if not self.supports(CreekCapability.UPLOAD):
             raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.UPLOAD))
+        require_if_exists_served(self._last_handshake, request.if_exists)
         response = await self._post_document(request)
         if not response.is_success:
-            raise _upload_failure(response) from None
+            raise upload_failure_for(response, request.if_exists, _upload_failure) from None
         try:
             payload = response.json()
         except ValueError:
@@ -2202,6 +2249,23 @@ class HttpCreekVaultClient:
             CreekCapability.UPLOAD,
         )
         return result
+
+    async def upload_bundle(self, request: VaultUploadBundleRequest, /) -> VaultUploadBundleResult:
+        """File one bundle member by member (0.58, #3884); see the bundle wire module.
+
+        Gated on the cached handshake, so a vault that did not offer
+        ``upload-bundle`` at 0.58 never sees a byte of the bundle.
+        """
+        send = partial(self._authorized_request, departures=_UPLOAD_BUNDLE_CALL)
+        route = UploadBundleRoute(
+            base_url=self._url,
+            supported=upload_bundle_offered(self._last_handshake),
+            managed=self._managed,
+        )
+        with _CountingOutcome(CreekCapability.UPLOAD_BUNDLE):
+            return await send_upload_bundle(
+                send, route, request, write_failure=_upload_bundle_failure
+            )
 
     def _voice_draft_url(self, external_id: str) -> str:
         """Return the published resource URL for one inert external id."""

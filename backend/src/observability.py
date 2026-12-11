@@ -541,6 +541,19 @@ def make_cli_output_content_free(log_format: str) -> None:
     sys.excepthook = _content_free_excepthook
 
 
+def configure_cli_logging() -> None:
+    """Make a one-off maintenance job's whole output content-free (#3998).
+
+    :func:`configure_logging` gives the job the app's content-free log handler,
+    and ``sys.excepthook`` then prints an exception nobody anticipated as
+    :func:`render_exception` renders it: its class and frames, never its
+    message, which can quote a connection string or a bound row value. A job's
+    deploy log is readable by every member of the project.
+    """
+    configure_logging()
+    sys.excepthook = _content_free_excepthook
+
+
 def _configured_handlers() -> list[logging.Handler]:
     """Return every handler on the root logger and on every named logger."""
     loggers = [logging.getLogger()]

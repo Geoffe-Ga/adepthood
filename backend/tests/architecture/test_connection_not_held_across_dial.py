@@ -95,6 +95,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # dials only through the client's authorized transport, handed to it;
         # the ingest commits its read of the stored head before it dials.
         "services.creek_vault_access_log_wire",
+        # The bundle upload (#3884) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # its route holds the account barrier and commits after the vault answers.
+        "services.creek_vault_upload_bundle_wire",
         # Operator grants (#3887) import ``jwt`` to sign the Creek operator-grant
         # token locally, as ``services.oauth_tokens`` does: no request leaves.
         # The owner's email goes through the injected sender, after the
@@ -109,6 +113,9 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # alone and never sends anything.
         "services.creek_vault_journal_revision",
         "services.creek_vault_pinned_transport",
+        # Reads contract 0.57's ``document_exists`` refusal of an upload (#3869),
+        # importing httpx for the response type alone; it never sends anything.
+        "services.creek_vault_upload_if_exists",
         "services.creek_vault_url_resolution",
         "services.email",
         # These three reach a provider through PyJWKClient rather than through an
@@ -190,6 +197,12 @@ _CLASSES_IMPLEMENTING = {
             "domain.creek_vault.CreekVaultPipelineClient",
             "services.creek_vault_client.HttpCreekVaultClient",
             "services.creek_vault_client.LocalFallbackCreekVaultClient",
+        }
+    ),
+    "domain.vault_upload_bundle.CreekVaultUploadBundleClient": frozenset(
+        {
+            "domain.vault_upload_bundle.CreekVaultUploadBundleClient",
+            "services.creek_vault_client.HttpCreekVaultClient",
         }
     ),
     "services.email.EmailSender": frozenset(

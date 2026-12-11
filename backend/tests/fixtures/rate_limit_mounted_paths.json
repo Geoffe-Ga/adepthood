@@ -34,6 +34,7 @@
   "/corpus/consent",
   "/corpus/consent/{source}",
   "/corpus/import",
+  "/corpus/import/bundle",
   "/corpus/import/complete",
   "/corpus/import/complete/{batch_id}",
   "/corpus/import/notices",

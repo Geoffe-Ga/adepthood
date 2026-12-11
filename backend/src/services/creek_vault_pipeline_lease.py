@@ -303,22 +303,112 @@ async def resumable_run_exists(session: AsyncSession, window: ResumeWindow) -> b
     return exists
 
 
-async def claim_resumable_runs(
-    session: AsyncSession, window: ResumeWindow
-) -> list[VaultPipelineRun]:
-    """Claim resumable rows one by one so every recovery chain has one owner.
+async def hand_orphans_to_tick(session: AsyncSession, window: ResumeWindow) -> int:
+    """Make every abandoned active row due now, for the vault pass tick to advance (#3879).
 
-    Losing one row's compare-and-swap to a peer is not an empty queue, so the
-    loop ends only when nothing the window admits is left at all.
+    One statement, idempotent across workers: two scans racing each write the
+    same instant. A row the tick has already been handed carries its own
+    ``next_check_at`` -- a cooldown it is waiting out, say -- and is left alone,
+    so the recovery loop never shortens a wait the tick chose. A row whose last
+    admission was never answered is marked so, exactly as a resumed run used to
+    begin its reconciliation: the vault may have landed it. The stale claim of
+    a dead owner, if there is one, is left for the tick's lease to take over.
     """
-    runs: list[VaultPipelineRun] = []
-    while True:
-        run = await claim_one_resumable_run(session, window)
-        if run is not None:
-            runs.append(run)
-            continue
-        if not await resumable_run_exists(session, window):
-            return runs
+    result = await session.execute(
+        update(VaultPipelineRun)
+        .where(*_resumable_run_conditions(window))
+        .where(col(VaultPipelineRun.next_check_at).is_(None))
+        .values(
+            next_check_at=window.now,
+            admission_unanswered=or_(
+                col(VaultPipelineRun.admission_unanswered),
+                and_(
+                    col(VaultPipelineRun.outcome) == VaultPipelineOutcome.ATTEMPTED.value,
+                    col(VaultPipelineRun.job_id).is_(None),
+                ),
+            ),
+        )
+        .returning(col(VaultPipelineRun.id))
+    )
+    handed = len(result.scalars().all())
+    await session.commit()
+    return handed
+
+
+@dataclass(frozen=True)
+class DueWindow:
+    """Which rows one vault pass tick may claim, fixed at one instant (#3879).
+
+    A row is due when its ``next_check_at`` has come. It is free when nobody
+    holds it or its holder stopped beating before ``stale_before``: a live
+    in-process continuation heartbeats its claim, so the tick never touches a
+    row such an owner is driving.
+    """
+
+    now: datetime
+    stale_before: datetime
+
+    @classmethod
+    def at(cls, now: datetime, stale_after: timedelta) -> DueWindow:
+        """The window a tick at ``now`` reads under the given stale horizon."""
+        return cls(now=now, stale_before=now - stale_after)
+
+
+def _due_run_conditions(window: DueWindow) -> tuple[ColumnElement[bool], ...]:
+    """The predicate shared by the tick's candidate read and its compare-and-set."""
+    return (
+        col(VaultPipelineRun.outcome).in_(
+            (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
+        ),
+        col(VaultPipelineRun.trigger).is_not(None),
+        col(VaultPipelineRun.stage).in_(LIVE_STAGES),
+        col(VaultPipelineRun.next_check_at).is_not(None),
+        col(VaultPipelineRun.next_check_at) <= window.now,
+        _lease_available(window.stale_before),
+    )
+
+
+async def claim_one_due_run(
+    session: AsyncSession, window: DueWindow, hold_until: datetime
+) -> VaultPipelineRun | None:
+    """Lease the longest-due free row, pushing its check to ``hold_until`` in the same CAS.
+
+    The push is the claim's own safety net: a step that dies or errs without
+    choosing the row's next check leaves it due again at ``hold_until`` rather
+    than at once, and the same tick cannot pick it up twice. Each claim is a
+    fresh token, so the step releases exactly the rows it took.
+    """
+    candidate = (
+        select(col(VaultPipelineRun.id))
+        .where(*_due_run_conditions(window))
+        .order_by(col(VaultPipelineRun.next_check_at), col(VaultPipelineRun.id))
+        .limit(1)
+        .scalar_subquery()
+    )
+    result = await session.execute(
+        update(VaultPipelineRun)
+        .where(col(VaultPipelineRun.id) == candidate)
+        .where(*_due_run_conditions(window))
+        .values(
+            resume_claim_id=str(uuid4()),
+            resume_claimed_at=window.now,
+            next_check_at=hold_until,
+        )
+        .returning(VaultPipelineRun)
+    )
+    run = result.scalars().one_or_none()
+    await session.commit()
+    return run
+
+
+async def due_run_exists(session: AsyncSession, window: DueWindow) -> bool:
+    """Distinguish nothing due from losing one compare-and-set to a peer."""
+    result = await session.execute(
+        select(col(VaultPipelineRun.id)).where(*_due_run_conditions(window)).limit(1)
+    )
+    exists = result.scalar_one_or_none() is not None
+    await session.commit()
+    return exists
 
 
 def current_continuation_lease() -> ContinuationLease | None:

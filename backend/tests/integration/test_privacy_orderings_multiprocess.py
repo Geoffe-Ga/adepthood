@@ -394,7 +394,7 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     evidence_engine: AsyncEngine,
     spawn: SpawnContext,
 ) -> None:
-    """Race (d): of several booting workers, one claims the run and the rest find it taken."""
+    """Race (d): of several ticking workers, one claims the run and the rest find it taken."""
     _token, user_id = await _signup(pair, "mp_resume@example.com")
     async with pair.factory() as session:
         run_id = await _seed_resumable_run(session, user_id)
@@ -420,8 +420,8 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     (winner,) = claimers
     # The winner's resolver fails after holding the claim. Since #3897 a run
     # whose vault client cannot be resolved is set aside for that run alone:
-    # the scan returns normally and the run keeps its claim until it goes
-    # stale, so a broken account is retried on the stale horizon, not every tick.
+    # the tick returns normally, lets the claim go, and makes the run due again
+    # a stale horizon later, so a broken account is not retried every tick.
     assert _by_worker(evidence, winner) == [
         workers.RESUME_STARTED,
         workers.CLAIMED,
@@ -436,6 +436,7 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     async with pair.factory() as session:
         run = await session.get(VaultPipelineRun, run_id)
     assert run is not None
-    assert run.resume_claim_id is not None, (
-        "a run whose client could not be resolved keeps its claim until it goes stale"
+    assert run.resume_claim_id is None
+    assert run.next_check_at is not None, (
+        "a run whose client could not be resolved is set aside, not dropped"
     )

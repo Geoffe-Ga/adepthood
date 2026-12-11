@@ -27,6 +27,7 @@ from domain.creek_vault import (
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
+from services import vault_pass_step
 from services.account_egress_barrier import hold_account
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import _DETACHED_DIAL as DETACHED_DIAL
@@ -34,18 +35,19 @@ from services.creek_vault_pipeline import _RESUME_CLAIM_STALE_AFTER as RESUME_CL
 from services.creek_vault_pipeline import _Continuation as Continuation
 from services.creek_vault_pipeline import _continue_ladder as continue_ladder
 from services.creek_vault_pipeline import _ordered_dial as ordered_dial
-from services.creek_vault_pipeline import _prepare_reconciliation as prepare_reconciliation
 from services.creek_vault_pipeline import _RunResult as RunResult
 from services.creek_vault_pipeline import _schedule_continuation as schedule_continuation
 from services.creek_vault_pipeline import _stands_down as stands_down
 from services.creek_vault_pipeline import _start_queued_run as start_queued_run
 from services.creek_vault_pipeline_lease import ResumeWindow, claim_one_resumable_run
+from services.creek_vault_pipeline_scope import FIRST_CHECK_SECONDS
 from services.creek_vault_relay import (
     PROVIDER_KEY_HEADER,
     forwarding_provider_key,
     has_forwarded_provider_key,
     keyless_context,
 )
+from services.vault_pass_tick import tick_vault_passes
 from tests.provider_transport import ANTHROPIC_KEY
 
 _OWNER: Final = 701
@@ -54,6 +56,8 @@ _JOB_PREFIX: Final = "/v1/jobs/"
 _FIRST_JOB: Final = str(UUID(int=1, version=4))
 _OLD_CLAIM: Final = str(UUID(int=73, version=4))
 _SETTLE_SECONDS: Final = 10.0
+#: A tick's clock just past a fresh admission's first check.
+_PAST_FIRST_CHECK: Final = timedelta(seconds=FIRST_CHECK_SECONDS + 1)
 #: The linker rungs a document import climbs after its classification (#3817:
 #: no ``temporal``), each one ``POST /v1/links`` on this vault.
 _LINKERS: Final = ("embeddings", "eddies", "threads")
@@ -312,22 +316,9 @@ class _LeaseGates:
 
 
 def _pause_owned_queue(monkeypatch: pytest.MonkeyPatch, run_id: int, gates: _LeaseGates) -> None:
-    """Retain real reconciliation/CAS behavior while ordering its stale queued read."""
+    """Retain the real admission CAS while ordering the tick step's stale queued read."""
 
-    async def pause_before_cas(
-        session: AsyncSession,
-        client: CreekVaultPipelineClient,
-        run: VaultPipelineRun,
-        stage: VaultPipelineStage,
-    ) -> VaultPipelineRun | VaultPipelineOutcome | None:
-        """Keep the ORM snapshot but release its read transaction before the writer."""
-        if run.id == run_id and run.outcome == VaultPipelineOutcome.QUEUED.value:
-            await session.commit()
-            gates.loaded_queue.set()
-            await gates.release_owner.wait()
-        return await prepare_reconciliation(session, client, run, stage)
-
-    async def observe_cas(
+    async def pause_then_cas(
         session: AsyncSession,
         client: CreekVaultPipelineClient,
         run: VaultPipelineRun,
@@ -335,7 +326,11 @@ def _pause_owned_queue(monkeypatch: pytest.MonkeyPatch, run_id: int, gates: _Lea
         *,
         budget: float | None = None,
     ) -> RunResult | None:
-        """Identify the old owner losing QUEUED admission to the keyed foreground."""
+        """Hold the step's QUEUED snapshot past the keyed admission, then record its lost CAS."""
+        if run.id == run_id and run.outcome == VaultPipelineOutcome.QUEUED.value:
+            await session.commit()
+            gates.loaded_queue.set()
+            await gates.release_owner.wait()
         result = await start_queued_run(session, client, run, stage, budget=budget)
         if result is None and run.id == run_id and DETACHED_DIAL.get() is not None:
             gates.lost_cas.set()
@@ -347,53 +342,68 @@ def _pause_owned_queue(monkeypatch: pytest.MonkeyPatch, run_id: int, gates: _Lea
             gates.foreground_tokens.append(continuation.resume_claim_id)
         return schedule_continuation(continuation)
 
-    monkeypatch.setattr(pipeline, "_prepare_reconciliation", pause_before_cas)
-    monkeypatch.setattr(pipeline, "_start_queued_run", observe_cas)
+    monkeypatch.setattr(vault_pass_step, "_start_queued_run", pause_then_cas)
     monkeypatch.setattr(pipeline, "_schedule_continuation", observe_schedule)
 
 
-async def _resume_with(
-    factory: async_sessionmaker[AsyncSession], client: HttpCreekVaultClient
+async def _tick_with(
+    factory: async_sessionmaker[AsyncSession], client: HttpCreekVaultClient, now: datetime
 ) -> None:
-    """Use the production startup lease CAS, not a forged owned continuation."""
+    """Advance due rows the way the production tick does, with its own lease CAS."""
 
     async def resolve(_session: AsyncSession, user_id: int) -> CreekVaultPipelineClient:
-        """Both simulated workers resolve only their one live account's vault."""
+        """The tick resolves only the one live account's vault."""
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(factory, resolve)
+    await tick_vault_passes(factory, resolve, now=now)
 
 
-async def _finish_owned_queue(
+async def _follow_the_foreground_handle(
     factory: async_sessionmaker[AsyncSession],
     wire: _RacingVault,
-    run_id: int,
-    lease: _LeaseGates,
-    old_claim: str,
+    clients: tuple[HttpCreekVaultClient, HttpCreekVaultClient],
+    gates: tuple[int, _LeaseGates],
 ) -> None:
-    """The old lease owner must follow the foreground handle after losing admission."""
+    """The step that lost admission schedules a check; the next tick polls that handle."""
+    tick_client, request_client = clients
+    run_id, lease = gates
+    now = datetime.now(UTC)
+    await pipeline.resume_vault_pipeline_runs(factory, now=now)
+    stepping = asyncio.create_task(_tick_with(factory, tick_client, now))
+    await asyncio.wait_for(lease.loaded_queue.wait(), _SETTLE_SECONDS)
+    owned = await _read_run(factory, run_id)
+    assert owned.resume_claim_id is not None
+    old_claim = owned.resume_claim_id
+    await _keyed_request(factory, request_client)
+    # The request's own continuation finds the row leased and stands down.
+    await asyncio.wait_for(pipeline.wait_for_vault_pipeline_tasks(), _SETTLE_SECONDS)
+    admitted = await _read_run(factory, run_id)
+    assert (admitted.job_id, admitted.resume_claim_id) == (_FIRST_JOB, old_claim)
     lease.release_owner.set()
     await asyncio.wait_for(lease.lost_cas.wait(), _SETTLE_SECONDS)
-    await asyncio.wait_for(wire.polled.wait(), _SETTLE_SECONDS)
-    polling = await _read_run(factory, run_id)
-    assert polling.resume_claim_id == old_claim
-    assert wire.hold_polls is not None
-    wire.hold_polls.set()
-    await _finish_race(factory, wire, run_id)
-    finished = await _read_run(factory, run_id)
-    assert finished.resume_claim_id is None
-    assert finished.resume_claimed_at is None
+    await asyncio.wait_for(stepping, _SETTLE_SECONDS)
+    following = await _read_run(factory, run_id)
+    assert (following.resume_claim_id, following.next_check_at is not None) == (None, True)
+    assert not wire.polls
     assert lease.foreground_tokens
     assert all(token is None for token in lease.foreground_tokens)
 
+    polling = asyncio.create_task(_tick_with(factory, tick_client, now + _PAST_FIRST_CHECK))
+    await asyncio.wait_for(wire.polled.wait(), _SETTLE_SECONDS)
+    fresh = await _read_run(factory, run_id)
+    assert fresh.resume_claim_id not in {None, old_claim}
+    assert wire.hold_polls is not None
+    wire.hold_polls.set()
+    await asyncio.wait_for(polling, _SETTLE_SECONDS)
+
 
 @pytest.mark.asyncio
-async def test_owned_queued_cas_loser_follows_foreground_handle_without_lending_its_lease(
+async def test_a_tick_that_loses_queued_admission_follows_the_foreground_handle_unlent(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A startup owner that loaded QUEUED remains the sole poller after foreground admission."""
+    """A step that loaded QUEUED follows the keyed request's handle, under leases of its own."""
     wire = _RacingVault(_RaceGates(), hold_polls=asyncio.Event())
     wire.gates.release_submit.set()
     lease = _LeaseGates()
@@ -401,19 +411,14 @@ async def test_owned_queued_cas_loser_follows_foreground_handle_without_lending_
     await pipeline.close_vault_pipeline_tasks()
     _pause_owned_queue(monkeypatch, run_id, lease)
     async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
-        old_client = await _vault_client(http)
-        request_client = await _vault_client(http)
+        clients = (await _vault_client(http), await _vault_client(http))
         try:
-            await _resume_with(concurrent_session_factory, old_client)
-            await asyncio.wait_for(lease.loaded_queue.wait(), _SETTLE_SECONDS)
-            owned = await _read_run(concurrent_session_factory, run_id)
-            assert owned.resume_claim_id is not None
-            old_claim = owned.resume_claim_id
-            await _keyed_request(concurrent_session_factory, request_client)
-            admitted = await _read_run(concurrent_session_factory, run_id)
-            assert admitted.job_id == _FIRST_JOB
-            assert admitted.resume_claim_id == old_claim
-            await _finish_owned_queue(concurrent_session_factory, wire, run_id, lease, old_claim)
+            await _follow_the_foreground_handle(
+                concurrent_session_factory, wire, clients, (run_id, lease)
+            )
+            await _finish_race(concurrent_session_factory, wire, run_id)
+            finished = await _read_run(concurrent_session_factory, run_id)
+            assert (finished.resume_claim_id, finished.resume_claimed_at) == (None, None)
         finally:
             lease.release_owner.set()
             _release_wire(wire)
@@ -606,8 +611,10 @@ async def test_accepted_handle_survives_lease_transfer_and_only_new_owner_polls(
         old_client = await _vault_client(http)
         new_client = await _vault_client(http)
         replacement: asyncio.Task[None] | None = None
+        now = datetime.now(UTC)
+        await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, now=now)
+        sender = asyncio.create_task(_tick_with(concurrent_session_factory, old_client, now))
         try:
-            await _resume_with(concurrent_session_factory, old_client)
             await asyncio.wait_for(wire.gates.submit_started.wait(), _SETTLE_SECONDS)
             sending = await _read_run(concurrent_session_factory, run_id)
             assert sending.resume_claim_id is not None
@@ -625,7 +632,7 @@ async def test_accepted_handle_survives_lease_transfer_and_only_new_owner_polls(
             )
             await asyncio.wait_for(replacement_waiting.wait(), _SETTLE_SECONDS)
             await _settle_transferred_admission(concurrent_session_factory, wire, run_id, new_claim)
-            await asyncio.wait_for(replacement, _SETTLE_SECONDS)
+            await asyncio.wait_for(asyncio.gather(sender, replacement), _SETTLE_SECONDS)
             finished = await _read_run(concurrent_session_factory, run_id)
             assert finished.outcome == VaultPipelineOutcome.COMPLETED.value
             assert finished.job_id == _FIRST_JOB
@@ -634,10 +641,13 @@ async def test_accepted_handle_survives_lease_transfer_and_only_new_owner_polls(
             assert all(PROVIDER_KEY_HEADER not in request.headers for request in wire.polls)
         finally:
             _release_wire(wire)
-            if replacement is not None:
-                if not replacement.done():
-                    replacement.cancel()
-                await asyncio.gather(replacement, return_exceptions=True)
+            for task in (sender, replacement):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *(task for task in (sender, replacement) if task is not None),
+                return_exceptions=True,
+            )
             await pipeline.close_vault_pipeline_tasks()
 
 

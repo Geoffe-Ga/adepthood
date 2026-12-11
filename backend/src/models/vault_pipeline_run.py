@@ -30,12 +30,12 @@ terminalizer to see it even while PostgreSQL makes the run-row update wait.
 Terminalizing that row and inserting one ``queued`` successor then share a
 transaction. The partial unique index spans both queued and attempted
 user/stage pairs, closing concurrent admission across workers; a durable job id
-lets startup resume the accepted pass instead of submitting a duplicate after
-a process restart. Startup itself takes a content-free UUID and timestamp lease
-on the row before it schedules recovery. A live process renews that timestamp,
-another process cannot release an owner it did not claim, and a hard-killed
-process's lease becomes stale so the next healthy boot can recover the same
-durable handle.
+lets a restarted process carry on the accepted pass instead of submitting a
+duplicate. The vault pass tick takes a content-free UUID and timestamp lease on
+a row whose ``next_check_at`` has come before it advances it (#3879). A live
+process renews that timestamp, another process cannot release an owner it did
+not claim, and a hard-killed process's lease becomes stale so any healthy
+worker's tick can recover the same durable handle.
 
 It also keeps a persistently failing linker from starving the rungs behind it:
 after bounded retries its terminal or ambiguous result closes its interval and
@@ -54,7 +54,7 @@ from __future__ import annotations
 import enum
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, text
 from sqlmodel import Field, SQLModel
 
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
@@ -74,6 +74,14 @@ _TRIGGER_WIDTH = 20
 _JOB_ID_WIDTH = 36
 _FAILURE_CODE_WIDTH = 32
 _MIN_ATTEMPTS = 1
+
+#: A run starts with every admission it has made answered: nothing to doubt yet.
+_NO_UNANSWERED_ADMISSION = "0"
+
+#: The rows the vault pass tick reads (#3879): a rung still in flight that has
+#: been handed a time to be advanced at. Frozen as literals because the
+#: migration that builds the index must keep meaning the same thing.
+DUE_ROW_CONDITION = "outcome IN ('queued', 'attempted') AND next_check_at IS NOT NULL"
 
 #: Every occasion a pass may be recorded under, as stored. Mirrors
 #: :class:`services.creek_vault_pipeline.VaultPipelineTrigger`, which a model may
@@ -299,6 +307,15 @@ class VaultPipelineRun(SQLModel, table=True):
     __table_args__ = (
         Index("ix_vaultpipelinerun_user_id_stage_id", "user_id", "stage", "id"),
         Index("ix_vaultpipelinerun_outcome_id", "outcome", "id"),
+        # The tick's one read: active rows whose check is due, oldest due first.
+        # Partial, because a settled row is never due again and the table is
+        # mostly settled history.
+        Index(
+            "ix_vaultpipelinerun_due_next_check_at",
+            "next_check_at",
+            postgresql_where=text(DUE_ROW_CONDITION),
+            sqlite_where=text(DUE_ROW_CONDITION),
+        ),
         Index(
             "ix_vaultpipelinerun_active_user_stage_unique",
             "user_id",
@@ -337,6 +354,23 @@ class VaultPipelineRun(SQLModel, table=True):
     resume_claimed_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    #: When the vault pass tick should next advance this row (#3879): read the
+    #: job it holds, resubmit it after a cooldown, or submit it if it is queued.
+    #: ``NULL`` on a row no tick has been handed -- one a request or an
+    #: in-process continuation is still driving -- and meaningless once the row
+    #: is settled. Zoned for the reason ``ran_at`` is.
+    next_check_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    #: Whether an admission of this run went unanswered, so the vault may have
+    #: landed it (#3879). The tick advances a run across many processes and
+    #: cannot carry that doubt in memory between two steps, and it decides how
+    #: a run that spends its attempts is closed: ``ambiguous``, never ``failed``.
+    admission_unanswered: bool = Field(
+        default=False,
+        sa_column=Column(Boolean(), nullable=False, server_default=_NO_UNANSWERED_ADMISSION),
     )
     fragments_seen: int = Field(nullable=False)
     fragments_touched: int = Field(nullable=False)

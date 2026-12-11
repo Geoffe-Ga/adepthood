@@ -1,0 +1,20 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "7c15c570503284a5b9bd9b6a0b43a5b634899ee2",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.58.0",
+  "files": {
+    "examples/capabilities/success.json": "570d9e54e50ba2864e50220d4f6b9d9be02523fb1d1a6c80a2e1d569aa9954a1",
+    "examples/upload-bundle/malformed-input.json": "2c3264ffb5592cf01bff5b781cbbc64c579a8bae9a0175fe1244bd6fbce63393",
+    "examples/upload-bundle/refusal.json": "1c2d9275a81430d3de53df9f5f4108192764ca7d874c7f52a35172a0c76cf463",
+    "examples/upload-bundle/success.json": "f1f847b4841a9db452f661e4a44a49ecd7cdbd4da817953857ff88d1600ada73",
+    "examples/upload-bundle/unavailable-service.json": "e6090389e287bb2f587cee295184468877884f1e1e76acb1a7c75e4c971bfde2",
+    "manifest.json": "295a8d764584686159503e4a6d4342d8c54802c8fc998b583c104498a3eb29ed",
+    "retry-policy.json": "7db3966e56c858d2bef831be5e9a5cd4d9c08a6a0df93ca67c67baa32ff8c6f2",
+    "schemas/ErrorEnvelope.schema.json": "f7645b49530611de74d06840c0c7c692a9628573acc4960aac93b4a9f9778f0d",
+    "schemas/UploadBundleMember.schema.json": "55b87ffac3bf56ce7fa60d274cd3b9620ebc92569beef13fcaf1f7c048a482c7",
+    "schemas/UploadBundleMemberResult.schema.json": "b3a948e0b9e249082fe707b24287551da5b2b6b656a9f9bf47bd112b4f91775b",
+    "schemas/UploadBundleRequest.schema.json": "4ac5665617b03e6e55c13eb294d1bab1c677e951b8d448c94362352f99855a3d",
+    "schemas/UploadBundleResponse.schema.json": "b8f6bd66b256572eef15caa928539ef25f52f0061e785c9d328e63b55cfd0bb4"
+  }
+}

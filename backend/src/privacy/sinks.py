@@ -387,7 +387,7 @@ _ROWS: Final[tuple[Sink, ...]] = (
         SinkKind.QUEUE,
         NO_TIERS,
         SourceRef(Inventory.DETACHED_EGRESS, "the detached ontologization ladder"),
-        SourceRef(Inventory.DETACHED_EGRESS, "the boot-time resume of durable pipeline runs"),
+        SourceRef(Inventory.DETACHED_EGRESS, "the vault pass tick over durable pipeline runs"),
         SourceRef(Inventory.DETACHED_EGRESS, "the recovery-loop resume of bulk upload passes"),
     ),
 )

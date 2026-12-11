@@ -443,6 +443,11 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  * (a timeout or a dropped connection), so the document may or may not have
  * arrived. Sending it again is safe because the upload is idempotent, and
  * ``retry_after_seconds`` names the first wait.
+ *
+ * ``name_conflict`` (#3869) answers an upload sent with ``on_conflict: "ask"``
+ * whose name already holds a different document: nothing was stored, and the
+ * writer chooses whether to replace it or keep both. This client does not ask
+ * yet (#3992), so it is accepted here only to keep the vocabulary whole.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
@@ -452,6 +457,7 @@ export const vaultUploadStatusSchema = z.enum([
   'vault_busy',
   'unsupported_source',
   'vault_unresponsive',
+  'name_conflict',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 
@@ -506,6 +512,8 @@ export const documentImportSchema = z.object({
   fragment_id: z.number().int().nullable().optional(),
   /** For the two waits only: whole seconds to wait before sending it again. */
   retry_after_seconds: z.number().int().positive().nullable().optional(),
+  /** The sibling name a ``keep_both`` upload landed under, when it differs (#3869). */
+  stored_as: z.string().nullable().optional(),
   /** Whether a pass is going over this account's vault right now (#3855). */
   vault_pass_running: z.boolean().optional(),
   message: z.string(),

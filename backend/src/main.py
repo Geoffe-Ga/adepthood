@@ -145,6 +145,7 @@ from services.upload_run_sweep import finish_quiet_upload_runs
 from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
 from services.vault_operator_grants import GrantMailer, advance_operator_grants
+from services.vault_pass_tick import run_vault_pass_ticks
 
 logger = logging.getLogger(__name__)
 
@@ -209,10 +210,11 @@ async def _recover_provisioning_until_shutdown() -> None:
         # setup errors are not consistently wrapped by SQLAlchemy (an async
         # driver can surface OSError directly), and the durable rows stay
         # attempted for the next tick either way.
+        # It is handed to the vault pass tick, due now, and advanced from its
+        # row from there (#3879); nothing here dials a vault.
         await _recover_step(
             resume_vault_pipeline_runs(
                 async_session_factory,
-                resolve_creek_vault_client,
                 unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE,
             ),
             "creek vault pipeline recovery could not read its run log",
@@ -1257,12 +1259,20 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         _recover_provisioning_until_shutdown(),
         name="creek-provisioning-recovery",
     )
+    # Every vault pass still going is advanced from its durable row, one step a
+    # tick, by whichever worker reaches it (#3879): a deploy cancels nothing a
+    # pass depends on.
+    vault_pass_ticks = asyncio.create_task(
+        run_vault_pass_ticks(async_session_factory, resolve_creek_vault_client),
+        name="creek-vault-pass-tick",
+    )
 
     yield
 
-    provisioning_recovery.cancel()
-    with suppress(asyncio.CancelledError):
-        await provisioning_recovery
+    for loop in (provisioning_recovery, vault_pass_ticks):
+        loop.cancel()
+        with suppress(asyncio.CancelledError):
+            await loop
 
     # A cancelled continuation keeps its durable ``attempted`` row and job id;
     # the next lifespan's recovery loop resumes it. Stop those coroutines before

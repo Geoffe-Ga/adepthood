@@ -51,7 +51,6 @@ from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
     close_vault_pipeline_tasks,
-    resume_vault_pipeline_runs,
     wait_for_vault_pipeline_tasks,
 )
 from services.creek_vault_pipeline_scope import (
@@ -61,6 +60,7 @@ from services.creek_vault_pipeline_scope import (
     due_stages,
     strongest_trigger,
 )
+from tests.support.tick_vault import recover_on_ticks
 from tests.test_corpus_import_complete import _signup
 from tests.test_seed_run_vs_whole_corpus_pass import _receipt
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
@@ -469,8 +469,7 @@ async def test_a_queued_stage_resumed_after_a_restart_runs_alone_too(
 
     assert db_session.bind is not None
     factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
-    await resume_vault_pipeline_runs(factory, _resolve)
-    await wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(factory, _resolve)
 
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
     assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]

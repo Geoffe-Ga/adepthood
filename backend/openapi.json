@@ -2418,6 +2418,18 @@
             "title": "Stored",
             "type": "boolean"
           },
+          "stored_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a vault destination answered with on_conflict keep_both: the filename the document was stored under when that differs from the one sent, such as 'notes (2).md'. Null otherwise.",
+            "title": "Stored As"
+          },
           "tags": {
             "description": "Tags the vault's ingest pipeline assigned.",
             "items": {
@@ -12067,6 +12079,171 @@
         "title": "UnlinkDuplicateCommand",
         "type": "object"
       },
+      "UploadBundleMemberResponse": {
+        "description": "What became of one member, in the order it was declared.",
+        "properties": {
+          "relative_path": {
+            "description": "The declared path, echoed.",
+            "title": "Relative Path",
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether the vault durably kept this member.",
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "vault_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vault's fragment handle, present only when accepted.",
+            "title": "Vault Ref"
+          },
+          "vault_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultBundleMemberStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This member's own outcome, when the vault answered for it: a lone upload's status, or deferred (nothing stored; send it again). Null when the bundle's vault_status answers for every member."
+          }
+        },
+        "required": [
+          "relative_path",
+          "stored"
+        ],
+        "title": "UploadBundleMemberResponse",
+        "type": "object"
+      },
+      "UploadBundleRequest": {
+        "description": "One ZIP of a folder's documents, and the paths inside it, for the vault to file.\n\n``upload_run`` is required: a bundle is always part of a Seed run, so this\nroute never drives a pipeline pass, and the run's one pass is pressed at\n``POST /corpus/import/complete``. ``source_namespace`` is required because\nevery member's identity is the folder's.",
+        "properties": {
+          "classification": {
+            "$ref": "#/components/schemas/JournalClassification",
+            "description": "The privacy tier the uploader chose for every member."
+          },
+          "content_base64": {
+            "description": "Base64-encoded ZIP holding exactly the declared members.",
+            "minLength": 1,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "members": {
+            "description": "The ZIP's members in order: '/'-separated paths from the folder's root, each ending in its filename and spelled exactly as the ZIP spells it.",
+            "items": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Members",
+            "type": "array"
+          },
+          "source_namespace": {
+            "description": "The stable name of this folder import, by default the folder's name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Source Namespace",
+            "type": "string"
+          },
+          "upload_run": {
+            "description": "The opaque id of the Seed run this bundle belongs to.",
+            "maxLength": 64,
+            "minLength": 16,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Upload Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_base64",
+          "classification",
+          "source_namespace",
+          "upload_run",
+          "members"
+        ],
+        "title": "UploadBundleRequest",
+        "type": "object"
+      },
+      "UploadBundleResponse": {
+        "description": "What became of one bundle, and of each of its members.\n\nThe bundle-level fields are ``POST /corpus/import``'s. ``vault_status`` is\n``accepted`` when the vault answered for every member, and otherwise the\nlone upload's status for the whole bundle -- ``capability_unsupported``\ntells the device to send the members one file per request.",
+        "properties": {
+          "corpus_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorpusImportStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no vault took the bundle, for a corpus destination: always vault_required."
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ImportDestination",
+            "description": "Which corpus the bundle reached."
+          },
+          "members": {
+            "description": "One entry per declared member, in declared order.",
+            "items": {
+              "$ref": "#/components/schemas/UploadBundleMemberResponse"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "message": {
+            "description": "Self-serve explanation for the person who imported it.",
+            "title": "Message",
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For the two waits only, vault_busy and vault_unresponsive: whole seconds to wait before sending the same bundle again.",
+            "title": "Retry After Seconds"
+          },
+          "vault_pass_running": {
+            "default": false,
+            "description": "For a vault destination: whether a pipeline pass is queued or running over this account's vault right now.",
+            "title": "Vault Pass Running",
+            "type": "boolean"
+          },
+          "vault_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultUploadStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the vault did with the bundle, for a vault destination."
+          }
+        },
+        "required": [
+          "destination",
+          "message",
+          "members"
+        ],
+        "title": "UploadBundleResponse",
+        "type": "object"
+      },
       "UploadDocumentRequest": {
         "description": "One user-supplied document submitted for the vault to ingest.\n\n``filename`` is what the vault reads an extension off to pick its ingestor,\nso it is validated here rather than passed through: adepthood does not parse\nthe document, which makes the name the single field that steers what happens\nto it on the far side.\n\n``classification`` is the privacy tier the uploader chose, and it is honored\nend to end: the document is stored at exactly that tier, never quietly\ndowngraded so a call can succeed. An ``intimate`` document is therefore\nforwarded nowhere -- Creek's published upload request has no spelling for\nthat tier, and narrowing it would file the document at a depth its owner did\nnot choose. See :mod:`services.creek_vault_upload`. No tier on this path\nreaches a cloud LLM either way.",
         "properties": {
@@ -12086,6 +12263,17 @@
             "minLength": 1,
             "title": "Filename",
             "type": "string"
+          },
+          "on_conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UploadOnConflict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loose files only: what to do when this filename already holds a different document. ask stores nothing and answers name_conflict; replace replaces it; keep_both stores this one beside it under the first free name '{stem} ({n}){ext}', answered in stored_as. Absent means replace."
           },
           "source_namespace": {
             "anyOf": [
@@ -12138,6 +12326,16 @@
         ],
         "title": "UploadDocumentRequest",
         "type": "object"
+      },
+      "UploadOnConflict": {
+        "description": "What a loose upload does when its name holds a different document.\n\n``ASK`` refuses to replace and answers ``name_conflict``, so the client can\nask the writer. ``REPLACE`` replaces, as every upload did before #3869, and\nis what an absent choice means. ``KEEP_BOTH`` stores the document beside the\nheld one under the first free sibling name. Values are the wire strings\n``POST /corpus/import`` accepts.",
+        "enum": [
+          "ask",
+          "replace",
+          "keep_both"
+        ],
+        "title": "UploadOnConflict",
+        "type": "string"
       },
       "UploadReceiptResponse": {
         "additionalProperties": false,
@@ -12928,6 +13126,18 @@
           "refused"
         ],
         "title": "VaultAgentActivityOutcome",
+        "type": "string"
+      },
+      "VaultBundleMemberStatus": {
+        "description": "One member's fate, in the lone upload's words plus the one a bundle adds.\n\nEvery value but ``DEFERRED`` is a :class:`~domain.creek_vault.VaultUploadStatus`\nspelled the same way, because a member is filed as a lone upload would be\nand the person reading the answer should hear the same sentence for the\nsame outcome. ``DEFERRED`` is new: nothing of the member was written, and\nsending it again is the remedy.",
+        "enum": [
+          "accepted",
+          "capability_unsupported",
+          "degraded",
+          "unsupported_source",
+          "deferred"
+        ],
+        "title": "VaultBundleMemberStatus",
         "type": "string"
       },
       "VaultClassificationState": {
@@ -13889,7 +14099,7 @@
         "type": "string"
       },
       "VaultUploadStatus": {
-        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.\n\n``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and\nno answer came back: the upload timed out or its connection dropped, or the\ncapability probe before it timed out. It is ambiguous where ``VAULT_BUSY``\nis not, because the vault may have kept the document and lost only its\nreply. But the upload is idempotent by ``external_id``, so it is answered\nas a wait, with ``retry_after_seconds``, and the caller sends the same\ndocument again. It is apart from ``DEGRADED`` because that one settles\nthe document. A starved vault answers nothing at all, and settling each\ndocument while sending the next at full pace is how the 2026-11-29\nincident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.",
+        "description": "The terminal outcome of a :func:`store_upload` attempt.\n\nExactly one is always returned, and the three non-accepted values stay apart\nbecause each sends the user somewhere different: ``VAULT_UNAVAILABLE`` is\n\"connect or fix your vault\", ``CAPABILITY_UNSUPPORTED`` is \"uploads do not\nwork between these two versions yet\", and ``DEGRADED`` is \"it broke, try\nagain\". Values are the wire strings the API answers with, so they are\ncontract and must not be reworded casually.\n\n``CAPABILITY_UNSUPPORTED`` deliberately does not say *whose* version is\nbehind. Either side can be: a vault too old to take files, or a vault\noffering an upload route this client recognises but cannot yet speak. What\nthe user needs from the status is the same in both -- that no retry helps --\nand splitting it would add a fourth wire value every consumer of this enum\nwould have to learn before it could render anything at all.\n\n``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an\nanswer: the vault refused with a retryable ``503 temporarily_unavailable``\nor a ``429`` -- a classify or link pass holding its lock, or a shed in\nfront of it -- kept nothing, and named (or was given) a wait. It is apart\nfrom ``DEGRADED`` because the advice differs: \"try again\" after a mishap,\n\"wait this long, then send it\" for a vault that is merely occupied. Last,\nso the order of the others does not move.\n\n``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with\n``415 unsupported_source``: nothing was stored, and sending the same file\nagain is refused the same way. It is apart from ``DEGRADED`` because that\none says \"try again\", and from ``CAPABILITY_UNSUPPORTED`` because uploads\nwork -- only this file does not go. Last, after ``VAULT_BUSY``.\n\n``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and\nno answer came back: the upload timed out or its connection dropped, or the\ncapability probe before it timed out. It is ambiguous where ``VAULT_BUSY``\nis not, because the vault may have kept the document and lost only its\nreply. But the upload is idempotent by ``external_id``, so it is answered\nas a wait, with ``retry_after_seconds``, and the caller sends the same\ndocument again. It is apart from ``DEGRADED`` because that one settles\nthe document. A starved vault answers nothing at all, and settling each\ndocument while sending the next at full pace is how the 2026-11-29\nincident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.\n\n``NAME_CONFLICT`` (#3869) is a question rather than an outcome: the upload\nasked not to replace, and the name already holds a different document, so\nnothing was stored and the writer chooses whether to replace it or keep\nboth. Nothing failed, so it is neither retried nor logged as a failure.\nLast, after ``VAULT_UNRESPONSIVE``.",
         "enum": [
           "accepted",
           "vault_unavailable",
@@ -13897,7 +14107,8 @@
           "degraded",
           "vault_busy",
           "unsupported_source",
-          "vault_unresponsive"
+          "vault_unresponsive",
+          "name_conflict"
         ],
         "title": "VaultUploadStatus",
         "type": "string"
@@ -18476,6 +18687,152 @@
           }
         },
         "summary": "Import Corpus Document",
+        "tags": [
+          "corpus"
+        ]
+      }
+    },
+    "/corpus/import/bundle": {
+      "post": {
+        "description": "Take one ZIP of a folder's documents to this account's vault, member by member (#3884).\n\nEverything ``POST /import`` does around the vault call, it does here, in the\nsame order: the payload guard first for every caller, then the account\nbarrier, then the call, then one receipt per member the vault settled, all\nin one commit. A managed bundle over the replay ceiling is refused ``413\nmanaged_document_too_large`` before transmission, unless the operator has\nsuspended vault sends, in which case the suspension wins. An account with no\nvault is answered ``vault_required``.\n\nThe backend never opens the ZIP. Each member is addressed by the id a lone\nupload of it would carry, so the vault files it exactly as one, and a\nvault that cannot take bundles is sent nothing and answered\n``capability_unsupported``, so the device falls back to one file per\nrequest.\n\nA bundle is always part of an upload run, so this route drives no pass: the\nrun's one pass is pressed at ``POST /import/complete``.",
+        "operationId": "import_corpus_bundle_corpus_import_bundle_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LLM-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Llm-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body is past a declared ceiling."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Import Corpus Bundle",
         "tags": [
           "corpus"
         ]

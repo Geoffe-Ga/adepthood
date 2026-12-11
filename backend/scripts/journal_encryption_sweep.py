@@ -31,12 +31,15 @@ key that lives only in the operator's shell must never receive the corpus.
 The columns come from ``services.encryption_inventory``, derived from the
 schema, so a column added later is covered without editing this file.
 
-Usage, from ``backend/`` with ``DATABASE_URL`` and ``JOURNAL_ENCRYPTION_KEYS``
-set exactly as the service has them::
+Usage: as the start command of a one-off job on Railway (DEPLOYMENT.md,
+"One-off maintenance job"; #3998), a temporary service from the backend's image
+that references ``DATABASE_URL`` and ``JOURNAL_ENCRYPTION_KEYS`` from the
+backend, so neither leaves the platform. In the image ``/app`` is the working
+directory and ``PYTHONPATH`` is preset::
 
-    PYTHONPATH=src python -m scripts.journal_encryption_sweep audit
-    PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt
-    PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt --apply \
+    python -m scripts.journal_encryption_sweep audit
+    python -m scripts.journal_encryption_sweep reencrypt
+    python -m scripts.journal_encryption_sweep reencrypt --apply \
         --primary-fingerprint <journal_encryption_primary_fingerprint from the boot log>
 
 Exit codes:
@@ -69,6 +72,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.sql.expression import TableClause
 
 from database import DATABASE_URL
+from observability import configure_cli_logging
 from services import journal_encryption as je
 from services.encryption_inventory import (
     ROW_ID_COLUMN,
@@ -450,8 +454,9 @@ async def run(argv: Sequence[str] | None = None) -> int:
     except SweepDatabaseError as exc:
         _warn(f"database stop: {exc}")
         return EXIT_DATABASE
-    except SQLAlchemyError as exc:
-        # Class name only: the message can carry bind parameters.
+    except (SQLAlchemyError, OSError) as exc:
+        # Class name only: a driver message can carry bind parameters, and a
+        # failed connect (an ``OSError`` the driver does not wrap) names the host.
         _warn(f"database stop: {type(exc).__name__}")
         return EXIT_DATABASE
 
@@ -465,6 +470,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         The process exit code.
     """
+    configure_cli_logging()
     return asyncio.run(run(argv))
 
 
