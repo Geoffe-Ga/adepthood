@@ -61,6 +61,40 @@ it('queues completion for the exact authoritative record and drains while online
   expect(mockDrain).toHaveBeenCalledTimes(1);
 });
 
+it('queues a labeled reminder for the exact authoritative record', async () => {
+  render(<HabitGoblinAuthoritativePanel />);
+
+  fireEvent.press(await screen.findByLabelText('Add reminder for Morning walk'));
+  fireEvent.changeText(screen.getByLabelText('Reminder time for Morning walk'), '07:30');
+  fireEvent.changeText(
+    screen.getByLabelText('Reminder timezone for Morning walk'),
+    'America/Los_Angeles',
+  );
+  fireEvent.press(screen.getByLabelText('Save reminder for Morning walk'));
+
+  await waitFor(() =>
+    expect(mockEnqueue).toHaveBeenCalledWith({
+      kind: 'create_reminder',
+      habit_id: 'habit-1',
+      payload: { local_time: '07:30:00', timezone: 'America/Los_Angeles' },
+    }),
+  );
+  expect(mockDrain).toHaveBeenCalledTimes(1);
+});
+
+it('shows useful reminder validation without queueing malformed schedules', async () => {
+  render(<HabitGoblinAuthoritativePanel />);
+
+  fireEvent.press(await screen.findByLabelText('Add reminder for Morning walk'));
+  fireEvent.changeText(screen.getByLabelText('Reminder time for Morning walk'), '7:30');
+  fireEvent.press(screen.getByLabelText('Save reminder for Morning walk'));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Use a 24-hour time like 07:30 and enter an IANA timezone.',
+  );
+  expect(mockEnqueue).not.toHaveBeenCalled();
+});
+
 it('transitions the exact authoritative record selected in the UI', async () => {
   mockTransition.mockResolvedValue({
     changed: true,

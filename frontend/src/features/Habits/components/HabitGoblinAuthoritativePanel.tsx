@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { habitGoblin, type HabitGoblinJson } from '@/api';
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
@@ -146,6 +146,196 @@ interface HabitActionsProps {
   onComplete: (_habit: AuthoritativeHabit) => Promise<void>;
 }
 
+interface ReminderFormProps {
+  habit: AuthoritativeHabit;
+  isOnline: boolean;
+  onClose: () => void;
+}
+
+const LOCAL_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const IANA_TIMEZONE = /^(?:UTC|[A-Za-z_]+\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*)$/;
+
+function useReminderDraft(habit: AuthoritativeHabit, isOnline: boolean) {
+  const [localTime, setLocalTime] = useState('');
+  const [timezone, setTimezone] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<'saved' | 'queued' | null>(null);
+
+  const save = useCallback(async (): Promise<void> => {
+    const normalizedTimezone = timezone.trim();
+    if (!LOCAL_TIME.test(localTime) || !IANA_TIMEZONE.test(normalizedTimezone)) {
+      setError('Use a 24-hour time like 07:30 and enter an IANA timezone.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await enqueueHabitGoblinMutation({
+        kind: 'create_reminder',
+        habit_id: habit.id,
+        payload: { local_time: `${localTime}:00`, timezone: normalizedTimezone },
+      });
+      const drain = isOnline ? await drainHabitGoblinQueue() : null;
+      setStatus(drain !== null && drain.remaining === 0 ? 'saved' : 'queued');
+    } catch {
+      setError(`Could not save a reminder for ${habit.name}.`);
+    } finally {
+      setSaving(false);
+    }
+  }, [habit.id, habit.name, isOnline, localTime, timezone]);
+  return { localTime, setLocalTime, timezone, setTimezone, saving, error, status, save };
+}
+
+interface ReminderInputsProps {
+  habitName: string;
+  localTime: string;
+  timezone: string;
+  saving: boolean;
+  setLocalTime: (_value: string) => void;
+  setTimezone: (_value: string) => void;
+}
+
+function ReminderInputs(props: ReminderInputsProps): React.JSX.Element {
+  return (
+    <>
+      <Text style={styles.label}>Time (24-hour)</Text>
+      <TextInput
+        accessibilityLabel={`Reminder time for ${props.habitName}`}
+        autoCapitalize="none"
+        editable={!props.saving}
+        onChangeText={props.setLocalTime}
+        placeholder="07:30"
+        style={styles.input}
+        value={props.localTime}
+      />
+      <Text style={styles.label}>Timezone</Text>
+      <TextInput
+        accessibilityLabel={`Reminder timezone for ${props.habitName}`}
+        autoCapitalize="none"
+        editable={!props.saving}
+        onChangeText={props.setTimezone}
+        placeholder="America/Los_Angeles"
+        style={styles.input}
+        value={props.timezone}
+      />
+    </>
+  );
+}
+
+function ReminderForm({ habit, isOnline, onClose }: ReminderFormProps): React.JSX.Element {
+  const draft = useReminderDraft(habit, isOnline);
+
+  return (
+    <View style={styles.form} testID={`habit-goblin-reminder-form-${habit.id}`}>
+      <Text style={styles.formHeading}>Reminder for {habit.name}</Text>
+      <ReminderInputs habitName={habit.name} {...draft} />
+      {draft.error !== null && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {draft.error}
+        </Text>
+      )}
+      {draft.status !== null && (
+        <Text accessibilityRole="status" style={styles.note}>
+          Reminder {draft.status === 'saved' ? 'saved' : 'queued for sync'}.
+        </Text>
+      )}
+      <View style={styles.actions}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Save reminder for ${habit.name}`}
+          accessibilityState={{ disabled: draft.saving }}
+          disabled={draft.saving}
+          onPress={() => void draft.save()}
+          style={[styles.action, draft.saving && styles.disabled]}
+        >
+          <Text style={styles.actionText}>Save reminder</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Close reminder form for ${habit.name}`}
+          disabled={draft.saving}
+          onPress={onClose}
+          style={[styles.action, draft.saving && styles.disabled]}
+        >
+          <Text style={styles.actionText}>Close</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+interface HabitCardProps {
+  habit: AuthoritativeHabit;
+  isOnline: boolean;
+  changingId: string | null;
+  recordingId: string | null;
+  reminderOpen: boolean;
+  onOpenReminder: (_habitId: string) => void;
+  onCloseReminder: () => void;
+  onTransition: HabitActionsProps['onTransition'];
+  onComplete: HabitActionsProps['onComplete'];
+}
+
+function HabitCard(props: HabitCardProps): React.JSX.Element {
+  const { habit } = props;
+  const busy = props.changingId === habit.id || props.recordingId === habit.id;
+  return (
+    <View style={styles.habit} testID={`habit-goblin-habit-${habit.id}`}>
+      <View style={styles.habitRow}>
+        <View style={styles.habitCopy}>
+          <Text style={styles.name}>{habit.name}</Text>
+          <Text style={styles.state}>{habit.state}</Text>
+        </View>
+        <HabitActions
+          habit={habit}
+          lifecycleDisabled={!props.isOnline || busy}
+          eventDisabled={busy}
+          onTransition={props.onTransition}
+          onComplete={props.onComplete}
+        />
+        {habit.state !== 'archived' && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Add reminder for ${habit.name}`}
+            onPress={() => props.onOpenReminder(habit.id)}
+            style={styles.action}
+          >
+            <Text style={styles.actionText}>Reminder</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      {props.reminderOpen && (
+        <ReminderForm habit={habit} isOnline={props.isOnline} onClose={props.onCloseReminder} />
+      )}
+    </View>
+  );
+}
+
+function PanelHeader({ disabled, refresh }: { disabled: boolean; refresh: () => Promise<void> }) {
+  return (
+    <View style={styles.headingRow}>
+      <View style={styles.headingCopy}>
+        <Text accessibilityRole="header" style={styles.heading}>
+          Habit experiments
+        </Text>
+        <Text style={styles.subheading}>Authoritative state from Habit Goblin.</Text>
+      </View>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Refresh authoritative habits"
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => void refresh()}
+        style={[styles.action, disabled && styles.disabled]}
+      >
+        <Text style={styles.actionText}>Refresh</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 interface PanelStatusProps {
   isOnline: boolean;
   loading: boolean;
@@ -221,27 +411,11 @@ function HabitActions({
 export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
   const { isOnline } = useNetworkStatus();
   const state = useAuthoritativeHabits(isOnline);
+  const [reminderHabitId, setReminderHabitId] = useState<string | null>(null);
 
   return (
     <View style={styles.panel} testID="habit-goblin-authoritative-panel">
-      <View style={styles.headingRow}>
-        <View style={styles.headingCopy}>
-          <Text accessibilityRole="header" style={styles.heading}>
-            Habit experiments
-          </Text>
-          <Text style={styles.subheading}>Authoritative state from Habit Goblin.</Text>
-        </View>
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="Refresh authoritative habits"
-          accessibilityState={{ disabled: state.loading || !isOnline }}
-          disabled={state.loading || !isOnline}
-          onPress={() => void state.refresh()}
-          style={[styles.action, (state.loading || !isOnline) && styles.disabled]}
-        >
-          <Text style={styles.actionText}>Refresh</Text>
-        </TouchableOpacity>
-      </View>
+      <PanelHeader disabled={state.loading || !isOnline} refresh={state.refresh} />
       <PanelStatus
         isOnline={isOnline}
         loading={state.loading}
@@ -249,21 +423,18 @@ export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
         isEmpty={state.habits.length === 0}
       />
       {state.habits.map((habit) => (
-        <View key={habit.id} style={styles.habit} testID={`habit-goblin-habit-${habit.id}`}>
-          <View style={styles.habitCopy}>
-            <Text style={styles.name}>{habit.name}</Text>
-            <Text style={styles.state}>{habit.state}</Text>
-          </View>
-          <HabitActions
-            habit={habit}
-            lifecycleDisabled={
-              !isOnline || state.changingId === habit.id || state.recordingId === habit.id
-            }
-            eventDisabled={state.changingId === habit.id || state.recordingId === habit.id}
-            onTransition={state.onTransition}
-            onComplete={state.onComplete}
-          />
-        </View>
+        <HabitCard
+          key={habit.id}
+          habit={habit}
+          isOnline={isOnline}
+          changingId={state.changingId}
+          recordingId={state.recordingId}
+          reminderOpen={reminderHabitId === habit.id}
+          onOpenReminder={setReminderHabitId}
+          onCloseReminder={() => setReminderHabitId(null)}
+          onTransition={state.onTransition}
+          onComplete={state.onComplete}
+        />
       ))}
     </View>
   );
@@ -284,12 +455,15 @@ const styles = StyleSheet.create({
   heading: { color: ink.primary, fontSize: 18, fontWeight: '600' },
   subheading: { color: ink.muted, marginTop: SPACING.xs },
   habit: {
-    alignItems: 'center',
     borderTopColor: surface.hairline,
     borderTopWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
     gap: SPACING.sm,
     paddingTop: SPACING.sm,
+  },
+  habitRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: SPACING.sm,
   },
   habitCopy: { flex: 1 },
   name: { color: ink.primary, fontWeight: '600' },
@@ -305,4 +479,15 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.55 },
   note: { color: ink.muted },
   error: { color: colors.danger },
+  form: { gap: SPACING.xs, paddingBottom: SPACING.xs },
+  formHeading: { color: ink.primary, fontWeight: '600' },
+  label: { color: ink.muted },
+  input: {
+    borderColor: surface.hairline,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    color: ink.primary,
+    minHeight: touchTarget.minimum,
+    paddingHorizontal: SPACING.sm,
+  },
 });
