@@ -151,6 +151,22 @@ it('keeps non-idempotent lifecycle controls online-only', async () => {
   });
 });
 
+it('stays absent when the optional Habit Goblin integration is not configured', async () => {
+  mockList.mockRejectedValue({ status: 503, detail: 'habit_goblin_unavailable' });
+  render(<HabitGoblinAuthoritativePanel />);
+
+  await waitFor(() => expect(screen.queryByTestId('habit-goblin-authoritative-panel')).toBeNull());
+  expect(screen.queryByText('Authoritative habits are unavailable right now.')).toBeNull();
+});
+
+it('still reports a configured Habit Goblin outage', async () => {
+  mockList.mockRejectedValue({ status: 502, detail: 'habit_goblin_unavailable' });
+  render(<HabitGoblinAuthoritativePanel />);
+
+  expect(await screen.findByText('Authoritative habits are unavailable right now.')).toBeTruthy();
+  expect(screen.getByTestId('habit-goblin-authoritative-panel')).toBeTruthy();
+});
+
 it('ignores malformed upstream records instead of crashing the Habits screen', async () => {
   mockList.mockResolvedValue([
     { id: 'habit-1', name: 'Morning walk', state: 'active' },

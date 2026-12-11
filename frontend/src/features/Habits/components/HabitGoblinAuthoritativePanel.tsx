@@ -19,6 +19,12 @@ interface AuthoritativeHabit {
   state: HabitState;
 }
 
+function isHabitGoblinNotConfigured(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  const candidate = error as { detail?: unknown; status?: unknown };
+  return candidate.status === 503 && candidate.detail === 'habit_goblin_unavailable';
+}
+
 function asAuthoritativeHabit(value: HabitGoblinJson): AuthoritativeHabit | null {
   const { id, name, state } = value;
   if (
@@ -97,27 +103,12 @@ function useRecordCompletion(
   return { recordingId, onComplete };
 }
 
-function useAuthoritativeHabits(isOnline: boolean) {
-  const [habits, setHabits] = useState<AuthoritativeHabit[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function useHabitTransition(
+  mounted: React.MutableRefObject<boolean>,
+  setHabits: React.Dispatch<React.SetStateAction<AuthoritativeHabit[]>>,
+  setError: React.Dispatch<React.SetStateAction<string | null>>,
+) {
   const [changingId, setChangingId] = useState<string | null>(null);
-  const mounted = useMountedRef();
-  const completion = useRecordCompletion(isOnline, mounted, setError);
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!isOnline) return setLoading(false);
-    setLoading(true);
-    setError(null);
-    try {
-      const authoritative = await fetchAuthoritativeHabits();
-      if (mounted.current) setHabits(authoritative);
-    } catch {
-      if (mounted.current) setError('Authoritative habits are unavailable right now.');
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [isOnline, mounted]);
-  useEffect(() => void refresh(), [refresh]);
   const onTransition = useCallback(
     async (habit: AuthoritativeHabit, transition: HabitTransition): Promise<void> => {
       setChangingId(habit.id);
@@ -136,9 +127,42 @@ function useAuthoritativeHabits(isOnline: boolean) {
         if (mounted.current) setChangingId(null);
       }
     },
-    [mounted],
+    [mounted, setError, setHabits],
   );
-  return { habits, loading, error, changingId, refresh, onTransition, ...completion };
+  return { changingId, onTransition };
+}
+
+function useAuthoritativeHabits(isOnline: boolean) {
+  const [habits, setHabits] = useState<AuthoritativeHabit[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState(true);
+  const mounted = useMountedRef();
+  const completion = useRecordCompletion(isOnline, mounted, setError);
+  const transition = useHabitTransition(mounted, setHabits, setError);
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!isOnline) return setLoading(false);
+    setLoading(true);
+    setError(null);
+    try {
+      const authoritative = await fetchAuthoritativeHabits();
+      if (mounted.current) {
+        setEnabled(true);
+        setHabits(authoritative);
+      }
+    } catch (failure) {
+      if (mounted.current && isHabitGoblinNotConfigured(failure)) {
+        setEnabled(false);
+        setHabits([]);
+      } else if (mounted.current) {
+        setError('Authoritative habits are unavailable right now.');
+      }
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, [isOnline, mounted]);
+  useEffect(() => void refresh(), [refresh]);
+  return { habits, loading, error, enabled, refresh, ...transition, ...completion };
 }
 
 interface HabitActionsProps {
@@ -634,13 +658,15 @@ function HabitActions({
  * out of the offline queue until the owning service gives transitions durable
  * idempotency receipts.
  */
-export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
+export function HabitGoblinAuthoritativePanel(): React.JSX.Element | null {
   const { isOnline } = useNetworkStatus();
   const state = useAuthoritativeHabits(isOnline);
   const [openForm, setOpenForm] = useState<{
     habitId: string;
     kind: 'reminder' | 'review';
   } | null>(null);
+
+  if (!state.enabled) return null;
 
   return (
     <View style={styles.panel} testID="habit-goblin-authoritative-panel">
