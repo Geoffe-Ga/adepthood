@@ -25,6 +25,7 @@ from error_responses import build_router
 from errors import forbidden, unprocessable
 from models.user import User
 from rate_limit import limiter
+from rate_limit_keys import per_user_rate_limit_key
 from routers.auth import get_current_user
 from schemas.botmason import (
     BalanceAddRequest,
@@ -43,6 +44,13 @@ from services.wallet import require_user_fresh, reset_monthly_usage_if_due
 logger = logging.getLogger(__name__)
 
 router = build_router(tags=["botmason"])
+
+#: How many vendor reads one account may make a minute (#3484). Each dials the
+#: caller's vault handshake, which can wake a scale-to-zero vault, so the read
+#: is budgeted per account -- above the upload pace (20 a minute) that asks it
+#: once per document outside a run, so no import is refused its key by it.
+VAULT_KEY_VENDOR_READS_PER_MINUTE = 30
+_VAULT_KEY_VENDORS_RATE_LIMIT = f"{VAULT_KEY_VENDOR_READS_PER_MINUTE}/minute"
 
 
 @router.get("/user/balance", response_model=BalanceResponse)
@@ -93,7 +101,9 @@ async def get_usage(
     response_model=VaultKeyVendorsResponse,
     dependencies=[Depends(get_current_user)],
 )
+@limiter.limit(_VAULT_KEY_VENDORS_RATE_LIMIT, key_func=per_user_rate_limit_key)
 async def get_vault_key_vendors(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     boundary: Annotated[ReflectionBoundary, Depends(get_reflection_boundary)],
     vault_client: Annotated[CreekVaultClient, Depends(get_creek_vault_client)],
@@ -106,7 +116,11 @@ async def get_vault_key_vendors(
     which carries no stored writing and no key. Empty for an app-provider
     caller, an unreachable vault, and any vault that advertises none (Creek
     contract 0.18 ``request_key_providers``).
+
+    Budgeted per account (#3484): a read refused for its budget answers 429
+    before the handshake, so it never wakes the vault.
     """
+    del request  # Read by @limiter.limit, which keys the read budget on it.
     if boundary is not ReflectionBoundary.VAULT_BOUND:
         return VaultKeyVendorsResponse()
     # Nothing is staged: end the dependencies' read-only transaction so the

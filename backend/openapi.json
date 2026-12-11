@@ -40392,7 +40392,7 @@
     },
     "/user/vault-key-vendors": {
       "get": {
-        "description": "Ask the caller's vault which vendors' writer keys it would write with (#3437).\n\nThe one usage-adjacent read that dials, kept apart from ``GET /user/usage``\nso a price snapshot still never resolves or reaches a vault. Only a\nvault-bound caller is asked about; the probe is the capability handshake,\nwhich carries no stored writing and no key. Empty for an app-provider\ncaller, an unreachable vault, and any vault that advertises none (Creek\ncontract 0.18 ``request_key_providers``).",
+        "description": "Ask the caller's vault which vendors' writer keys it would write with (#3437).\n\nThe one usage-adjacent read that dials, kept apart from ``GET /user/usage``\nso a price snapshot still never resolves or reaches a vault. Only a\nvault-bound caller is asked about; the probe is the capability handshake,\nwhich carries no stored writing and no key. Empty for an app-provider\ncaller, an unreachable vault, and any vault that advertises none (Creek\ncontract 0.18 ``request_key_providers``).\n\nBudgeted per account (#3484): a read refused for its budget answers 429\nbefore the handshake, so it never wakes the vault.",
         "operationId": "get_vault_key_vendors_user_vault_key_vendors_get",
         "parameters": [
           {
