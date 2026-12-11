@@ -32,11 +32,9 @@ from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
 from services import vault_pass_step, vault_pass_tick
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import _BACKGROUND_TASKS as BACKGROUND_TASKS
 from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
     VaultPipelineTrigger,
-    drive_vault_pipeline,
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_pipeline_scope import (
@@ -46,6 +44,7 @@ from services.creek_vault_pipeline_scope import (
     next_check_delay,
 )
 from services.creek_vault_pipeline_unresolved import UNRESOLVED_EVENT
+from services.vault_pass_start import drive_vault_pipeline
 from services.vault_pass_tick import _advance_within_budget as advance_within_budget
 from services.vault_pass_tick import run_vault_pass_ticks, tick_vault_passes
 from tests.support.tick_vault import (
@@ -100,14 +99,6 @@ async def _accounts(db_session: AsyncSession) -> None:
             User(id=user_id, email=f"tick-{user_id}@example.com", password_hash=_PASSWORD_HASH)
         )
     await db_session.commit()
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def _no_tasks() -> AsyncIterator[None]:
-    """Every scenario starts and ends with no in-process continuation."""
-    await pipeline.close_vault_pipeline_tasks()
-    yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
 @pytest_asyncio.fixture
@@ -428,17 +419,17 @@ async def test_a_row_not_yet_due_is_left_alone(
 
 
 @pytest.mark.asyncio
-async def test_a_row_a_live_continuation_holds_is_not_touched_by_the_tick(
+async def test_a_row_another_step_holds_is_not_touched_by_the_tick(
     db_session: AsyncSession, factory: async_sessionmaker[AsyncSession], vaults: VaultBuilder
 ) -> None:
-    """A fresh heartbeat is an owner; only a claim that stopped beating is the tick's to take."""
+    """A fresh claim is a step in progress; only a claim that stopped beating is the tick's."""
     vault, resolve = await vaults()
     now = datetime.now(UTC)
     run_id = await _seed(
         db_session,
         job_id=CLASSIFICATION_JOB,
         next_check_at=now,
-        resume_claim_id="live-continuation",
+        resume_claim_id="another-step",
         resume_claimed_at=now - timedelta(seconds=30),
     )
 
@@ -447,7 +438,7 @@ async def test_a_row_a_live_continuation_holds_is_not_touched_by_the_tick(
     held = await _row(db_session, run_id)
     assert (held.outcome, held.resume_claim_id) == (
         VaultPipelineOutcome.ATTEMPTED.value,
-        "live-continuation",
+        "another-step",
     )
     assert vault.paths == []
 
@@ -738,7 +729,6 @@ async def test_recovery_makes_an_orphan_due_now_and_never_shortens_a_wait(
     assert (await _row(db_session, with_job)).admission_unanswered is False
     assert _aware((await _row(db_session, cooling)).next_check_at) == now + _LOST_JOB_COOLDOWN
     assert (await _row(db_session, a_request)).next_check_at is None
-    assert BACKGROUND_TASKS == {}
 
 
 # -- A whole pass across a deploy, by ticks alone ------------------------------
@@ -748,14 +738,15 @@ async def test_recovery_makes_an_orphan_due_now_and_never_shortens_a_wait(
 async def test_a_pass_survives_a_deploy_and_climbs_its_whole_ladder_on_ticks_alone(
     db_session: AsyncSession, factory: async_sessionmaker[AsyncSession], vaults: VaultBuilder
 ) -> None:
-    """Submit, drop every in-process task, then nothing but ticks on an injected clock."""
+    """The request submits and returns with no task left; then nothing but ticks carry it."""
     vault, resolve = await vaults(script={CLASSIFICATION_JOB: ["running", "running"]})
     client = await resolve(db_session, _OWNER)
     await client.handshake()
+    before = asyncio.all_tasks()
     await drive_vault_pipeline(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.BULK_IMPORT
     )
-    await pipeline.close_vault_pipeline_tasks()
+    assert asyncio.all_tasks() == before
 
     clock = datetime.now(UTC) + VAULT_PIPELINE_UNOWNED_GRACE + _TICK
     await resume_vault_pipeline_runs(factory, now=clock, unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE)
@@ -773,7 +764,49 @@ async def test_a_pass_survives_a_deploy_and_climbs_its_whole_ladder_on_ticks_alo
     assert rows[-1].fragments_seen == FRAGMENTS
     assert vault.count(CLASSIFICATIONS_PATH) == 1
     assert vault.link_methods == ["embeddings", "eddies", "threads"]
-    assert BACKGROUND_TASKS == {}
+
+
+@pytest.mark.asyncio
+async def test_a_tick_stopped_mid_step_loses_nothing_and_the_next_tick_carries_on(
+    db_session: AsyncSession, factory: async_sessionmaker[AsyncSession], vaults: VaultBuilder
+) -> None:
+    """A deploy cancels a tick inside a status read; another worker's tick lands the pass (#3994).
+
+    Nothing of the pass lived in the cancelled task: its row keeps its job id
+    and is due again, and a tick in any worker -- here a second vault adapter,
+    as a fresh process would build -- reads it and climbs on.
+    """
+    hanging, resolve_hanging = await vaults(script={CLASSIFICATION_JOB: ["hang"]})
+    fresh, resolve_fresh = await vaults()
+    now = datetime.now(UTC)
+    run_id = await _seed(db_session, job_id=CLASSIFICATION_JOB, next_check_at=now)
+
+    ticking = asyncio.create_task(tick_vault_passes(factory, resolve_hanging, now=now))
+    await asyncio.wait_for(hanging.hung.wait(), timeout=_SETTLE_SECONDS)
+    ticking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await ticking
+
+    kept = await _row(db_session, run_id)
+    assert (kept.outcome, kept.job_id) == (
+        VaultPipelineOutcome.ATTEMPTED.value,
+        CLASSIFICATION_JOB,
+    )
+    assert kept.next_check_at is not None
+
+    later = now + VAULT_PIPELINE_UNOWNED_GRACE + _TICK
+    for _ in range(_MAX_TICKS):
+        await tick_vault_passes(factory, resolve_fresh, now=later)
+        if not await pipeline.pipeline_pass_in_flight(db_session, _OWNER):
+            break
+        later += _TICK
+
+    rows = await _rows(db_session)
+    assert [(row.stage, row.outcome) for row in rows] == [
+        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in pipeline.LADDER
+    ]
+    assert fresh.count(CLASSIFICATIONS_PATH) == 0
+    assert all(row.resume_claim_id is None for row in rows)
 
 
 # -- The loop -------------------------------------------------------------------

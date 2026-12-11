@@ -168,11 +168,7 @@ from services.corpus_import_bundle import (
 )
 from services.corpus_invitation import InvitationOffer, dismiss_invitation, load_invitation
 from services.corpus_sort_run import count_unsorted, latest_run, start_or_join
-from services.creek_vault_pipeline import (
-    VaultPipelineTrigger,
-    drive_vault_pipeline,
-    pipeline_pass_in_flight,
-)
+from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
 from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
@@ -180,6 +176,7 @@ from services.upload_receipts import record_bundle_receipts, record_upload_recei
 from services.vault_bulk_import_run import BulkImportPress
 from services.vault_bulk_import_run import find_run as find_bulk_import_run
 from services.vault_bulk_import_run import start_or_join as start_or_join_bulk_import
+from services.vault_pass_start import drive_vault_pipeline
 from services.voice_readiness import VoiceReadiness, load_voice_readiness
 
 router = build_router(
@@ -582,9 +579,9 @@ async def import_corpus_document(
     the layer that can tell the two answers apart without asking anything twice:
     the import's result *type* already says whether a vault was reached, so a
     ``vault_required`` answer never consults a vault the account does not have.
-    Bounded and synchronous, like everything else on this route: the pass stands
-    down inside its own per-stage intervals, starts no stage it cannot afford,
-    and never raises.
+    The route starts the pass and does not wait on it (#3994): it submits the
+    first rung the import made due and returns, and the vault pass tick carries
+    the rest. It stands down inside each stage's own interval and never raises.
 
     The optional ``X-LLM-API-Key`` is relayed to the vault only for that pass's
     classification call, and only when the vault advertised the key's vendor
@@ -614,11 +611,6 @@ async def import_corpus_document(
             raise payload_too_large("managed_document_too_large") from None
         record_upload_receipt(session, document, result)
         await session.commit()
-        # Read after the commit, from this account's own rows: a Seed run that
-        # learns a pass is going slows down rather than fighting it (#3855).
-        pass_running = isinstance(result, VaultImportResult) and await pipeline_pass_in_flight(
-            session, user_id
-        )
         if _drives_inline(payload, result):
             with forwarding_provider_key(vault.relay_key):
                 await drive_vault_pipeline(
@@ -627,6 +619,13 @@ async def import_corpus_document(
                     user_id=user_id,
                     trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
                 )
+        # Read after the commit and after the pass's first step, from this
+        # account's own rows: a Seed run that learns a pass is going slows down
+        # rather than fighting it (#3855), and a pass this import started is
+        # going when the reply says so (#3994).
+        pass_running = isinstance(result, VaultImportResult) and await pipeline_pass_in_flight(
+            session, user_id
+        )
     return _to_import_response(result, pass_running=pass_running)
 
 

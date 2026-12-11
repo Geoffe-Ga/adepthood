@@ -128,7 +128,6 @@ from services.creek_vault_client import (
 )
 from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
-    close_vault_pipeline_tasks,
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
@@ -1276,11 +1275,9 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await loop
 
-    # A cancelled continuation keeps its durable ``attempted`` row and job id;
-    # the next lifespan's recovery loop resumes it. Stop those coroutines before
-    # closing the shared HTTP pool they use.
-    await close_vault_pipeline_tasks()
-    # Sort drivers too: cancelled rather than failed, so their rows stay
+    # A vault pass holds nothing in this process: a step cancelled with the tick
+    # above keeps its durable row, and the next tick in any worker carries on
+    # from it (#3994). Sort drivers are cancelled rather than failed, so their rows stay
     # running and the next lifespan's recovery loop resumes them.
     await close_corpus_sort_tasks()
     await close_bulk_import_tasks()

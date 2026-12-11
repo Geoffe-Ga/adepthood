@@ -29,37 +29,32 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient, MockTransport, Request, Response
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select, update
 
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import (
     CONTRACT_VERSION,
     CreekVaultPipelineClient,
-    VaultKeyProvider,
     VaultPipelineStage,
-    VaultProviderKey,
 )
 from main import app
 from models.user import User
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
+from services import vault_pass_step
 from services.botmason import LLM_API_KEY_MAX_LENGTH
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, wait_for_vault_pipeline_tasks
-from services.creek_vault_pipeline import _Continuation as PipelineContinuation
-from services.creek_vault_pipeline import _forget_background_task as forget_background_task
+from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline import _RunResult as PipelineRunResult
-from services.creek_vault_pipeline import _schedule_continuation as schedule_continuation
 from services.creek_vault_pipeline import _start_queued_run as start_queued_run
 from services.creek_vault_relay import (
     PROVIDER_HEADER,
     PROVIDER_KEY_HEADER,
-    forwarding_provider_key,
-    has_forwarded_provider_key,
 )
 from tests.provider_transport import ANTHROPIC_KEY
+from tests.support.tick_vault import settle_served_vault
 
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 _BYOK_HEADER: Final = "X-LLM-API-Key"
@@ -223,7 +218,7 @@ async def managed_vault() -> AsyncIterator[_ManagedVault]:
         app.dependency_overrides[get_creek_vault_client] = lambda: client
         try:
             yield script
-            await wait_for_vault_pipeline_tasks()
+            await settle_served_vault()
         finally:
             app.dependency_overrides.pop(get_creek_vault_client, None)
 
@@ -241,7 +236,7 @@ async def managed_jobs() -> AsyncIterator[_ManagedJobVault]:
             yield script
         finally:
             script.release_jobs.set()
-            await wait_for_vault_pipeline_tasks()
+            await settle_served_vault()
             app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
@@ -296,7 +291,7 @@ async def test_an_import_relays_the_key_to_classification_and_never_to_the_uploa
     response = await async_client.post(
         "/corpus/import", json=_document(), headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY}
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert _UPLOADS in managed_vault.paths(), managed_vault.sends
@@ -323,7 +318,7 @@ async def test_an_overlong_key_header_never_fails_the_save(
     response = await async_client.post(
         path, json=body, headers={**headers, _BYOK_HEADER: _OVERLONG_KEY}
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code in {HTTPStatus.CREATED, HTTPStatus.ACCEPTED}, response.text
     assert managed_vault.keyed() == [], managed_vault.sends
@@ -359,21 +354,19 @@ async def test_an_import_admits_queued_classification_with_its_key_before_handof
     assert run.outcome == VaultPipelineOutcome.ATTEMPTED.value
     assert run.attempt_count == 1
     managed_jobs.release_jobs.set()
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert len([path for path, _key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]) == 1
     assert all(key is None for path, key in managed_jobs.peer.sends if path.startswith("/v1/jobs/"))
 
 
 @pytest.mark.asyncio
-async def test_a_due_keyed_classification_is_admitted_even_after_the_polling_clock_is_spent(
+async def test_a_keyed_import_admits_classification_and_leaves_its_job_to_the_tick(
     async_client: AsyncClient,
     managed_jobs: _ManagedJobVault,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A spent foreground polling budget does not spend the writer's one key opportunity."""
+    """The writer's one key opportunity is the admission; the request reads no job (#3994)."""
     headers = await _signup(async_client, "spent_clock_relay")
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.0)
     caplog.set_level(logging.INFO, logger=pipeline.__name__)
 
     response = await async_client.post(
@@ -388,14 +381,21 @@ async def test_a_due_keyed_classification_is_admitted_even_after_the_polling_clo
     assert {key for _path, key in managed_jobs.peer.sends if key} == {ANTHROPIC_KEY}
     assert "creek vault pipeline job admitted; polling deferred" in caplog.messages
     assert "creek vault pipeline stage did not land" not in caplog.messages
+    assert not any(path.startswith("/v1/jobs/") for path in managed_jobs.peer.paths())
     assert ANTHROPIC_KEY not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_a_fresh_follow_up_is_admitted_before_the_keyed_request_ends(
+async def test_a_fresh_follow_up_is_left_to_the_tick_and_submitted_keyless(
     async_client: AsyncClient, db_session: AsyncSession, managed_jobs: _ManagedJobVault
 ) -> None:
-    """A write arriving after the first snapshot is included in a keyed successor, once."""
+    """A write arriving after the first snapshot gets one successor, which the tick admits.
+
+    The request takes one step (#3994): it spends the key on the snapshot it
+    admits and returns. The successor that write earned is queued for the
+    tick, and every submit the tick makes is keyless -- the key ends with the
+    request that carried it.
+    """
     headers = await _signup(async_client, "follow_up_relay")
     user_id = await _owner_id(db_session, "follow_up_relay")
 
@@ -414,13 +414,13 @@ async def test_a_fresh_follow_up_is_admitted_before_the_keyed_request_ends(
     )
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
-    assert managed_jobs.peer.keyed() == [_CLASSIFICATIONS, _CLASSIFICATIONS], (
-        managed_jobs.peer.sends
-    )
-    assert list(managed_jobs.sources.values()) == ["request_key:anthropic", "request_key:anthropic"]
+    assert managed_jobs.peer.keyed() == [_CLASSIFICATIONS], managed_jobs.peer.sends
+    assert list(managed_jobs.sources.values()) == ["request_key:anthropic"]
     managed_jobs.release_jobs.set()
-    await wait_for_vault_pipeline_tasks()
-    assert len([path for path, _key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]) == 2
+    await settle_served_vault()
+    submitted = [key for path, key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
+    assert submitted == [ANTHROPIC_KEY, None]
+    assert list(managed_jobs.sources.values()) == ["request_key:anthropic", "local"]
 
 
 @pytest.mark.parametrize("providers", [("anthropic",), ("openai",)])
@@ -447,7 +447,7 @@ async def test_queued_admission_relays_only_a_present_eligible_provider_key(
         headers=headers,
     )
     managed_jobs.release_jobs.set()
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     submitted = [value for path, value in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
@@ -476,6 +476,7 @@ async def test_a_keyed_write_never_readmits_an_active_classification_handle(
     )
     db_session.add(active)
     await db_session.commit()
+    managed_jobs.sources[job_id] = "local"  # the vault admitted it before this request
 
     response = await async_client.post(
         "/corpus/import",
@@ -506,7 +507,7 @@ async def test_a_queued_synchronous_result_is_not_submitted_twice(
         json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_vault.keyed() == [_CLASSIFICATIONS], managed_vault.sends
@@ -542,7 +543,7 @@ async def test_only_first_admission_may_relay_the_key_when_the_vault_refuses(
         json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     submitted = [key for path, key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
@@ -574,7 +575,7 @@ async def test_an_unconfirmed_admission_log_does_not_claim_the_stage_failed(
         json=_document(),
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert managed_jobs.sources == {}
@@ -586,14 +587,19 @@ async def test_an_unconfirmed_admission_log_does_not_claim_the_stage_failed(
 
 @pytest.mark.parametrize("failures", [1, 2], ids=["recovered", "degraded"])
 @pytest.mark.asyncio
-async def test_scheduler_recovery_uses_the_key_only_while_the_request_can_admit(
+async def test_an_admission_the_database_cut_short_is_retried_keyless_by_the_tick(
     async_client: AsyncClient,
     db_session: AsyncSession,
     managed_jobs: _ManagedJobVault,
     monkeypatch: pytest.MonkeyPatch,
     failures: int,
 ) -> None:
-    """A recovered queue can admit keyed; repeated DB failure still saves and recovers keyless."""
+    """A request whose admission faulted saves the writing; the tick admits it later, keyless.
+
+    The request takes one step and never retries it (#3994): the row its fault
+    left is due again, and whichever tick reaches it -- after one more fault or
+    none -- submits without the key, which ended with the request.
+    """
     headers = await _signup(async_client, "recovery_relay")
     user_id = await _owner_id(db_session, "recovery_relay")
     await _queue_classification(db_session, user_id)
@@ -610,12 +616,14 @@ async def test_scheduler_recovery_uses_the_key_only_while_the_request_can_admit(
     ) -> PipelineRunResult | None:
         """Fault only DB admission; never pretend a failed transaction opened a socket."""
         nonlocal calls
+        if stage is not VaultPipelineStage.CLASSIFY:
+            return await original(session, client, run, stage, budget=budget)
         calls += 1
         if calls <= failures:
             raise OperationalError("claim", {}, RuntimeError("simulated DB failure"))
         return await original(session, client, run, stage, budget=budget)
 
-    monkeypatch.setattr(pipeline, "_start_queued_run", _fail_before_admission)
+    monkeypatch.setattr(vault_pass_step, "_start_queued_run", _fail_before_admission)
     async with asyncio.timeout(5):
         response = await async_client.post(
             "/corpus/import",
@@ -623,58 +631,12 @@ async def test_scheduler_recovery_uses_the_key_only_while_the_request_can_admit(
             headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
         )
     managed_jobs.release_jobs.set()
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     assert calls == failures + 1
     submitted = [key for path, key in managed_jobs.peer.sends if path == _CLASSIFICATIONS]
-    assert submitted == [ANTHROPIC_KEY if failures == 1 else None]
-
-
-@pytest.mark.asyncio
-async def test_continuation_completion_callback_does_not_retain_the_request_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Both the detached task and its delayed callback use a keyless context."""
-    release = asyncio.Event()
-    finished = asyncio.Event()
-    observed: dict[str, bool] = {}
-
-    async def controlled_body(_continuation: PipelineContinuation) -> None:
-        """Observe only key presence, never a credential or its representation."""
-        observed["body"] = has_forwarded_provider_key()
-        await release.wait()
-
-    def observe_completion(key: tuple[int, VaultPipelineStage], task: asyncio.Task[None]) -> None:
-        """The callback can outlive the originating request by an arbitrary time."""
-        observed["callback"] = has_forwarded_provider_key()
-        forget_background_task(key, task)
-        finished.set()
-
-    monkeypatch.setattr(pipeline, "_continue_ladder", controlled_body)
-    monkeypatch.setattr(pipeline, "_forget_background_task", observe_completion)
-    async with AsyncClient(transport=MockTransport(_ManagedVault())) as http:
-        client = HttpCreekVaultClient("https://vault.example.test", "vault-key", http_client=http)
-        continuation = PipelineContinuation(
-            factory=async_sessionmaker(),
-            client=client,
-            user_id=1,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-            pending=PipelineRunResult(run_id=1, outcome=VaultPipelineOutcome.QUEUED),
-            stage=VaultPipelineStage.CLASSIFY,
-            remaining=(),
-        )
-        try:
-            with forwarding_provider_key(
-                VaultProviderKey(provider=VaultKeyProvider.ANTHROPIC, _secret=ANTHROPIC_KEY)
-            ):
-                assert schedule_continuation(continuation)
-            release.set()
-            await asyncio.wait_for(finished.wait(), 5)
-            assert observed == {"body": False, "callback": False}
-        finally:
-            release.set()
-            await pipeline.close_vault_pipeline_tasks()
+    assert submitted == [None]
 
 
 #: Older than every pipeline stage's stand-down, so an edit finds classification due again.
@@ -697,7 +659,7 @@ async def _saved_entry(
     assert response.status_code == HTTPStatus.CREATED, response.text
     entry_id = response.json()["id"]
     assert isinstance(entry_id, int)
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     user_id = await _owner_id(session, username)
     await session.execute(
         update(VaultPipelineRun)
@@ -722,7 +684,7 @@ async def test_a_finish_relays_the_key_to_its_scoped_classification(
         json={"message": "the willow bent, then rose", "status": "finished"},
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert any(path.startswith(_JOURNAL_ENTRIES) for path in managed_vault.paths())
@@ -763,7 +725,7 @@ async def test_an_edit_relays_nothing_without_an_eligible_key_or_a_reingest(
     response = await async_client.patch(
         f"/journal/{entry_id}", json=body, headers={**headers, **extra}
     )
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert managed_vault.keyed() == [], managed_vault.sends

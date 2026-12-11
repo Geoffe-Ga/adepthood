@@ -37,12 +37,11 @@ from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
-    close_vault_pipeline_tasks,
-    wait_for_vault_pipeline_tasks,
 )
 from services.creek_vault_upload import upload_external_id
 from services.seed_run_activity import SEED_RUN_QUIET_WINDOW, seed_run_sending
 from services.vault_pipeline_run_now import RunNowRefusal
+from tests.support.tick_vault import settle_served_vault, tick_while_bulk_runs_wait
 from tests.test_corpus_import_complete import _signup
 from tests.test_document_upload_to_a_vault import ScriptedUploadClient
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
@@ -101,10 +100,10 @@ def _active_classification(user_id: int) -> VaultPipelineRun:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _settle() -> AsyncIterator[None]:
-    """Leave no continuation or override behind."""
+async def _settle(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """Tick a run's pass while its driver waits, and leave no driver alive past the test."""
+    tick_while_bulk_runs_wait(monkeypatch)
     yield
-    await close_vault_pipeline_tasks()
     app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
@@ -217,7 +216,7 @@ class TestTryToFixNowWaitsForTheRun:
         resp = await async_client.post(_RUN_PATH, headers=headers)
 
         assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-        await wait_for_vault_pipeline_tasks()
+        await settle_served_vault()
         assert pipeline_vault.classification_calls == 1
 
 

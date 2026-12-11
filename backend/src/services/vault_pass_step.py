@@ -287,8 +287,8 @@ async def _after_admission(
 ) -> None:
     """Follow what the admission compare-and-set left: a peer's handle, an end, or a job."""
     if started is None:
-        # A request admitted it first. Its continuation found this row leased
-        # and stood down, so this row follows the handle the request committed.
+        # Another step admitted it first under its own lease, so this row
+        # follows the handle that step committed.
         await _schedule(step, run, step.now + _FIRST_CHECK)
         return
     if started.outcome is not VaultPipelineOutcome.ATTEMPTED:

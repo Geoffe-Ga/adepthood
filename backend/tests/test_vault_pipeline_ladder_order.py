@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,12 +38,16 @@ from sqlmodel import col, select
 from domain.creek_vault import VaultPipelineStage
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
-from services import creek_vault_pipeline_hold as hold
+from services import vault_pass_step
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_pipeline import (
     _evaluate_pipeline_stages as evaluate_pipeline_stages,
 )
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 from tests.test_creek_vault_pipeline import (
     _OWNER,
     _example,
@@ -64,7 +68,8 @@ _JOBS_PREFIX = "/v1/jobs/"
 
 _FOREIGN_JOB = "33333333-3333-4333-8333-333333333333"
 _EMBEDDING_JOB = "44444444-4444-4444-8444-444444444444"
-_FAST = 0.001
+#: A foreign-pass wait a test outlasts in a handful of ticks.
+_A_SHORT_FOREIGN_WAIT = timedelta(minutes=5)
 
 _BUSY_503 = {
     "code": "temporarily_unavailable",
@@ -208,24 +213,10 @@ async def ladder_client() -> AsyncGenerator[Callable[[_LadderVault], Any], None]
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _owner_and_an_empty_registry(db_session: AsyncSession) -> AsyncGenerator[None, None]:
-    """A live owner row for the detached ladder, and no continuation left from another test."""
+async def _a_live_owner(db_session: AsyncSession) -> AsyncGenerator[None, None]:
+    """A live owner row, so the tick's steps find the account still live."""
     await _seed_owner(db_session)
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
-
-
-@pytest.fixture(autouse=True)
-def _short_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every backoff and poll in these scenarios is milliseconds, not seconds."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(hold, "FOREIGN_PASS_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(hold, "FOREIGN_PASS_POLL_MAX_SECONDS", _FAST)
+    yield
 
 
 async def _rows(session: AsyncSession) -> list[VaultPipelineRun]:
@@ -241,7 +232,7 @@ async def _drive(
     session: AsyncSession, client: HttpCreekVaultClient, trigger: VaultPipelineTrigger
 ) -> None:
     await drive_vault_pipeline(session, client, user_id=_OWNER, trigger=trigger)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await settle_on_ticks(session, client)
     session.expire_all()
 
 
@@ -362,7 +353,7 @@ async def test_linkers_are_deferred_when_another_pass_outlasts_the_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pass that never lets go leaves every linker held back, not burned into ``busy``."""
-    monkeypatch.setattr(hold, "FOREIGN_PASS_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(vault_pass_step, "_FOREIGN_PASS_CEILING", _A_SHORT_FOREIGN_WAIT)
     vault = _LadderVault(going=10_000)
     client = await ladder_client(vault)
 
@@ -378,22 +369,27 @@ async def test_linkers_are_deferred_when_another_pass_outlasts_the_wait(
 
 
 @pytest.mark.asyncio
-async def test_a_document_import_defers_linkers_while_the_vault_reports_another_pass(
+async def test_a_document_import_never_waits_on_another_pass_in_the_request(
     db_session: AsyncSession, ladder_client: Callable[[_LadderVault], Any]
 ) -> None:
-    """A request never waits on someone else's pass: it holds its linkers back at once."""
+    """A request never reads whether someone else's pass is going: its linkers wait as rows.
+
+    It sends its classification and returns (#3994); the next rung is queued
+    for the tick, which reads the vault's busy state on its own clock.
+    """
     vault = _LadderVault(going=10_000)
     client = await ladder_client(vault)
 
-    await _drive(db_session, client, VaultPipelineTrigger.DOCUMENT_IMPORT)
+    await drive_vault_pipeline(
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+    )
+    db_session.expire_all()
 
     assert vault.pipeline_bodies == _WHOLE_LADDER[:1]
-    assert vault.status_reads == 1
-    assert [outcome for _stage, outcome in _stage_outcomes(await _rows(db_session))] == [
-        "completed",
-        "deferred",
-        "deferred",
-        "deferred",
+    assert vault.status_reads == 0
+    assert _stage_outcomes(await _rows(db_session)) == [
+        ("classify", "completed"),
+        ("embeddings", "queued"),
     ]
 
 

@@ -45,8 +45,12 @@ from domain.vault_model_only import (
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_pipeline_results import counts_from_result, persisted_counts
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 from tests.test_creek_vault_pipeline import _OWNER, _seed_owner
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures" / "creek_v1"
@@ -250,13 +254,11 @@ def test_a_reused_answer_keeps_its_praxis_count() -> None:
 async def _owner(db_session: AsyncSession) -> None:
     """A live owner for the detached ladder, and an empty continuation registry."""
     await _seed_owner(db_session)
-    await pipeline.close_vault_pipeline_tasks()
 
 
 @pytest.fixture
 def _fast_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every poll and backoff in these scenarios is milliseconds."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
 
 
@@ -268,8 +270,7 @@ async def _classification_row(session: AsyncSession, vault: _PraxisVault) -> Vau
         await drive_vault_pipeline(
             session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
-    await pipeline.close_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
     session.expire_all()
     result = await session.execute(
         select(VaultPipelineRun).where(

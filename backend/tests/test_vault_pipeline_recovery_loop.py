@@ -91,16 +91,6 @@ async def _owner(db_session: AsyncSession) -> None:
     await db_session.commit()
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _isolated_tasks() -> AsyncGenerator[None, None]:
-    """Give every scenario an empty in-process continuation registry."""
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
-
-
 @pytest_asyncio.fixture
 async def db_session(
     concurrent_session_factory: async_sessionmaker[AsyncSession],

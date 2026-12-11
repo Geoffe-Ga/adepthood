@@ -46,7 +46,8 @@ from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineRun
 from services import corpus_sort_run, upload_run_sweep, vault_bulk_import_run
-from services.creek_vault_pipeline import VaultPipelineTrigger, close_vault_pipeline_tasks
+from services.creek_vault_pipeline import VaultPipelineTrigger
+from tests.support.tick_vault import tick_while_bulk_runs_wait
 from tests.test_corpus_import_complete import (
     _BATCH,
     _CONTENT_B64,
@@ -80,12 +81,12 @@ def vault() -> Iterator[_PipelineVaultDouble]:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _settle() -> AsyncIterator[None]:
-    """Never leave a background driver or continuation alive past its test."""
+async def _settle(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """Tick a run's pass while its driver waits, and leave no driver alive past the test."""
+    tick_while_bulk_runs_wait(monkeypatch)
     yield
     await vault_bulk_import_run.close_bulk_import_tasks()
     await corpus_sort_run.close_corpus_sort_tasks()
-    await close_vault_pipeline_tasks()
 
 
 class _Resolver:

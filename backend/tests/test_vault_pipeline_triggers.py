@@ -53,8 +53,8 @@ from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.journal_entry import JournalEntry
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services.creek_vault_pipeline import close_vault_pipeline_tasks
 from services.creek_vault_telemetry import VaultCallTimedOutError
+from tests.support.tick_vault import settle_served_vault
 
 _SIGNUP_PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
 _IMPORT_PATH = "/corpus/import"
@@ -212,7 +212,6 @@ async def vault(request: pytest.FixtureRequest) -> AsyncGenerator[_PipelineVault
     app.dependency_overrides[get_creek_vault_client] = lambda: double
     yield double
     app.dependency_overrides.pop(get_creek_vault_client, None)
-    await close_vault_pipeline_tasks()
 
 
 async def _signup(client: AsyncClient, username: str) -> dict[str, str]:
@@ -249,6 +248,12 @@ async def test_an_imported_document_alone_schedules_a_run(
     )
 
     assert response.status_code == HTTPStatus.ACCEPTED
+    assert vault.classification_calls == 1
+    assert vault.link_stages == []
+    # The request took the pass's first step and left the rest due (#3994), so
+    # the reply says a pass is going.
+    assert response.json()["vault_pass_running"] is True
+    await settle_served_vault()
     assert vault.classification_calls == 1
     assert vault.link_stages == [
         VaultLinkStage.EMBEDDINGS,

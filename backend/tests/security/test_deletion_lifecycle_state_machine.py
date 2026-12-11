@@ -551,7 +551,6 @@ class Machine:
         on every restart but not crashed into.
         """
         self.begin(Rule.RESTART, _crash(crash_at))
-        await pipeline.close_vault_pipeline_tasks()
         await _seed_attempted_runs(self)
         await recover_on_ticks(self.factory, self._client)
         self.clock += _RESTART_INTERVAL
@@ -856,7 +855,6 @@ async def machine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncGenerator[Machine, None]:
     """One database, one recording vault, every recorder armed, the commit trap installed."""
-    await pipeline.close_vault_pipeline_tasks()
     # Every crash cell signs up a fresh account per boundary.
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
@@ -870,18 +868,15 @@ async def machine(
     assert record_provider_dials(monkeypatch, ledger, classifier_reply=_CLASSIFIED_REPLY)
     record_classifier_inputs(monkeypatch, ledger)
     trap = _install_trap(monkeypatch)
-    try:
-        yield Machine(
-            concurrent_async_client,
-            concurrent_session_factory,
-            ledger,
-            vault,
-            trap,
-            tmp_path,
-            monkeypatch,
-        )
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
+    yield Machine(
+        concurrent_async_client,
+        concurrent_session_factory,
+        ledger,
+        vault,
+        trap,
+        tmp_path,
+        monkeypatch,
+    )
 
 
 # ── The crash cells ──────────────────────────────────────────────────────────

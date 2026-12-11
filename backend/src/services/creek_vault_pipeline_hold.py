@@ -7,8 +7,9 @@ refusal as the busy answer it is. Nothing here records a row or owns a lease.
 * **Is another pass holding the vault?** Creek's LLM classification holds the
   vault-wide content lock and the consumer's one job slot for its whole pass,
   so a linker sent beside it is answered ``503 temporarily_unavailable``. The
-  vault's 0.34 status read lists its durable jobs; a detached climb waits one
-  out, a request never does.
+  vault's 0.34 status read lists its durable jobs. A rung that finds one going
+  is not sent: its row is due again later (:mod:`services.vault_pass_step`),
+  and nothing waits on it in a coroutine.
 * **Is the embedding cache warm?** Eddies and threads fill it inside a
   45-second synchronous deadline when it is cold, and on a large vault time
   out; so they wait on a completed embeddings pass.
@@ -16,9 +17,7 @@ refusal as the busy answer it is. Nothing here records a row or owns a lease.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 
@@ -40,11 +39,10 @@ from services.creek_vault_pipeline_join import StageContext, record
 from services.creek_vault_pipeline_scope import LONG_JOB_POLL_CEILING_SECONDS
 from services.creek_vault_telemetry import VaultCallTimedOutError
 
-#: How long a detached climb waits out a pass the vault reports going: the same
-#: multi-hour ceiling the pipeline polls its own durable job for.
+#: How long a queued linker's row keeps being due again while the vault reports
+#: another pass going, measured from the row's own stamp, before the rung is
+#: held back ``deferred``: the same multi-hour ceiling a durable job is read for.
 FOREIGN_PASS_WAIT_SECONDS = float(LONG_JOB_POLL_CEILING_SECONDS)
-FOREIGN_PASS_POLL_INITIAL_SECONDS = 0.25
-FOREIGN_PASS_POLL_MAX_SECONDS = 30.0
 
 #: The vault's job states that still hold its content lock.
 GOING_JOB_STATES: frozenset[VaultStatusJobState] = frozenset(
@@ -101,18 +99,6 @@ async def vault_reports_a_pass_going(client: CreekVaultPipelineClient, dial: Dia
     return any(job.state in GOING_JOB_STATES for job in status.jobs)
 
 
-async def vault_clears(client: CreekVaultPipelineClient, *, wait: bool, dial: Dial) -> bool:
-    """Whether the vault is free for a linker now -- or, off-request, within the wait."""
-    deadline = time.monotonic() + (FOREIGN_PASS_WAIT_SECONDS if wait else 0.0)
-    delay = FOREIGN_PASS_POLL_INITIAL_SECONDS
-    while await vault_reports_a_pass_going(client, dial):
-        if time.monotonic() + delay > deadline:
-            return False
-        await asyncio.sleep(delay)
-        delay = min(delay * 2, FOREIGN_PASS_POLL_MAX_SECONDS)
-    return True
-
-
 async def embeddings_finished(session: AsyncSession, user_id: int) -> bool:
     """Whether this account's newest embeddings pass completed: the cache the clusters read."""
     result = await session.execute(
@@ -126,26 +112,6 @@ async def embeddings_finished(session: AsyncSession, user_id: int) -> bool:
     outcome = result.scalar_one_or_none()
     await session.commit()
     return outcome == VaultPipelineOutcome.COMPLETED.value
-
-
-async def linker_may_go(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: StageContext,
-    *,
-    wait: bool,
-    dial: Dial,
-) -> bool:
-    """Whether one linker rung should be sent now, rather than held back.
-
-    Eddies and threads wait on a finished embeddings pass; every linker waits
-    on a vault that reports no other pass holding its lock.
-    """
-    if context.stage in EMBEDDING_READERS and not await embeddings_finished(
-        session, context.user_id
-    ):
-        return False
-    return await vault_clears(client, wait=wait, dial=dial)
 
 
 async def defer_stages(

@@ -1073,7 +1073,7 @@ model behind `services.botmason`. The nine routes it covers are
 | `POST /corpus/import/bundle` | the uploaded ZIP of a folder's documents, to the vault |
 | `PUT /corpus/consent/{source}` | the grant's backfill sweep, to the classifier |
 
-plus the detached ontologization continuation, which belongs to no route.
+plus the vault pass tick, which belongs to no route.
 `POST /journal/transcribe-page` is deliberately outside: its bytes are supplied
 by the caller in the same request, so there is nothing stored to leak and no row
 an erasure could orphan. `GET /stages/wheel` and `GET /invitations` resolve a
@@ -1115,13 +1115,17 @@ be opened at all, an egress site refuses with `503 egress_ordering_unavailable`
 and sends nothing, while `DELETE /users/me` proceeds and erases. Erasure only
 ever reduces exposure and must never be blocked by the ordering mechanism.
 
-**The background ladder takes it per dial.** The detached ontologization
-continuation orders each of its own outbound calls rather than holding the
-barrier for the whole climb. A climb is bounded only by a per-stage budget plus
-status polling, and a background task holding one account's barrier for that
-long would make that account's *own* next journal write, and its own deletion,
-wait out a ladder nobody asked about. The cost is one short acquisition per
-background dial instead of one per climb.
+**The vault pass tick takes it per dial.** No ontologization pass lives in a
+web request or in any one process's memory (#3994): every entry point records
+its first stage as a durable row, takes at most one step on it, commits and
+returns, and every later step is the vault pass tick's, which each worker runs
+over whichever rows are due. A pass therefore outlives the request, the worker
+and a deploy; a restarted worker simply ticks the rows it finds. The tick orders
+each of its own outbound calls rather than holding the barrier for a whole step,
+because a step may run a synchronous linker for minutes, and holding one
+account's barrier for that long would make that account's *own* next journal
+write, and its own deletion, wait out a step nobody asked about. The cost is one
+short acquisition per tick dial instead of one per step.
 
 **Pool pressure.** The barrier borrows no connection from the application pool —
 waiting for it must not be able to exhaust the pool it would then need — but it

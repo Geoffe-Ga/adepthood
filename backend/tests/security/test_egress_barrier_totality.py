@@ -80,14 +80,12 @@ _Route = tuple[str, str]
 #: dials outside any request, so no route-table walk and no request-scoped guard
 #: can reach them; they are checked here with the routes because the property is
 #: the same one. ``tick_vault_passes`` is the vault pass tick (#3879): every
-#: durable run a recovery scan hands over, and every rung after it, is advanced
-#: there, which reaches the ladder by a different door than a request does --
-#: naming it separately is what keeps that door from being covered only by
-#: accident. The recovery scan itself no longer dials anything.
+#: step of a pass after a request's first (#3994), and every durable run a
+#: recovery scan hands over, is advanced there, which reaches the ladder by a
+#: different door than a request does -- naming it separately is what keeps that
+#: door from being covered only by accident. The recovery scan itself no longer
+#: dials anything.
 DETACHED_ENTRY_POINTS: Mapping[str, Site] = {
-    "the detached ontologization ladder": Site(
-        "services.creek_vault_pipeline", "_continue_ladder_body"
-    ),
     "the vault pass tick over durable pipeline runs": Site(
         "services.vault_pass_tick", "tick_vault_passes"
     ),
@@ -496,7 +494,7 @@ async def module_qualified(body: str) -> str:
 
 
 def _ordered_dial() -> object:
-    """Order this dial when a detached ladder asked for it, and otherwise not."""
+    """Order this dial when a tick's step asked for it, and otherwise not."""
     return None
 ''',
 }
@@ -595,8 +593,8 @@ def test_a_dial_reached_by_the_module_import_idiom_is_followed() -> None:
 def test_the_detached_indirection_is_no_barrier_on_a_request_path() -> None:
     """``_ordered_dial`` certifies nothing for a handler that runs in a request.
 
-    It returns a ``nullcontext`` unless the detached ladder installed its
-    ordering, which only ``_continue_ladder_body`` does. Credited on a request
+    It returns a ``nullcontext`` unless a tick's step installed its
+    ordering, which only the tick's ``_advance_one`` does. Credited on a request
     path it certified 48 paths at once: a handler could hand this account's whole
     corpus to Creek with no ``hold_account`` anywhere and be declared barriered.
     """

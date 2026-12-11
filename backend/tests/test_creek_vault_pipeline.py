@@ -23,7 +23,6 @@ import time
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Protocol
 from unittest.mock import AsyncMock
 
@@ -39,6 +38,7 @@ from domain.creek_vault import (
     CreekCapability,
     CreekCapabilityUnsupportedError,
     CreekVaultPayloadError,
+    CreekVaultPipelineClient,
     VaultClassificationMethod,
     VaultClassificationPass,
     VaultLinkStage,
@@ -54,40 +54,25 @@ from services import creek_vault_pipeline as pipeline
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services import creek_vault_pipeline_scope as pipeline_scope
 from services.creek_vault_client import (
-    _VAULT_TOTAL_DEADLINE_SECONDS as PRODUCTION_ADAPTER_DEADLINE_SECONDS,
-)
-from services.creek_vault_client import (
     CONTRACT_MINOR,
     HttpCreekVaultClient,
     LocalFallbackCreekVaultClient,
 )
-from services.creek_vault_pipeline import (
-    _BACKGROUND_STAGE_BUDGET_SECONDS as PRODUCTION_BACKGROUND_STAGE_BUDGET_SECONDS,
-)
-from services.creek_vault_pipeline import _BACKGROUND_TASKS as BACKGROUND_TASKS
-from services.creek_vault_pipeline import (
-    _DEEP_RUN_BUDGET_SECONDS as PRODUCTION_DEEP_RUN_BUDGET_SECONDS,
-)
-from services.creek_vault_pipeline import (
-    _JOURNAL_RUN_BUDGET_SECONDS as PRODUCTION_JOURNAL_BUDGET_SECONDS,
-)
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline import _commit_finished_run as commit_finished_run
 from services.creek_vault_pipeline import _PipelinePlan as PipelinePlan
-from services.creek_vault_pipeline import _reconcile_run as reconcile_run
-from services.creek_vault_pipeline import _RunResult as RunResult
 from services.creek_vault_pipeline import (
     _settle_despite_cancellation as settle_despite_cancellation,
 )
 from services.creek_vault_pipeline import _StageCounts as StageCounts
-from services.creek_vault_pipeline import _start_queued_run as start_queued_run
 from services.creek_vault_telemetry import (
     VaultTelemetryOutcome,
     reset_vault_telemetry_for_tests,
     vault_outcome_counts,
 )
 from services.privacy_suspension import VAULT_SEND_SUSPEND_ENV_VAR
-from tests.support.tick_vault import recover_on_ticks
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import recover_on_ticks, settle_on_ticks
 
 _VAULT_URL = "https://vault.example.test"
 _API_KEY = "test-key"  # pragma: allowlist secret
@@ -122,12 +107,6 @@ _EMBEDDINGS_STAGE_CLOCK_SECONDS = 0.01
 _EMBEDDINGS_HELD_CLOCKS = 5
 # How far beyond a budget a clock step lands, so the lapse is never a tie.
 _CLOCK_STEP_MARGIN_SECONDS = 1.0
-
-# How many journal budgets the adapter's whole-request deadline spans in
-# production, so a scaled-down test keeps the real relationship between them.
-_PRODUCTION_ADAPTER_DEADLINE_TO_JOURNAL_BUDGET = (
-    PRODUCTION_ADAPTER_DEADLINE_SECONDS / PRODUCTION_JOURNAL_BUDGET_SECONDS
-)
 
 
 def _example(capability: str, cell: str) -> dict[str, Any]:
@@ -188,8 +167,13 @@ class _Recorder:
 
     @property
     def paths(self) -> list[str]:
-        """The path of every request that reached the wire, in order."""
-        return [request.url.path for request in self.requests]
+        """The path of every pipeline request that reached the wire, in order.
+
+        Handshakes are left out: the tick handshakes before every step it takes.
+        """
+        return [
+            request.url.path for request in self.requests if request.url.path != _CAPABILITIES_PATH
+        ]
 
     @property
     def pipeline_bodies(self) -> list[Any]:
@@ -380,8 +364,13 @@ class _DurableJobRecorder:
 
     @property
     def paths(self) -> list[str]:
-        """The path of every request that reached the wire, in order."""
-        return [request.url.path for request in self.requests]
+        """The path of every pipeline request that reached the wire, in order.
+
+        Handshakes are left out: the tick handshakes before every step it takes.
+        """
+        return [
+            request.url.path for request in self.requests if request.url.path != _CAPABILITIES_PATH
+        ]
 
     @property
     def pipeline_bodies(self) -> list[Any]:
@@ -439,11 +428,6 @@ async def _rows(session: AsyncSession) -> list[VaultPipelineRun]:
     return list(result.scalars().all())
 
 
-async def _wait_for_background_pipeline() -> None:
-    """Wait for the deliberately short-backoff continuation used by a test."""
-    await pipeline.wait_for_vault_pipeline_tasks()
-
-
 async def _seed_owner(session: AsyncSession) -> None:
     """Insert ``_OWNER``'s account row into whichever database ``session`` holds."""
     session.add(
@@ -458,10 +442,10 @@ async def _seed_owner(session: AsyncSession) -> None:
 
 @pytest_asyncio.fixture(autouse=True)
 async def _owner_account_exists(db_session: AsyncSession) -> None:
-    """Give ``_OWNER`` a real row, because the detached ladder checks for one.
+    """Give ``_OWNER`` a real row, because the tick checks for one.
 
-    :func:`services.creek_vault_pipeline._continue_ladder_body` stands down when
-    the account it would climb for no longer exists -- that is the guarantee
+    :func:`services.vault_pass_tick._advance_one` stands down when the account
+    it would step for no longer exists -- that is the guarantee
     ``tests/test_account_egress_barrier_continuation.py`` pins. Every scenario
     here is about a *live* account's ladder, so the row it drives has to be
     there; without it these tests would exercise the stand-down path while
@@ -485,20 +469,16 @@ async def concurrent_session_factory(
     return concurrent_session_factory
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _isolate_background_pipeline_tasks() -> AsyncGenerator[None, None]:
-    """Give every test an empty in-process continuation registry.
-
-    The production registry is process-global by design. Pytest reuses that
-    process for many independent databases, so a task still unwinding after a
-    test must not suppress the next test's same-user continuation or touch its
-    successor's schema.
-    """
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
+async def _drive_to_rest(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    *,
+    user_id: int,
+    trigger: VaultPipelineTrigger,
+) -> None:
+    """Start a pass as its request does, then carry it as every worker's tick does (#3994)."""
+    await drive_vault_pipeline(session, client, user_id=user_id, trigger=trigger)
+    await settle_on_ticks(session, client)
 
 
 def _test_session_factory(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
@@ -510,10 +490,8 @@ def _test_session_factory(session: AsyncSession) -> async_sessionmaker[AsyncSess
 @pytest.mark.asyncio
 async def test_a_journal_write_converges_through_a_durable_llm_job(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A slow semantic pass lands its real counts, and a journal save climbs nothing after it."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -521,7 +499,7 @@ async def test_a_journal_write_converges_through_a_durable_llm_job(
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
     await http.aclose()
@@ -551,7 +529,6 @@ async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_mod
     The run lands ``failed`` with the closed reason, on its one admission: it
     is not re-admitted, its counts are not kept, and the operator is told.
     """
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(classification_method="rules")
@@ -559,10 +536,9 @@ async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_mod
         async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
             client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
             await client.handshake()
-            await drive_vault_pipeline(
+            await _drive_to_rest(
                 db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
             )
-            await _wait_for_background_pipeline()
 
     assert recorder.classification_submissions == 1
     assert recorder.pipeline_bodies == [{"method": "llm"}]
@@ -592,7 +568,6 @@ async def test_a_classification_job_with_no_model_is_final_and_climbs_nothing(
     No resubmit gives a vault a model, so the run is not re-admitted; and with
     no labels landed, no linker is sent.
     """
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(
@@ -601,10 +576,9 @@ async def test_a_classification_job_with_no_model_is_final_and_climbs_nothing(
     async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
-        await drive_vault_pipeline(
+        await _drive_to_rest(
             db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
         )
-        await _wait_for_background_pipeline()
 
     assert recorder.classification_submissions == 1
     assert recorder.pipeline_bodies == [{"method": "llm"}]
@@ -620,7 +594,6 @@ async def test_an_embeddings_job_with_no_model_is_final_and_holds_the_cluster_st
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The same code on the linker's durable job: failed once, and eddies and threads wait."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(
@@ -629,10 +602,9 @@ async def test_an_embeddings_job_with_no_model_is_final_and_holds_the_cluster_st
     async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
-        await drive_vault_pipeline(
+        await _drive_to_rest(
             db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
         )
-        await _wait_for_background_pipeline()
 
     assert recorder.pipeline_bodies == [{"method": "llm"}, {"method": "embeddings"}]
     rows = await _rows(db_session)
@@ -696,10 +668,9 @@ async def test_a_synchronous_keyword_sort_is_failed_for_want_of_a_model(
         async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
             client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
             await client.handshake()
-            await drive_vault_pipeline(
+            await _drive_to_rest(
                 db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
             )
-            await _wait_for_background_pipeline()
 
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome, row.failure_code) for row in rows] == [
@@ -714,9 +685,8 @@ async def test_a_synchronous_keyword_sort_is_failed_for_want_of_a_model(
 @pytest.mark.asyncio
 async def test_an_accepted_job_tolerates_a_transient_status_outage(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Foreground polling shares the retry behavior used after the request clock."""
+    """A status read the vault could not answer is read again on a later tick, not lost."""
 
     class _TransientStatusOutage(_DurableJobRecorder):
         def __init__(self) -> None:
@@ -731,22 +701,18 @@ async def test_an_accepted_job_tolerates_a_transient_status_outage(
                 return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
             return super()._status(job_id)
 
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    scheduled: list[object] = []
-    monkeypatch.setattr(pipeline, "_schedule_continuation", scheduled.append)
     recorder = _TransientStatusOutage()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
     await client.handshake()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
     await http.aclose()
 
     rows = await _rows(db_session)
     assert recorder.status_reads == 3
-    assert scheduled == []
     assert [(row.stage, row.outcome) for row in rows] == [
         ("classify", VaultPipelineOutcome.COMPLETED),
     ]
@@ -756,10 +722,8 @@ async def test_an_accepted_job_tolerates_a_transient_status_outage(
 @pytest.mark.asyncio
 async def test_a_document_import_prepares_embeddings_and_finishes_the_whole_ladder(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The deep trigger waits on both durable jobs before eddies and threads."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -767,7 +731,7 @@ async def test_a_document_import_prepares_embeddings_and_finishes_the_whole_ladd
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
     await http.aclose()
@@ -796,7 +760,6 @@ async def test_failed_admission_retries_without_waiting_for_another_write(
     """A transient admission failure schedules bounded retry and then continues."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001, raising=False)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001, raising=False)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder(reject_first_classification=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -804,10 +767,9 @@ async def test_failed_admission_retries_without_waiting_for_another_write(
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
-    await _wait_for_background_pipeline()
     await http.aclose()
 
     assert recorder.classification_submissions == 2
@@ -825,7 +787,6 @@ async def test_a_terminal_failed_job_is_readmitted_with_bounded_backoff(
     """A job-level failure retries the logical run instead of falsifying its counts."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -833,10 +794,9 @@ async def test_a_terminal_failed_job_is_readmitted_with_bounded_backoff(
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
-    await _wait_for_background_pipeline()
     await http.aclose()
 
     assert recorder.classification_submissions == 2
@@ -863,7 +823,6 @@ async def test_a_suspension_arriving_before_a_retry_ends_the_run_failed(
     """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     monkeypatch.delenv(VAULT_SEND_SUSPEND_ENV_VAR, raising=False)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
 
@@ -877,10 +836,9 @@ async def test_a_suspension_arriving_before_a_retry_ends_the_run_failed(
     await client.handshake()
     recorder.requests.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
-    await _wait_for_background_pipeline()
     await http.aclose()
 
     assert recorder.classification_submissions == 1
@@ -945,7 +903,6 @@ async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
     """A terminal status refusal consumes one bounded attempt, then converges."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(lose_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -953,10 +910,9 @@ async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
-    await _wait_for_background_pipeline()
     await http.aclose()
 
     assert recorder.classification_submissions == 2
@@ -967,168 +923,10 @@ async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
     assert rows[0].attempt_count == 2
 
 
-@pytest.mark.asyncio
-async def test_an_accepted_job_is_not_duplicated_when_its_commit_outlives_the_budget(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An accepted handle is made durable even when its commit crosses the clock.
-
-    The delayed commit is the one that records Creek's accepted job id. Holding
-    it past the journal budget reproduces the CI failure deterministically:
-    cancelling that commit loses the handle and makes recovery submit a second
-    classification job instead of polling the first one.
-    """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    recorder = _DurableJobRecorder()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as session:
-        real_commit = session.commit
-        commit_count = 0
-
-        async def _delay_the_accepted_job_commit() -> None:
-            nonlocal commit_count
-            commit_count += 1
-            if commit_count == 3:
-                await asyncio.sleep(0.02)
-            await real_commit()
-
-        monkeypatch.setattr(session, "commit", _delay_the_accepted_job_commit)
-        await drive_vault_pipeline(
-            session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
-        )
-
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert recorder.classification_submissions == 1
-    async with concurrent_session_factory() as session:
-        rows = await _rows(session)
-    assert [(row.stage, row.outcome) for row in rows] == [
-        ("classify", VaultPipelineOutcome.COMPLETED),
-    ]
-
-
-class _NeverTerminalRecorder(_DurableJobRecorder):
-    """A durable-job vault whose every admitted job stays running forever."""
-
-    def _status(self, job_id: str) -> httpx.Response:
-        """Keep every admitted job running forever."""
-        return httpx.Response(
-            200,
-            json={
-                "status": "ok",
-                "job_id": job_id,
-                "state": "running",
-                "result": None,
-            },
-        )
-
-
-@pytest.mark.asyncio
-async def test_a_job_that_never_finishes_releases_its_continuation_as_ambiguous(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A perpetually-running job cannot wedge the per-user stage slot forever.
-
-    The continuation deliberately overlaps its caller, so this test uses the
-    repository's file-backed concurrency database.  A second connection to an
-    in-memory SQLite URL has a different, empty database; under a loaded xdist
-    worker that made this assertion test the fixture rather than the pipeline.
-    """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_RECONCILIATION_BUDGET_SECONDS", 0.01)
-    recorder = _NeverTerminalRecorder()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as session:
-        await drive_vault_pipeline(
-            session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
-        )
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert recorder.classification_submissions == 1
-    async with concurrent_session_factory() as session:
-        rows = await _rows(session)
-    assert len(rows) == 1
-    assert rows[0].outcome == VaultPipelineOutcome.AMBIGUOUS
-    assert rows[0].attempt_count == 1
-    assert rows[0].job_id == recorder.CLASSIFICATION_JOB
-
-
 #: The polling ceiling the test below sets, and a liveness read held well past
 #: it, so the ceiling is certain to expire while that read is in flight.
 _SHORT_POLLING_CEILING_SECONDS = 0.01
 _LIVENESS_READ_OUTLASTING_THE_CEILING_SECONDS = 0.05
-
-
-@pytest.mark.asyncio
-async def test_the_polling_ceiling_never_cancels_the_detached_gates_liveness_read(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The clock that abandons a job never lands inside a database round trip (#3216).
-
-    The detached ladder orders every status poll behind a liveness read on a
-    gate session of its own, and that read sits inside the reconciliation
-    ceiling. A cancellation landing between SQLAlchemy's aiosqlite ``execute``
-    and its ``fetchall`` leaves the read's statement stepped and unfinalized on
-    a pooled connection -- a SHARED lock that the pool's reset-on-return
-    rollback does not release -- so the ladder's own ``AMBIGUOUS`` commit then
-    waited out the whole busy timeout and failed ``database is locked``. Holding
-    the read past the ceiling makes that landing certain instead of a race.
-    """
-    real_liveness_read = pipeline.account_is_live
-    cancelled_reads: list[int] = []
-
-    async def _liveness_read_outlasting_the_ceiling(session: AsyncSession, user_id: int) -> bool:
-        try:
-            await asyncio.sleep(_LIVENESS_READ_OUTLASTING_THE_CEILING_SECONDS)
-        except asyncio.CancelledError:
-            cancelled_reads.append(user_id)
-            raise
-        return await real_liveness_read(session, user_id)
-
-    monkeypatch.setattr(pipeline, "account_is_live", _liveness_read_outlasting_the_ceiling)
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(
-        pipeline, "_JOB_RECONCILIATION_BUDGET_SECONDS", _SHORT_POLLING_CEILING_SECONDS
-    )
-    recorder = _NeverTerminalRecorder()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-
-    async with concurrent_session_factory() as session:
-        await drive_vault_pipeline(
-            session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
-        )
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert cancelled_reads == []
-    async with concurrent_session_factory() as session:
-        rows = await _rows(session)
-    assert [(row.stage, row.outcome) for row in rows] == [
-        ("classify", VaultPipelineOutcome.AMBIGUOUS),
-    ]
 
 
 @pytest.mark.asyncio
@@ -1158,276 +956,10 @@ async def test_a_settling_read_outlives_every_cancellation_before_reraising() ->
 
 
 @pytest.mark.asyncio
-async def test_a_journal_clock_expires_without_abandoning_the_accepted_job(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The save returns on its clock while the same durable job finishes later.
-
-    Hold the terminal status until after the immediate read. This proves the
-    attempted row is observable while work continues without racing a 10ms
-    sleep against CI scheduling.
-    """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.01)
-    recorder = _DurableJobRecorder()
-    terminal_release = asyncio.Event()
-
-    async def _hold_terminal_status(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if (
-            request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
-            and response.json().get("state") == "succeeded"
-        ):
-            await terminal_release.wait()
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_hold_terminal_status))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as session:
-        await asyncio.wait_for(
-            drive_vault_pipeline(
-                session,
-                client,
-                user_id=_OWNER,
-                trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-            ),
-            timeout=1.0,
-        )
-    async with concurrent_session_factory() as session:
-        immediate = await _rows(session)
-    # The terminal response is still held above. Reaching this assertion proves
-    # the foreground clock released the save without relying on runner speed.
-    assert not terminal_release.is_set()
-    assert [(row.stage, row.outcome) for row in immediate] == [
-        ("classify", VaultPipelineOutcome.ATTEMPTED)
-    ]
-
-    terminal_release.set()
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    async with concurrent_session_factory() as session:
-        landed = await _rows(session)
-    assert [(row.stage, row.outcome) for row in landed] == [
-        ("classify", VaultPipelineOutcome.COMPLETED),
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_submit_the_vault_accepted_is_not_abandoned_when_the_budget_expires_during_it(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The stage clock never cancels a submit Creek may already have accepted (#2933).
-
-    Creek creates the job and only then answers, so a clock that cancels the
-    submit in between discards a handle that already exists. The continuation
-    then finds no ``job_id`` and pays for a second LLM classification of the
-    same content. The fake vault below accepts the job, then holds its ``202``
-    for several whole budgets, which puts the budget's expiry inside the
-    submit on every run. That ordering is deterministic: the budget timer is
-    armed before the request is sent and the hold starts only once it arrives.
-    """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", _SUBMIT_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    recorder = _DurableJobRecorder()
-    accepted = asyncio.Event()
-    terminal_release = asyncio.Event()
-
-    async def _accept_then_answer_late(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if request.url.path == _CLASSIFICATIONS_PATH:
-            accepted.set()
-            await asyncio.sleep(_SUBMIT_HELD_PAST_BUDGET_SECONDS)
-        elif (
-            request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
-            and response.json().get("state") == "succeeded"
-        ):
-            await terminal_release.wait()
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_accept_then_answer_late))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as session:
-        # Bounded because the terminal status is held: a foreground that waited
-        # for the job instead of honouring its clock would never return.
-        await asyncio.wait_for(
-            drive_vault_pipeline(
-                session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
-            ),
-            timeout=_CONCURRENT_RACE_SETTLE_SECONDS,
-        )
-    assert accepted.is_set()
-    async with concurrent_session_factory() as session:
-        immediate = await _rows(session)
-    # The terminal status is still held, so this is the foreground's own record:
-    # the accepted handle is durable and the clock still returned the save.
-    assert [(row.stage, row.outcome, row.job_id) for row in immediate] == [
-        ("classify", VaultPipelineOutcome.ATTEMPTED, recorder.CLASSIFICATION_JOB)
-    ]
-
-    terminal_release.set()
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert recorder.classification_submissions == 1
-    polled = {
-        request.url.path.removeprefix(_JOBS_PREFIX)
-        for request in recorder.requests
-        if request.url.path.startswith(_JOBS_PREFIX)
-    }
-    assert polled == {recorder.CLASSIFICATION_JOB}
-    async with concurrent_session_factory() as session:
-        landed = await _rows(session)
-    assert [(row.stage, row.outcome) for row in landed] == [
-        ("classify", VaultPipelineOutcome.COMPLETED),
-    ]
-    assert landed[0].attempt_count == 1
-
-
-class _SteppableClock:
-    """A ``time.monotonic`` the test can move forward, standing in for load.
-
-    Only the pipeline module's own ``time`` name is rebound to it, so the
-    stage deadlines it computes can be made to lapse at a chosen instant
-    instead of whenever a loaded machine happens to get there.
-    """
-
-    def __init__(self) -> None:
-        """Start level with the real monotonic clock."""
-        self._offset = 0.0
-
-    def monotonic(self) -> float:
-        """Return the real monotonic time plus every step taken so far."""
-        return time.monotonic() + self._offset
-
-    def advance_past(self, seconds: float) -> None:
-        """Move the clock beyond any deadline set up to ``seconds`` ago."""
-        self._offset += seconds + _CLOCK_STEP_MARGIN_SECONDS
-
-
-@pytest.mark.asyncio
-async def test_an_accepted_embedding_job_is_not_abandoned_when_the_budget_expires_during_it(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Embedding preparation is the other job-admitting submit, and keeps its handle too.
-
-    Every step is sequenced by the fake vault rather than by a wall-clock
-    ratio, so load cannot reorder it (#2943):
-
-    - accepting the classification steps the pipeline's monotonic clock past
-      the whole run budget, so the foreground always hands off at its first
-      rung and the embeddings submit is always made by the continuation;
-    - the classification's terminal status, which the continuation reads just
-      before it submits embeddings, narrows the background stage clock for
-      that next rung only;
-    - accepting the embeddings job then holds its answer for several of those
-      clocks on the event loop. The stage timer is armed before the submit is
-      sent, so the clock always expires inside the submit.
-
-    Cancelling the submit there would lose the job and make reconciliation
-    admit a second one. The classification's terminal status is held until the
-    foreground has returned, so its record can be read before the continuation
-    moves it.
-    """
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    clock = _SteppableClock()
-    monkeypatch.setattr(pipeline, "time", SimpleNamespace(monotonic=clock.monotonic))
-    embeddings_index = pipeline.LADDER.index(VaultPipelineStage.EMBEDDINGS)
-    assert pipeline.LADDER[embeddings_index - 1] is VaultPipelineStage.CLASSIFY
-    recorder = _DurableJobRecorder()
-    events: list[str] = []
-    embedding_accepted = asyncio.Event()
-    classification_release = asyncio.Event()
-
-    def _is_link(request: httpx.Request, stage: VaultLinkStage) -> bool:
-        return request.url.path == _LINKS_PATH and json.loads(request.content) == {
-            "method": stage.value
-        }
-
-    async def _sequence_the_ladder(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if request.url.path == _CLASSIFICATIONS_PATH:
-            events.append("classification accepted")
-            clock.advance_past(PRODUCTION_DEEP_RUN_BUDGET_SECONDS)
-        elif (
-            request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
-            and response.json().get("state") == "succeeded"
-        ):
-            await classification_release.wait()
-            monkeypatch.setattr(
-                pipeline, "_BACKGROUND_STAGE_BUDGET_SECONDS", _EMBEDDINGS_STAGE_CLOCK_SECONDS
-            )
-        elif _is_link(request, VaultLinkStage.EMBEDDINGS):
-            events.append("embeddings accepted")
-            embedding_accepted.set()
-            await asyncio.sleep(_EMBEDDINGS_STAGE_CLOCK_SECONDS * _EMBEDDINGS_HELD_CLOCKS)
-            monkeypatch.setattr(
-                pipeline,
-                "_BACKGROUND_STAGE_BUDGET_SECONDS",
-                PRODUCTION_BACKGROUND_STAGE_BUDGET_SECONDS,
-            )
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_sequence_the_ladder))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as session:
-        # Bounded because the classification's terminal status is held: a
-        # foreground that did not hand off would wait for it forever.
-        await asyncio.wait_for(
-            drive_vault_pipeline(
-                session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
-            ),
-            timeout=_CONCURRENT_RACE_SETTLE_SECONDS,
-        )
-    async with concurrent_session_factory() as session:
-        immediate = await _rows(session)
-    assert [(row.stage, row.outcome, row.job_id) for row in immediate] == [
-        ("classify", VaultPipelineOutcome.ATTEMPTED, recorder.CLASSIFICATION_JOB)
-    ]
-
-    classification_release.set()
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert embedding_accepted.is_set()
-    assert events == ["classification accepted", "embeddings accepted"]
-    assert recorder.bodies.count({"method": VaultLinkStage.EMBEDDINGS.value}) == 1
-    async with concurrent_session_factory() as session:
-        landed = await _rows(session)
-    embeddings = [row for row in landed if row.stage == VaultPipelineStage.EMBEDDINGS.value]
-    assert [(row.outcome, row.attempt_count, row.job_id) for row in embeddings] == [
-        (VaultPipelineOutcome.COMPLETED, 1, recorder.EMBEDDING_JOB)
-    ]
-
-
-@pytest.mark.asyncio
 async def test_an_accepted_job_resumes_after_the_adepthood_process_restarts(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Startup polls the persisted handle and finishes the trigger's successors."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1651,7 +1183,13 @@ async def test_two_stale_schedulers_race_real_inserts_then_follow_up_serially(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The partial index rejects overlap without losing the later scheduler."""
+    """The partial index rejects overlap without losing the later scheduler.
+
+    The later scheduler answers only once the winner's admission has opened its
+    socket, so the row it collides with has crossed the admission boundary and
+    its write needs a pass of its own. (A collision with a row still ``queued``
+    is coalesced into it instead: that snapshot has not been taken yet.)
+    """
     schedulers_arrived = 0
     both_schedulers_are_stale = asyncio.Event()
     creek_started = asyncio.Event()
@@ -1667,6 +1205,7 @@ async def test_two_stale_schedulers_race_real_inserts_then_follow_up_serially(
         schedulers_arrived += 1
         if schedulers_arrived == 2:
             both_schedulers_are_stale.set()
+            await creek_started.wait()
         await both_schedulers_are_stale.wait()
         return PipelinePlan(stages=(VaultPipelineStage.CLASSIFY,))
 
@@ -1715,7 +1254,8 @@ async def test_two_stale_schedulers_race_real_inserts_then_follow_up_serially(
         finally:
             release_creek.set()
             await asyncio.gather(*contenders)
-    await _wait_for_background_pipeline()
+    async with concurrent_session_factory() as settling:
+        await settle_on_ticks(settling, client)
     await http.aclose()
 
     assert len(losers) == 1
@@ -1780,50 +1320,23 @@ async def test_the_partial_unique_index_rejects_a_stale_duplicate_and_rolls_back
 @pytest.mark.asyncio
 async def test_an_import_joins_a_journal_classification_without_losing_its_deep_stages(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A deeper joined trigger follows the missed snapshot before deep stages."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    status_started = asyncio.Event()
-    release_status = asyncio.Event()
     recorder = _DurableJobRecorder()
-
-    async def _hold_first_status(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if (
-            request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
-            and response.json().get("state") == "running"
-        ):
-            status_started.set()
-            await release_status.wait()
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_hold_first_status))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
     await client.handshake()
     recorder.requests.clear()
     recorder.bodies.clear()
-    factory = _test_session_factory(db_session)
 
-    async with factory() as journal_session, factory() as import_session:
-        journal = asyncio.create_task(
-            drive_vault_pipeline(
-                journal_session,
-                client,
-                user_id=_OWNER,
-                trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-            )
-        )
-        await status_started.wait()
-        await drive_vault_pipeline(
-            import_session,
-            client,
-            user_id=_OWNER,
-            trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
-        )
-        release_status.set()
-        await journal
-    await _wait_for_background_pipeline()
+    # The first pass's classification is admitted and left due; the second
+    # occasion arrives while its job is still going, as it would between ticks.
+    await drive_vault_pipeline(
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
+    )
+    await _drive_to_rest(
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+    )
     await http.aclose()
 
     assert recorder.classification_submissions == 2
@@ -1851,50 +1364,23 @@ async def test_an_import_joins_a_journal_classification_without_losing_its_deep_
 @pytest.mark.asyncio
 async def test_a_journal_write_joining_an_import_preserves_the_import_ladder(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A weaker joined trigger cannot replace the active import's deep scope."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    status_started = asyncio.Event()
-    release_status = asyncio.Event()
     recorder = _DurableJobRecorder()
-
-    async def _hold_first_status(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if (
-            request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}"
-            and response.json().get("state") == "running"
-        ):
-            status_started.set()
-            await release_status.wait()
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_hold_first_status))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
     await client.handshake()
     recorder.requests.clear()
     recorder.bodies.clear()
-    factory = _test_session_factory(db_session)
 
-    async with factory() as import_session, factory() as journal_session:
-        imported = asyncio.create_task(
-            drive_vault_pipeline(
-                import_session,
-                client,
-                user_id=_OWNER,
-                trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
-            )
-        )
-        await status_started.wait()
-        await drive_vault_pipeline(
-            journal_session,
-            client,
-            user_id=_OWNER,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        )
-        release_status.set()
-        await imported
-    await _wait_for_background_pipeline()
+    # The first pass's classification is admitted and left due; the second
+    # occasion arrives while its job is still going, as it would between ticks.
+    await drive_vault_pipeline(
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
+    )
+    await _drive_to_rest(
+        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
+    )
     await http.aclose()
 
     assert recorder.classification_submissions == 2
@@ -1985,7 +1471,7 @@ async def test_a_write_after_the_active_snapshot_gets_one_serial_follow_up(
         )
         release_first_snapshot.set()
         await first
-    await _wait_for_background_pipeline()
+    await settle_on_ticks(db_session, client)
     await http.aclose()
 
     assert classification_submissions == 2
@@ -2003,7 +1489,6 @@ async def test_a_joined_write_follow_up_survives_process_restart(
     """Startup completes the old job, its promised pass, then the deeper ladder."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -2059,7 +1544,6 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
     """Recovery derives the ladder from the strongest scope in the chain."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -2152,85 +1636,11 @@ async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
 
 
 @pytest.mark.asyncio
-async def test_a_joined_follow_up_survives_lost_status_and_background_cancellation(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The persisted promise survives both request and continuation lifetimes."""
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    recorder = _DurableJobRecorder()
-    background_status_waiting = asyncio.Event()
-    release_status = asyncio.Event()
-
-    async def _lose_status_answers(request: httpx.Request) -> httpx.Response:
-        response = recorder(request)
-        if request.url.path == f"{_JOBS_PREFIX}{recorder.CLASSIFICATION_JOB}":
-            current = asyncio.current_task()
-            if current is not None and current in BACKGROUND_TASKS.values():
-                background_status_waiting.set()
-            await release_status.wait()
-        return response
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_lose_status_answers))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async with concurrent_session_factory() as first_session:
-        await drive_vault_pipeline(
-            first_session,
-            client,
-            user_id=_OWNER,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        )
-    await asyncio.wait_for(
-        background_status_waiting.wait(),
-        _CONCURRENT_RACE_SETTLE_SECONDS,
-    )
-    async with concurrent_session_factory() as joined_session:
-        await drive_vault_pipeline(
-            joined_session,
-            client,
-            user_id=_OWNER,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        )
-    await pipeline.close_vault_pipeline_tasks()
-
-    async with concurrent_session_factory() as checking:
-        interrupted = await _rows(checking)
-    assert len(interrupted) == 1
-    assert interrupted[0].outcome == VaultPipelineOutcome.ATTEMPTED.value
-    assert interrupted[0].follow_up_trigger == VaultPipelineTrigger.JOURNAL_WRITE.value
-
-    release_status.set()
-
-    async def _resolve(_session: AsyncSession, user_id: int) -> HttpCreekVaultClient:
-        assert user_id == _OWNER
-        return client
-
-    await recover_on_ticks(concurrent_session_factory, _resolve)
-    await http.aclose()
-
-    assert recorder.classification_submissions == 2
-    async with concurrent_session_factory() as checking:
-        landed = await _rows(checking)
-    assert [(row.stage, row.outcome) for row in landed] == [
-        (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
-        (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED),
-    ]
-
-
-@pytest.mark.asyncio
 async def test_a_write_joins_a_queued_follow_up_before_it_opens_a_socket(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pre-admission writes coalesce into the queued pass rather than chaining."""
+    """A pre-admission write coalesces into the queued pass, which it then admits, unchained."""
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _Recorder()
@@ -2261,98 +1671,12 @@ async def test_a_write_joins_a_queued_follow_up_before_it_opens_a_socket(
     await http.aclose()
 
     rows = await _rows(db_session)
-    assert recorder.requests == []
-    assert len(rows) == 1
-    assert rows[0].outcome == VaultPipelineOutcome.QUEUED.value
+    assert recorder.paths == [_CLASSIFICATIONS_PATH]
+    assert [row.stage for row in rows].count(VaultPipelineStage.CLASSIFY) == 1
+    assert rows[0].id == queued.id
+    assert rows[0].outcome == VaultPipelineOutcome.COMPLETED.value
     assert rows[0].trigger == VaultPipelineTrigger.DOCUMENT_IMPORT.value
     assert rows[0].follow_up_trigger is None
-
-
-@pytest.mark.asyncio
-async def test_only_one_recovery_worker_admits_the_same_queued_follow_up(
-    concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A duplicate recovery owner loses an atomic queue transition before I/O."""
-    queued = VaultPipelineRun(
-        user_id=_OWNER,
-        stage=VaultPipelineStage.CLASSIFY.value,
-        trigger=VaultPipelineTrigger.JOURNAL_WRITE.value,
-        outcome=VaultPipelineOutcome.QUEUED.value,
-        attempt_count=0,
-        fragments_seen=0,
-        fragments_touched=0,
-        fragments_lost=0,
-    )
-    async with concurrent_session_factory() as session:
-        session.add(queued)
-        await session.commit()
-        assert queued.id is not None
-        run_id = queued.id
-
-    both_loaded = asyncio.Event()
-    loaded = 0
-    original_start = start_queued_run
-
-    async def _start_after_both_loaded(
-        session: AsyncSession,
-        client: HttpCreekVaultClient,
-        run: VaultPipelineRun,
-        stage: VaultPipelineStage,
-    ) -> RunResult | None:
-        nonlocal loaded
-        loaded += 1
-        if loaded == 2:
-            both_loaded.set()
-        await both_loaded.wait()
-        return await original_start(session, client, run, stage)
-
-    monkeypatch.setattr(pipeline, "_start_queued_run", _start_after_both_loaded)
-    classification_started = asyncio.Event()
-    release_classification = asyncio.Event()
-    submissions = 0
-    recorder = _Recorder()
-
-    async def _hold_classification(request: httpx.Request) -> httpx.Response:
-        nonlocal submissions
-        if request.url.path == _CLASSIFICATIONS_PATH:
-            submissions += 1
-            classification_started.set()
-            await release_classification.wait()
-        return recorder(request)
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(_hold_classification))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-    recorder.requests.clear()
-    recorder.bodies.clear()
-
-    async def _recover() -> VaultPipelineOutcome | None:
-        async with concurrent_session_factory() as session:
-            return await reconcile_run(
-                session,
-                client,
-                run_id,
-                VaultPipelineStage.CLASSIFY,
-            )
-
-    contenders = (asyncio.create_task(_recover()), asyncio.create_task(_recover()))
-    try:
-        await asyncio.wait_for(classification_started.wait(), _CONCURRENT_RACE_SETTLE_SECONDS)
-        done, _pending = await asyncio.wait(
-            contenders,
-            timeout=_CONCURRENT_RACE_SETTLE_SECONDS,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        assert len(done) == 1
-        assert submissions == 1
-    finally:
-        release_classification.set()
-        outcomes = await asyncio.gather(*contenders, return_exceptions=True)
-        await http.aclose()
-
-    assert outcomes.count(None) == 1
-    assert outcomes.count(VaultPipelineOutcome.COMPLETED) == 1
 
 
 @pytest.mark.asyncio
@@ -2423,7 +1747,7 @@ async def test_an_import_runs_the_published_classify_then_link_ladder_on_its_own
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session,
         client,
         user_id=_OWNER,
@@ -2449,11 +1773,14 @@ async def test_an_import_runs_the_published_classify_then_link_ladder_on_its_own
     for body in recorder.pipeline_bodies[1:]:
         link_schema.validate(body)
 
-    for request in recorder.requests:
+    pipeline_requests = [
+        request for request in recorder.requests if request.url.path != _CAPABILITIES_PATH
+    ]
+    for request in pipeline_requests:
         assert request.headers["X-Creek-Contract-Version"] == CONTRACT_MINOR
         assert request.headers["X-Creek-Tier-Ceiling"] == "personal"
 
-    budgets = [request.extensions["timeout"]["read"] for request in recorder.requests]
+    budgets = [request.extensions["timeout"]["read"] for request in pipeline_requests]
     assert budgets[2] > _ORDINARY_READ_BUDGET_SECONDS
     assert budgets[3] > _ORDINARY_READ_BUDGET_SECONDS
 
@@ -2486,7 +1813,7 @@ async def test_a_journal_save_never_reaches_an_embedding_stage(
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2521,7 +1848,7 @@ async def test_a_vault_that_never_advertised_pipeline_is_never_dialled(
     await client.handshake()
     recorder.requests.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -2534,7 +1861,7 @@ async def test_a_vault_less_user_makes_no_extra_call_and_writes_no_row(
     db_session: AsyncSession,
 ) -> None:
     """The local fallback answers the gate without a socket or a row."""
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session,
         LocalFallbackCreekVaultClient(),
         user_id=_OWNER,
@@ -2586,11 +1913,11 @@ async def test_a_second_write_inside_the_debounce_window_opens_no_socket(
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
     first = len(recorder.requests)
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2608,10 +1935,10 @@ async def test_the_debounce_is_per_user(
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER + 1, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2633,10 +1960,9 @@ async def test_a_link_stage_never_runs_before_a_classification_landed(
     recorder = _Recorder(classification=refusal)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
-    await _wait_for_background_pipeline()
 
     assert recorder.paths == [_CLASSIFICATIONS_PATH] * 3
     rows = await _rows(db_session)
@@ -2664,10 +1990,9 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
     recorder = _Recorder(link=_fail_eddies)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
-    await _wait_for_background_pipeline()
 
     assert recorder.pipeline_bodies == [
         {"method": "llm"},
@@ -2710,15 +2035,14 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
     recorder = _Recorder(link=_fail_eddies)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
-    await _wait_for_background_pipeline()
     await _age_rows(db_session, only={VaultPipelineStage.CLASSIFY})
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -2747,7 +2071,7 @@ async def test_an_incomplete_classification_is_not_a_failure(
     recorder = _Recorder(classification=httpx.Response(200, json=body))
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2768,7 +2092,7 @@ async def test_zero_privacy_tiers_assigned_is_the_expected_answer(
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2792,7 +2116,7 @@ async def test_oversized_discarded_is_recorded_as_the_data_loss_it_is(
     recorder = _Recorder(link=_lossy)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -2814,7 +2138,7 @@ async def test_a_classification_missing_a_required_field_is_a_payload_error(
     recorder = _Recorder(classification=httpx.Response(200, json=body))
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2841,7 +2165,7 @@ async def test_a_stage_refused_by_the_operator_suspension_is_failed_not_ambiguou
     monkeypatch.setenv(VAULT_SEND_SUSPEND_ENV_VAR, "true")
 
     with caplog.at_level("INFO"):
-        await drive_vault_pipeline(
+        await _drive_to_rest(
             db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
         )
 
@@ -2867,7 +2191,7 @@ async def test_a_boolean_in_a_count_field_is_a_payload_error(
     recorder = _Recorder(classification=httpx.Response(200, json=body))
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2886,7 +2210,7 @@ async def test_a_wider_echoed_ceiling_than_adepthood_accepts_is_refused(
     recorder = _Recorder(classification=httpx.Response(200, json=body))
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2908,7 +2232,7 @@ async def test_a_link_response_echoing_another_stage_is_refused(
     recorder = _Recorder(link=_eddies_echo_threads)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -2955,7 +2279,7 @@ async def test_no_pipeline_request_can_spell_retier(
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -2980,31 +2304,6 @@ def test_every_link_stage_has_a_wire_spelling_and_classification_has_none() -> N
 
 
 @pytest.mark.asyncio
-async def test_no_stage_starts_once_the_run_budget_is_spent(
-    db_session: AsyncSession,
-    http_clients: Callable[[_Recorder], httpx.AsyncClient],
-    handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Don't start what won't finish: a spent budget opens no socket at all.
-
-    The rule that bounds what one document import may cost. With the whole
-    budget already gone, the ladder must decline to begin rather than start a
-    stage it cannot afford and let the request run over.
-    """
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.0)
-    recorder = _Recorder()
-    client = await handshaken(recorder, http_clients(recorder))
-
-    await drive_vault_pipeline(
-        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
-    )
-
-    assert recorder.requests == []
-    assert await _rows(db_session) == []
-
-
-@pytest.mark.asyncio
 async def test_a_vault_whose_classification_keeps_failing_never_clusters_unlabelled_text(
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
@@ -3021,13 +2320,13 @@ async def test_a_vault_whose_classification_keeps_failing_never_clusters_unlabel
     recorder = _Recorder(classification=refusal)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
     recorder.requests.clear()
     recorder.bodies.clear()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -3051,7 +2350,7 @@ async def test_a_database_that_will_not_record_the_pass_costs_the_caller_nothing
 
     monkeypatch.setattr(db_session, "commit", _refuse)
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
 
@@ -3099,7 +2398,7 @@ async def test_a_busy_journal_does_not_reopen_the_clustering_window(
         )
     await db_session.commit()
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
@@ -3136,49 +2435,12 @@ async def test_no_database_connection_is_held_across_a_vault_round_trip(
     recorder = _Watching()
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
     assert in_transaction, "no pipeline call was observed"
     assert not any(in_transaction)
-
-
-@pytest.mark.asyncio
-async def test_an_import_cuts_a_trickling_clustering_rung_at_its_own_budget(
-    db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A synchronous cold-embedding rung stays under the deep run's clock (#2933).
-
-    Eddies has no durable handle, so nothing is lost by cutting it, and its
-    adapter deadline is the long cold-embedding one. Were the stage clock lifted
-    from every submit rather than only from the job-admitting ones, a document
-    import would wait out that whole deadline in the foreground.
-    """
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.3)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
-    slow = _SlowRecorder(delay=_TRICKLE_SECONDS, slow_link=VaultLinkStage.EDDIES.value)
-    http = httpx.AsyncClient(transport=httpx.MockTransport(slow))
-    client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
-    await client.handshake()
-
-    started = time.monotonic()
-    await drive_vault_pipeline(
-        db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
-    )
-    elapsed = time.monotonic() - started
-    await _wait_for_background_pipeline()
-    await http.aclose()
-
-    assert elapsed < _CUT_RUN_CEILING_SECONDS
-    assert any(
-        request.url.path == _LINKS_PATH
-        and json.loads(request.content)["method"] == VaultLinkStage.EDDIES.value
-        for request in slow.requests
-    )
 
 
 @pytest.mark.asyncio
@@ -3193,8 +2455,6 @@ async def test_a_trickling_job_submit_is_bounded_by_the_adapter_deadline(
     adapter's whole-request deadline, lowered here only after the handshake,
     which it also governs.
     """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.2)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
     slow = _SlowRecorder(delay=_TRICKLE_SECONDS)
     http = httpx.AsyncClient(transport=httpx.MockTransport(slow))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -3202,7 +2462,7 @@ async def test_a_trickling_job_submit_is_bounded_by_the_adapter_deadline(
     monkeypatch.setattr(creek_vault_client, "_VAULT_TOTAL_DEADLINE_SECONDS", 0.2)
 
     started = time.monotonic()
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
     )
     elapsed = time.monotonic() - started
@@ -3237,10 +2497,9 @@ async def test_a_failing_cluster_rung_does_not_starve_the_one_behind_it(
     recorder = _Recorder(link=_fail_eddies)
     client = await handshaken(recorder, http_clients(recorder))
 
-    await drive_vault_pipeline(
+    await _drive_to_rest(
         db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT
     )
-    await _wait_for_background_pipeline()
 
     assert {body["method"] for body in recorder.pipeline_bodies} == {
         "llm",

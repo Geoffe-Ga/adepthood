@@ -140,15 +140,10 @@ async def _owner(db_session: AsyncSession) -> None:
 
 @pytest_asyncio.fixture(autouse=True)
 async def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[None, None]:
-    """Poll and cool down on a zero delay, with an empty continuation registry."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _NO_WAIT)
+    """Poll and cool down on a zero delay."""
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _NO_WAIT)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _NO_WAIT)
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
+    yield
 
 
 async def _admitted_run(db_session: AsyncSession) -> int:

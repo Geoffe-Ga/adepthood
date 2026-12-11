@@ -4,20 +4,22 @@ The 2026-11-29 incident: a whole-corpus LLM classification ran a 1 GB managed
 vault out of memory. The kernel killed the vault's process mid-pass at 17:41:49Z,
 Fly restarted it, and Creek rewrote the orphaned job ``failed``
 (``failure_reason: worker_lost``, ``failure_code: null`` on the wire). The
-continuation's one-second transient retry resubmitted the same whole-corpus pass
+pass's one-second transient retry resubmitted the same whole-corpus pass
 to the restarted, still-starved vault at 17:42:42Z, and that pass was itself
 trending to OOM.
 
 Pinned here: a job that was admitted and then came back failed with no reason
 waits out a cooldown measured in minutes before the same pass is admitted again.
 The cooldown doubles and is capped. A ``busy`` failure keeps the short retry.
+The tick waits it out as the row's next check (#3994), so a test reads it off
+the tick's clock rather than sleeping it.
 """
 
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import Final
@@ -32,13 +34,17 @@ from sqlmodel import col, select
 from domain.creek_vault import VaultPipelineStage
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
+from services import vault_pass_step
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 
 # Bound by import rather than reached by attribute access, as the neighbouring
 # retry suites bind ``_MAX_STAGE_ATTEMPTS``: the schedule is the unit under test.
 from services.creek_vault_pipeline import _retry_delay_seconds as retry_delay_seconds
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -47,9 +53,8 @@ _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
 _OWNER: Final = 1
 _CLASSIFICATIONS: Final = "/v1/classifications"
 _JOBS: Final = "/v1/jobs/"
-_FAST: Final = 0.001
-#: A cooldown long enough to measure against the fast retry, short enough to wait out.
-_TEST_COOLDOWN: Final = 0.25
+#: The cooldown before a lost job's first resubmit, off the real schedule.
+_FIRST_COOLDOWN: Final = timedelta(seconds=retry_delay_seconds(1, lost=True))
 
 
 def _capabilities() -> dict[str, object]:
@@ -103,7 +108,7 @@ class _RestartingVault:
 
     def _admit(self) -> httpx.Response:
         """Admit one pass as its own job, losing the first ``lost`` of them."""
-        self.admitted_at.append(time.monotonic())
+        self.admitted_at.append(len(self.admitted_at))
         job_id = str(UUID(int=len(self.admitted_at)))
         if len(self._lost_jobs) < self._lost:
             self._lost_jobs.add(job_id)
@@ -120,36 +125,25 @@ class _RestartingVault:
         return httpx.Response(HTTPStatus.OK, json={**failed, "failure_code": self._failure_code})
 
 
-@pytest.fixture
-def _clocks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fast polls and transient retries, and a cooldown a test can tell apart from them.
-
-    Not autouse: the schedule tests read the real constants.
-    """
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _TEST_COOLDOWN)
-
-
 @pytest_asyncio.fixture
 async def _owner(db_session: AsyncSession) -> AsyncIterator[None]:
-    """The account the ladder climbs for, with an empty continuation registry around it."""
+    """The account the ladder climbs for."""
     db_session.add(User(id=_OWNER, email="lost-owner@example.com", password_hash=_UNUSED_HASH))
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
     yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
-async def _drive(session: AsyncSession, vault: _RestartingVault) -> None:
-    """One pass and the continuation it leaves running, to the end."""
+async def _drive(session: AsyncSession, vault: _RestartingVault) -> timedelta:
+    """One pass, carried to the end by ticks; how far the tick's clock had to move."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
+        started = datetime.now(UTC)
         await drive_vault_pipeline(
             session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.ON_DEMAND
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        ended = await settle_on_ticks(session, client, now=started)
+    return ended - started
 
 
 async def _classify_outcomes(session: AsyncSession) -> list[tuple[str, int]]:
@@ -192,13 +186,13 @@ def delays_asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
         asked.append((attempt_count, lost))
         return real(attempt_count, lost=lost)
 
-    monkeypatch.setattr(pipeline, "_retry_delay_seconds", _recording)
+    monkeypatch.setattr(vault_pass_step, "_retry_delay_seconds", _recording)
     return asked
 
 
-@pytest.mark.usefixtures("_clocks", "_owner")
+@pytest.mark.usefixtures("_owner")
 class TestALostJobIsNotReadmittedAtOnce:
-    """Driven through the real adapter and the real continuation."""
+    """Driven through the real adapter and the real tick."""
 
     @pytest.mark.asyncio
     async def test_the_resubmit_waits_out_the_cooldown(
@@ -206,10 +200,10 @@ class TestALostJobIsNotReadmittedAtOnce:
     ) -> None:
         """The same pass goes back only after the cooldown, then lands."""
         vault = _RestartingVault(lost=1)
-        await _drive(db_session, vault)
-        first, second = vault.admitted_at
+        waited = await _drive(db_session, vault)
+        assert len(vault.admitted_at) == 2
         assert delays_asked == [(1, True)]
-        assert second - first >= _TEST_COOLDOWN
+        assert waited >= _FIRST_COOLDOWN
         assert await _classify_outcomes(db_session) == [("completed", 2)]
 
     @pytest.mark.asyncio
@@ -218,6 +212,7 @@ class TestALostJobIsNotReadmittedAtOnce:
     ) -> None:
         """``busy`` names its cause, so its resubmit takes the short retry."""
         vault = _RestartingVault(lost=1, failure_code="busy")
-        await _drive(db_session, vault)
+        waited = await _drive(db_session, vault)
         assert len(vault.admitted_at) == 2
+        assert waited < _FIRST_COOLDOWN
         assert delays_asked == [(1, False)]

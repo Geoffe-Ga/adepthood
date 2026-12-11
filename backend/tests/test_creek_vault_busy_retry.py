@@ -55,7 +55,9 @@ from services import creek_vault_pipeline as pipeline
 from services import journal_encryption
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import _MAX_STAGE_ATTEMPTS as MAX_STAGE_ATTEMPTS
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_pipeline_results import (
     StageCounts,
     lands_polled_job,
@@ -64,6 +66,8 @@ from services.creek_vault_pipeline_results import (
 from services.user_vault_config import store_vault_config
 from services.vault_classification_key import forget_if_rejected
 from services.vault_classification_status import classification_status
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -234,7 +238,6 @@ class _BusyReadingClient(HttpCreekVaultClient):
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so the whole bounded retry runs inside the test."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
@@ -250,12 +253,10 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest_asyncio.fixture
 async def _owner(db_session: AsyncSession) -> AsyncIterator[None]:
-    """The account the ladder climbs for, and an empty continuation registry around it."""
+    """The account the ladder climbs for, ."""
     db_session.add(User(id=_OWNER, email="busy-owner@example.com", password_hash=_UNUSED_HASH))
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
     yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
 async def _drive(
@@ -265,7 +266,7 @@ async def _drive(
     over_the_wire: bool = False,
     served_code: VaultJobFailureCode = VaultJobFailureCode.BUSY,
 ) -> None:
-    """One journal write's pass, and the continuation it leaves running, to the end.
+    """One journal write's pass, carried to the end by ticks.
 
     ``over_the_wire`` drives the unmodified adapter, so each busy job is read
     from what the poll's own negotiated minor was served. Otherwise each scripted
@@ -281,7 +282,7 @@ async def _drive(
         await drive_vault_pipeline(
             session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
 
 
 async def _classify_rows(session: AsyncSession) -> list[tuple[str, str | None, int]]:

@@ -9,9 +9,9 @@ nothing that matters: the next tick, in any worker, carries on from the rows.
 
 **Claims.** Each row is taken by the existing compare-and-set lease, extended by
 ``next_check_at <= now``, under a fresh token per step, and released when the
-step ends. A row a live in-process continuation is driving has a fresh,
-heartbeated claim and is never touched; until that continuation is retired
-(#3994) both owners exist, and the lease is what keeps them apart. Two workers
+step ends. A row another step holds -- another worker's, or the first step
+the request that started the pass takes (:mod:`services.vault_pass_start`) --
+has a fresh claim and is never touched, and no row is held between steps. Two workers
 ticking at once never advance one row twice, and the orchestrator's own
 account fence and refresh-before-send keep either from submitting a stage
 twice.
@@ -23,8 +23,8 @@ only when it is free, so a claim is never held while it waits its turn. The
 loop runs its ticks one after another: a tick still running when the next is
 due is not doubled up, its successor simply starts when it ends.
 
-Every step runs keyless, exactly as a continuation resumed after a restart
-does: a writer's relayed key ends with their request and is never persisted.
+Every step the tick takes runs keyless: a writer's relayed key rides only on
+the request that started the pass, and is never persisted.
 """
 
 from __future__ import annotations
