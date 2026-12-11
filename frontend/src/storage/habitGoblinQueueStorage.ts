@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { v4 as uuidv4 } from 'uuid';
 
+import { publishHabitGoblinQueueChange } from './habitGoblinQueueEvents';
 import { getJsonArray, getJsonArrayForUpdate } from './jsonStore';
 import { serialize } from './serializedWrite';
 import {
@@ -121,6 +122,7 @@ export async function enqueueHabitGoblinMutation(
     if (!isHabitGoblinQueueScopeCurrent(scope)) throw new HabitGoblinQueueUnavailableError();
     await AsyncStorage.setItem(scope.key, JSON.stringify(queued));
   });
+  publishHabitGoblinQueueChange({ reason: 'enqueue', authoritativeChanged: false });
   return operation;
 }
 
@@ -152,4 +154,5 @@ export async function removeHabitGoblinQueueOperations(
 export async function clearHabitGoblinQueue(): Promise<void> {
   const key = queueKey();
   await serialize(key, () => AsyncStorage.removeItem(key));
+  publishHabitGoblinQueueChange({ reason: 'clear', authoritativeChanged: false });
 }

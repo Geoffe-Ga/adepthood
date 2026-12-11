@@ -7,6 +7,7 @@ import {
   isAuthScopeCurrent,
   type AuthScope,
 } from '@/api/sessionToken';
+import { publishHabitGoblinQueueChange } from '@/storage/habitGoblinQueueEvents';
 import {
   captureHabitGoblinQueueScope,
   isHabitGoblinQueueScopeCurrent,
@@ -157,6 +158,12 @@ function isDrainScopeCurrent(queueScope: HabitGoblinQueueScope, authScope: AuthS
   return isHabitGoblinQueueScopeCurrent(queueScope) && isAuthScopeCurrent(authScope);
 }
 
+function publishAcceptedReplay(sent: number): void {
+  if (sent > 0) {
+    publishHabitGoblinQueueChange({ reason: 'replay', authoritativeChanged: true });
+  }
+}
+
 /**
  * Replay one owner's queue in FIFO order.
  *
@@ -165,10 +172,10 @@ function isDrainScopeCurrent(queueScope: HabitGoblinQueueScope, authScope: AuthS
  * logout/account change prevents successful responses from deleting queued
  * work that belongs to the ended session.
  */
-export async function drainHabitGoblinQueue(
+async function drainHabitGoblinQueuePass(
   send: HabitGoblinQueueSender = sendQueuedMutation,
+  queueScope: HabitGoblinQueueScope = captureHabitGoblinQueueScope(),
 ): Promise<HabitGoblinQueueDrainResult> {
-  const queueScope = captureHabitGoblinQueueScope();
   const authScope = captureAuthScope();
   const token = captureSessionToken();
   const queue = await loadHabitGoblinQueue(queueScope);
@@ -187,22 +194,51 @@ export async function drainHabitGoblinQueue(
     );
     if (attempt.kind === 'blocked') break;
     if (attempt.kind === 'rejected') {
-      return {
+      const result = {
         sent,
         remaining: (await loadHabitGoblinQueue(queueScope)).length,
         rejected: { operationId: operation.operation_id, status: attempt.status },
       };
+      publishAcceptedReplay(sent);
+      return result;
     }
     sent += 1;
   }
   if (!isHabitGoblinQueueScopeCurrent(queueScope)) {
     return { sent, remaining: queue.length - sent };
   }
-  return { sent, remaining: (await loadHabitGoblinQueue(queueScope)).length };
+  const result = { sent, remaining: (await loadHabitGoblinQueue(queueScope)).length };
+  publishAcceptedReplay(sent);
+  return result;
+}
+
+const activeDefaultDrains = new Map<string, Promise<HabitGoblinQueueDrainResult>>();
+
+function drainScopeKey(scope: HabitGoblinQueueScope): string {
+  return `${scope.key}:${scope.generation}`;
+}
+
+/** Coalesce UI-triggered replay so enqueue invalidation cannot double-send a write. */
+export async function drainHabitGoblinQueue(
+  send: HabitGoblinQueueSender = sendQueuedMutation,
+): Promise<HabitGoblinQueueDrainResult> {
+  if (send !== sendQueuedMutation) return drainHabitGoblinQueuePass(send);
+  const scope = captureHabitGoblinQueueScope();
+  const key = drainScopeKey(scope);
+  const active = activeDefaultDrains.get(key);
+  if (active !== undefined) return active;
+  const drain = drainHabitGoblinQueuePass(sendQueuedMutation, scope);
+  activeDefaultDrains.set(key, drain);
+  try {
+    return await drain;
+  } finally {
+    if (activeDefaultDrains.get(key) === drain) activeDefaultDrains.delete(key);
+  }
 }
 
 /** Remove one explicitly rejected attempt without touching newer queued work. */
 export async function discardRejectedHabitGoblinOperation(operationId: string): Promise<void> {
   const queueScope = captureHabitGoblinQueueScope();
   await removeHabitGoblinQueueOperations([operationId], queueScope);
+  publishHabitGoblinQueueChange({ reason: 'discard', authoritativeChanged: false });
 }

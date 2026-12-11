@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { subscribeHabitGoblinQueueChanges } from '../habitGoblinQueueEvents';
 import {
   clearHabitGoblinQueue,
   enqueueHabitGoblinMutation,
@@ -17,6 +18,21 @@ beforeEach(async () => {
 });
 
 describe('Habit Goblin offline queue storage', () => {
+  it('publishes only after an enqueue is durably stored', async () => {
+    setActiveUser(42);
+    const listener = jest.fn();
+    const unsubscribe = subscribeHabitGoblinQueueChanges(listener);
+
+    await enqueueHabitGoblinMutation(
+      { kind: 'create_habit', payload: { name: 'Walk' } },
+      { operationId: 'operation-a' },
+    );
+
+    expect(listener).toHaveBeenCalledWith({ reason: 'enqueue', authoritativeChanged: false });
+    expect((await loadHabitGoblinQueue())[0]?.operation_id).toBe('operation-a');
+    unsubscribe();
+  });
+
   it('keeps the minted operation id stable and isolates the queue by owner', async () => {
     setActiveUser(41);
     await enqueueHabitGoblinMutation(

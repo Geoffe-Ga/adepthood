@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
 import { HabitGoblinAuthoritativePanel } from '../HabitGoblinAuthoritativePanel';
@@ -7,6 +7,7 @@ import { HabitGoblinAuthoritativePanel } from '../HabitGoblinAuthoritativePanel'
 import { habitGoblin } from '@/api';
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import { publishHabitGoblinQueueChange } from '@/storage/habitGoblinQueueEvents';
 import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
 
 jest.mock('@/api', () => ({
@@ -59,6 +60,35 @@ it('queues completion for the exact authoritative record and drains while online
     }),
   );
   expect(mockDrain).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes after replay and ignores an older authoritative read', async () => {
+  let resolveInitial!: (_value: { id: string; name: string; state: 'active' }[]) => void;
+  let resolveReplay!: (_value: { id: string; name: string; state: 'paused' }[]) => void;
+  mockList
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitial = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReplay = resolve;
+        }),
+    );
+  render(<HabitGoblinAuthoritativePanel />);
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+
+  act(() => publishHabitGoblinQueueChange({ reason: 'replay', authoritativeChanged: true }));
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+  await act(async () => resolveReplay([{ id: 'habit-1', name: 'Morning walk', state: 'paused' }]));
+  expect(await screen.findByLabelText('Resume Morning walk')).toBeTruthy();
+
+  await act(async () => resolveInitial([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]));
+  expect(screen.getByLabelText('Resume Morning walk')).toBeTruthy();
+  expect(screen.queryByLabelText('Pause Morning walk')).toBeNull();
 });
 
 it('queues a labeled reminder for the exact authoritative record', async () => {

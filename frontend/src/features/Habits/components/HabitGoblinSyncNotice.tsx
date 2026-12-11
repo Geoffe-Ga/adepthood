@@ -8,6 +8,7 @@ import {
 
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { accent, ink, radius, SPACING, surface, touchTarget } from '@/design/tokens';
+import { subscribeHabitGoblinQueueChanges } from '@/storage/habitGoblinQueueEvents';
 import {
   HabitGoblinQueueUnavailableError,
   captureHabitGoblinQueueScope,
@@ -28,6 +29,10 @@ const INITIAL_STATUS: QueueStatus = { pending: 0, syncing: false };
 interface QueueStatusActions {
   discardRejected: (_operationId: string) => Promise<void>;
   refresh: () => Promise<void>;
+}
+
+function useQueueChangeRefresh(refresh: () => Promise<void>): void {
+  useEffect(() => subscribeHabitGoblinQueueChanges(() => void refresh()), [refresh]);
 }
 
 function useHabitGoblinQueueStatus(): QueueStatus & QueueStatusActions {
@@ -68,6 +73,8 @@ function useHabitGoblinQueueStatus(): QueueStatus & QueueStatusActions {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useQueueChangeRefresh(refresh);
 
   const discardRejected = useCallback(
     async (operationId: string): Promise<void> => {

@@ -5,6 +5,7 @@ import { habitGoblin, type HabitGoblinJson } from '@/api';
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { accent, colors, ink, radius, SPACING, surface, touchTarget } from '@/design/tokens';
 import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import { subscribeHabitGoblinQueueChanges } from '@/storage/habitGoblinQueueEvents';
 import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
 
 type HabitState = 'active' | 'paused' | 'archived';
@@ -132,36 +133,54 @@ function useHabitTransition(
   return { changingId, onTransition };
 }
 
+function isCurrentRequest(
+  mounted: React.MutableRefObject<boolean>,
+  version: number,
+  requestVersion: React.MutableRefObject<number>,
+): boolean {
+  return mounted.current && version === requestVersion.current;
+}
+
 function useAuthoritativeHabits(isOnline: boolean) {
   const [habits, setHabits] = useState<AuthoritativeHabit[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(true);
   const mounted = useMountedRef();
+  const requestVersion = useRef(0);
   const completion = useRecordCompletion(isOnline, mounted, setError);
   const transition = useHabitTransition(mounted, setHabits, setError);
   const refresh = useCallback(async (): Promise<void> => {
     if (!isOnline) return setLoading(false);
+    const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
     try {
       const authoritative = await fetchAuthoritativeHabits();
-      if (mounted.current) {
+      if (isCurrentRequest(mounted, version, requestVersion)) {
         setEnabled(true);
         setHabits(authoritative);
       }
     } catch (failure) {
-      if (mounted.current && isHabitGoblinNotConfigured(failure)) {
+      if (!isCurrentRequest(mounted, version, requestVersion)) return;
+      if (isHabitGoblinNotConfigured(failure)) {
         setEnabled(false);
         setHabits([]);
-      } else if (mounted.current) {
+      } else {
         setError('Authoritative habits are unavailable right now.');
       }
     } finally {
-      if (mounted.current) setLoading(false);
+      if (isCurrentRequest(mounted, version, requestVersion)) setLoading(false);
     }
   }, [isOnline, mounted]);
   useEffect(() => void refresh(), [refresh]);
+  useEffect(
+    () =>
+      subscribeHabitGoblinQueueChanges((change) => {
+        if (change.authoritativeChanged) void refresh();
+      }),
+    [refresh],
+  );
   return { habits, loading, error, enabled, refresh, ...transition, ...completion };
 }
 

@@ -9,6 +9,7 @@ import {
   discardRejectedHabitGoblinOperation,
   drainHabitGoblinQueue,
 } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import { publishHabitGoblinQueueChange } from '@/storage/habitGoblinQueueEvents';
 import { loadHabitGoblinQueue } from '@/storage/habitGoblinQueueStorage';
 
 jest.mock('@/context/NetworkStatusContext', () => ({ useNetworkStatus: jest.fn() }));
@@ -48,6 +49,26 @@ it('replays automatically on an online render and hides once the queue drains', 
   await waitFor(() => expect(mockDrain).toHaveBeenCalledTimes(1));
   expect(mockLoad).toHaveBeenCalledTimes(1);
   expect(screen.queryByTestId('habit-goblin-sync-notice')).toBeNull();
+});
+
+it('appears immediately when work is queued after the screen mounted', async () => {
+  render(<HabitGoblinSyncNotice />);
+  await waitFor(() => expect(mockDrain).toHaveBeenCalledTimes(1));
+
+  mockLoad.mockResolvedValue([
+    {
+      kind: 'create_event',
+      habit_id: 'habit-1',
+      payload: { kind: 'completion' },
+      operation_id: 'new-completion',
+      queued_at: '2026-12-11T23:44:00.000Z',
+    },
+  ]);
+  mockDrain.mockResolvedValue({ sent: 0, remaining: 1 });
+  act(() => publishHabitGoblinQueueChange({ reason: 'enqueue', authoritativeChanged: false }));
+
+  expect(await screen.findByText('1 habit change waiting to sync.')).toBeTruthy();
+  expect(mockDrain).toHaveBeenCalledTimes(2);
 });
 
 it('shows pending offline work without trying the network', async () => {
