@@ -17,6 +17,7 @@ import DroppedCheckInNotice from './components/DroppedCheckInNotice';
 import EnergyHandoffNotice from './components/EnergyHandoffNotice';
 import GoalModal from './components/GoalModal';
 import HabitEmojiPicker from './components/HabitEmojiPicker';
+import { HabitGoblinSyncNotice } from './components/HabitGoblinSyncNotice';
 import HabitsDrawer from './components/HabitsDrawer';
 import { HabitsEmptyState } from './components/HabitsEmptyState';
 import HabitSettingsModal from './components/HabitSettingsModal';
@@ -594,6 +595,8 @@ export const HabitsContent = ({
       {error && <ErrorBanner error={error} onRetry={onRetry} />}
       {/* Self-suppressing: renders nothing unless a queued check-in was lost. */}
       <DroppedCheckInNotice />
+      {/* Self-suppressing: replays and surfaces authoritative-service writes. */}
+      <HabitGoblinSyncNotice />
       {/* Self-suppressing: renders nothing unless a pass waits to begin (#3728). */}
       {/* Inset by the list's padding plus a tile's own margin (half a gutter
           each), so it hangs from the tiles' edge. */}
