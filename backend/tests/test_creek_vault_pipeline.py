@@ -102,10 +102,10 @@ _LINKS_PATH = "/v1/links"
 _JOBS_PREFIX = "/v1/jobs/"
 _CAPABILITIES_PATH = "/v1/capabilities"
 
-# The read budget the adapter applies to every non-pipeline call. The cold
-# embedding stages exist precisely because they cannot fit inside it, so a
-# recorded read timeout at or below this number means the per-call deadline
-# never reached httpx and the feature is a no-op.
+# The read budget the adapter applies to a call that waits on no content lock
+# (#3860). The cold embedding stages exist precisely because they cannot fit
+# inside it, so a recorded read timeout at or below this number means the
+# per-call deadline never reached httpx and the feature is a no-op.
 _ORDINARY_READ_BUDGET_SECONDS = 10.0
 _CONCURRENT_RACE_SETTLE_SECONDS = 2.0
 
@@ -2476,7 +2476,13 @@ async def test_a_journal_save_never_reaches_an_embedding_stage(
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
 ) -> None:
-    """The write path runs the cheap half only, and under the ordinary budget."""
+    """The write path runs the cheap half only, and never under an embedding budget.
+
+    Its classification waits on the vault's content lock, so it reads to the
+    standing whole-request deadline rather than racing Creek's 10 s lock wait
+    (#3860) -- and no further: no request on this path gets the cold-embedding
+    budget.
+    """
     recorder = _Recorder()
     client = await handshaken(recorder, http_clients(recorder))
 
@@ -2485,8 +2491,10 @@ async def test_a_journal_save_never_reaches_an_embedding_stage(
     )
 
     assert recorder.pipeline_bodies == [{"method": "llm"}]
+    (classification,) = [r for r in recorder.requests if r.url.path == _CLASSIFICATIONS_PATH]
+    assert classification.extensions["timeout"]["read"] == PRODUCTION_ADAPTER_DEADLINE_SECONDS
     for request in recorder.requests:
-        assert request.extensions["timeout"]["read"] <= _ORDINARY_READ_BUDGET_SECONDS
+        assert request.extensions["timeout"]["read"] <= PRODUCTION_ADAPTER_DEADLINE_SECONDS
 
 
 @pytest.mark.asyncio

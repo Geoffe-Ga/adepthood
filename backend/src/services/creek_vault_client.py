@@ -190,6 +190,7 @@ from services.creek_vault_journal_revision import (
     withdraw_url,
 )
 from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_minor
+from services.creek_vault_lock_wait import call_budget
 from services.creek_vault_on_behalf_of import on_behalf_of_headers
 from services.creek_vault_payload import (
     _CALL_FAILED,
@@ -906,7 +907,9 @@ _COLD_EMBEDDING_DEADLINE_SECONDS = 45.0
 # Which stages get that longer budget. A table rather than a condition, so a
 # stage added to the linker vocabulary has to be given a budget rather than
 # inheriting one by falling through an ``else``. ``embeddings`` is absent
-# because it answers with a durable job handle rather than inside the request.
+# because it answers with a durable job handle rather than inside the request;
+# its admission still waits on the content lock, which every pipeline call
+# hears out (#3860).
 _LINK_STAGE_DEADLINE_SECONDS: Mapping[VaultLinkStage, float] = {
     VaultLinkStage.EDDIES: _COLD_EMBEDDING_DEADLINE_SECONDS,
     VaultLinkStage.THREADS: _COLD_EMBEDDING_DEADLINE_SECONDS,
@@ -936,12 +939,16 @@ class _CallDepartures:
             request-scoped key (reflections, letters, the classification pass).
             ``False`` by default, so a capability added later never carries a
             key unless it says so.
+        waits_on_content_lock: Whether the route is one of Creek's content-lock
+            participants, whose busy answer arrives after the standing ``read``
+            phase (:mod:`services.creek_vault_lock_wait`, #3860).
     """
 
     contract_minor: str = CONTRACT_MINOR
     contract_versioned: bool = True
     deadline: float | None = None
     forwards_provider_key: bool = False
+    waits_on_content_lock: bool = False
 
 
 #: The departures of a call that departs from nothing, and of the one call that
@@ -950,9 +957,16 @@ class _CallDepartures:
 _STANDING_CALL = _CallDepartures()
 _UNVERSIONED_CALL = _CallDepartures(contract_versioned=False)
 _READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
+# A call onto a content-lock participant (#3860): the journal write and
+# withdrawal, the Voice Draft write and delete, and every pipeline admission.
+_LOCK_PARTICIPANT_CALL = _CallDepartures(waits_on_content_lock=True)
+
 # A journal write or withdrawal that carries a revision declares the minor that
-# published it (#3917); one that carries none keeps the standing call.
-_REVISIONED_CALL = _CallDepartures(contract_minor=JOURNAL_REVISIONS_SINCE_MINOR)
+# published it (#3917); one that carries none keeps the pin. Both wait on the
+# content lock.
+_REVISIONED_CALL = _CallDepartures(
+    contract_minor=JOURNAL_REVISIONS_SINCE_MINOR, waits_on_content_lock=True
+)
 
 # The owner export (#3579): 0.27 and a longer deadline, both explained in
 # :mod:`services.creek_vault_export_wire`.
@@ -972,8 +986,12 @@ _ACCESS_LOG_CALLS: Final = {
 
 
 def _revisioned(revision: int | None) -> _CallDepartures:
-    """A journal call's departures: 0.52 when it carries a revision, else the standing call."""
-    return _STANDING_CALL if revision is None else _REVISIONED_CALL
+    """A journal call's departures: 0.52 when it carries a revision, else the pin.
+
+    Both wait on the content lock (#3860); the minor is the only thing a
+    revision changes.
+    """
+    return _LOCK_PARTICIPANT_CALL if revision is None else _REVISIONED_CALL
 
 
 # The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
@@ -1840,8 +1858,10 @@ class HttpCreekVaultClient:
         An upload is a write the vault runs to completion (:data:`_UPLOAD_CALL`).
         Its own server deadline deliberately sheds neither. ``None`` is not "no
         deadline" but "the standing one", read at call time exactly as before,
-        so journal ingest and the wheel read are byte-identical to what they
-        were.
+        so the wheel read is byte-identical to what it was. A content-lock
+        participant (:attr:`_CallDepartures.waits_on_content_lock`, #3860)
+        moves its ``read`` phase to that same standing deadline, still read at
+        call time, so Creek's lock-wait busy answer is heard.
 
         **An override must move both clocks or it moves neither.** The pooled
         client carries :data:`_VAULT_HTTP_TIMEOUT`, whose ``read`` phase is ten
@@ -1876,7 +1896,12 @@ class HttpCreekVaultClient:
             )
         )
         client = self._active_client()
-        deadline = departures.deadline
+        # Read at call time, like the standing deadline it may resolve to.
+        deadline = call_budget(
+            departures.deadline,
+            waits_on_content_lock=departures.waits_on_content_lock,
+            standing=_VAULT_TOTAL_DEADLINE_SECONDS,
+        )
         if deadline is None:
             async with asyncio.timeout(_VAULT_TOTAL_DEADLINE_SECONDS):
                 return await client.request(method, url, headers=headers, json=json_body)
@@ -2294,6 +2319,7 @@ class HttpCreekVaultClient:
                 self._voice_draft_url(external_id),
                 body,
                 ceiling=ceiling,
+                departures=_LOCK_PARTICIPANT_CALL,
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_VOICE_DRAFT_FAILED_MESSAGE) from None
@@ -2571,6 +2597,11 @@ class HttpCreekVaultClient:
         rather than a fault: the work it performed lands in Creek's cache
         regardless, so the next pass resumes from it.
 
+        Every pipeline route waits on the vault's content lock, so every pass
+        departs as a lock participant (#3860): a ``None`` deadline widens the
+        ``read`` phase to the standing whole-request one rather than racing
+        Creek's lock wait, and a stage's longer budget is kept.
+
         ``forwards_provider_key`` is the classification pass's alone: it is the
         one pipeline route that calls a model, so the only one that may carry a
         writer's key (#3437). ``contract_minor`` departs from the pin only for
@@ -2586,6 +2617,7 @@ class HttpCreekVaultClient:
                     contract_minor=contract_minor,
                     deadline=deadline,
                     forwards_provider_key=forwards_provider_key,
+                    waits_on_content_lock=True,
                 ),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
