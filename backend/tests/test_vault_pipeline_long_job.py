@@ -24,9 +24,9 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import JOB_CEILING, KEEP_AWAKE_MAX_CHECK, PassCondition, pass_wait
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline_hold as hold
-from services import creek_vault_pipeline_scope as scope
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.vault_pass_start import drive_vault_pipeline
@@ -119,7 +119,9 @@ def test_one_multi_hour_cap_bounds_both_waits_and_checks_never_stretch_toward_fl
     at most a keep-awake interval apart however long either lasts, far inside
     the gap after which Fly stops an idle vault.
     """
-    ceiling = scope.LONG_JOB_POLL_CEILING_SECONDS
+    ceiling = JOB_CEILING.total_seconds()
     assert ceiling >= 2 * _OLD_CEILING_SECONDS
-    assert ceiling == hold.FOREIGN_PASS_WAIT_SECONDS
-    assert scope.KEEP_AWAKE_MAX_CHECK_SECONDS < _FLY_IDLE_STOP_SECONDS
+    for stage in VaultPipelineStage:
+        assert pass_wait(stage, PassCondition.JOB_GOING).ceiling == JOB_CEILING
+        assert pass_wait(stage, PassCondition.LOCK_HELD).ceiling == JOB_CEILING
+    assert KEEP_AWAKE_MAX_CHECK.total_seconds() < _FLY_IDLE_STOP_SECONDS

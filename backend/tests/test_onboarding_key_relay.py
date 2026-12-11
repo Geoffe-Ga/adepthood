@@ -526,14 +526,11 @@ async def test_only_first_admission_may_relay_the_key_when_the_vault_refuses(
     async_client: AsyncClient,
     db_session: AsyncSession,
     managed_jobs: _ManagedJobVault,
-    monkeypatch: pytest.MonkeyPatch,
     case: tuple[HTTPStatus, VaultPipelineOutcome, int],
 ) -> None:
     """The writing survives; definitive refusal stops and uncertain retries stay keyless."""
     status, expected_outcome, attempts = case
     managed_jobs.admission_failure = status
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     headers = await _signup(async_client, "refused_relay")
     user_id = await _owner_id(db_session, "refused_relay")
     await _queue_classification(db_session, user_id)
@@ -560,13 +557,10 @@ async def test_only_first_admission_may_relay_the_key_when_the_vault_refuses(
 async def test_an_unconfirmed_admission_log_does_not_claim_the_stage_failed(
     async_client: AsyncClient,
     managed_jobs: _ManagedJobVault,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A missing answer cannot prove either admission or rejection."""
     managed_jobs.admission_failure = HTTPStatus.SERVICE_UNAVAILABLE
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     caplog.set_level(logging.INFO, logger=pipeline.__name__)
     headers = await _signup(async_client, "unconfirmed_relay")
 

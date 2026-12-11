@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import PassCondition, WaitRule
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
 from services import vault_pass_step
@@ -353,7 +355,15 @@ async def test_linkers_are_deferred_when_another_pass_outlasts_the_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pass that never lets go leaves every linker held back, not burned into ``busy``."""
-    monkeypatch.setattr(vault_pass_step, "_FOREIGN_PASS_CEILING", _A_SHORT_FOREIGN_WAIT)
+    real = vault_pass_step.pass_wait
+
+    def _short_lock_wait(stage: VaultPipelineStage, condition: PassCondition) -> WaitRule:
+        rule = real(stage, condition)
+        if condition is PassCondition.LOCK_HELD:
+            return replace(rule, ceiling=_A_SHORT_FOREIGN_WAIT)
+        return rule
+
+    monkeypatch.setattr(vault_pass_step, "pass_wait", _short_lock_wait)
     vault = _LadderVault(going=10_000)
     client = await ladder_client(vault)
 

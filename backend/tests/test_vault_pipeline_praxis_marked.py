@@ -43,7 +43,6 @@ from domain.vault_model_only import (
     vouch_praxis_count,
 )
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
@@ -61,7 +60,6 @@ _CLASSIFICATIONS: Final = "/v1/classifications"
 _JOBS: Final = "/v1/jobs/"
 _MARKED: Final = 9
 _VOUCHED: Final = 4
-_FAST: Final = 0.001
 
 
 def _example(capability: str, cell: str) -> dict[str, Any]:
@@ -259,7 +257,6 @@ async def _owner(db_session: AsyncSession) -> None:
 @pytest.fixture
 def _fast_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every poll and backoff in these scenarios is milliseconds."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
 
 
 async def _classification_row(session: AsyncSession, vault: _PraxisVault) -> VaultPipelineRun:

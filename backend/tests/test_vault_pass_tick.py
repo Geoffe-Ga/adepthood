@@ -27,6 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import (
+    JOB_CEILING,
+    KEEP_AWAKE_MAX_CHECK,
+    TICK,
+    PassCondition,
+    pass_wait,
+)
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
@@ -36,12 +43,6 @@ from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
     VaultPipelineTrigger,
     resume_vault_pipeline_runs,
-)
-from services.creek_vault_pipeline_scope import (
-    FIRST_CHECK_SECONDS,
-    KEEP_AWAKE_MAX_CHECK_SECONDS,
-    LONG_JOB_POLL_CEILING_SECONDS,
-    next_check_delay,
 )
 from services.creek_vault_pipeline_unresolved import UNRESOLVED_EVENT
 from services.vault_pass_start import drive_vault_pipeline
@@ -61,8 +62,8 @@ _OWNER = 1
 _NEIGHBOUR = 2
 _PASSWORD_HASH = "not-a-real-hash"  # pragma: allowlist secret
 
-_FIRST_CHECK = timedelta(seconds=FIRST_CHECK_SECONDS)
-_CAP = timedelta(seconds=KEEP_AWAKE_MAX_CHECK_SECONDS)
+_FIRST_CHECK = TICK
+_CAP = KEEP_AWAKE_MAX_CHECK
 _LOST_JOB_COOLDOWN = timedelta(minutes=5)
 _TRANSIENT_RETRY = timedelta(seconds=1)
 _LONG_AGO = timedelta(hours=1)
@@ -209,7 +210,8 @@ def test_a_job_still_going_is_checked_on_a_doubling_cadence_capped_at_a_minute(
     elapsed: timedelta, delay: timedelta
 ) -> None:
     """Five seconds, then the age of the row: each check at ``t`` is followed by one at ``2t``."""
-    assert next_check_delay(elapsed) == delay
+    going = pass_wait(VaultPipelineStage.CLASSIFY, PassCondition.JOB_GOING)
+    assert going.delay(age=elapsed) == delay
 
 
 def test_the_keep_awake_cap_stays_inside_the_fly_idle_stop() -> None:
@@ -393,7 +395,7 @@ async def test_a_job_past_its_ceiling_ends_ambiguous_measured_from_the_row(
     run_id = await _seed(
         db_session,
         job_id=CLASSIFICATION_JOB,
-        ran_at=now - timedelta(seconds=LONG_JOB_POLL_CEILING_SECONDS),
+        ran_at=now - JOB_CEILING,
         next_check_at=now,
     )
 

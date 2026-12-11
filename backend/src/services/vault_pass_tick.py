@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial
 from typing import Final
 
@@ -40,21 +40,26 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col
 
-from domain.creek_vault import CreekVaultError, CreekVaultPipelineClient
+from domain.creek_vault import CreekVaultError, CreekVaultPipelineClient, VaultPipelineStage
+from domain.vault_pass_waits import (
+    CLAIM_HEARTBEAT,
+    CLAIM_HOLD,
+    CLAIM_STALE_AFTER,
+    TICK,
+    PassCondition,
+    pass_wait,
+)
 from models.vault_pipeline_run import VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.account_egress_barrier import account_is_live
 from services.creek_vault_pipeline import (
     _DETACHED_DIAL,
-    _RESUME_CLAIM_HEARTBEAT_SECONDS,
-    _RESUME_CLAIM_STALE_AFTER,
     _STOOD_DOWN_FOR_A_GONE_ACCOUNT,
     VaultClientResolver,
     _AccountErasedMidClimbError,
     _order_one_detached_dial,
     _stands_down,
 )
-from services.creek_vault_pipeline_scope import FIRST_CHECK_SECONDS, KEEP_AWAKE_MAX_CHECK_SECONDS
 from services.creek_vault_pipeline_unheard import resume_waits_for_vault
 from services.creek_vault_pipeline_unresolved import (
     RunClientUnresolvedError,
@@ -66,9 +71,10 @@ from services.vault_pass_step import PassStep, advance_claimed_run
 
 _LOGGER = logging.getLogger(__name__)
 
-#: How often each worker looks for due rows. Five seconds is the first check of
-#: a freshly submitted job, so a small pass lands within a tick or two of it.
-VAULT_PASS_TICK_SECONDS: Final = FIRST_CHECK_SECONDS
+#: How often each worker looks for due rows: the table's tick, which is also the
+#: first check of a freshly submitted job, so a small pass lands within a tick
+#: or two of it.
+VAULT_PASS_TICK_SECONDS: Final = TICK.total_seconds()
 
 #: How many rows one worker advances at once. About a hundred vaults each due at
 #: most once a minute is under two rows a second; eight slots keep a handful of
@@ -81,14 +87,6 @@ VAULT_PASS_TICK_CONCURRENCY: Final = 8
 #: it room to end on that clock, recorded as timed out with its cooldown, rather
 #: than be cut off here with nothing recorded.
 VAULT_PASS_STEP_BUDGET_SECONDS: Final = 90.0
-
-#: A claimed row is pushed this far ahead in the claim itself, so a step that
-#: dies or errs without choosing the row's next check comes back on the slowest
-#: keep-awake cadence rather than at once, and never twice in one tick.
-_CLAIM_HOLD: Final = timedelta(seconds=KEEP_AWAKE_MAX_CHECK_SECONDS)
-
-#: A row whose vault answered no handshake is set back one tick (#3900).
-_SET_BACK_UNHEARD: Final = timedelta(seconds=FIRST_CHECK_SECONDS)
 
 #: The lines a tick leaves, as event names with ids only.
 STEP_OUTLIVED_EVENT: Final[str] = "creek vault pass step outlived its budget"
@@ -112,7 +110,7 @@ async def tick_vault_passes(
     schedules from.
     """
     window = pipeline_lease.DueWindow.at(
-        datetime.now(UTC) if now is None else now, _RESUME_CLAIM_STALE_AFTER
+        datetime.now(UTC) if now is None else now, CLAIM_STALE_AFTER
     )
     await asyncio.gather(*(_drain(factory, resolve_client, window) for _ in range(concurrency)))
 
@@ -148,7 +146,7 @@ async def _claim_next(
         async with factory() as session:
             while True:
                 run = await pipeline_lease.claim_one_due_run(
-                    session, window, window.now + _CLAIM_HOLD
+                    session, window, window.now + CLAIM_HOLD
                 )
                 if run is not None or not await pipeline_lease.due_run_exists(session, window):
                     return run
@@ -168,7 +166,7 @@ async def _advance_within_budget(
     if run.id is None or claim_id is None:
         raise RuntimeError("claimed vault pipeline run has no durable lease")
     heartbeat = asyncio.create_task(
-        pipeline_lease.heartbeat_resume_claim(factory, claim_id, _RESUME_CLAIM_HEARTBEAT_SECONDS)
+        pipeline_lease.heartbeat_resume_claim(factory, claim_id, CLAIM_HEARTBEAT.total_seconds())
     )
     try:
         async with asyncio.timeout(VAULT_PASS_STEP_BUDGET_SECONDS):
@@ -227,6 +225,7 @@ async def _client_for(
     back one tick rather than polled and taken for lost (#3900).
     """
     run_id, user_id, job_id = run.id, run.user_id, run.job_id
+    stage = VaultPipelineStage(run.stage)
     if run_id is None:
         raise RuntimeError("claimed vault pipeline run has no id")
     try:
@@ -234,12 +233,15 @@ async def _client_for(
     except RunClientUnresolvedError as unresolved:
         await session.rollback()
         log_unresolved(unresolved)
-        await _set_back(session, run_id, now + _RESUME_CLAIM_STALE_AFTER)
+        unresolved_wait = pass_wait(stage, PassCondition.CLIENT_UNRESOLVED)
+        await _set_back(session, run_id, now + unresolved_wait.delay())
         return None
     await session.commit()
     await client.handshake()
     if resume_waits_for_vault(client, run_id=run_id, user_id=user_id, job_id=job_id):
-        await _set_back(session, run_id, now + _SET_BACK_UNHEARD)
+        await _set_back(
+            session, run_id, now + pass_wait(stage, PassCondition.VAULT_UNHEARD).delay()
+        )
         return None
     return client
 

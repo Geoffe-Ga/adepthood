@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Final, cast
 from uuid import uuid4
 
@@ -44,10 +44,10 @@ from domain.creek_vault import (
     CreekVaultError,
     CreekVaultPipelineClient,
 )
+from domain.vault_pass_waits import CLAIM_HOLD, CLAIM_STALE_AFTER
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.creek_vault_pipeline import (
-    _RESUME_CLAIM_STALE_AFTER,
     _plan_for,
     _recover_scheduler_conflict,
     _session_factory_for,
@@ -57,16 +57,12 @@ from services.creek_vault_pipeline_join import (
     lock_classification_scheduler,
     record,
 )
-from services.creek_vault_pipeline_scope import KEEP_AWAKE_MAX_CHECK_SECONDS, VaultPipelineTrigger
+from services.creek_vault_pipeline_scope import VaultPipelineTrigger
 from services.vault_pass_step import PassStep
 from services.vault_pass_tick import VAULT_PASS_STEP_BUDGET_SECONDS
 from services.vault_pass_tick import _step_or_stand_down as step_or_stand_down
 
 _LOGGER = logging.getLogger(__name__)
-
-#: How far ahead a claimed row's check is pushed while the request steps it: the
-#: tick's own claim hold, so a step that dies leaves the row due within a minute.
-_CLAIM_HOLD: Final = timedelta(seconds=KEEP_AWAKE_MAX_CHECK_SECONDS)
 
 #: The lines a request's step leaves, as event names with ids only.
 FIRST_STEP_HELD_EVENT: Final[str] = "creek vault pass first step found its row already held"
@@ -150,8 +146,8 @@ async def take_first_step(
     claim = pipeline_lease.StepClaim(
         claim_id=str(uuid4()),
         now=now,
-        stale_after=_RESUME_CLAIM_STALE_AFTER,
-        hold_until=now + _CLAIM_HOLD,
+        stale_after=CLAIM_STALE_AFTER,
+        hold_until=now + CLAIM_HOLD,
     )
     if not await _claimed(session, pipeline_lease.LeaseTarget(user_id, run_id), claim):
         _LOGGER.info(FIRST_STEP_HELD_EVENT, extra={"run_id": run_id})

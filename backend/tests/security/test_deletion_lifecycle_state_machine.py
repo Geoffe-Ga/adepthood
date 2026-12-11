@@ -128,7 +128,6 @@ from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
 from rate_limit import limiter
-from services import creek_vault_pipeline as pipeline
 from services import journal_vault_withdrawal, restore_suppression
 from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_voice_drafts import (
@@ -171,8 +170,6 @@ _VAULT_KEY: Final = "key-a-0123456789"  # pragma: allowlist secret
 _CLASSIFIED_REPLY: Final = json.dumps(
     {"weights": {Frequency.F5.value: 0.9}, "overall_confidence": 0.9}
 )
-#: The pipeline's retry backoff, shortened: what is sent is the property, not the clock.
-_FAST_RETRY_SECONDS: Final = 0.001
 #: How far the sweep's clock moves per restart: past every retraction backoff.
 _RESTART_INTERVAL: Final = timedelta(days=1)
 #: More commits than any one operation here makes; reaching it means a loop.
@@ -857,8 +854,6 @@ async def machine(
     """One database, one recording vault, every recorder armed, the commit trap installed."""
     # Every crash cell signs up a fresh account per boundary.
     monkeypatch.setattr(limiter, "enabled", False)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
     monkeypatch.delenv(RESTORE_SUPPRESSION_REQUIRED_ENV_VAR, raising=False)
     monkeypatch.delenv(RESTORE_ID_ENV_VAR, raising=False)
     ledger = Ledger()

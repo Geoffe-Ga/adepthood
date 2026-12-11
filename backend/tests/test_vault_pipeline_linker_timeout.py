@@ -19,6 +19,7 @@ schedule it asked for rather than measured.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable
+from datetime import timedelta
 from typing import Any, Final
 
 import httpx
@@ -28,14 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import STAGE_ATTEMPTS, retry_delay
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import vault_pass_step
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import _MAX_STAGE_ATTEMPTS as MAX_STAGE_ATTEMPTS
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
 )
-from services.creek_vault_pipeline import _retry_delay_seconds as retry_delay_seconds
 from services.vault_pass_start import drive_vault_pipeline
 from tests.support.tick_vault import settle_on_ticks
 from tests.test_creek_vault_pipeline import _OWNER, _link_body, _seed_owner
@@ -118,11 +118,11 @@ def delays_asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
     """Record each ``(attempt, lost-sized)`` back-off asked for, calling through unchanged."""
     asked: list[tuple[int, bool]] = []
 
-    def _recording(attempt_count: int, *, lost: bool) -> float:
+    def _recording(stage: VaultPipelineStage, attempt_count: int, *, lost: bool) -> timedelta:
         asked.append((attempt_count, lost))
-        return retry_delay_seconds(attempt_count, lost=lost)
+        return retry_delay(stage, attempt_count, lost=lost)
 
-    monkeypatch.setattr(vault_pass_step, "_retry_delay_seconds", _recording)
+    monkeypatch.setattr(vault_pass_step, "retry_delay", _recording)
     return asked
 
 
@@ -154,16 +154,17 @@ async def test_a_timed_out_threads_call_is_resent_only_after_a_cooldown_and_an_i
 
     threads = await _press(db_session, vault)
 
-    assert delays_asked == [(attempt, True) for attempt in range(1, MAX_STAGE_ATTEMPTS)]
-    assert retry_delay_seconds(1, lost=True) >= retry_delay_seconds(1, lost=False)
+    assert delays_asked == [(attempt, True) for attempt in range(1, STAGE_ATTEMPTS)]
+    threads_stage = VaultPipelineStage.THREADS
+    assert retry_delay(threads_stage, 1, lost=True) >= retry_delay(threads_stage, 1, lost=False)
     after_first = vault.events[vault.events.index("threads") :]
     # The vault was still busy with the abandoned call at each first read, so
     # the next send waited for a second read that found it idle.
-    assert after_first == ["threads", "status", "status"] * (MAX_STAGE_ATTEMPTS - 1) + ["threads"]
+    assert after_first == ["threads", "status", "status"] * (STAGE_ATTEMPTS - 1) + ["threads"]
     assert vault.link_while_going == []
     assert (threads.outcome, threads.attempt_count) == (
         VaultPipelineOutcome.AMBIGUOUS.value,
-        MAX_STAGE_ATTEMPTS,
+        STAGE_ATTEMPTS,
     )
 
 
@@ -176,8 +177,8 @@ async def test_a_threads_call_refused_busy_keeps_its_short_retry(
 
     threads = await _press(db_session, vault)
 
-    assert delays_asked == [(attempt, False) for attempt in range(1, MAX_STAGE_ATTEMPTS)]
-    assert vault.threads_sent == MAX_STAGE_ATTEMPTS
+    assert delays_asked == [(attempt, False) for attempt in range(1, STAGE_ATTEMPTS)]
+    assert vault.threads_sent == STAGE_ATTEMPTS
     assert threads.outcome == VaultPipelineOutcome.FAILED.value
 
 

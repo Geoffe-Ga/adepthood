@@ -524,7 +524,6 @@ async def test_a_journal_write_converges_through_a_durable_llm_job(
 @pytest.mark.asyncio
 async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_model(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A managed vault's ``rules`` answer to an ``llm`` job is never progress (#3817).
@@ -532,8 +531,6 @@ async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_mod
     The run lands ``failed`` with the closed reason, on its one admission: it
     is not re-admitted, its counts are not kept, and the operator is told.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(classification_method="rules")
     with caplog.at_level(logging.WARNING, logger="services.creek_vault_pipeline"):
         async with httpx.AsyncClient(transport=httpx.MockTransport(recorder)) as http:
@@ -564,15 +561,12 @@ async def test_a_durable_job_a_keyword_sort_answered_is_failed_for_want_of_a_mod
 @pytest.mark.asyncio
 async def test_a_classification_job_with_no_model_is_final_and_climbs_nothing(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Creek's ``inference_unavailable`` lands failed on its one admission (Creek-Vault#2152).
 
     No resubmit gives a vault a model, so the run is not re-admitted; and with
     no labels landed, no linker is sent.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(
         job_failure_codes={_DurableJobRecorder.CLASSIFICATION_JOB: "inference_unavailable"}
     )
@@ -594,11 +588,8 @@ async def test_a_classification_job_with_no_model_is_final_and_climbs_nothing(
 @pytest.mark.asyncio
 async def test_an_embeddings_job_with_no_model_is_final_and_holds_the_cluster_stages_back(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The same code on the linker's durable job: failed once, and eddies and threads wait."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(
         job_failure_codes={_DurableJobRecorder.EMBEDDING_JOB: "inference_unavailable"}
     )
@@ -758,11 +749,8 @@ async def test_a_document_import_prepares_embeddings_and_finishes_the_whole_ladd
 @pytest.mark.asyncio
 async def test_failed_admission_retries_without_waiting_for_another_write(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A transient admission failure schedules bounded retry and then continues."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001, raising=False)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001, raising=False)
     recorder = _DurableJobRecorder(reject_first_classification=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -785,11 +773,8 @@ async def test_failed_admission_retries_without_waiting_for_another_write(
 @pytest.mark.asyncio
 async def test_a_terminal_failed_job_is_readmitted_with_bounded_backoff(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A job-level failure retries the logical run instead of falsifying its counts."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -824,8 +809,6 @@ async def test_a_suspension_arriving_before_a_retry_ends_the_run_failed(
     attempt can have landed: the run closes FAILED at once, with no further
     attempt and no further wire request.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.delenv(VAULT_SEND_SUSPEND_ENV_VAR, raising=False)
     recorder = _DurableJobRecorder(fail_first_classification_job=True)
 
@@ -863,8 +846,6 @@ async def test_a_resumed_unanswered_run_under_suspension_stays_ambiguous(
     landed. The suspended retry sends nothing and ends the run, but must keep
     that uncertainty: AMBIGUOUS, never FAILED, which would understate exposure.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     monkeypatch.setenv(VAULT_SEND_SUSPEND_ENV_VAR, "true")
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
@@ -901,11 +882,8 @@ async def test_a_resumed_unanswered_run_under_suspension_stays_ambiguous(
 @pytest.mark.asyncio
 async def test_a_lost_job_handle_is_readmitted_instead_of_polled_forever(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A terminal status refusal consumes one bounded attempt, then converges."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder(lose_first_classification_job=True)
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1411,11 +1389,8 @@ async def test_a_journal_write_joining_an_import_preserves_the_import_ladder(
 @pytest.mark.asyncio
 async def test_a_write_after_the_active_snapshot_gets_one_serial_follow_up(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A joined write is classified after the pass whose snapshot missed it."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     first_snapshot_taken = asyncio.Event()
     release_first_snapshot = asyncio.Event()
     recorder = _Recorder()
@@ -1487,11 +1462,8 @@ async def test_a_write_after_the_active_snapshot_gets_one_serial_follow_up(
 @pytest.mark.asyncio
 async def test_a_joined_write_follow_up_survives_process_restart(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Startup completes the old job, its promised pass, then the deeper ladder."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1542,11 +1514,8 @@ async def test_a_joined_write_follow_up_survives_process_restart(
 @pytest.mark.asyncio
 async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Recovery derives the ladder from the strongest scope in the chain."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _DurableJobRecorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1601,11 +1570,8 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
 @pytest.mark.asyncio
 async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A crash between intent persistence and run joining loses no write."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _Recorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1641,11 +1607,8 @@ async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
 @pytest.mark.asyncio
 async def test_a_write_joins_a_queued_follow_up_before_it_opens_a_socket(
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pre-admission write coalesces into the queued pass, which it then admits, unchained."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     recorder = _Recorder()
     http = httpx.AsyncClient(transport=httpx.MockTransport(recorder))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
@@ -1954,11 +1917,8 @@ async def test_a_link_stage_never_runs_before_a_classification_landed(
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed classification leaves the link stages unrun: threads reads its labels."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     refusal = httpx.Response(503, json=_example("pipeline", "unavailable-service"))
     recorder = _Recorder(classification=refusal)
     client = await handshaken(recorder, http_clients(recorder))
@@ -1979,7 +1939,6 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed linker exhausts bounded retries without starving later stages.
 
@@ -1987,8 +1946,6 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
     so is retried; Creek's own coded ``unavailable`` is a definitive answer that
     no retry helps (#3813, ``test_vault_pipeline_ladder_order.py``).
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:
@@ -2024,7 +1981,6 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed attempt sets the stage's stamp, so the next pass stands it down too.
 
@@ -2032,8 +1988,6 @@ async def test_a_stage_that_just_failed_is_not_retried_on_the_next_pass(
     vault refusing one stage from being asked again by every request that
     arrives afterwards. The stages whose windows have reopened still run.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:
@@ -2485,7 +2439,6 @@ async def test_a_failing_cluster_rung_does_not_starve_the_one_behind_it(
     db_session: AsyncSession,
     http_clients: Callable[[_Recorder], httpx.AsyncClient],
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A link stage that keeps failing must not block the ones behind it forever.
 
@@ -2494,8 +2447,6 @@ async def test_a_failing_cluster_rung_does_not_starve_the_one_behind_it(
     vectors are the genuine prerequisites; eddies and threads are independent
     of each other, so threads still runs behind an eddies stage that failed.
     """
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:

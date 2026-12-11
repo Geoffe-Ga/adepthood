@@ -20,7 +20,7 @@ job id kept, rather than polled into a local refusal read as a lost job.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -40,7 +40,6 @@ from domain.creek_vault import (
 )
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import (
     HttpCreekVaultClient,
     LocalFallbackCreekVaultClient,
@@ -58,8 +57,6 @@ _CAPABILITIES = "/v1/capabilities"
 _CLASSIFICATIONS = "/v1/classifications"
 _JOBS_PREFIX = "/v1/jobs/"
 _BUNDLE = Path(__file__).parent / "fixtures" / "creek_v1"
-#: Poll and cool down without waiting: a zero delay is a yield, not a sleep.
-_NO_WAIT = 0.0
 
 
 def _example(capability: str, cell: str) -> dict[str, Any]:
@@ -136,14 +133,6 @@ async def _owner(db_session: AsyncSession) -> None:
         User(id=_OWNER, email="unreachable-poll@example.com", password_hash=_OWNER_PASSWORD_HASH)
     )
     await db_session.commit()
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[None, None]:
-    """Poll and cool down on a zero delay."""
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _NO_WAIT)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _NO_WAIT)
-    yield
 
 
 async def _admitted_run(db_session: AsyncSession) -> int:

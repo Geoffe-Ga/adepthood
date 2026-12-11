@@ -24,6 +24,7 @@ from sqlmodel import col, select
 
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
 from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR
+from domain.vault_pass_waits import TICK
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
@@ -33,7 +34,6 @@ from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
     resume_vault_pipeline_runs,
 )
-from services.creek_vault_pipeline_scope import FIRST_CHECK_SECONDS
 from services.vault_pass_start import drive_vault_pipeline
 from services.vault_pass_tick import tick_vault_passes
 from tests.support.tick_vault import (
@@ -50,7 +50,7 @@ from tests.support.tick_vault import (
 
 _OWNER: Final = 1
 _PASSWORD_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
-_FIRST_CHECK: Final = timedelta(seconds=FIRST_CHECK_SECONDS)
+_FIRST_CHECK: Final = TICK
 _LOST_JOB_COOLDOWN: Final = timedelta(minutes=5)
 _TICK: Final = _FIRST_CHECK
 _MAX_TICKS: Final = 40

@@ -28,13 +28,13 @@ from domain.creek_vault import (
     VaultPipelineStage,
     VaultProviderKey,
 )
+from domain.vault_pass_waits import CLAIM_STALE_AFTER
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
 from services import vault_pass_step
 from services.account_egress_barrier import hold_account
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import _RESUME_CLAIM_STALE_AFTER as RESUME_CLAIM_STALE_AFTER
 from services.creek_vault_pipeline import _RunResult as RunResult
 from services.creek_vault_pipeline import _start_queued_run as start_queued_run
 from services.creek_vault_pipeline_scope import VaultPipelineTrigger
@@ -298,7 +298,7 @@ async def _abandon_lease(factory: async_sessionmaker[AsyncSession], run_id: int)
         run = await session.get(VaultPipelineRun, run_id)
         assert run is not None
         run.resume_claim_id = _OLD_CLAIM
-        run.resume_claimed_at = datetime.now(UTC) - RESUME_CLAIM_STALE_AFTER - timedelta(seconds=1)
+        run.resume_claimed_at = datetime.now(UTC) - CLAIM_STALE_AFTER - timedelta(seconds=1)
         session.add(run)
         await session.commit()
 

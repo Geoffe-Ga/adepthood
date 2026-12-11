@@ -93,6 +93,7 @@ from domain.vault_model_only import (
     CreekVaultLinkerModelUnavailableError,
     linker_found_no_model,
 )
+from domain.vault_pass_waits import CLAIM_STALE_AFTER, UNOWNED_GRACE, attempts_spent
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
@@ -285,37 +286,14 @@ LINK_STAGE_BY_PIPELINE_STAGE: Mapping[VaultPipelineStage, VaultLinkStage] = {
 _ADMISSION_ONLY_BUDGET_SECONDS: Final = 0.0
 
 
-# A step atomically leases its row before it builds a client or touches Creek,
-# and heartbeats it while the step runs; the short stale horizon lets a
-# hard-killed process's step be taken back without waiting for the stage's
-# fifteen-minute debounce.
-_RESUME_CLAIM_STALE_AFTER = timedelta(minutes=2)
-#: How long an unclaimed row is presumed to be a live request's (#3864). A
-#: request records its first rung before it claims it, so the recovery loop,
-#: which scans on a timer in every worker, waits out this horizon first.
-VAULT_PIPELINE_UNOWNED_GRACE: Final = _RESUME_CLAIM_STALE_AFTER
-_RESUME_CLAIM_HEARTBEAT_SECONDS = 30.0
+#: How long an unclaimed row is presumed to be a live request's (#3864); the
+#: recovery loop waits it out. Re-exported from :mod:`domain.vault_pass_waits`,
+#: which decides every wait a pass makes (#3996).
+VAULT_PIPELINE_UNOWNED_GRACE: Final = UNOWNED_GRACE
 
-# A transient failure gets two independent retries after the originating call.
-# Backoff is exponential but capped, so a sick vault is neither hammered nor
-# allowed to turn a recoverable pass into a request-rate loop.
-_MAX_STAGE_ATTEMPTS = 3
-_RETRY_INITIAL_SECONDS = 1.0
-_RETRY_MAX_SECONDS = 30.0
-
-# A job the vault admitted and later reported ``failed`` with no reason is,
-# among other things, the wire shape of a job lost to a dead worker. Creek
-# rewrites a queued or running record that no live worker owns as ``failed``,
-# ``failure_reason: worker_lost``, ``failure_code: null``. On 2026-11-29 that
-# worker died because a whole-corpus classification ran a 1 GB vault out of
-# memory, and the one-second transient retry above resubmitted the same pass
-# onto the restarted, still-starved vault 53 seconds later: OOM, restart,
-# re-admit, OOM (#3854). So such a resubmit waits out a cooldown measured in
-# minutes rather than seconds, doubling and capped, before the same
-# whole-corpus pass is admitted again. A ``busy`` failure is an answer that
-# names its cause and keeps the short retry.
-_LOST_JOB_COOLDOWN_INITIAL_SECONDS = 5 * 60.0
-_LOST_JOB_COOLDOWN_MAX_SECONDS = 30 * 60.0
+# The clock one synchronous linker submit runs under inside a step. Not a wait
+# between steps -- those are all in :mod:`domain.vault_pass_waits` -- but the
+# bound on one dial that answers inside its request.
 _BACKGROUND_STAGE_BUDGET_SECONDS = 60.0
 
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]]
@@ -824,20 +802,6 @@ async def _poll_job_once(
         return None
 
 
-def _retry_delay_seconds(attempt_count: int, *, lost: bool) -> float:
-    """How long to wait before admission ``attempt_count + 1`` of one stage run.
-
-    Exponential and capped in both regimes. A transient refusal waits seconds.
-    A job that came back failed with no reason (``lost``, possibly a dead
-    worker) waits minutes, so a vault that just restarted out of memory is not
-    handed the same pass at once (#3854).
-    """
-    exponent = 2.0 ** (attempt_count - 1)
-    if lost:
-        return min(_LOST_JOB_COOLDOWN_INITIAL_SECONDS * exponent, _LOST_JOB_COOLDOWN_MAX_SECONDS)
-    return min(_RETRY_INITIAL_SECONDS * exponent, _RETRY_MAX_SECONDS)
-
-
 async def _resubmit_once(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -860,7 +824,7 @@ async def _resubmit_once(
         if job is not None:
             await session.commit()
             return job
-        if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
+        if attempts_spent(stage, run.attempt_count):
             return await _finish_exhausted_run(session, run, state)
         run.attempt_count += 1
         run.job_id = None
@@ -937,7 +901,7 @@ async def _settle_polled_job(
     state: _Reconciliation,
 ) -> VaultPipelineOutcome | _Reconciliation:
     """Land a job's terminal answer, or retire its handle for the bounded retry."""
-    spent = run.attempt_count >= _MAX_STAGE_ATTEMPTS
+    spent = attempts_spent(VaultPipelineStage(run.stage), run.attempt_count)
     if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
@@ -1021,7 +985,7 @@ async def resume_vault_pipeline_runs(
         await _materialize_orphaned_follow_ups(session)
         # Read after the queues above exist, so a scan without grace takes them.
         window = pipeline_lease.ResumeWindow.at(
-            datetime.now(UTC) if now is None else now, _RESUME_CLAIM_STALE_AFTER, unowned_grace
+            datetime.now(UTC) if now is None else now, CLAIM_STALE_AFTER, unowned_grace
         )
         await pipeline_lease.hand_orphans_to_tick(session, window)
 

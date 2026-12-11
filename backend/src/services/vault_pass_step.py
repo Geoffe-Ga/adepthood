@@ -14,7 +14,7 @@ The decision table, by what the row holds:
   clustering rungs wait on a finished embeddings pass (otherwise they are held
   back, ``deferred``, as before), and every linker waits while the vault reports
   another pass holding its lock -- as a row due again later, up to the
-  foreign-pass ceiling, rather than a coroutine that waits.
+  lock-held ceiling, rather than a coroutine that waits.
 * **attempted, with a job** -- read the job once. Still going: check again on
   the keep-awake cadence. Ended: land its counts and outcome, then submit the
   next rung of the ladder. Failed: the existing retry, cooldown and attempt
@@ -26,8 +26,9 @@ Every dial goes through the orchestrator's own commit discipline -- ``attempted`
 committed before the dial, the job id committed after it -- so a step cut off
 anywhere leaves a row the next tick can take back, and a job-admitting submit is
 never cancelled between Creek accepting it and its handle being committed. A
-row whose job outlives :data:`LONG_JOB_POLL_CEILING_SECONDS`, measured from the
-row's own stamp, ends ``ambiguous`` as before.
+row whose job outlives its ceiling, measured from the row's own stamp, ends
+``ambiguous`` as before. Every time this module writes to ``next_check_at`` is
+read from :mod:`domain.vault_pass_waits` by stage and condition (#3996).
 
 Bounded means: at most one read, one landing and one submit. A submit that is
 the step's own action (a queued row, a resubmit) does not also climb on when it
@@ -51,17 +52,16 @@ from sqlmodel import col
 
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineJob, VaultPipelineStage
 from domain.dates import ensure_aware
+from domain.vault_pass_waits import PassCondition, attempts_spent, pass_wait, retry_delay
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import (
     _ADMISSION_ONLY_BUDGET_SECONDS,
     _BACKGROUND_STAGE_BUDGET_SECONDS,
-    _MAX_STAGE_ATTEMPTS,
     _finish_exhausted_run,
     _latest_attempt_per_stage,
     _ordered_dial,
     _poll_job_once,
     _resubmit_once,
-    _retry_delay_seconds,
     _rungs_after,
     _settle_polled_job,
     _stamps_by_stage,
@@ -69,7 +69,6 @@ from services.creek_vault_pipeline import (
 )
 from services.creek_vault_pipeline_hold import (
     EMBEDDING_READERS,
-    FOREIGN_PASS_WAIT_SECONDS,
     defer_stages,
     embeddings_finished,
     vault_reports_a_pass_going,
@@ -93,11 +92,8 @@ from services.creek_vault_pipeline_retry_state import (
     first_reconciliation,
 )
 from services.creek_vault_pipeline_scope import (
-    FIRST_CHECK_SECONDS,
-    LONG_JOB_POLL_CEILING_SECONDS,
     VaultPipelineTrigger,
     due_stages,
-    next_check_delay,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -106,10 +102,6 @@ _LOGGER = logging.getLogger(__name__)
 CEILING_EVENT: Final[str] = "creek vault pipeline job stayed non-terminal through its ceiling"
 #: The line a rung another pass already holds leaves, with ids only.
 RUNG_HELD_EVENT: Final[str] = "creek vault pipeline tick found the next rung already in flight"
-
-_JOB_CEILING: Final = timedelta(seconds=LONG_JOB_POLL_CEILING_SECONDS)
-_FOREIGN_PASS_CEILING: Final = timedelta(seconds=FOREIGN_PASS_WAIT_SECONDS)
-_FIRST_CHECK: Final = timedelta(seconds=FIRST_CHECK_SECONDS)
 
 
 @dataclass(frozen=True)
@@ -187,7 +179,8 @@ async def _check_job(
     step: PassStep, run: VaultPipelineRun, stage: VaultPipelineStage, job: VaultPipelineJob
 ) -> None:
     """Read the row's job once and act on what it says."""
-    if _age(step, run) >= _JOB_CEILING:
+    going = pass_wait(stage, PassCondition.JOB_GOING)
+    if going.outlived(_age(step, run)):
         _LOGGER.warning(CEILING_EVENT, extra={"stage": stage.value, "run_id": run.id})
         outcome = await _finish_exhausted_run(
             step.session, run, Reconciliation(job=None, ambiguous=True)
@@ -197,7 +190,7 @@ async def _check_job(
     await step.session.commit()
     polled = await _poll_job_once(step.client, job)
     if polled is None or pending_job(polled) is not None:
-        await _schedule(step, run, step.now + next_check_delay(_age(step, run)))
+        await _schedule(step, run, step.now + going.delay(age=_age(step, run)))
         return
     state = Reconciliation(job=job, ambiguous=run.admission_unanswered)
     settled = await _settle_polled_job(step.session, run, polled, state)
@@ -229,14 +222,15 @@ async def _after_unsettled(
 ) -> None:
     """A job just admitted is checked soon; a failure waits its cooldown, or spends the run."""
     if state.job is not None:
-        await _schedule(step, run, step.now + _FIRST_CHECK, unanswered=state.ambiguous)
+        first_check = pass_wait(stage, PassCondition.JOB_GOING).first
+        await _schedule(step, run, step.now + first_check, unanswered=state.ambiguous)
         return
-    if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
+    if attempts_spent(stage, run.attempt_count):
         outcome = await _finish_exhausted_run(step.session, run, state)
         await _after_terminal(step, run, stage, outcome, submit_next=submit_next)
         return
     lost = state.lost or state.timed_out
-    delay = timedelta(seconds=_retry_delay_seconds(run.attempt_count, lost=lost))
+    delay = retry_delay(stage, run.attempt_count, lost=lost)
     await _schedule(step, run, step.now + delay, unanswered=state.ambiguous)
 
 
@@ -245,7 +239,8 @@ async def _resubmit(step: PassStep, run: VaultPipelineRun, stage: VaultPipelineS
     job = admits_job(step.client, stage)
     if not job and await vault_reports_a_pass_going(step.client, _ordered_dial):
         # A linker that timed out may still be running there (#3866): wait it out.
-        await _schedule(step, run, step.now + next_check_delay(_age(step, run)))
+        held = pass_wait(stage, PassCondition.LOCK_HELD)
+        await _schedule(step, run, step.now + held.delay(age=_age(step, run)))
         return
     state = Reconciliation(job=None, ambiguous=run.admission_unanswered)
     resubmit = _resubmit_once(step.session, step.client, run, stage, state)
@@ -281,7 +276,7 @@ async def _after_admission(
     if started is None:
         # Another step admitted it first under its own lease, so this row
         # follows the handle that step committed.
-        await _schedule(step, run, step.now + _FIRST_CHECK)
+        await _schedule(step, run, step.now + pass_wait(stage, PassCondition.JOB_GOING).first)
         return
     if started.outcome is not VaultPipelineOutcome.ATTEMPTED:
         await _after_terminal(step, run, stage, started.outcome, submit_next=submit_next)
@@ -300,10 +295,11 @@ async def _linker_may_start(
         return False
     if not await vault_reports_a_pass_going(step.client, _ordered_dial):
         return True
-    if _age(step, run) >= _FOREIGN_PASS_CEILING:
+    held = pass_wait(stage, PassCondition.LOCK_HELD)
+    if held.outlived(_age(step, run)):
         await _defer_from(step, run, stage)
         return False
-    await _schedule(step, run, step.now + next_check_delay(_age(step, run)))
+    await _schedule(step, run, step.now + held.delay(age=_age(step, run)))
     return False
 
 

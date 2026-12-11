@@ -9,7 +9,8 @@ refusal as the busy answer it is. Nothing here records a row or owns a lease.
   so a linker sent beside it is answered ``503 temporarily_unavailable``. The
   vault's 0.34 status read lists its durable jobs. A rung that finds one going
   is not sent: its row is due again later (:mod:`services.vault_pass_step`),
-  and nothing waits on it in a coroutine.
+  on the foreign-pass rule of :mod:`domain.vault_pass_waits`, and nothing
+  waits on it in a coroutine.
 * **Is the embedding cache warm?** Eddies and threads fill it inside a
   45-second synchronous deadline when it is cold, and on a large vault time
   out; so they wait on a completed embeddings pass.
@@ -36,13 +37,7 @@ from domain.creek_vault import (
 from domain.vault_pipeline_status import PIPELINE_STATUS_MIN_LIMIT, VaultStatusJobState
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline_join import StageContext, record
-from services.creek_vault_pipeline_scope import LONG_JOB_POLL_CEILING_SECONDS
 from services.creek_vault_telemetry import VaultCallTimedOutError
-
-#: How long a queued linker's row keeps being due again while the vault reports
-#: another pass going, measured from the row's own stamp, before the rung is
-#: held back ``deferred``: the same multi-hour ceiling a durable job is read for.
-FOREIGN_PASS_WAIT_SECONDS = float(LONG_JOB_POLL_CEILING_SECONDS)
 
 #: The vault's job states that still hold its content lock.
 GOING_JOB_STATES: frozenset[VaultStatusJobState] = frozenset(

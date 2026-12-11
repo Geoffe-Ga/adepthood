@@ -26,7 +26,6 @@ from sqlmodel import col, select
 from domain.creek_vault import VaultPipelineStage
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
@@ -42,7 +41,6 @@ _JOB_ID: Final = "44444444-4444-4444-8444-444444444444"
 _CLASSIFICATIONS: Final = "/v1/classifications"
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
 _REJECTED: Final = "request_key_rejected"
-_FAST: Final = 0.001
 # Never verified against: the ladder only needs the account row to exist.
 _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
 
@@ -102,8 +100,6 @@ class _RejectingVault:
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink the poll and retry backoff so a retry, if any, happens inside the test."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture(autouse=True)

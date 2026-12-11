@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import retry_delay
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineRun
 from services import vault_pass_step
@@ -39,10 +40,6 @@ from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
 )
-
-# Bound by import rather than reached by attribute access, as the neighbouring
-# retry suites bind ``_MAX_STAGE_ATTEMPTS``: the schedule is the unit under test.
-from services.creek_vault_pipeline import _retry_delay_seconds as retry_delay_seconds
 from services.vault_pass_start import drive_vault_pipeline
 from tests.support.tick_vault import settle_on_ticks
 
@@ -54,7 +51,7 @@ _OWNER: Final = 1
 _CLASSIFICATIONS: Final = "/v1/classifications"
 _JOBS: Final = "/v1/jobs/"
 #: The cooldown before a lost job's first resubmit, off the real schedule.
-_FIRST_COOLDOWN: Final = timedelta(seconds=retry_delay_seconds(1, lost=True))
+_FIRST_COOLDOWN: Final = retry_delay(VaultPipelineStage.CLASSIFY, 1, lost=True)
 
 
 def _capabilities() -> dict[str, object]:
@@ -162,31 +159,31 @@ class TestTheCooldownSchedule:
 
     @pytest.mark.parametrize(
         ("attempt", "expected"),
-        [(1, 5 * 60.0), (2, 10 * 60.0), (3, 20 * 60.0), (4, 30 * 60.0), (9, 30 * 60.0)],
+        [(1, 5), (2, 10), (3, 20), (4, 30), (9, 30)],
     )
-    def test_a_lost_job_waits_minutes_doubling_to_a_cap(
-        self, attempt: int, expected: float
-    ) -> None:
+    def test_a_lost_job_waits_minutes_doubling_to_a_cap(self, attempt: int, expected: int) -> None:
         """Five minutes, then ten, then twenty, never past thirty."""
-        assert retry_delay_seconds(attempt, lost=True) == expected
+        waited = retry_delay(VaultPipelineStage.CLASSIFY, attempt, lost=True)
+        assert waited == timedelta(minutes=expected)
 
-    @pytest.mark.parametrize(("attempt", "expected"), [(1, 1.0), (2, 2.0), (9, 30.0)])
-    def test_a_transient_refusal_keeps_its_short_retry(self, attempt: int, expected: float) -> None:
+    @pytest.mark.parametrize(("attempt", "expected"), [(1, 1), (2, 2), (9, 30)])
+    def test_a_transient_refusal_keeps_its_short_retry(self, attempt: int, expected: int) -> None:
         """A busy answer or a refused admission still retries in seconds."""
-        assert retry_delay_seconds(attempt, lost=False) == expected
+        waited = retry_delay(VaultPipelineStage.CLASSIFY, attempt, lost=False)
+        assert waited == timedelta(seconds=expected)
 
 
 @pytest.fixture
 def delays_asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
     """Record each ``(attempt, lost)`` the back-off asked for, calling through unchanged."""
     asked: list[tuple[int, bool]] = []
-    real = retry_delay_seconds
+    real = retry_delay
 
-    def _recording(attempt_count: int, *, lost: bool) -> float:
+    def _recording(stage: VaultPipelineStage, attempt_count: int, *, lost: bool) -> timedelta:
         asked.append((attempt_count, lost))
-        return real(attempt_count, lost=lost)
+        return real(stage, attempt_count, lost=lost)
 
-    monkeypatch.setattr(vault_pass_step, "_retry_delay_seconds", _recording)
+    monkeypatch.setattr(vault_pass_step, "retry_delay", _recording)
     return asked
 
 

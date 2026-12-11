@@ -46,7 +46,6 @@ from main import app
 from models.user import User
 from models.vault_classification_key import STORED_KEY_PROVIDERS, VaultClassificationKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services import journal_encryption
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import (
@@ -71,7 +70,6 @@ _JOURNAL_ENTRIES: Final = "/v1/journal-entries/"
 _JOB_ID: Final = "55555555-5555-4555-8555-555555555555"
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
-_FAST: Final = 0.001
 _WRITER: Final = 1
 _NEIGHBOUR: Final = 2
 _KEY_COLUMN: Final = EncryptedColumn("vaultclassificationkey", "api_key")
@@ -199,8 +197,6 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so background work finishes inside the test."""
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture
