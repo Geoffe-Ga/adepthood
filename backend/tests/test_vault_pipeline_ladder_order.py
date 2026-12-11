@@ -514,19 +514,80 @@ async def test_a_job_stage_refused_busy_after_its_admission_stays_ambiguous(
 
 
 @pytest.mark.asyncio
-async def test_an_uncoded_outage_on_every_attempt_still_closes_ambiguous(
-    db_session: AsyncSession, ladder_client: Callable[[_LadderVault], Any]
+@pytest.mark.parametrize("stage", ["eddies", "threads"])
+async def test_a_linker_answered_unavailable_fails_for_want_of_a_model_without_a_retry(
+    db_session: AsyncSession, ladder_client: Callable[[_LadderVault], Any], stage: str
 ) -> None:
-    """Only the vault's own ``temporarily_unavailable`` is a busy answer; ``unavailable`` is not."""
+    """Creek's ``503 unavailable`` on a synchronous linker is a definitive answer (#3813).
 
-    def _down_eddies(method: str) -> httpx.Response:
-        if method == "eddies":
+    A vault with no embedding model answers ``inference_unavailable`` from
+    contract 0.41, and ``unavailable`` to a caller declaring less -- which every
+    link call does. Creek's retry policy for it is "a human must act": no
+    retry in this pass can install a model. So the row closes ``failed``, with
+    the closed no-model reason rather than ``busy``, after one attempt, and the
+    ladder goes on to the next rung.
+    """
+
+    def _no_model(method: str) -> httpx.Response:
+        if method == stage:
             return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
         return httpx.Response(200, json=_link_body(method))
 
-    client = await ladder_client(_LadderVault(link=_down_eddies))
+    vault = _LadderVault(link=_no_model)
+    client = await ladder_client(vault)
+
+    await _drive(db_session, client, VaultPipelineTrigger.DOCUMENT_IMPORT)
+
+    refused = [row for row in await _rows(db_session) if row.stage == stage]
+    assert [(row.outcome, row.failure_code, row.attempt_count) for row in refused] == [
+        ("failed", "inference_unavailable", 1)
+    ]
+    assert vault.pipeline_bodies.count({"method": stage}) == 1
+    assert vault.pipeline_bodies[-1] == {"method": "threads"}
+
+
+@pytest.mark.asyncio
+async def test_an_uncoded_outage_on_every_attempt_still_closes_ambiguous(
+    db_session: AsyncSession, ladder_client: Callable[[_LadderVault], Any]
+) -> None:
+    """A bare 503 from in front of the vault names nothing: it is retried and stays ambiguous."""
+
+    def _down_eddies(method: str) -> httpx.Response:
+        if method == "eddies":
+            return httpx.Response(503, text="upstream unavailable")
+        return httpx.Response(200, json=_link_body(method))
+
+    vault = _LadderVault(link=_down_eddies)
+    client = await ladder_client(vault)
 
     await _drive(db_session, client, VaultPipelineTrigger.DOCUMENT_IMPORT)
 
     eddies = next(row for row in await _rows(db_session) if row.stage == "eddies")
-    assert (eddies.outcome, eddies.failure_code) == ("ambiguous", None)
+    assert (eddies.outcome, eddies.failure_code, eddies.attempt_count) == ("ambiguous", None, 3)
+    assert vault.pipeline_bodies.count({"method": "eddies"}) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_job_stage_answered_unavailable_is_not_read_as_no_model(
+    db_session: AsyncSession, ladder_client: Callable[[_LadderVault], Any]
+) -> None:
+    """Creek also answers a job admission ``unavailable`` while its job slot is taken.
+
+    So the no-model reading is a synchronous linker's alone: embeddings keeps
+    its bounded retries and claims no reason it was not given.
+    """
+
+    def _embeddings_unavailable(method: str) -> httpx.Response:
+        if method == "embeddings":
+            return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
+        return httpx.Response(200, json=_link_body(method))
+
+    vault = _LadderVault(link=_embeddings_unavailable)
+    client = await ladder_client(vault)
+
+    await _drive(db_session, client, VaultPipelineTrigger.ON_DEMAND)
+
+    embeddings = next(row for row in await _rows(db_session) if row.stage == "embeddings")
+    assert embeddings.failure_code is None
+    assert embeddings.outcome != VaultPipelineOutcome.FAILED.value
+    assert vault.pipeline_bodies.count({"method": "embeddings"}) > 1

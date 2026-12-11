@@ -89,6 +89,10 @@ from domain.creek_vault import (
     VaultSendSuspendedError,
 )
 from domain.dates import ensure_aware
+from domain.vault_model_only import (
+    CreekVaultLinkerModelUnavailableError,
+    linker_found_no_model,
+)
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
@@ -546,11 +550,21 @@ async def _submit(
     stage: VaultPipelineStage,
     budget: float,
 ) -> tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob:
-    """Make one stage's submit, under the stage clock unless it admits a job."""
+    """Make one stage's submit, under the stage clock unless it admits a job.
+
+    A synchronous linker the vault answers ``unavailable`` has no model to link
+    with: that is raised as the definitive refusal it is (#3813), so it is
+    recorded once rather than retried into ``ambiguous``.
+    """
     if _admits_job(client, stage):
         return await _perform(client, stage)
-    async with asyncio.timeout(budget):
-        return await _perform(client, stage)
+    try:
+        async with asyncio.timeout(budget):
+            return await _perform(client, stage)
+    except CreekVaultUnavailableError as exc:
+        if linker_found_no_model(exc):
+            raise CreekVaultLinkerModelUnavailableError from None
+        raise
 
 
 @dataclass(frozen=True)
@@ -632,9 +646,11 @@ async def _admit_or_reuse(
 #: rather than retried. :class:`VaultSendSuspendedError` is listed first because
 #: it subclasses the transient :class:`CreekVaultUnavailableError`: the operator's
 #: vault-send switch refused it before the request was built (#3075), so it
-#: provably never left the process and "ambiguous" would be false.
+#: provably never left the process and "ambiguous" would be false. A linker with
+#: no model to link with (#3813) is the vault's own answer that no retry helps.
 _DEFINITIVE_REFUSALS: tuple[type[Exception], ...] = (
     VaultSendSuspendedError,
+    CreekVaultLinkerModelUnavailableError,
     CreekCapabilityUnsupportedError,
     CreekVaultAuthError,
     CreekVaultContractError,

@@ -28,6 +28,7 @@ import {
   CircleAlert,
   CircleDashed,
   CircleQuestionMark,
+  CircleSlash,
   Clock,
   Hourglass,
   LoaderCircle,
@@ -124,8 +125,10 @@ const STATUS_MARKS: Readonly<Record<PassState, LucideIcon>> = {
   partly: CircleDashed,
   unfinished: CircleAlert,
   waitingForAi: Hourglass,
+  cannotYet: CircleSlash,
   unconfirmed: CircleQuestionMark,
   deferred: Clock,
+  waitingOnLinks: Clock,
   unrun: Circle,
 };
 
@@ -135,8 +138,10 @@ const STATUS_INK: Readonly<Record<PassState, string>> = {
   partly: ink.soft,
   unfinished: accent.strong,
   waitingForAi: ink.soft,
+  cannotYet: ink.soft,
   unconfirmed: ink.soft,
   deferred: ink.soft,
+  waitingOnLinks: ink.soft,
   unrun: ink.muted,
 };
 

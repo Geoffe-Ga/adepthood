@@ -1981,13 +1981,18 @@ async def test_a_failed_stage_retries_off_request_then_allows_independent_succes
     handshaken: Callable[[_Recorder, httpx.AsyncClient], Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed linker exhausts bounded retries without starving later stages."""
+    """A failed linker exhausts bounded retries without starving later stages.
+
+    The failure is a bare 503 from in front of the vault, which names nothing and
+    so is retried; Creek's own coded ``unavailable`` is a definitive answer that
+    no retry helps (#3813, ``test_vault_pipeline_ladder_order.py``).
+    """
     monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
     monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
 
     def _fail_eddies(stage: str) -> httpx.Response:
         if stage == VaultLinkStage.EDDIES.value:
-            return httpx.Response(503, json=_example("pipeline", "unavailable-service"))
+            return httpx.Response(503, text="upstream unavailable")
         return httpx.Response(200, json=_link_body(stage))
 
     recorder = _Recorder(link=_fail_eddies)
