@@ -61,6 +61,7 @@ import {
   indexedLine,
   landedInLine,
   receiptLine,
+  passagesOfCeilingLine,
   sentLandedLine,
   sentNotLandedLine,
   stageLeftLine,
@@ -86,6 +87,7 @@ import {
 } from './vaultDashboardCopy';
 import { FixPassesNow, ResendUnconfirmed } from './VaultDashboardFixNow';
 import {
+  corpusPassageCount,
   groupFolderAreas,
   groupReceipts,
   isPipelineBusy,
@@ -412,6 +414,17 @@ const StageTotalsCard = ({
   );
 };
 
+/** The whole Corpus in passages, beside the size a managed vault is built for (#3890). */
+const PassagesLine = ({ folders }: { folders: readonly VaultFolder[] }): React.JSX.Element => {
+  const { width } = useWindowDimensions();
+  const t = typeRamp(width);
+  return (
+    <Text style={[t.body, styles.paragraph, styles.numerals]} testID="corpus-totals-passages">
+      {passagesOfCeilingLine(corpusPassageCount(folders))}
+    </Text>
+  );
+};
+
 /**
  * Everything sent in (#3796): the files that landed out of all that were sent,
  * then each stage as "x of y files" over the whole corpus. Without the vault's
@@ -420,6 +433,7 @@ const StageTotalsCard = ({
 const CorpusTotalsSection = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => (
   <EditorialSection title={CORPUS_TOTALS_HEADING} testID="corpus-totals">
     <SentLines answer={answer} />
+    {answer.vault ? <PassagesLine folders={answer.vault.folders} /> : null}
     {answer.vault ? (
       <StageTotalsCard
         totals={answer.vault.stage_totals}

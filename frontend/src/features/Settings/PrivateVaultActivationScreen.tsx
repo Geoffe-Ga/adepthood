@@ -3,6 +3,12 @@ import type { Dispatch, SetStateAction } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import {
+  MANAGED_STORAGE_ACCESS,
+  MANAGED_STORAGE_OPERATOR_ACCESS,
+  PUBLISHED_MANAGED_VAULT_SAFEGUARDS,
+  managedStorageLimit,
+} from './managedVaultAccessCopy';
+import {
   HIGHER_SELF_GAIN,
   MANAGED_VAULT_OWN_KEY_NOTICE,
   VAULT_ACTIVATION_CONSENT_HEADING,
@@ -55,13 +61,31 @@ function progressDetail(state: VaultActivation['state']): string {
   return 'You can keep journaling while this finishes.';
 }
 
+/**
+ * Who "the people who run managed storage" are. The custody disclosure names
+ * every party, Creek among them (owner decision 2026-11-26, #3828).
+ */
+const WHO_RUNS_MANAGED_STORAGE =
+  'They are Fly, and anyone with enough access at Adepthood or at Creek (the software behind it). It is not hidden from them.';
+
+/** Each published safeguard, then the limit beside them (#3890). */
+const managedStorageSafeguardsAndLimit = [
+  ...PUBLISHED_MANAGED_VAULT_SAFEGUARDS,
+  managedStorageLimit(PUBLISHED_MANAGED_VAULT_SAFEGUARDS),
+].join(' ');
+
 const CustodyNotice = (): React.JSX.Element => (
   <View style={styles.notice} testID="activation-custody-notice">
     <Text style={styles.noticeTitle}>Who can read managed storage</Text>
     <Text style={styles.body}>
       Managed storage lives on servers run by a hosting company called Fly. It is encrypted, but Fly
-      holds the keys, so Fly, and anyone with enough access at Adepthood or at Creek (the software
-      behind it), could read what is stored there. It is not hidden from them.
+      holds the keys.
+    </Text>
+    <Text style={styles.body} testID="activation-operator-access">
+      {`${MANAGED_STORAGE_OPERATOR_ACCESS} ${WHO_RUNS_MANAGED_STORAGE}`}
+    </Text>
+    <Text style={styles.body} testID="activation-access-limit">
+      {managedStorageSafeguardsAndLimit}
     </Text>
     <Text style={styles.body}>
       Entries you mark Intimate stay in Adepthood and are never sent to managed storage or to any
@@ -120,6 +144,9 @@ const ActivationConsent = ({
       Adepthood will set up storage just for your account, on Fly's servers. The hosting company
       holds the keys that open it, so it can come back on its own after a restart, and you will
       never be asked to make or keep a key yourself.
+    </Text>
+    <Text style={styles.body} testID="activation-consent-operator-access">
+      {MANAGED_STORAGE_ACCESS}
     </Text>
     <Text style={styles.body}>
       Setting it up takes a little while. You can leave before it finishes, and your journal is here

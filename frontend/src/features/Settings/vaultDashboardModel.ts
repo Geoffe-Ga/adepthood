@@ -376,3 +376,18 @@ export function sentSummary(sent: Readonly<Record<string, number>>): SentSummary
 export function stageFinished(covered: number, documents: number): boolean {
   return documents > 0 && covered === documents;
 }
+
+/** The fragments shelf and everything under it, whatever number the vault gives it. */
+const FRAGMENTS_SHELF = /^\d+-Fragments(?:\/|$)/u;
+
+/**
+ * How many passages the whole Corpus holds (#3890). Creek counts each note
+ * once, toward the deepest scaffolded folder that holds it, so the counts of
+ * the fragments shelf and its folders add up to every passage, every tier
+ * included.
+ */
+export function corpusPassageCount(folders: readonly VaultFolder[]): number {
+  return folders
+    .filter((entry) => FRAGMENTS_SHELF.test(entry.path))
+    .reduce((total, entry) => total + entry.count, 0);
+}

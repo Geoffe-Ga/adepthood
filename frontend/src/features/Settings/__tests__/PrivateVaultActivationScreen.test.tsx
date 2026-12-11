@@ -2,6 +2,12 @@
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
 
+import {
+  MANAGED_STORAGE_ACCESS,
+  MANAGED_STORAGE_OPERATOR_ACCESS,
+  PUBLISHED_MANAGED_VAULT_SAFEGUARDS,
+  managedStorageLimit,
+} from '../managedVaultAccessCopy';
 import PrivateVaultActivationScreen from '../PrivateVaultActivationScreen';
 import {
   HIGHER_SELF_GAIN,
@@ -94,11 +100,12 @@ describe('provider-managed vault activation choice', () => {
     expect(view.getByText(/optional storage/iu)).toBeTruthy();
     expect(view.getByText('Adepthood is complete without managed storage.')).toBeTruthy();
     expect(view.getByText(/Fly holds the keys/u)).toBeTruthy();
-    expect(
-      view.getByText(
-        /so Fly, and anyone with enough access at Adepthood or at Creek \(the software behind it\), could read what is stored there\. It is not hidden from them\./u,
-      ),
-    ).toBeTruthy();
+    expect(view.getByTestId('activation-operator-access')).toHaveTextContent(
+      `${MANAGED_STORAGE_OPERATOR_ACCESS} They are Fly, and anyone with enough access at Adepthood or at Creek (the software behind it). It is not hidden from them.`,
+    );
+    expect(view.getByTestId('activation-access-limit')).toHaveTextContent(
+      managedStorageLimit(PUBLISHED_MANAGED_VAULT_SAFEGUARDS),
+    );
     expect(
       view.getByText(
         /Entries you mark Intimate stay in Adepthood and are never sent to managed storage or to any AI\. Setting it up does not change that\./u,
@@ -316,6 +323,15 @@ describe('the consent stage names what it sets up (#3824, #3825)', () => {
   it('pins the two names word for word', () => {
     expect(VAULT_ACTIVATION_TITLE).toBe('Set up managed storage');
     expect(VAULT_ACTIVATION_CONSENT_HEADING).toBe('Set up isolated storage');
+  });
+
+  it('says who can read it, and how to avoid that, in the card that asks for the yes (#3890)', async () => {
+    const view = await renderAtConsent();
+    const card = within(view.getByTestId('activation-consent'));
+
+    expect(card.getByTestId('activation-consent-operator-access')).toHaveTextContent(
+      MANAGED_STORAGE_ACCESS,
+    );
   });
 
   it('heads the consent card with exactly that heading', async () => {

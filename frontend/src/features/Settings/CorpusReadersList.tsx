@@ -40,6 +40,7 @@ import {
   READERS_SHOW_OLDER,
   READERS_UNAVAILABLE,
   READERS_VAULT_RECORD_CHANGED,
+  READERS_OPERATOR_ACCESS,
   READERS_WHAT_IT_IS,
 } from './corpusReadersCopy';
 import { SETTINGS_CARD_LABEL_LETTER_SPACING } from './shared/settingsFormLayout';
@@ -255,6 +256,9 @@ const CorpusReadersList = (): React.JSX.Element => {
         {READERS_HEADING}
       </Text>
       <Text style={[t.caption, styles.caption]}>{READERS_WHAT_IT_IS}</Text>
+      <Text style={[t.caption, styles.caption]} testID="corpus-readers-operator-access">
+        {READERS_OPERATOR_ACCESS}
+      </Text>
       <Body list={list} onOlder={onOlder} />
     </View>
   );

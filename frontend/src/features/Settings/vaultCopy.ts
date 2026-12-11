@@ -31,6 +31,8 @@
  * and a second home for them is a second place for them to drift.
  */
 
+import { MANAGED_STORAGE_ACCESS } from './managedVaultAccessCopy';
+
 export { HIGHER_SELF_GAIN } from './higherSelfCopy';
 
 /**
@@ -80,14 +82,14 @@ export const VAULT_PROMISE =
   'Your writing is yours; you choose whether Adepthood sends a copy to storage you connect.';
 
 /**
- * What a vault is. Says "sends a copy of each entry" rather than "a copy of
+ * What a vault is, and who can read the managed kind: the core sentence and the
+ * limit, with each safeguard once its claim is published (#3890). Says "sends a copy of each entry" rather than "a copy of
  * your journal": replication is attempted per entry and a failed one is dropped
  * rather than retried, so whole-journal phrasing would imply a completeness the
  * write path does not keep. The entry is already saved before any of this
  * happens, so it describes an addition and never a transfer.
  */
-export const VAULT_WHAT_IT_IS =
-  'Connected storage holds a copy of what you write, kept for your account alone. You can connect storage you run or ask Adepthood to manage it. The people who run managed storage can read what is in it, and neither kind ever receives Intimate entries.';
+export const VAULT_WHAT_IT_IS = `Connected storage holds a copy of what you write, kept for your account alone, and never receives Intimate entries. Adepthood can manage it for you. ${MANAGED_STORAGE_ACCESS}`;
 
 /**
  * The floor. Declining is a complete way to use Adepthood, so this says so

@@ -19,6 +19,7 @@ import type { SeedItemStatus, SeedRunTally, SeedSkipStatus, SeedStatusCounts } f
 
 import type { CorpusDestination } from '@/features/Journal/corpusDestination';
 import { VAULT_ROW_LABEL } from '@/features/Settings/vaultCopy';
+import { CORPUS_DESIGN_CEILING_PASSAGES } from '@/features/Settings/vaultDashboardCopy';
 
 /** The line shown beneath each document's name, keyed by where it got to. */
 export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
@@ -195,10 +196,19 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
     'it changed. Choose it again whenever you like.',
 };
 
-/** The invitation on the empty screen, before anything has been chosen. */
+/** ADR 0011's design envelope, grouped the way the dashboard says it (#3890). */
+const CEILING = `${new Intl.NumberFormat().format(CORPUS_DESIGN_CEILING_PASSAGES)} passages`;
+
+/**
+ * The invitation on the empty screen, before anything has been chosen. It says
+ * what a managed vault is built for and that a very large import takes time to
+ * sort, so neither surprises a writer later (#3890).
+ */
 export const SEED_EMPTY_INVITATION =
   'Whatever you have already written elsewhere can live here too — notes, exports, ' +
-  'documents, a folder of markdown. Bring as much or as little as you like.';
+  'documents, a folder of markdown. Bring as much or as little as you like. Managed ' +
+  `storage is built for up to about ${CEILING}, and a very large import may take ` +
+  'more than one night to sort.';
 
 /**
  * Said while a large conversation export is being opened on the device, before

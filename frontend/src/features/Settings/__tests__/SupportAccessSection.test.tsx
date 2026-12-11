@@ -12,6 +12,7 @@ import {
   SUPPORT_REQUESTED,
   SUPPORT_STOP,
   SUPPORT_UNAVAILABLE,
+  SUPPORT_WHAT_IT_IS,
 } from '../supportAccessCopy';
 import SupportAccessSection from '../SupportAccessSection';
 
@@ -82,6 +83,16 @@ describe('standingGrant', () => {
 });
 
 describe('SupportAccessSection', () => {
+  test('describes the section without promising a safeguard that has not shipped (#3890)', async () => {
+    mocked.operatorGrants.mockResolvedValue([]);
+    const { findByText } = render(<SupportAccessSection />);
+
+    expect(await findByText(SUPPORT_WHAT_IT_IS)).toBeTruthy();
+    expect(SUPPORT_WHAT_IT_IS).toBe(
+      'Here you can let Adepthood support look at your Corpus for a time you choose, and answer any request they make. Everything support reads while they can look is listed in Who has read your Corpus.',
+    );
+  });
+
   test('offers 2, 8 or 24 hours when nothing stands, and opens the one chosen', async () => {
     mocked.operatorGrants.mockResolvedValue([]);
     mocked.giveSupportAccess.mockResolvedValue({ ...OPEN, owner_initiated: true, note: null });

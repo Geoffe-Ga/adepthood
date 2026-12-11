@@ -518,6 +518,18 @@ export const CORPUS_TOTALS_HEADING = 'Everything you sent in';
 export const CORPUS_TOTALS_NOTHING_SENT = "You haven't sent anything in to your Corpus yet.";
 export const CORPUS_TOTALS_NONE_WORKED = "Your Corpus hasn't worked through any of them yet.";
 
+/**
+ * The number of passages a managed vault is built to hold: ADR 0011's
+ * 50,000-fragment envelope (owner decision 2026-11-30). A design figure, not a
+ * limit anything enforces, so it is always said as "about".
+ */
+export const CORPUS_DESIGN_CEILING_PASSAGES = 50_000;
+
+/** "12,886 of about 50,000 passages": the whole Corpus beside what it is built for (#3890). */
+export function passagesOfCeilingLine(passages: number): string {
+  return `${grouped(passages)} of about ${grouped(CORPUS_DESIGN_CEILING_PASSAGES)} passages`;
+}
+
 /** "1,180 of 1,240 files": a count beside the count it is out of, and nothing derived from them. */
 export function filesOfLine(count: number, outOf: number): string {
   return `${grouped(count)} of ${grouped(outOf)} ${outOf === 1 ? 'file' : 'files'}`;
