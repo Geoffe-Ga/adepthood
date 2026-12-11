@@ -247,7 +247,7 @@ function ReminderForm({ habit, isOnline, onClose }: ReminderFormProps): React.JS
         </Text>
       )}
       {draft.status !== null && (
-        <Text accessibilityRole="status" style={styles.note}>
+        <Text accessibilityLiveRegion="polite" style={styles.note}>
           Reminder {draft.status === 'saved' ? 'saved' : 'queued for sync'}.
         </Text>
       )}
@@ -430,7 +430,7 @@ function ReviewForm({ habit, isOnline, onClose, onSaved }: ReviewFormProps): Rea
         </Text>
       )}
       {draft.status !== null && (
-        <Text accessibilityRole="status" style={styles.note}>
+        <Text accessibilityLiveRegion="polite" style={styles.note}>
           Review {draft.status === 'saved' ? 'saved' : 'queued for sync'}.
         </Text>
       )}

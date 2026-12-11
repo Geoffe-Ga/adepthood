@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, TypeVar
 
 import httpx
 from fastapi import Depends, Header, HTTPException, Query, status
@@ -43,6 +43,7 @@ _FORWARDED_DOMAIN_STATUSES = frozenset(
 )
 _STABLE_DETAIL = re.compile(r"[a-z][a-z0-9_]*")
 _OWNER_FIELDS = frozenset({"owner", "owner_id", "user_id"})
+_ResultT = TypeVar("_ResultT")
 
 
 class TransitionRequest(BaseModel):
@@ -96,7 +97,7 @@ def _stable_upstream_detail(response: httpx.Response) -> str:
     return detail
 
 
-async def _forward[ResultT](call: Awaitable[ResultT]) -> ResultT:
+async def _forward(call: Awaitable[_ResultT]) -> _ResultT:  # noqa: UP047
     """Translate the upstream transport into Adepthood's stable error contract."""
     try:
         return await call
