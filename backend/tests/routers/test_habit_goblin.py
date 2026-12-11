@@ -142,6 +142,18 @@ class _ConflictClient(_RecordingClient):
         raise httpx.HTTPStatusError("upstream rejected", request=request, response=response)
 
 
+class _ForbiddenClient(_RecordingClient):
+    async def get_habit(self, *, user_id: int, habit_id: str) -> JsonObject:
+        _ = user_id, habit_id
+        request = httpx.Request("GET", "https://habit-goblin.example.test/v1/habits/habit-1")
+        response = httpx.Response(
+            httpx.codes.FORBIDDEN,
+            request=request,
+            json={"detail": "habit_not_owned"},
+        )
+        raise httpx.HTTPStatusError("upstream rejected", request=request, response=response)
+
+
 @pytest.mark.asyncio
 async def test_proxy_preserves_only_stable_domain_errors(async_client: AsyncClient) -> None:
     _install_client(_ConflictClient())
@@ -154,6 +166,18 @@ async def test_proxy_preserves_only_stable_domain_errors(async_client: AsyncClie
 
     assert response.status_code == httpx.codes.CONFLICT
     assert response.json() == {"detail": "idempotency_conflict"}
+
+
+@pytest.mark.asyncio
+async def test_proxy_preserves_owner_denial_for_authorization_probes(
+    async_client: AsyncClient,
+) -> None:
+    _install_client(_ForbiddenClient())
+
+    response = await async_client.get("/habit-goblin/habits/habit-1")
+
+    assert response.status_code == httpx.codes.FORBIDDEN
+    assert response.json() == {"detail": "habit_not_owned"}
 
 
 class _ParityClient(_RecordingClient):

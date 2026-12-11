@@ -93,6 +93,8 @@ anything of yours: Railway, which hosts Adepthood's server and database and
 holds its backups; the language-model provider; your vault, Fly for a managed one, and the vault's
 model provider; Gumroad; Sentry; the email relay (Resend, or the deployment's
 own mail server); and Google or Apple if you sign in with one.
+If the deployment connects a Habit Goblin, that independently deployed service
+also receives the habit records and structured Habit interactions you submit.
 
 A vault and what your reflections draw on are two separate choices. Each
 reflection reads a few passages of your own writing: from your writing sorted

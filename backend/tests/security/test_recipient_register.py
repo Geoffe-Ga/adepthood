@@ -94,6 +94,11 @@ EXPECTED_SITES = frozenset(
         DialSite("services.email", "ResendEmailSender.send", "httpx.AsyncClient"),
         DialSite("integrations.gumroad", "verify_license", "httpx.AsyncClient"),
         DialSite("services.oauth_metadata_fetch", "_fetch_body", "httpx.AsyncClient"),
+        DialSite(
+            "services.habit_goblin_client",
+            "get_habit_goblin_client",
+            "httpx.AsyncClient",
+        ),
         DialSite("sentry", "init_error_monitoring", "sentry_sdk.init"),
         DialSite("sentry", "capture_exception", "sentry_sdk.capture_exception"),
         DialSite("services.oidc", "build_bounded_jwk_client", "jwt.PyJWKClient"),
@@ -470,6 +475,7 @@ def test_content_carrying_rows_are_the_expected_set() -> None:
         RecipientId.CREEK_VAULT_CONNECTED,
         RecipientId.CREEK_VAULT_DEPLOYMENT,
         RecipientId.CREEK_DOWNSTREAM_MODEL,
+        RecipientId.HABIT_GOBLIN,
         RecipientId.HOSTING_PLATFORM,
         RecipientId.FLY,
     }

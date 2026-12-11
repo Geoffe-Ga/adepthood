@@ -32,6 +32,7 @@ EXPECTED_LEAD_INS = frozenset(
         "The language-model provider",
         "Your Creek Vault",
         "Your Creek Vault's model provider",
+        "Your Habit Goblin",
         "Railway",
         "Fly.io",
         "Gumroad",
@@ -53,6 +54,7 @@ NAMED_SINCE_B01 = frozenset(
         RecipientId.GOOGLE_IDENTITY,
         RecipientId.APPLE_IDENTITY,
         RecipientId.RESEND,
+        RecipientId.HABIT_GOBLIN,
     }
 )
 

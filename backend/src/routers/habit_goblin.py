@@ -35,6 +35,7 @@ router = build_router(
 _FORWARDED_DOMAIN_STATUSES = frozenset(
     {
         status.HTTP_400_BAD_REQUEST,
+        status.HTTP_403_FORBIDDEN,
         status.HTTP_404_NOT_FOUND,
         status.HTTP_409_CONFLICT,
         status.HTTP_422_UNPROCESSABLE_CONTENT,

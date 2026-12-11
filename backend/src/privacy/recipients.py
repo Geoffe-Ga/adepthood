@@ -50,6 +50,7 @@ class RecipientId(enum.StrEnum):
     CREEK_VAULT_DEPLOYMENT = "creek_vault_deployment"
     CREEK_PROVISIONING = "creek_provisioning"
     CREEK_DOWNSTREAM_MODEL = "creek_downstream_model"
+    HABIT_GOBLIN = "habit_goblin"
     GUMROAD = "gumroad"
     RESEND = "resend"
     SMTP_RELAY = "smtp_relay"
@@ -437,6 +438,31 @@ _ROWS: Final[tuple[Recipient, ...]] = (
                 _CONTENT,
                 "the vault classifies or reflects with a cloud model",
                 conditional_on="CREEK_CLOUD_CONSENT (Creek deployment)",
+            ),
+        ),
+    ),
+    Recipient(
+        id=RecipientId.HABIT_GOBLIN,
+        legal_name="The deployment's Habit Goblin",
+        short_name="Habit Goblin",
+        role=Role.PROCESSOR,
+        endpoint_env_vars=("HABIT_GOBLIN_URL",),
+        dial_sites=frozenset(
+            {
+                DialSite(
+                    "services.habit_goblin_client",
+                    "get_habit_goblin_client",
+                    "httpx.AsyncClient",
+                )
+            }
+        ),
+        policy_lead_in="Your Habit Goblin",
+        scopes=(
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _CONTENT_AND_KEY,
+                "a Habit read or write through the Adepthood adapter",
+                conditional_on="HABIT_GOBLIN_URL",
             ),
         ),
     ),

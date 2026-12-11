@@ -103,6 +103,7 @@ class SinkId(enum.StrEnum):
     CREEK_VAULT_DEPLOYMENT = "net.creek_vault_deployment"
     CREEK_PROVISIONING = "net.creek_provisioning"
     CREEK_DOWNSTREAM_MODEL = "net.creek_downstream_model"
+    HABIT_GOBLIN = "net.habit_goblin"
     GUMROAD = "net.gumroad"
     RESEND = "net.resend"
     SMTP_RELAY = "net.smtp_relay"
@@ -272,6 +273,9 @@ _ROWS: Final[tuple[Sink, ...]] = (
         EGRESS_TIERS,
         _recipient(RecipientId.CREEK_DOWNSTREAM_MODEL),
     ),
+    # Habit names, observations, reviews and reminders are not journal-tiered
+    # content, but they still cross the primary process boundary.
+    _outside(SinkId.HABIT_GOBLIN, _NET, NO_TIERS, _recipient(RecipientId.HABIT_GOBLIN)),
     _outside(SinkId.GUMROAD, _NET, NO_TIERS, _recipient(RecipientId.GUMROAD)),
     _outside(SinkId.RESEND, _NET, NO_TIERS, _recipient(RecipientId.RESEND), _EMAIL_RELAY),
     _outside(SinkId.SMTP_RELAY, _NET, NO_TIERS, _recipient(RecipientId.SMTP_RELAY), _EMAIL_RELAY),

@@ -69,44 +69,53 @@ class HabitGoblinConfig:
         if not raw_url:
             return None
 
-        base_url = _validated_base_url(raw_url)
-        secret = environment.get(HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR, "").encode()
-        if len(secret) < _MINIMUM_SECRET_BYTES:
-            msg = (
-                f"{HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR} must contain at least "
-                f"{_MINIMUM_SECRET_BYTES} bytes when {HABIT_GOBLIN_URL_ENV_VAR} is set"
-            )
-            raise ValueError(msg)
-
-        issuer = environment.get(
-            HABIT_GOBLIN_TOKEN_ISSUER_ENV_VAR,
-            _DEFAULT_TOKEN_PARTY,
-        ).strip()
-        audience = environment.get(
-            HABIT_GOBLIN_TOKEN_AUDIENCE_ENV_VAR,
-            _DEFAULT_TOKEN_PARTY,
-        ).strip()
-        if not issuer or not audience:
-            msg = "Habit Goblin token issuer and audience must not be empty"
-            raise ValueError(msg)
         return cls(
-            base_url=base_url,
-            token_secret=secret,
-            token_issuer=issuer,
-            token_audience=audience,
+            base_url=_validated_base_url(raw_url),
+            token_secret=_required_token_secret(environment),
+            token_issuer=_required_token_party(environment, HABIT_GOBLIN_TOKEN_ISSUER_ENV_VAR),
+            token_audience=_required_token_party(
+                environment,
+                HABIT_GOBLIN_TOKEN_AUDIENCE_ENV_VAR,
+            ),
         )
 
 
-def _validated_base_url(raw_url: str) -> str:
+def _required_token_secret(environment: Mapping[str, str]) -> bytes:
+    secret = environment.get(HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR, "").encode()
+    if len(secret) < _MINIMUM_SECRET_BYTES:
+        msg = (
+            f"{HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR} must contain at least "
+            f"{_MINIMUM_SECRET_BYTES} bytes when {HABIT_GOBLIN_URL_ENV_VAR} is set"
+        )
+        raise ValueError(msg)
+    return secret
+
+
+def _required_token_party(environment: Mapping[str, str], variable: str) -> str:
+    value = environment.get(variable, _DEFAULT_TOKEN_PARTY).strip()
+    if not value:
+        msg = "Habit Goblin token issuer and audience must not be empty"
+        raise ValueError(msg)
+    return value
+
+
+def _parse_base_url(raw_url: str) -> httpx.URL:
     try:
-        parsed = httpx.URL(raw_url)
+        return httpx.URL(raw_url)
     except httpx.InvalidURL as error:
         msg = f"{HABIT_GOBLIN_URL_ENV_VAR} must be a valid HTTP(S) URL"
         raise ValueError(msg) from error
-    if parsed.scheme not in {"http", "https"} or not parsed.host:
+
+
+def _validated_base_url(raw_url: str) -> str:
+    parsed = _parse_base_url(raw_url)
+    if parsed.scheme not in {"http", "https"}:
         msg = f"{HABIT_GOBLIN_URL_ENV_VAR} must be an absolute HTTP(S) URL"
         raise ValueError(msg)
-    if parsed.query or parsed.fragment or parsed.userinfo:
+    if not parsed.host:
+        msg = f"{HABIT_GOBLIN_URL_ENV_VAR} must be an absolute HTTP(S) URL"
+        raise ValueError(msg)
+    if any((parsed.query, parsed.fragment, parsed.userinfo)):
         msg = f"{HABIT_GOBLIN_URL_ENV_VAR} must not contain credentials, query, or fragment"
         raise ValueError(msg)
     return raw_url.rstrip("/")
