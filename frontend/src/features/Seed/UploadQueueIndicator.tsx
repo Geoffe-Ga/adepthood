@@ -9,7 +9,10 @@
  * it opens the run on the seeding screen, where each row says where it got to.
  *
  * Mounted once, beside the offline banner, so it is also where the page warns
- * before a tab close takes the queue with it.
+ * before a tab close takes the queue with it -- and, on a phone browser, where
+ * no such warning is ever shown, where it keeps the screen awake, says plainly
+ * that the tab has to stay open and in front, and says once on return that the
+ * run paused while the person was away (#3811).
  *
  * Once the queue drains it says, quietly and in the same place, how the one
  * vault pass over what landed is going (#3773): settling, settled, unfinished
@@ -23,13 +26,17 @@ import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
+  SEED_KEEP_TAB_OPEN_LINE,
+  SEED_RESUMED_AFTER_AWAY_LINE,
   SETTLE_DEFERRED_LINE,
   SETTLE_UNFINISHED_LINE,
   SETTLED_LINE,
   SETTLING_LINE,
   uploadQueueIndicatorLine,
 } from './seedCopy';
+import { isTouchFirstWeb } from './touchFirstWeb';
 import { useUnloadWarning } from './useUnloadWarning';
+import { useUploadKeepAlive } from './useUploadKeepAlive';
 
 import { accent, SPACING, surface, ink, touchTarget } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
@@ -70,10 +77,14 @@ export function UploadQueueIndicator(): React.JSX.Element | null {
   const isSending = useUploadQueueStore((state) => state.isSending);
   const remaining = useUploadQueueStore(selectUploadQueueRemaining);
   const failed = useUploadQueueStore(selectUploadQueueFailed);
+  const resumedAfterAway = useUploadQueueStore((state) => state.resumedAfterAway);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   useUnloadWarning(isSending);
+  useUploadKeepAlive(isSending);
   if (!isSending || remaining === 0) return <VaultSettleLine />;
-  const line = uploadQueueIndicatorLine(remaining, failed);
+  const line = resumedAfterAway
+    ? SEED_RESUMED_AFTER_AWAY_LINE
+    : uploadQueueIndicatorLine(remaining, failed);
   return (
     <TouchableOpacity
       style={styles.indicator}
@@ -85,9 +96,16 @@ export function UploadQueueIndicator(): React.JSX.Element | null {
       testID="upload-queue-indicator"
     >
       <ActivityIndicator color={accent.primary} size="small" />
-      <Text style={styles.text} testID="upload-queue-indicator-line">
-        {line}
-      </Text>
+      <View style={styles.lines}>
+        <Text style={styles.text} testID="upload-queue-indicator-line">
+          {line}
+        </Text>
+        {isTouchFirstWeb() ? (
+          <Text style={styles.quiet} testID="upload-queue-keep-tab-open">
+            {SEED_KEEP_TAB_OPEN_LINE}
+          </Text>
+        ) : null}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -103,6 +121,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: touchTarget.minimum,
     paddingHorizontal: SPACING.lg,
+  },
+  lines: {
+    flexShrink: 1,
   },
   text: {
     color: ink.primary,
