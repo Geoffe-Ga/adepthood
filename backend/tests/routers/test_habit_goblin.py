@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
 import httpx
@@ -153,3 +154,138 @@ async def test_proxy_preserves_only_stable_domain_errors(async_client: AsyncClie
 
     assert response.status_code == httpx.codes.CONFLICT
     assert response.json() == {"detail": "idempotency_conflict"}
+
+
+class _ParityClient(_RecordingClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[object, ...]] = []
+
+    async def transition_habit(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        transition: str,
+        occurred_at: datetime,
+    ) -> JsonObject:
+        self.calls.append(("transition", user_id, habit_id, transition, occurred_at))
+        return {"habit_id": habit_id, "state": "paused"}
+
+    async def create_event(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        self.calls.append(("event", user_id, habit_id, payload, idempotency_key))
+        return {"id": "event-1", **payload}
+
+    async def create_review(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        self.calls.append(("review", user_id, habit_id, payload, idempotency_key))
+        return {"id": "review-1", **payload}
+
+    async def create_reminder(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        self.calls.append(("reminder", user_id, habit_id, payload, idempotency_key))
+        return {"id": "reminder-1", **payload}
+
+    async def reminders_due(self, *, user_id: int) -> JsonObject:
+        self.calls.append(("due", user_id))
+        return {"reminders": []}
+
+
+@pytest.mark.asyncio
+async def test_domain_operations_keep_owner_and_retry_identity_on_transport(
+    async_client: AsyncClient,
+) -> None:
+    goblin = _ParityClient()
+    _install_client(goblin)
+    occurred_at = "2026-12-11T10:00:00Z"
+
+    transition = await async_client.post(
+        "/habit-goblin/habits/habit-1/transitions/pause",
+        json={"occurred_at": occurred_at},
+    )
+    event = await async_client.post(
+        "/habit-goblin/habits/habit-1/events",
+        headers={"Idempotency-Key": "offline-event-1"},
+        json={"kind": "completed", "occurred_at": occurred_at},
+    )
+    review = await async_client.post(
+        "/habit-goblin/habits/habit-1/reviews",
+        headers={"Idempotency-Key": "offline-review-1"},
+        json={"decision": "keep", "reviewed_at": occurred_at},
+    )
+    reminder = await async_client.post(
+        "/habit-goblin/habits/habit-1/reminders",
+        headers={"Idempotency-Key": "offline-reminder-1"},
+        json={"local_time": "08:30:00", "timezone": "America/Los_Angeles"},
+    )
+    due = await async_client.get("/habit-goblin/reminders/due")
+
+    assert [response.status_code for response in (transition, event, review, reminder, due)] == [
+        httpx.codes.OK,
+        httpx.codes.CREATED,
+        httpx.codes.CREATED,
+        httpx.codes.CREATED,
+        httpx.codes.OK,
+    ]
+    assert goblin.calls == [
+        ("transition", 42, "habit-1", "pause", datetime.fromisoformat(occurred_at)),
+        (
+            "event",
+            42,
+            "habit-1",
+            {"kind": "completed", "occurred_at": occurred_at},
+            "offline-event-1",
+        ),
+        (
+            "review",
+            42,
+            "habit-1",
+            {"decision": "keep", "reviewed_at": occurred_at},
+            "offline-review-1",
+        ),
+        (
+            "reminder",
+            42,
+            "habit-1",
+            {"local_time": "08:30:00", "timezone": "America/Los_Angeles"},
+            "offline-reminder-1",
+        ),
+        ("due", 42),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_domain_mutations_reject_caller_selected_owner(
+    async_client: AsyncClient,
+) -> None:
+    goblin = _ParityClient()
+    _install_client(goblin)
+
+    response = await async_client.post(
+        "/habit-goblin/habits/habit-1/events",
+        headers={"Idempotency-Key": "offline-event-1"},
+        json={"kind": "completed", "owner_id": "attacker-selected"},
+    )
+
+    assert response.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert response.json() == {"detail": "owner_is_transport_derived"}
+    assert goblin.calls == []
