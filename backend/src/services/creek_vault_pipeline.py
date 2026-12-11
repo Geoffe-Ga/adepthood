@@ -131,11 +131,11 @@ from services.creek_vault_pipeline_results import (
     poll_needs_reconciliation as _poll_needs_reconciliation,
 )
 from services.creek_vault_pipeline_results import refusal_counts as _refusal_counts
-from services.creek_vault_pipeline_retry_state import JOB_ADMITTING_STAGES as _JOB_ADMITTING_STAGES
 from services.creek_vault_pipeline_retry_state import OutlivedDeadline as _OutlivedDeadline
 from services.creek_vault_pipeline_retry_state import Reconciliation as _Reconciliation
 from services.creek_vault_pipeline_retry_state import RefusedBusy as _RefusedBusy
 from services.creek_vault_pipeline_retry_state import RunResult as _RunResult
+from services.creek_vault_pipeline_retry_state import admits_job as _admits_job
 from services.creek_vault_pipeline_retry_state import after_failed_poll as _after_failed_poll
 from services.creek_vault_pipeline_retry_state import answered_busy as _answered_busy
 from services.creek_vault_pipeline_retry_state import outlived as _outlived
@@ -547,7 +547,7 @@ async def _submit(
     budget: float,
 ) -> tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob:
     """Make one stage's submit, under the stage clock unless it admits a job."""
-    if stage in _JOB_ADMITTING_STAGES:
+    if _admits_job(client, stage):
         return await _perform(client, stage)
     async with asyncio.timeout(budget):
         return await _perform(client, stage)
@@ -692,11 +692,12 @@ async def _attempt_committed_run(
             _pending_admission_event(run, stage),
             extra={"stage": stage.value},
         )
+        job = _admits_job(client, stage)
         return _RunResult(
             run_id=run.id,
             outcome=VaultPipelineOutcome.ATTEMPTED,
-            busy=_answered_busy(exc, stage),
-            timed_out=_outlived(exc, stage),
+            busy=_answered_busy(exc, job=job),
+            timed_out=_outlived(exc, job=job),
         )
     return await _settle_admission(session, run, stage, answered)
 
@@ -857,7 +858,7 @@ async def _resubmit_once(
                 _Admission(stage, _BACKGROUND_STAGE_BUDGET_SECONDS, state.ambiguous),
             )
         except (CreekVaultUnavailableError, TimeoutError) as exc:
-            return _unanswered_or_busy(exc, stage)
+            return _unanswered_or_busy(exc, job=_admits_job(client, stage))
 
 
 async def _land_result(

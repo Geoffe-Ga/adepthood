@@ -1,8 +1,9 @@
 """A scriptable contract vault for driving a vault pass with nothing but ticks (#3879).
 
 Classification and embedding preparation are admitted as durable jobs, eddies
-and threads answer inline, every status read takes the next state off the job's
-script, and every request is recorded. A script state ``"hang"`` never answers,
+and threads answer inline -- or as jobs too, to a submit declaring 0.55 (#3995)
+-- every status read takes the next state off the job's script, and every
+request is recorded with the minor it declared. A script state ``"hang"`` never answers,
 which is how a test stands in for a cold vault that holds a slot.
 """
 
@@ -36,6 +37,8 @@ VAULT_URL: Final = "https://vault.example.test"
 API_KEY: Final = "test-key"  # pragma: allowlist secret
 CLASSIFICATION_JOB: Final = "11111111-1111-4111-8111-111111111111"
 EMBEDDING_JOB: Final = "22222222-2222-4222-8222-222222222222"
+EDDIES_JOB: Final = "33333333-3333-4333-8333-333333333333"
+THREADS_JOB: Final = "44444444-4444-4444-8444-444444444444"
 
 CLASSIFICATIONS_PATH: Final = "/v1/classifications"
 LINKS_PATH: Final = "/v1/links"
@@ -46,7 +49,17 @@ CAPABILITIES_PATH: Final = "/v1/capabilities"
 FRAGMENTS: Final = 12
 LINKS: Final = 7
 
-_BUNDLE = Path(__file__).resolve().parents[1] / "fixtures" / "creek_v1"
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+_BUNDLE = _FIXTURES / "creek_v1"
+_CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
+_NO_MINOR: Final = (0, 0)
+#: Creek's gates, as literals: clustering stages answered as jobs (0.55), and
+#: the ``interrupted`` code served only to a read declaring 0.56.
+_LINK_JOBS_SINCE: Final = (0, 55)
+_CODE_SINCE: Final = {"interrupted": (0, 56)}
+#: The clustering stages 0.55 admits as jobs, and the job each is answered with.
+_LINK_JOB_IDS: Final = {"eddies": EDDIES_JOB, "threads": THREADS_JOB}
+_JOB_METHODS: Final = {EMBEDDING_JOB: "embeddings", EDDIES_JOB: "eddies", THREADS_JOB: "threads"}
 _UNAVAILABLE: Final = 503
 _ACCEPTED: Final = 202
 _OK: Final = 200
@@ -58,6 +71,19 @@ def example(capability: str, cell: str) -> dict[str, Any]:
     path = _BUNDLE / "examples" / capability / f"{cell}.json"
     loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return loaded
+
+
+def link_job_capabilities() -> dict[str, Any]:
+    """The handshake of a vault serving 0.56: clustering stages as jobs, and ``interrupted``."""
+    path = _FIXTURES / "creek_jobs_v056" / "examples" / "capabilities" / "success.json"
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _declared(request: httpx.Request) -> tuple[int, ...]:
+    """The minor a request declared, as comparable integers; none reads as 0.0."""
+    raw = request.headers.get(_CONTRACT_HEADER)
+    return _NO_MINOR if raw is None else tuple(int(part) for part in raw.split("."))
 
 
 def _link_body(stage: str) -> dict[str, Any]:
@@ -78,8 +104,18 @@ class TickVault:
         script: dict[str, list[str]] | None = None,
         refuse_classifications: int = 0,
         failure_code: str | None = None,
+        capabilities: dict[str, Any] | None = None,
     ) -> None:
-        """``refuse_classifications`` admissions are answered 503 before any is accepted."""
+        """``refuse_classifications`` admissions are answered 503 before any is accepted.
+
+        ``capabilities`` is the handshake served, the base bundle's by default; a
+        vault listing 0.55 answers eddies and threads as jobs to a submit
+        declaring it, exactly as Creek does.
+        """
+        self.capabilities = (
+            example("capabilities", "success") if capabilities is None else capabilities
+        )
+        self.declared: list[tuple[str, str | None]] = []
         self.script = {job: list(states) for job, states in (script or {}).items()}
         self.refuse_classifications = refuse_classifications
         self.failure_code = failure_code
@@ -94,14 +130,15 @@ class TickVault:
         body = json.loads(request.content) if request.content else None
         self.paths.append(path)
         self.bodies.append(body)
+        self.declared.append((path, request.headers.get(_CONTRACT_HEADER)))
         if path == CAPABILITIES_PATH:
-            return httpx.Response(_OK, json=example("capabilities", "success"))
+            return httpx.Response(_OK, json=self.capabilities)
         if path == CLASSIFICATIONS_PATH:
             return self._classification()
         if path == LINKS_PATH:
-            return self._link(body)
+            return self._link(body, _declared(request))
         if path.startswith(JOBS_PREFIX):
-            return await self._status(path.removeprefix(JOBS_PREFIX))
+            return await self._status(path.removeprefix(JOBS_PREFIX), _declared(request))
         return httpx.Response(
             _NOT_FOUND, json={"code": "not_found", "message": "no", "request_id": "r"}
         )
@@ -114,15 +151,18 @@ class TickVault:
         return _accepted(CLASSIFICATION_JOB)
 
     @staticmethod
-    def _link(body: object) -> httpx.Response:
-        """Admit embedding preparation; answer eddies and threads inline."""
+    def _link(body: object, declared: tuple[int, ...]) -> httpx.Response:
+        """Admit embedding preparation; answer eddies and threads inline, or as jobs from 0.55."""
         assert isinstance(body, dict)
-        if body == {"method": "embeddings"}:
+        method = body["method"]
+        if method == "embeddings":
             return _accepted(EMBEDDING_JOB)
-        return httpx.Response(_OK, json=_link_body(body["method"]))
+        if declared >= _LINK_JOBS_SINCE:
+            return _accepted(_LINK_JOB_IDS[method])
+        return httpx.Response(_OK, json=_link_body(method))
 
-    async def _status(self, job_id: str) -> httpx.Response:
-        """Answer the job's next scripted state."""
+    async def _status(self, job_id: str, declared: tuple[int, ...]) -> httpx.Response:
+        """Answer the job's next scripted state, its code only to a read declaring its minor."""
         states = self.script.get(job_id, [])
         state = states.pop(0) if states else "succeeded"
         if state == "hang":
@@ -130,8 +170,15 @@ class TickVault:
             await asyncio.Event().wait()
         if state == "succeeded":
             return _status(job_id, state, result=self._result(job_id))
-        extra = {"failure_code": self.failure_code} if state == "failed" else {}
+        extra = {"failure_code": self._served_code(declared)} if state == "failed" else {}
         return _status(job_id, state, **extra)
+
+    def _served_code(self, declared: tuple[int, ...]) -> str | None:
+        """The scripted failure code, or ``null`` to a read older than the code's own minor."""
+        code = self.failure_code
+        if code is None or declared < _CODE_SINCE.get(code, _NO_MINOR):
+            return None
+        return code
 
     @staticmethod
     def _result(job_id: str) -> dict[str, Any]:
@@ -140,7 +187,7 @@ class TickVault:
             result = example("pipeline", "success")
             result["method"] = "llm"
             return result
-        return _link_body("embeddings")
+        return _link_body(_JOB_METHODS[job_id])
 
     def count(self, path: str) -> int:
         """How many requests reached ``path``."""

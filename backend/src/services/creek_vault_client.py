@@ -158,8 +158,10 @@ from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
     INFERENCE_UNAVAILABLE_SINCE_MINOR,
+    INTERRUPTED_SINCE_MINOR,
 )
 from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
+from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
@@ -909,7 +911,7 @@ _COLD_EMBEDDING_DEADLINE_SECONDS = 45.0
 # inheriting one by falling through an ``else``. ``embeddings`` is absent
 # because it answers with a durable job handle rather than inside the request;
 # its admission still waits on the content lock, which every pipeline call
-# hears out (#3860).
+# hears out (#3860), as the clustering stages do to a 0.55 vault (#3995).
 _LINK_STAGE_DEADLINE_SECONDS: Mapping[VaultLinkStage, float] = {
     VaultLinkStage.EDDIES: _COLD_EMBEDDING_DEADLINE_SECONDS,
     VaultLinkStage.THREADS: _COLD_EMBEDDING_DEADLINE_SECONDS,
@@ -1016,6 +1018,7 @@ _INFERENCE_CODE_POLL = _CallDepartures(contract_minor=INFERENCE_UNAVAILABLE_SINC
 # The poll's departures by the minor that earns them, newest first: the first
 # one a vault's handshake lists is the one declared to it.
 _JOB_POLLS_NEWEST_FIRST: Final = (
+    (INTERRUPTED_SINCE_MINOR, _CallDepartures(contract_minor=INTERRUPTED_SINCE_MINOR)),
     (INFERENCE_UNAVAILABLE_SINCE_MINOR, _INFERENCE_CODE_POLL),
     (BUSY_FAILURE_CODE_SINCE_MINOR, _BUSY_CODE_POLL),
     (JOB_FAILURE_CODE_SINCE_MINOR, _FAILURE_CODE_POLL),
@@ -2748,11 +2751,15 @@ class HttpCreekVaultClient:
         about why a caller wants it: the two clustering stages fill a local
         vector cache on their first pass and are given
         :data:`_COLD_EMBEDDING_DEADLINE_SECONDS` for it, while the explicit
-        ``embeddings`` member answers with a durable job handle.
+        ``embeddings`` member answers with a durable job handle -- as the
+        clustering stages do too, under the standing deadline, to a vault
+        listing 0.55 (#3995).
         """
         self._pipeline_gate()
+        inline = (_LINK_STAGE_DEADLINE_SECONDS.get(stage), CONTRACT_MINOR)
+        deadline, minor = link_departures(self._last_handshake, stage, inline)
         response = await self._post_pipeline(
-            _LINKS_PATH, _link_request_body(stage), _LINK_STAGE_DEADLINE_SECONDS.get(stage)
+            _LINKS_PATH, _link_request_body(stage), deadline, contract_minor=minor
         )
         if not response.is_success:
             raise _read_failure(CreekCapability.PIPELINE, response) from None
@@ -2763,6 +2770,10 @@ class HttpCreekVaultClient:
         result = _link_pipeline_result(payload, stage)
         record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
         return result
+
+    def admits_link_jobs(self) -> bool:
+        """Whether the handshake :meth:`_link_corpus` declares against admits link jobs (#3995)."""
+        return self._last_handshake.serves_minor(LINK_JOBS_SINCE_MINOR)
 
     async def pipeline_job(
         self, job: VaultPipelineJob, /

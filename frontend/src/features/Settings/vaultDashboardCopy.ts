@@ -270,6 +270,7 @@ const PASS_STAGE_FALLBACK = 'Another pass';
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
   request_key_rejected: 'your own provider key was refused',
   busy: 'your Corpus was busy, so it will try again',
+  interrupted: 'your Corpus restarted partway through; its next pass picks up where it stopped',
 };
 const FAILURE_REASON_FALLBACK = 'your Corpus will try again on its next pass';
 

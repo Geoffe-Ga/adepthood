@@ -1364,11 +1364,14 @@ class VaultJobFailureCode(enum.StrEnum):
             is resubmitted with backoff. Since contract 0.29.
         INFERENCE_UNAVAILABLE: No model could run the pass (Creek-Vault#2152,
             #3817). Final: see :mod:`domain.vault_job_failure`.
+        INTERRUPTED: A restarted vault gave the job up. Transient: resubmitted
+            after the lost-job cooldown. Since contract 0.56 (#3995).
     """
 
     REQUEST_KEY_REJECTED = "request_key_rejected"
     BUSY = "busy"
     INFERENCE_UNAVAILABLE = "inference_unavailable"
+    INTERRUPTED = "interrupted"
 
 
 @dataclass(frozen=True)

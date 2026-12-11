@@ -86,9 +86,9 @@ from services.creek_vault_pipeline_results import (
     pending_job,
 )
 from services.creek_vault_pipeline_retry_state import (
-    JOB_ADMITTING_STAGES,
     Reconciliation,
     RunResult,
+    admits_job,
     continue_after_retry,
     first_reconciliation,
 )
@@ -242,17 +242,14 @@ async def _after_unsettled(
 
 async def _resubmit(step: PassStep, run: VaultPipelineRun, stage: VaultPipelineStage) -> None:
     """Send an unanswered or failed rung again, its cooldown already waited out."""
-    if stage not in JOB_ADMITTING_STAGES and await vault_reports_a_pass_going(
-        step.client, _ordered_dial
-    ):
+    job = admits_job(step.client, stage)
+    if not job and await vault_reports_a_pass_going(step.client, _ordered_dial):
         # A linker that timed out may still be running there (#3866): wait it out.
         await _schedule(step, run, step.now + next_check_delay(_age(step, run)))
         return
     state = Reconciliation(job=None, ambiguous=run.admission_unanswered)
     resubmit = _resubmit_once(step.session, step.client, run, stage, state)
-    retried = await (
-        _finish_despite_cancellation(resubmit) if stage in JOB_ADMITTING_STAGES else resubmit
-    )
+    retried = await (_finish_despite_cancellation(resubmit) if job else resubmit)
     if isinstance(retried, VaultPipelineOutcome):
         await _after_terminal(step, run, stage, retried, submit_next=False)
         return
@@ -265,15 +262,10 @@ async def _start_queued(
     """Admit a queued rung through the orchestrator's compare-and-set, if it may go."""
     if stage is not VaultPipelineStage.CLASSIFY and not await _linker_may_start(step, run, stage):
         return
-    budget = (
-        _ADMISSION_ONLY_BUDGET_SECONDS
-        if stage in JOB_ADMITTING_STAGES
-        else _BACKGROUND_STAGE_BUDGET_SECONDS
-    )
+    job = admits_job(step.client, stage)
+    budget = _ADMISSION_ONLY_BUDGET_SECONDS if job else _BACKGROUND_STAGE_BUDGET_SECONDS
     admission = _start_queued_run(step.session, step.client, run, stage, budget=budget)
-    started = await (
-        _finish_despite_cancellation(admission) if stage in JOB_ADMITTING_STAGES else admission
-    )
+    started = await (_finish_despite_cancellation(admission) if job else admission)
     await _after_admission(step, run, stage, started, submit_next=submit_next)
 
 
