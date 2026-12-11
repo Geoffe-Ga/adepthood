@@ -337,7 +337,7 @@ async function postHabit(
 export async function openHabits(page: Page): Promise<void> {
   await page.getByRole('button', { name: JOURNAL_MENU }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Habits', exact: true }).click();
-  await expect(page.getByTestId('habits-list')).toBeVisible();
+  await expect(page.getByTestId(/habits-(?:list|zero-state-scroll)/)).toBeVisible();
 }
 
 /**
