@@ -9,6 +9,9 @@ import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
 
 type HabitState = 'active' | 'paused' | 'archived';
 type HabitTransition = 'pause' | 'resume' | 'archive';
+type ReviewDecision = 'keep' | 'pause' | 'release';
+type EnergyAnswer = 'lighter' | 'steady' | 'draining';
+type FrictionAnswer = 'low' | 'manageable' | 'high';
 
 interface AuthoritativeHabit {
   id: string;
@@ -152,6 +155,13 @@ interface ReminderFormProps {
   onClose: () => void;
 }
 
+interface ReviewFormProps {
+  habit: AuthoritativeHabit;
+  isOnline: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}
+
 const LOCAL_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const IANA_TIMEZONE = /^(?:UTC|[A-Za-z_]+\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*)$/;
 
@@ -266,16 +276,229 @@ function ReminderForm({ habit, isOnline, onClose }: ReminderFormProps): React.JS
   );
 }
 
+const ENERGY_CHOICES: readonly EnergyAnswer[] = ['lighter', 'steady', 'draining'];
+const FRICTION_CHOICES: readonly FrictionAnswer[] = ['low', 'manageable', 'high'];
+const DECISION_CHOICES: readonly ReviewDecision[] = ['keep', 'pause', 'release'];
+
+interface ChoiceGroupProps<T extends string> {
+  accessibilityPrefix: string;
+  disabled: boolean;
+  onSelect: (_value: T) => void;
+  selected: T | null;
+  values: readonly T[];
+}
+
+function ChoiceGroup<T extends string>(props: ChoiceGroupProps<T>): React.JSX.Element {
+  return (
+    <View accessibilityRole="radiogroup" style={styles.actions}>
+      {props.values.map((value) => {
+        const checked = props.selected === value;
+        return (
+          <TouchableOpacity
+            key={value}
+            accessibilityRole="radio"
+            accessibilityLabel={`${props.accessibilityPrefix} ${value}`}
+            accessibilityState={{ checked, disabled: props.disabled }}
+            disabled={props.disabled}
+            onPress={() => props.onSelect(value)}
+            style={[
+              styles.choice,
+              checked && styles.choiceSelected,
+              props.disabled && styles.disabled,
+            ]}
+          >
+            <Text style={styles.actionText}>{value}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+async function saveReviewMutation(
+  habitId: string,
+  isOnline: boolean,
+  energy: EnergyAnswer,
+  friction: FrictionAnswer,
+  decision: ReviewDecision,
+): Promise<boolean> {
+  await enqueueHabitGoblinMutation({
+    kind: 'create_review',
+    habit_id: habitId,
+    payload: {
+      energy_answer: energy,
+      friction_answer: friction,
+      decision,
+      reviewed_at: new Date().toISOString(),
+    },
+  });
+  const drain = isOnline ? await drainHabitGoblinQueue() : null;
+  return drain !== null && drain.remaining === 0;
+}
+
+function useReviewDraft(
+  habit: AuthoritativeHabit,
+  isOnline: boolean,
+  onSaved: () => Promise<void>,
+) {
+  const [energy, setEnergy] = useState<EnergyAnswer | null>(null);
+  const [friction, setFriction] = useState<FrictionAnswer | null>(null);
+  const [decision, setDecision] = useState<ReviewDecision | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<'saved' | 'queued' | null>(null);
+
+  const save = useCallback(async (): Promise<void> => {
+    if (energy === null || friction === null || decision === null) {
+      setError('Choose an energy, friction, and decision answer.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const saved = await saveReviewMutation(habit.id, isOnline, energy, friction, decision);
+      setStatus(saved ? 'saved' : 'queued');
+      if (saved) await onSaved();
+    } catch {
+      setError(`Could not save a review for ${habit.name}.`);
+    } finally {
+      setSaving(false);
+    }
+  }, [decision, energy, friction, habit.id, habit.name, isOnline, onSaved]);
+
+  return {
+    decision,
+    energy,
+    error,
+    friction,
+    save,
+    saving,
+    setDecision,
+    setEnergy,
+    setFriction,
+    status,
+  };
+}
+
+type ReviewDraft = ReturnType<typeof useReviewDraft>;
+
+function ReviewQuestions({ draft }: { draft: ReviewDraft }): React.JSX.Element {
+  return (
+    <>
+      <Text style={styles.label}>How did your energy feel?</Text>
+      <ChoiceGroup
+        accessibilityPrefix="Energy felt"
+        disabled={draft.saving}
+        onSelect={draft.setEnergy}
+        selected={draft.energy}
+        values={ENERGY_CHOICES}
+      />
+      <Text style={styles.label}>How much friction did you notice?</Text>
+      <ChoiceGroup
+        accessibilityPrefix="Friction felt"
+        disabled={draft.saving}
+        onSelect={draft.setFriction}
+        selected={draft.friction}
+        values={FRICTION_CHOICES}
+      />
+      <Text style={styles.label}>What do you choose?</Text>
+      <ChoiceGroup
+        accessibilityPrefix="Decision"
+        disabled={draft.saving}
+        onSelect={draft.setDecision}
+        selected={draft.decision}
+        values={DECISION_CHOICES}
+      />
+    </>
+  );
+}
+
+function ReviewForm({ habit, isOnline, onClose, onSaved }: ReviewFormProps): React.JSX.Element {
+  const draft = useReviewDraft(habit, isOnline, onSaved);
+  return (
+    <View style={styles.form} testID={`habit-goblin-review-form-${habit.id}`}>
+      <Text style={styles.formHeading}>Review {habit.name}</Text>
+      <ReviewQuestions draft={draft} />
+      <Text style={styles.note}>
+        Release archives this experiment. This queue stores only these choices, not private
+        reflection.
+      </Text>
+      {draft.error !== null && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {draft.error}
+        </Text>
+      )}
+      {draft.status !== null && (
+        <Text accessibilityRole="status" style={styles.note}>
+          Review {draft.status === 'saved' ? 'saved' : 'queued for sync'}.
+        </Text>
+      )}
+      <View style={styles.actions}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Save review for ${habit.name}`}
+          accessibilityState={{ disabled: draft.saving }}
+          disabled={draft.saving}
+          onPress={() => void draft.save()}
+          style={[styles.action, draft.saving && styles.disabled]}
+        >
+          <Text style={styles.actionText}>Save review</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Close review form for ${habit.name}`}
+          disabled={draft.saving}
+          onPress={onClose}
+          style={[styles.action, draft.saving && styles.disabled]}
+        >
+          <Text style={styles.actionText}>Close</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
 interface HabitCardProps {
   habit: AuthoritativeHabit;
   isOnline: boolean;
   changingId: string | null;
   recordingId: string | null;
   reminderOpen: boolean;
+  reviewOpen: boolean;
   onOpenReminder: (_habitId: string) => void;
+  onOpenReview: (_habitId: string) => void;
   onCloseReminder: () => void;
+  onCloseReview: () => void;
+  onReviewSaved: () => Promise<void>;
   onTransition: HabitActionsProps['onTransition'];
   onComplete: HabitActionsProps['onComplete'];
+}
+
+function HabitReviewActions(
+  props: Pick<HabitCardProps, 'habit' | 'onOpenReminder' | 'onOpenReview'>,
+) {
+  if (props.habit.state === 'archived') return null;
+  return (
+    <>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`Add reminder for ${props.habit.name}`}
+        onPress={() => props.onOpenReminder(props.habit.id)}
+        style={styles.action}
+      >
+        <Text style={styles.actionText}>Reminder</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`Review ${props.habit.name}`}
+        onPress={() => props.onOpenReview(props.habit.id)}
+        style={styles.action}
+      >
+        <Text style={styles.actionText}>Review</Text>
+      </TouchableOpacity>
+    </>
+  );
 }
 
 function HabitCard(props: HabitCardProps): React.JSX.Element {
@@ -295,19 +518,22 @@ function HabitCard(props: HabitCardProps): React.JSX.Element {
           onTransition={props.onTransition}
           onComplete={props.onComplete}
         />
-        {habit.state !== 'archived' && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={`Add reminder for ${habit.name}`}
-            onPress={() => props.onOpenReminder(habit.id)}
-            style={styles.action}
-          >
-            <Text style={styles.actionText}>Reminder</Text>
-          </TouchableOpacity>
-        )}
+        <HabitReviewActions
+          habit={habit}
+          onOpenReminder={props.onOpenReminder}
+          onOpenReview={props.onOpenReview}
+        />
       </View>
       {props.reminderOpen && (
         <ReminderForm habit={habit} isOnline={props.isOnline} onClose={props.onCloseReminder} />
+      )}
+      {props.reviewOpen && (
+        <ReviewForm
+          habit={habit}
+          isOnline={props.isOnline}
+          onClose={props.onCloseReview}
+          onSaved={props.onReviewSaved}
+        />
       )}
     </View>
   );
@@ -411,7 +637,10 @@ function HabitActions({
 export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
   const { isOnline } = useNetworkStatus();
   const state = useAuthoritativeHabits(isOnline);
-  const [reminderHabitId, setReminderHabitId] = useState<string | null>(null);
+  const [openForm, setOpenForm] = useState<{
+    habitId: string;
+    kind: 'reminder' | 'review';
+  } | null>(null);
 
   return (
     <View style={styles.panel} testID="habit-goblin-authoritative-panel">
@@ -429,9 +658,13 @@ export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
           isOnline={isOnline}
           changingId={state.changingId}
           recordingId={state.recordingId}
-          reminderOpen={reminderHabitId === habit.id}
-          onOpenReminder={setReminderHabitId}
-          onCloseReminder={() => setReminderHabitId(null)}
+          reminderOpen={openForm?.kind === 'reminder' && openForm.habitId === habit.id}
+          reviewOpen={openForm?.kind === 'review' && openForm.habitId === habit.id}
+          onOpenReminder={(habitId) => setOpenForm({ habitId, kind: 'reminder' })}
+          onOpenReview={(habitId) => setOpenForm({ habitId, kind: 'review' })}
+          onCloseReminder={() => setOpenForm(null)}
+          onCloseReview={() => setOpenForm(null)}
+          onReviewSaved={state.refresh}
           onTransition={state.onTransition}
           onComplete={state.onComplete}
         />
@@ -476,6 +709,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.sm,
   },
   actionText: { color: accent.primary, fontWeight: '600' },
+  choice: {
+    alignItems: 'center',
+    borderColor: surface.hairline,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    minHeight: touchTarget.minimum,
+    paddingHorizontal: SPACING.sm,
+  },
+  choiceSelected: { backgroundColor: surface.sunken, borderColor: accent.primary },
   disabled: { opacity: 0.55 },
   note: { color: ink.muted },
   error: { color: colors.danger },

@@ -95,6 +95,31 @@ it('shows useful reminder validation without queueing malformed schedules', asyn
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
+it('queues a privacy-safe structured review with an explicit owner decision', async () => {
+  render(<HabitGoblinAuthoritativePanel />);
+
+  fireEvent.press(await screen.findByLabelText('Review Morning walk'));
+  fireEvent.press(screen.getByLabelText('Energy felt steady'));
+  fireEvent.press(screen.getByLabelText('Friction felt manageable'));
+  fireEvent.press(screen.getByLabelText('Decision pause'));
+  fireEvent.press(screen.getByLabelText('Save review for Morning walk'));
+
+  await waitFor(() =>
+    expect(mockEnqueue).toHaveBeenCalledWith({
+      kind: 'create_review',
+      habit_id: 'habit-1',
+      payload: {
+        energy_answer: 'steady',
+        friction_answer: 'manageable',
+        decision: 'pause',
+        reviewed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      },
+    }),
+  );
+  expect(mockDrain).toHaveBeenCalledTimes(1);
+  expect(screen.queryByLabelText(/reflection/i)).toBeNull();
+});
+
 it('transitions the exact authoritative record selected in the UI', async () => {
   mockTransition.mockResolvedValue({
     changed: true,
