@@ -165,3 +165,149 @@ async def test_today_forwards_timezone_and_date_as_query_only() -> None:
         "timezone": "America/Los_Angeles",
         "local_date": "2026-12-11",
     }
+
+
+@pytest.mark.asyncio
+async def test_event_writes_preserve_offline_retry_identity_and_versions() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"event_id": "event/1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        await client.create_event(
+            user_id=42,
+            habit_id="habit/1",
+            payload={"kind": "completion", "occurred_at": _NOW.isoformat()},
+            idempotency_key="offline-event-create-1",
+        )
+        await client.update_event(
+            user_id=42,
+            habit_id="habit/1",
+            event_id="event/1",
+            payload={"expected_version": 0, "note": "felt steady"},
+            idempotency_key="offline-event-update-1",
+        )
+        await client.delete_event(
+            user_id=42,
+            habit_id="habit/1",
+            event_id="event/1",
+            expected_version=1,
+            idempotency_key="offline-event-delete-1",
+        )
+
+    assert [request.method for request in requests] == ["POST", "PATCH", "DELETE"]
+    assert [request.headers["Idempotency-Key"] for request in requests] == [
+        "offline-event-create-1",
+        "offline-event-update-1",
+        "offline-event-delete-1",
+    ]
+    assert requests[0].url.raw_path == b"/v1/habits/habit%2F1/events"
+    assert requests[1].url.raw_path == b"/v1/habits/habit%2F1/events/event%2F1"
+    assert json.loads(requests[2].content) == {"expected_version": 1}
+    assert all(b"owner" not in request.content for request in requests)
+
+
+@pytest.mark.asyncio
+async def test_review_adapter_keeps_private_reflection_server_side() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "GET" and request.url.path.endswith("/reviews"):
+            return httpx.Response(200, json=[{"review_id": "review-1"}])
+        return httpx.Response(200, json={"review_id": "review-1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        await client.create_review(
+            user_id=42,
+            habit_id="habit-1",
+            payload={
+                "energy_answer": "more",
+                "friction_answer": "less",
+                "decision": "keep",
+                "reviewed_at": _NOW.isoformat(),
+                "reflection": "private words",
+            },
+            idempotency_key="offline-review-1",
+        )
+        listed = await client.list_reviews(user_id=42, habit_id="habit-1")
+        fetched = await client.get_review(
+            user_id=42,
+            habit_id="habit-1",
+            review_id="review-1",
+        )
+        cleared = await client.clear_review_reflection(
+            user_id=42,
+            habit_id="habit-1",
+            review_id="review-1",
+        )
+
+    assert listed == [{"review_id": "review-1"}]
+    assert fetched == {"review_id": "review-1"}
+    assert cleared == {"review_id": "review-1"}
+    assert requests[0].headers["Idempotency-Key"] == "offline-review-1"
+    assert requests[-1].method == "DELETE"
+    assert requests[-1].url.path.endswith("/reviews/review-1/reflection")
+
+
+@pytest.mark.asyncio
+async def test_reminder_adapter_preserves_retry_identity_and_due_evaluation() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "GET" and request.url.path.endswith("/reminders"):
+            return httpx.Response(200, json=[{"reminder_id": "reminder-1"}])
+        if request.url.path == "/v1/reminders/due":
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(200, json={"reminder_id": "reminder-1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        await client.create_reminder(
+            user_id=42,
+            habit_id="habit-1",
+            payload={"local_time": "08:00:00", "timezone": "America/Los_Angeles"},
+            idempotency_key="offline-reminder-create-1",
+        )
+        reminders = await client.list_reminders(user_id=42, habit_id="habit-1")
+        await client.update_reminder(
+            user_id=42,
+            habit_id="habit-1",
+            reminder_id="reminder-1",
+            payload={"expected_version": 0, "local_time": "09:00:00"},
+            idempotency_key="offline-reminder-update-1",
+        )
+        await client.delete_reminder(
+            user_id=42,
+            habit_id="habit-1",
+            reminder_id="reminder-1",
+            expected_version=1,
+            idempotency_key="offline-reminder-delete-1",
+        )
+        due = await client.reminders_due(user_id=42)
+
+    assert reminders == [{"reminder_id": "reminder-1"}]
+    assert due == {"items": []}
+    write_requests = [request for request in requests if request.method != "GET"]
+    assert [request.headers["Idempotency-Key"] for request in write_requests] == [
+        "offline-reminder-create-1",
+        "offline-reminder-update-1",
+        "offline-reminder-delete-1",
+    ]
+    assert requests[-1].url.path == "/v1/reminders/due"
+
+
+@pytest.mark.asyncio
+async def test_collection_response_validation_applies_to_every_adapter_list() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"not": "a list"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        with pytest.raises(TypeError, match="non-list response"):
+            await client.list_events(user_id=42, habit_id="habit-1")

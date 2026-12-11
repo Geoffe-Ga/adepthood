@@ -137,15 +137,10 @@ class HttpHabitGoblinClient:
 
     async def list_habits(self, *, user_id: int) -> list[JsonObject]:
         """List Habits from the authoritative owner-scoped service."""
-        body = await self._request_json(
+        return await self._request_list(
             user_id=user_id,
-            method="GET",
             path="/v1/habits",
         )
-        if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
-            msg = "Habit Goblin returned a non-list response"
-            raise TypeError(msg)
-        return cast("list[JsonObject]", body)
 
     async def create_habit(
         self,
@@ -198,6 +193,205 @@ class HttpHabitGoblinClient:
             path="/v1/habits/today",
             options=_RequestOptions(params=params),
         )
+
+    async def create_event(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Record one idempotent observation in the authoritative service."""
+        return await self._request(
+            user_id=user_id,
+            method="POST",
+            path=f"/v1/habits/{quote(habit_id, safe='')}/events",
+            options=_RequestOptions(payload=payload, idempotency_key=idempotency_key),
+        )
+
+    async def list_events(self, *, user_id: int, habit_id: str) -> list[JsonObject]:
+        """List authoritative observations for one owned Habit."""
+        return await self._request_list(
+            user_id=user_id,
+            path=f"/v1/habits/{quote(habit_id, safe='')}/events",
+        )
+
+    async def update_event(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        event_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Forward one idempotent optimistic event correction."""
+        return await self._request(
+            user_id=user_id,
+            method="PATCH",
+            path=(f"/v1/habits/{quote(habit_id, safe='')}/events/{quote(event_id, safe='')}"),
+            options=_RequestOptions(payload=payload, idempotency_key=idempotency_key),
+        )
+
+    async def delete_event(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        event_id: str,
+        expected_version: int,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Forward one idempotent optimistic event deletion."""
+        return await self._request(
+            user_id=user_id,
+            method="DELETE",
+            path=(f"/v1/habits/{quote(habit_id, safe='')}/events/{quote(event_id, safe='')}"),
+            options=_RequestOptions(
+                payload={"expected_version": expected_version},
+                idempotency_key=idempotency_key,
+            ),
+        )
+
+    async def create_review(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Submit one idempotent experiment review and decision."""
+        return await self._request(
+            user_id=user_id,
+            method="POST",
+            path=f"/v1/habits/{quote(habit_id, safe='')}/reviews",
+            options=_RequestOptions(payload=payload, idempotency_key=idempotency_key),
+        )
+
+    async def list_reviews(self, *, user_id: int, habit_id: str) -> list[JsonObject]:
+        """List authoritative experiment reviews for one owned Habit."""
+        return await self._request_list(
+            user_id=user_id,
+            path=f"/v1/habits/{quote(habit_id, safe='')}/reviews",
+        )
+
+    async def get_review(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        review_id: str,
+    ) -> JsonObject:
+        """Read one authoritative experiment review."""
+        return await self._request(
+            user_id=user_id,
+            method="GET",
+            path=(f"/v1/habits/{quote(habit_id, safe='')}/reviews/{quote(review_id, safe='')}"),
+        )
+
+    async def clear_review_reflection(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        review_id: str,
+    ) -> JsonObject:
+        """Purge private reflection text while retaining decision history."""
+        return await self._request(
+            user_id=user_id,
+            method="DELETE",
+            path=(
+                f"/v1/habits/{quote(habit_id, safe='')}/reviews/"
+                f"{quote(review_id, safe='')}/reflection"
+            ),
+        )
+
+    async def create_reminder(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Create one idempotent wall-clock reminder."""
+        return await self._request(
+            user_id=user_id,
+            method="POST",
+            path=f"/v1/habits/{quote(habit_id, safe='')}/reminders",
+            options=_RequestOptions(payload=payload, idempotency_key=idempotency_key),
+        )
+
+    async def list_reminders(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+    ) -> list[JsonObject]:
+        """List authoritative reminders for one owned Habit."""
+        return await self._request_list(
+            user_id=user_id,
+            path=f"/v1/habits/{quote(habit_id, safe='')}/reminders",
+        )
+
+    async def update_reminder(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        reminder_id: str,
+        payload: JsonObject,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Forward one idempotent optimistic reminder correction."""
+        return await self._request(
+            user_id=user_id,
+            method="PATCH",
+            path=(f"/v1/habits/{quote(habit_id, safe='')}/reminders/{quote(reminder_id, safe='')}"),
+            options=_RequestOptions(payload=payload, idempotency_key=idempotency_key),
+        )
+
+    async def delete_reminder(
+        self,
+        *,
+        user_id: int,
+        habit_id: str,
+        reminder_id: str,
+        expected_version: int,
+        idempotency_key: str,
+    ) -> JsonObject:
+        """Forward one idempotent optimistic reminder deletion."""
+        return await self._request(
+            user_id=user_id,
+            method="DELETE",
+            path=(f"/v1/habits/{quote(habit_id, safe='')}/reminders/{quote(reminder_id, safe='')}"),
+            options=_RequestOptions(
+                payload={"expected_version": expected_version},
+                idempotency_key=idempotency_key,
+            ),
+        )
+
+    async def reminders_due(self, *, user_id: int) -> JsonObject:
+        """Read the authoritative lifecycle-aware dispatch evaluation."""
+        return await self._request(
+            user_id=user_id,
+            method="GET",
+            path="/v1/reminders/due",
+        )
+
+    async def _request_list(
+        self,
+        *,
+        user_id: int,
+        path: str,
+    ) -> list[JsonObject]:
+        body = await self._request_json(user_id=user_id, method="GET", path=path)
+        if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
+            msg = "Habit Goblin returned a non-list response"
+            raise TypeError(msg)
+        return cast("list[JsonObject]", body)
 
     async def _request(
         self,
