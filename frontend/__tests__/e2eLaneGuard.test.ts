@@ -186,6 +186,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'restart-program.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
   'seed-folder-import.browser.e2e.test.ts',
+  'seed-interrupted-run-finished.browser.e2e.test.ts',
   'seed-json-export.browser.e2e.test.ts',
   'seed-large-export.browser.e2e.test.ts',
   'seed-leave-mid-run.browser.e2e.test.ts',
