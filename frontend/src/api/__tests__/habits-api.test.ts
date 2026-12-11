@@ -2,6 +2,7 @@
 /* global describe, test, expect, beforeEach, jest */
 import {
   habits,
+  habitGoblin,
   goalCompletions,
   goals,
   ApiError,
@@ -86,6 +87,39 @@ describe('habits API client', () => {
     const [url, init] = mockFetch.mock.calls[0];
     expect(url).toBe('http://test/habits/1');
     expect(init.method).toBe('DELETE');
+  });
+});
+
+describe('Habit Goblin proxy client', () => {
+  test('replays an event with the queue operation id as Idempotency-Key', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ id: 'event-1' }, 201));
+
+    await habitGoblin.createEvent(
+      'habit-1',
+      { kind: 'completed', observed_at: '2026-12-11T11:29:00Z' },
+      'operation-1',
+      'test-token',
+    );
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/habit-goblin/habits/habit-1/events');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer test-token',
+      [IDEMPOTENCY_KEY_HEADER]: 'operation-1',
+    });
+  });
+
+  test('replays an optimistic delete with the same operation id and version', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ deleted: true }));
+
+    await habitGoblin.deleteReminder('habit-1', 'reminder-1', 3, 'operation-2', 'test-token');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/habit-goblin/habits/habit-1/reminders/reminder-1');
+    expect(init.method).toBe('DELETE');
+    expect(JSON.parse(init.body)).toEqual({ expected_version: 3 });
+    expect(init.headers[IDEMPOTENCY_KEY_HEADER]).toBe('operation-2');
   });
 });
 

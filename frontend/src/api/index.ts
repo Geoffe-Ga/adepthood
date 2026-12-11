@@ -1890,6 +1890,127 @@ export const habits = {
   },
 };
 
+/** JSON object owned by Habit Goblin's versioned HTTP contract. */
+export type HabitGoblinJson = Record<string, unknown>;
+
+/**
+ * Thin mobile-facing client for the Adepthood proxy.
+ *
+ * Owner identity comes only from Adepthood's bearer token. Every accumulating
+ * write requires the operation id that the offline queue minted once and
+ * persisted; passing it as ``Idempotency-Key`` also makes the generic request
+ * transport safe to retry.
+ */
+export const habitGoblin = {
+  createHabit(
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>('/habit-goblin/habits', {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createEvent(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  updateEvent(
+    habitId: string,
+    eventId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events/${eventId}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  deleteEvent(
+    habitId: string,
+    eventId: string,
+    expectedVersion: number,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events/${eventId}`, {
+      method: 'DELETE',
+      body: { expected_version: expectedVersion },
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createReview(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reviews`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createReminder(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  updateReminder(
+    habitId: string,
+    reminderId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders/${reminderId}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  deleteReminder(
+    habitId: string,
+    reminderId: string,
+    expectedVersion: number,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders/${reminderId}`, {
+      method: 'DELETE',
+      body: { expected_version: expectedVersion },
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+};
+
 // Goal completion types and client
 export type GoalLogSource = 'manual' | 'timer' | 'journal' | 'practice_link' | 'backfill';
 
