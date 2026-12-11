@@ -43,6 +43,7 @@ claim nobody can retrace.
 
 from __future__ import annotations
 
+import argparse
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -229,19 +230,32 @@ _RESTORE_CLI_CALL = re.compile(
 )
 
 
+def _restore_cli_calls(runbook: str) -> dict[str, argparse.Namespace]:
+    """Every restore-suppression command the runbook gives, parsed by the real CLI."""
+    calls: dict[str, argparse.Namespace] = {}
+    for call in _RESTORE_CLI_CALL.finditer(runbook):
+        argv = call.group(1).replace("\\\n", " ").replace('"', "").split()
+        parsed = restore_cli.parse_args(argv)
+        calls[parsed.command] = parsed
+    return calls
+
+
 def test_restore_suppression_step_names_the_real_cli_and_switches(runbook: str) -> None:
-    """The draft step's command parses with the real CLI, and its env names are the code's."""
+    """The draft step's commands parse with the real CLI, and its env names are the code's.
+
+    Both halves run as one-off jobs (#3998): export before the restore, reapply
+    after the keys. Reapply must read the very file export wrote, on the job's
+    volume, or the restored database is checked against no tombstones at all.
+    """
     assert _DRAFT_MARKER in runbook
     keys = runbook.index("**Supply the keys.**")
     suppress = runbook.index("**Suppress resurrected deletions.**")
     verify = runbook.index("**Verify before cutting over**")
     assert keys < suppress < verify, "reapply must run after the keys and before verification"
 
-    call = _RESTORE_CLI_CALL.search(runbook)
-    assert call, f"the runbook never invokes {_RESTORE_CLI_MODULE}"
-    argv = call.group(1).replace("\\\n", " ").replace('"', "").split()
-    parsed = restore_cli.parse_args(argv)
-    assert parsed.command == "reapply"
+    calls = _restore_cli_calls(runbook)
+    assert set(calls) == {"export", "reapply"}, f"the runbook gives {sorted(calls)}"
+    assert calls["reapply"].source == calls["export"].out
 
     assert RESTORE_SUPPRESSION_REQUIRED_ENV_VAR in runbook
     assert RESTORE_ID_ENV_VAR in runbook
@@ -269,7 +283,28 @@ def test_restore_id_is_chosen_once_not_regenerated_per_run(runbook: str) -> None
     command substitution (``$(date ...)``) is new on every paste, so a rerun
     after cutover would be accepted -- exactly what the refusal exists to stop.
     """
-    assignments = re.findall(rf"\b{RESTORE_ID_ENV_VAR}=([^\s;]+)", runbook)
+    assignments = _restore_id_assignments(runbook)
     assert assignments, f"the runbook never assigns {RESTORE_ID_ENV_VAR}"
     generated = [value for value in assignments if "$(" in value or "`" in value]
     assert not generated, f"{RESTORE_ID_ENV_VAR} is regenerated per run: {generated}"
+
+
+def _restore_id_assignments(runbook: str) -> list[str]:
+    """Each ``RESTORE_ID=<value>`` the runbook gives.
+
+    An assignment quoted as inline code ends at its closing backtick, which is
+    not part of the value; a backtick left inside the value is still a command
+    substitution, and is still refused.
+    """
+    found = re.findall(rf"\b{RESTORE_ID_ENV_VAR}=([^\s;]+)", runbook)
+    return [value.removesuffix("`") for value in found]
+
+
+def test_the_reapply_job_names_the_restore_the_service_waits_for(runbook: str) -> None:
+    """The ``--restore-id`` reapplied is the ``RESTORE_ID`` the restored service is gated on.
+
+    The startup gate refuses to serve until *that* restore id completed; a
+    reapply under any other id would leave the service refusing forever.
+    """
+    reapply = _restore_cli_calls(runbook)["reapply"]
+    assert set(_restore_id_assignments(runbook)) == {reapply.restore_id}

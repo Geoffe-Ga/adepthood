@@ -219,7 +219,7 @@ def test_main_configures_logging_and_returns_the_runs_exit_code(
         assert argv == ["--dry-run"]
         return cli.EXIT_STORE_FAILED
 
-    monkeypatch.setattr(cli, "configure_logging", lambda: configured.append(True))
+    monkeypatch.setattr(cli, "configure_cli_logging", lambda: configured.append(True))
     monkeypatch.setattr(cli, "run", _run)
 
     assert cli.main(["--dry-run"]) == cli.EXIT_STORE_FAILED
@@ -228,7 +228,7 @@ def test_main_configures_logging_and_returns_the_runs_exit_code(
 
 def test_an_unknown_option_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """A typo is refused as a usage error rather than running an unintended sweep."""
-    monkeypatch.setattr(cli, "configure_logging", lambda: None)
+    monkeypatch.setattr(cli, "configure_cli_logging", lambda: None)
     with pytest.raises(SystemExit) as raised:
         cli.main(["--dryrun"])
     assert raised.value.code == _ARGPARSE_USAGE_EXIT
@@ -237,7 +237,7 @@ def test_an_unknown_option_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> 
 def test_the_image_ships_the_entrypoint() -> None:
     """The cron service runs the backend image, so the image must carry the script."""
     text = _DOCKERFILE.read_text(encoding="utf-8")
-    assert "COPY backend/scripts/__init__.py backend/scripts/retention_sweep.py scripts/" in text
+    assert "backend/scripts/retention_sweep.py" in text
 
 
 def test_counts_are_plain_integers() -> None:

@@ -549,27 +549,32 @@ restored from the Postgres service's **Backups** tab, and only **into the same
 project and environment**. There is no dump to decrypt or `pg_restore`, and no
 other database to restore into.
 
-**Every step below that runs SQL, or a command against the database, is
-break-glass with reason `restore`**
+Every program the restore runs is a [One-off maintenance job](#one-off-maintenance-job): a temporary service from the
+backend's image, holding the backend's own variables, so the database URL and
+the journal key never leave Railway and the public TCP proxy stays off (#3998).
+Only the SQL checks in "Verifying a restore" still need a database console, and
+those are break-glass with reason `restore`
 ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)).
-Record the reason before step 2. The public TCP proxy is turned on in step 2
-for this restore only, and off again in step 9.
 
 1. **Stop writes.** Take the backend service down from the Railway dashboard
    (removing the active deployment is enough) before touching the data.
    Restoring under live traffic produces a database that disagrees with itself.
-2. **Open the restore session.** Turn on the Postgres service's public TCP
-   proxy, and read its public connection URL into the shell without writing it
-   to history or to a file:
-   ```bash
-   read -rs DATABASE_URL; export DATABASE_URL
-   ```
+2. **Create the restore job** as [One-off maintenance job](#one-off-maintenance-job) says, referencing the backend's
+   `DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` (reapply reads journal pages
+   through the app's models, which decrypt on read). Attach one volume to it,
+   mounted at `/run/adepthood-secrets`: it holds the tombstone file from step 3
+   to step 7, because the restore replaces the database it came from. The
+   image prepares that mount point for its runtime identity, owner-only, and
+   the volume is deleted with the job in step 9.
 3. **Export the tombstones**, while the live database can still be read. A
    restore in place replaces what is there, so this is the last chance to
-   record the deletions made since the backup. Run the restore-suppression
-   CLI's `export --out tombstones.json` subcommand from `backend/`, in that
-   shell, before restoring. If the live database cannot be read, there is
-   nothing to export; see step 7.
+   record the deletions made since the backup. Set the job's start command to
+   ```bash
+   python -m scripts.restore_suppression export --out /run/adepthood-secrets/tombstones.json
+   ```
+   and deploy it. Its deploy log reads `exported accounts=<n> entries=<n>
+   intimate=<n> obligations=<n>` on exit `0`. If the live database cannot be
+   read, there is nothing to export; see step 7.
 4. **Restore the backup.** Railway dashboard → Postgres service → **Backups** →
    choose the backup → restore it. Railway restores it into the same project
    and environment. `[HUMAN ACTION]` This path has not been rehearsed on
@@ -577,12 +582,13 @@ for this restore only, and off again in step 9.
    dashboard what the restore replaces before confirming it.
 5. **Check the schema revision the backup carried.** The `alembic_version`
    table travels inside the backup, so a restored database announces its own
-   revision:
+   revision. Set the job's start command to
    ```bash
-   psql "$DATABASE_URL" -c "SELECT version_num FROM alembic_version;"
+   python -m alembic current
    ```
-   Compare it to the deployed code's head (`alembic heads` in `backend/`), and
-   reconcile the two as "When the backup and the code disagree" says.
+   and deploy it; its deploy log names the revision. Compare it to the deployed
+   code's head (`alembic heads` in `backend/`), and reconcile the two as "When
+   the backup and the code disagree" says.
 6. **Supply the keys.** `JOURNAL_ENCRYPTION_KEYS` on the service that will read
    this database must list **every key that could have encrypted a row in this
    backup**, newest first. The current production key alone is not enough if
@@ -602,34 +608,29 @@ for this restore only, and off again in step 9.
    re-stamps the Intimate tier and re-records each obligation; the background
    sweep then finishes the withdrawals once the app is serving. A file from
    an earlier format is refused: export a fresh one. Before cutting over,
-   reapply the tombstones to the restored database:
+   reapply the tombstones to the restored database. Set the restore job's start
+command to the line below, with `--restore-id` naming THIS restore: choose it
+once (e.g. after the backup you restored) and reuse the same value on any
+rerun, because a completed id is refused, which is what stops a second reapply
+after cutover. Without a tombstone file (where one is kept is undecided, #3063
+AC17), deletions made after the backup cannot be suppressed and must be treated
+as resurrected.
    ```bash
-   # From backend/, in the step 2 shell, so DATABASE_URL is the RESTORED database.
-   # TOMBSTONES is the content-free file exported in step 3 with `export --out`
-   # from the live database before the restore (or from wherever it is kept --
-   # where it lives is undecided, #3063 AC17; without one, deletions made after
-   # the backup cannot be suppressed and must be treated as resurrected).
-   # RESTORE_ID names THIS restore. Choose it once (e.g. after the backup you
-   # restored) and paste the same value on any rerun: a completed id is refused,
-   # which is what stops a second reapply after cutover.
-   TOMBSTONES=tombstones.json; RESTORE_ID=restore-of-backup-YYYYMMDD
-   PYTHONPATH=src python -m scripts.restore_suppression reapply \
-     --in "$TOMBSTONES" --restore-id "$RESTORE_ID"
+   python -m scripts.restore_suppression reapply --in /run/adepthood-secrets/tombstones.json --restore-id restore-of-backup-YYYYMMDD
    ```
    Exit 0 prints the counts; exit 1 is a refusal (a policy gap, or a restore
    already marked complete -- never rerun a completed restore after cutover);
    exit 2 is an unreadable file. Before the restored service starts at all,
-   set `RESTORE_SUPPRESSION_REQUIRED=1` and `RESTORE_ID` (the same value) on
-   it: the app then refuses to boot until that restore's reapply completed, so
+   set `RESTORE_SUPPRESSION_REQUIRED=1` and `RESTORE_ID=restore-of-backup-YYYYMMDD`
+   (the same value as `--restore-id`) on it: the app then refuses to boot until that restore's reapply completed, so
    nothing writes to a resurrected page first. Both are unset by default in the
    code and change nothing until set here.
 8. **Verify before cutting over** (next section). A restore is not finished when
    the dashboard says it is done; it is finished when a journal entry decrypts.
-9. **Close the session, then bring the app back.** Turn the public TCP proxy
-   off, end the shell, and bring the backend service back up. Watch the boot
-   log for `journal_encryption_enabled=True` and `/health` for
-   `{"status": "healthy", "database": "connected", ...}`. Then add the
-   evidence digest to the access record.
+9. **Delete the job, then bring the app back.** Delete the restore job service
+   and its volume, which holds the tombstone file. Then bring the backend
+   service back up. Watch the boot log for `journal_encryption_enabled=True`
+   and `/health` for `{"status": "healthy", "database": "connected", ...}`.
 
 ### Verifying a restore
 
@@ -667,7 +668,7 @@ all agree. An entry that raises is proof they do not.
 
 | Situation | What you see | What to do |
 | --- | --- | --- |
-| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database, in the step 2 shell, *before* bringing the app back. Forward migration of restored data is the supported path and was exercised in the drill below. |
+| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database, as the restore job's start command (`python -m alembic upgrade head`), *before* bringing the app back. Forward migration of restored data is the supported path and was exercised in the drill below. |
 | Backup **newer** than the deployed code | `alembic_version` names a revision absent from `migrations/versions/` | Deploy the commit that contains that revision first. Do **not** `alembic downgrade` to make it fit — that discards columns, and the data in them. |
 | A dump restored into a **non-empty** database (no dump exists today; this row is for the next one) | `relation "…" already exists`, then `pg_restore: warning: errors ignored on restore: N`, exit code 1 | Do not try to salvage it. Drop the database, create an empty one, restore again. A partially-merged restore can look plausible and be wrong. |
 | Keys missing | `encrypted journal content found but JOURNAL_ENCRYPTION_KEYS is not configured` | Set the variable and restart. The data is fine; the reader is not. |
@@ -714,7 +715,7 @@ What was run, and what was observed:
     dangerous — it looks fine and is not trustworthy.
 
 **What this drill did not prove.** It ran against a local cluster, so the
-Railway-side restore path (steps 2, 4 and 9 of the procedure) and the platform
+Railway-side restore path (the restore job and steps 4 and 9 of the procedure) and the platform
 Backups tab are documented from Railway's
 reference and from the local drill's logic — not from a production rehearsal.
 The next drill should be run against a Railway staging database restored from a
@@ -933,15 +934,12 @@ was written under indefinitely, and a row written before any key was configured
 stays plaintext. Dropping a key that some row still needs does not degrade to
 plaintext and does not return the ciphertext as if it were the user's text — the
 read raises. There is no recovery from a discarded key: the ciphertext is the
-only copy. So a rotation is finished by a sweep, run from `backend/` with
-`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` set exactly as the service has them.
-
-**The sweep is break-glass, reason `key_rotation`**
-([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)), until #3998 moves it onto
-the platform. It needs the database URL and every key in one operator shell.
-The keys come from the escrow, because the sealed variable cannot be read back.
-Record the reason before step 2, turn the public TCP proxy on only for the
-sweep, and turn it off and record the evidence after step 5.
+only copy. So a rotation is finished by a sweep, run as a [One-off maintenance job](#one-off-maintenance-job) with
+`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` referenced from the backend, so the
+job holds exactly what the service has and neither leaves Railway. Steps 2 to 5
+are each one start command on that job, deployed and read from its deploy log;
+delete the job service after step 5. No console and no public TCP proxy is
+involved (#3998).
 
 1. Generate a new key, put it in escrow, prepend it, redeploy. The new key0
    must be **deployed and escrowed before** `--apply`: the sweep encrypts the
@@ -949,31 +947,31 @@ sweep, and turn it off and record the evidence after step 5.
    a corpus production cannot read and nobody can recover. Each worker's boot
    log then carries `journal_encryption_primary_fingerprint=<12 hex>` — a
    non-secret fingerprint of key0, never the key.
-2. `PYTHONPATH=src python -m scripts.journal_encryption_sweep audit` — prints
-   `primary_key_fingerprint=<12 hex>` for the key0 in *your* shell, then, per
+2. `python -m scripts.journal_encryption_sweep audit` — prints
+   `primary_key_fingerprint=<12 hex>` for the key0 the *job* holds, then, per
    `table.column`, how many values are NULL, plaintext, readable by each key
    position (`key0` is the new primary), and readable by none. Counts and names
    only: never a value or a key. The fingerprint must equal the boot log's; if
-   it does not, your shell does not hold the deployed keys — stop.
-3. `PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt` — a dry
+   it does not, the job does not hold the deployed keys — stop.
+3. `python -m scripts.journal_encryption_sweep reencrypt` — a dry
    run that reports what would be rewritten and writes nothing.
-4. `PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt --apply --primary-fingerprint <12 hex>`,
+4. `python -m scripts.journal_encryption_sweep reencrypt --apply --primary-fingerprint <12 hex>`,
    passing the fingerprint from the deployed service's boot log — the command
-   refuses (exit `3`, nothing written) unless it matches this shell's key0. It
+   refuses (exit `3`, nothing written) unless it matches the job's key0. It
    rewrites every plaintext and old-key value under the primary key, in
    batches committed one at a time. Each write is compare-and-swap, so a value a
    user edits meanwhile is skipped rather than overwritten. A value no listed key
    can read stops the run before anything in its batch is written; plaintext is
    never written. An interrupted run can be rerun (rows already on the primary
-   key are skipped) or resumed from the last line it printed with
-   `--start-after table.column:ID`.
+   key are skipped) or resumed from the last line in the job's deploy log with
+   `--start-after table.column:ID` (a content row's id, never an account's).
 5. Repeat the audit until it exits `0`.
 
 Exit codes, for both commands: `0` clean; `1` rows remain (plaintext or
 old-key values, or rows a user edited during the sweep — run it again); `2` a
 malformed command line; `3` an integrity stop (no key, a malformed key, a
 missing or mismatched `--primary-fingerprint` on `--apply`, or a value no
-listed key can read); `4` a database stop (a timeout, deadlock or lost
+listed key can read); `4` a database stop (a failed connect, a timeout, deadlock or lost
 connection mid-run — the batch in flight is rolled back, and the error is
 reported by class, column and resume point only, never with the values it was
 writing).
@@ -1489,18 +1487,9 @@ Before the first scheduled run, look at what it would do:
 4. Restore the start command to `python -m scripts.retention_sweep`. From then
    on, the schedule runs it every night.
 
-The start-command path above needs no console, and is the one to use. Running
-the sweep by hand from a checkout instead needs the database's public URL, so
-it is **break-glass, reason `data_repair`**
-([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)), until #3998 moves
-maintenance jobs onto the platform. Record the reason first, turn the public
-TCP proxy on only for the run, and then, from `backend/`, with `DATABASE_URL`
-set to the database's **public** URL (Postgres service → Variables →
-`DATABASE_PUBLIC_URL`; paste it, do not persist it):
-
-```bash
-PYTHONPATH=src python -m scripts.retention_sweep --dry-run
-```
+This is the only way to dry-run the sweep: on the platform, with the cron
+service's own referenced variables. It is never run from a checkout with a
+pasted database URL (#3998).
 
 ### Reading the counts
 
@@ -1532,6 +1521,57 @@ retention_sweep_done mode=apply stores=13 failed=1
 
 A second run straight after a successful one reports `eligible=0 deleted=0`
 for every store.
+
+---
+
+## One-off maintenance job
+
+Two programs that change production data run once, on demand: the journal-key
+rotation sweep ([Journal Encryption at Rest](#journal-encryption-at-rest)) and
+restore suppression ([Restoring, step by step](#restoring-step-by-step)). Each
+needs the production database URL, and the sweep and the reapply also need the
+journal key. Neither is ever run from an operator's machine: each runs as a
+one-off job on Railway, a temporary service built from the backend's image that
+references the backend's own variables, so neither secret leaves the platform
+and the public TCP proxy stays off (#3998). The retention dry run needs no job:
+it runs on the cron service ([First run](#first-run-dry-run-then-apply)).
+
+1. **Create a temporary service** exactly as steps 1, 3 and 4 of "Create the
+   cron service" say: same repository, root directory unset, Dockerfile
+   `backend/Dockerfile`, and **no** config file (the backend's
+   `backend/railway.toml` sets a `/health` healthcheck a job never answers).
+   Name it for the work, e.g. `key-rotation-job`. Set **Restart Policy:
+   Never**, set no cron schedule, and give it no public domain.
+2. **Reference only what the program needs**, from the backend service
+   (**Variables** → **"+ New Variable"** → **"Add Reference"**):
+
+   | Program | References |
+   |---------|------------|
+   | `scripts.journal_encryption_sweep` | `DATABASE_URL`, `JOURNAL_ENCRYPTION_KEYS` |
+   | `scripts.restore_suppression export` | `DATABASE_URL` |
+   | `scripts.restore_suppression reapply` | `DATABASE_URL`, `JOURNAL_ENCRYPTION_KEYS` |
+
+   `[HUMAN ACTION]` Railway's documentation (read 2026-12-11) does not say
+   whether a reference to a sealed variable resolves. If the job's
+   `JOURNAL_ENCRYPTION_KEYS` comes through empty, the sweep refuses with exit
+   `3` before it opens a database session, and says the variable is not
+   configured. In that case the operator must set the value on the job service
+   itself, from the escrow, and seal it there. Either way, the sweep's
+   fingerprint check confirms the job holds the keys the backend deployed.
+3. **Set the start command** to the program, as the procedure gives it (for
+   example `python -m scripts.journal_encryption_sweep audit`), and deploy. The
+   image's working directory is `/app` and it presets `PYTHONPATH`, so no
+   prefix is needed. Do **not** add `alembic upgrade head`: the backend owns
+   migrations.
+4. **Read the deploy log.** The program runs once and exits. Each one prints
+   counts and closed status words only: never row content, key material, a
+   connection string or an account identifier. It exits non-zero on any
+   failure, and a failed connection is named by its class alone. The exit
+   codes are given with each program.
+5. **Run the next step** by changing the start command and deploying again.
+6. **Delete the service**, and any volume attached to it, as soon as the last
+   step has run. A standing service that holds the key is a standing way to run
+   code with it.
 
 ---
 

@@ -139,7 +139,8 @@ GitHub organisation or account.
    Rotating the journal key is a re-encryption sweep, and the old key stays in
    escrow for the backups that still need it
    ([Journal Encryption at Rest](../../DEPLOYMENT.md#journal-encryption-at-rest),
-   "Rotation"). That sweep is break-glass, with reason `key_rotation`.
+   "Rotation"). That sweep runs as a [One-off maintenance job](../../DEPLOYMENT.md#one-off-maintenance-job) on the platform, so it
+   needs no break-glass (#3998).
 
 ## 5. Break-glass
 
@@ -174,9 +175,9 @@ The reasons are a closed set, shared with Creek-Vault:
 
 | Reason | Used for |
 |---|---|
-| `restore` | Restoring the database from a platform backup, and the SQL that verifies it. |
-| `key_rotation` | The journal-key re-encryption sweep, until #3998 moves it onto the platform. |
-| `data_repair` | A manual migration, a manual retention sweep, or another one-off fix to stored data. |
+| `restore` | The SQL that verifies a restored database. |
+| `key_rotation` | Rotating a secret that only a shell can reach, such as a managed-vault bearer file. |
+| `data_repair` | A manual migration outside a deploy, or another one-off fix to stored data. |
 | `security_incident` | Work during an incident ([privacy-incident-response.md](privacy-incident-response.md)). |
 | `owner_requested_support` | Support a writer asked for that has no route, such as the manual password override. |
 | `release_convergence` | Creek-Vault's operator-run converge of vault Machines over `fly ssh console`, until Creek-Vault#2208 removes the shell. |
@@ -186,16 +187,27 @@ These are the steps in this repository's runbooks that are break-glass:
 
 | Step | Where | Reason |
 |---|---|---|
-| Any SQL against the restored database, a manual migration, and the tombstone reapply | [Restoring, step by step](../../DEPLOYMENT.md#restoring-step-by-step) | `restore` |
+| The SQL checks against a restored database | [Verifying a restore](../../DEPLOYMENT.md#verifying-a-restore) | `restore` |
 | A manual `alembic upgrade head` outside a deploy | [Applying migrations](../../DEPLOYMENT.md#applying-migrations) | `data_repair` |
 | `REVOKE UPDATE, DELETE ON walletaudit` | [Wallet Audit Hardening](../../DEPLOYMENT.md#wallet-audit-hardening-post-deploy) | `one_time_hardening` |
 | `CREATE ROLE vault_access_eraser` | [Vault Access Log Copy](../../DEPLOYMENT.md#vault-access-log-copy-append-only) | `one_time_hardening` |
 | Making an account an admin (`is_admin`, which no route sets) | `backend/src/models/user.py` | `one_time_hardening` |
-| The journal-key sweep, run with the service's keys and database | [Journal Encryption at Rest](../../DEPLOYMENT.md#journal-encryption-at-rest) | `key_rotation` |
-| The retention sweep run by hand from a checkout | [Nightly retention sweep](../../DEPLOYMENT.md#first-run-dry-run-then-apply) | `data_repair` |
 | The manual password override | [RECOVERY-RUNBOOK.md, Manual Override](../../RECOVERY-RUNBOOK.md#manual-override) | `owner_requested_support` |
 | The `pg_cron` setup as the database superuser | [RECOVERY-RUNBOOK.md, Cron / Cleanup](../../RECOVERY-RUNBOOK.md#cron--cleanup) | `one_time_hardening` |
 | Installing or rotating a managed-vault bearer over a Railway SSH/SFTP session | [docs/managed-vault-pilot.md, Enabling a bounded cohort](../managed-vault-pilot.md#enabling-a-bounded-cohort) | `one_time_hardening` (first install) or `key_rotation` |
+
+**No longer break-glass (#3998).** These run as a [One-off maintenance job](../../DEPLOYMENT.md#one-off-maintenance-job): a
+temporary service from the backend's image that references the backend's own
+variables, so the database URL and the journal key never leave Railway. Each
+prints counts and status words only, and the service is deleted after the run.
+
+- The journal-key re-encryption sweep (`audit`, `reencrypt`, `reencrypt --apply`).
+- Restore suppression: the tombstone `export` before a restore, and the
+  `reapply` after it.
+- During a restore, the schema check (`alembic current`) and, when the backup
+  is older than the code, `alembic upgrade head`.
+- The retention dry run, which runs on the existing cron service with its
+  `--dry-run` flag.
 
 **A drill.** The break-glass path must stay usable, so it is drilled once
 before launch and once a year after, recorded as a `drill` entry. The restore
