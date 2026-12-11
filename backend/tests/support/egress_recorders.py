@@ -83,6 +83,12 @@ from domain.vault_access_log import VaultAccessHead, VaultAccessPage
 from domain.vault_export import VaultExportPage
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
+from domain.vault_upload_bundle import (
+    VaultBundleMemberOutcome,
+    VaultUploadBundleMemberResult,
+    VaultUploadBundleRequest,
+    VaultUploadBundleResult,
+)
 from models.corpus_fragment import CorpusFragment
 from services import botmason, frequency_classification
 
@@ -198,6 +204,7 @@ FULL_VAULT_CAPABILITIES: Final = frozenset(
         CreekCapability.JOURNAL,
         CreekCapability.JOURNAL_WITHDRAW,
         CreekCapability.UPLOAD,
+        CreekCapability.UPLOAD_BUNDLE,
         CreekCapability.CLASSIFY,
         CreekCapability.REFLECT,
         CreekCapability.WHEEL,
@@ -292,6 +299,22 @@ class RecordingVault:
         await self._dial("upload", f"{request.filename} {request.content_base64}")
         self.remote[f"upload:{request.external_id}"] = request.content_base64
         return VaultUploadResult(stored=True, vault_ref=f"upload-{request.external_id}")
+
+    async def upload_bundle(self, request: VaultUploadBundleRequest, /) -> VaultUploadBundleResult:
+        """Record the bundle and keep each member remotely, created."""
+        await self._dial("upload_bundle", f"{request.tier} {request.content_base64}")
+        for member in request.members:
+            self.remote[f"upload:{member.external_id}"] = request.content_base64
+        return VaultUploadBundleResult(
+            members=tuple(
+                VaultUploadBundleMemberResult(
+                    outcome=VaultBundleMemberOutcome.CREATED,
+                    fragment_id=f"upload-{member.external_id}",
+                    code=None,
+                )
+                for member in request.members
+            )
+        )
 
     async def classify(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultClassification:
         """Record the body sent for tagging."""

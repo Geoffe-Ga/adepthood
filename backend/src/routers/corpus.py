@@ -96,7 +96,7 @@ from dependencies.creek_vault import (
 )
 from dependencies.document_payload import guard_document_payload
 from domain.corpus_import import ImportDestination
-from domain.creek_vault import CreekVaultPipelineClient
+from domain.creek_vault import CreekVaultPipelineClient, VaultUploadStatus
 from domain.dates import ensure_aware
 from domain.vault_upload_conflict import UploadOnConflict
 from error_responses import build_router
@@ -123,6 +123,12 @@ from schemas.corpus import (
     CorpusSweepResponse,
 )
 from schemas.corpus_import import CORPUS_IMPORT_MESSAGES, DocumentImportResponse
+from schemas.corpus_import_bundle import (
+    BUNDLE_ANSWERED_MESSAGE,
+    UploadBundleMemberResponse,
+    UploadBundleRequest,
+    UploadBundleResponse,
+)
 from schemas.corpus_import_complete import (
     BulkImportCompleteRequest,
     BulkImportCompleteResponse,
@@ -154,6 +160,12 @@ from services.corpus_import import (
     VaultImportResult,
     import_document,
 )
+from services.corpus_import_bundle import (
+    BundledDocuments,
+    BundleImportResult,
+    VaultBundleImportResult,
+    import_bundle,
+)
 from services.corpus_invitation import InvitationOffer, dismiss_invitation, load_invitation
 from services.corpus_sort_run import count_unsorted, latest_run, start_or_join
 from services.creek_vault_pipeline import (
@@ -164,7 +176,7 @@ from services.creek_vault_pipeline import (
 from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
-from services.upload_receipts import record_upload_receipt
+from services.upload_receipts import record_bundle_receipts, record_upload_receipt
 from services.vault_bulk_import_run import BulkImportPress
 from services.vault_bulk_import_run import find_run as find_bulk_import_run
 from services.vault_bulk_import_run import start_or_join as start_or_join_bulk_import
@@ -616,6 +628,96 @@ async def import_corpus_document(
                     trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
                 )
     return _to_import_response(result, pass_running=pass_running)
+
+
+def _bundle_response(
+    result: BundleImportResult, *, pass_running: bool = False
+) -> UploadBundleResponse:
+    """Render a bundle's answer: the bundle-level fields, then one row per member.
+
+    A bundle-level status other than ``accepted`` reuses the lone upload's
+    sentence for it, and each member's row then carries no status of its own.
+    """
+    if not isinstance(result, VaultBundleImportResult):
+        return UploadBundleResponse(
+            destination=ImportDestination.CORPUS,
+            corpus_status=result.status,
+            message=CORPUS_IMPORT_MESSAGES[result.status],
+            members=[],
+        )
+    answered = result.status is VaultUploadStatus.ACCEPTED
+    return UploadBundleResponse(
+        destination=ImportDestination.VAULT,
+        vault_status=result.status,
+        retry_after_seconds=result.retry_after_seconds,
+        vault_pass_running=pass_running,
+        message=BUNDLE_ANSWERED_MESSAGE if answered else UPLOAD_MESSAGES[result.status],
+        members=[
+            UploadBundleMemberResponse(
+                relative_path=member.relative_path,
+                stored=member.stored,
+                vault_status=member.status,
+                vault_ref=member.vault_ref,
+            )
+            for member in result.members
+        ],
+    )
+
+
+@router.post(
+    "/import/bundle",
+    response_model=UploadBundleResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit(UPLOAD_RATE_LIMIT)
+async def import_corpus_bundle(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    payload: UploadBundleRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    vault: Annotated[OnboardingVault, Depends(get_onboarding_vault)],
+) -> UploadBundleResponse:
+    """Take one ZIP of a folder's documents to this account's vault, member by member (#3884).
+
+    Everything ``POST /import`` does around the vault call, it does here, in the
+    same order: the payload guard first for every caller, then the account
+    barrier, then the call, then one receipt per member the vault settled, all
+    in one commit. A managed bundle over the replay ceiling is refused ``413
+    managed_document_too_large`` before transmission, unless the operator has
+    suspended vault sends, in which case the suspension wins. An account with no
+    vault is answered ``vault_required``.
+
+    The backend never opens the ZIP. Each member is addressed by the id a lone
+    upload of it would carry, so the vault files it exactly as one, and a
+    vault that cannot take bundles is sent nothing and answered
+    ``capability_unsupported``, so the device falls back to one file per
+    request.
+
+    A bundle is always part of an upload run, so this route drives no pass: the
+    run's one pass is pressed at ``POST /import/complete``.
+    """
+    guard_document_payload(payload.content_base64)
+    bundle = BundledDocuments(
+        owner_user_id=user_id,
+        content_base64=payload.content_base64,
+        classification=payload.classification,
+        created_at=datetime.now(UTC),
+        namespace=payload.source_namespace,
+        relative_paths=tuple(payload.members),
+        run_id=payload.upload_run,
+    )
+    async with hold_account(session, user_id):
+        await ensure_account_live(session, user_id)
+        try:
+            result = await import_bundle(vault.client, bundle)
+        except ManagedUploadTooLargeError:
+            raise payload_too_large("managed_document_too_large") from None
+        record_bundle_receipts(session, bundle, result)
+        await session.commit()
+        pass_running = isinstance(
+            result, VaultBundleImportResult
+        ) and await pipeline_pass_in_flight(session, user_id)
+    return _bundle_response(result, pass_running=pass_running)
 
 
 def _bulk_run_response(run: VaultBulkImportRun | None) -> BulkImportRunResponse | None:

@@ -1051,7 +1051,7 @@ transaction.
 **Outward means both destinations.** The rule is *transport-neutral*: a path
 takes the barrier where it transmits content adepthood has stored for this
 account, whether the recipient is the account's Creek vault or the language
-model behind `services.botmason`. The eight routes it covers are
+model behind `services.botmason`. The nine routes it covers are
 
 | Route | Transmits |
 | --- | --- |
@@ -1062,6 +1062,7 @@ model behind `services.botmason`. The eight routes it covers are
 | `POST /journal/{entry_id}/suggestions/detect` | the entry body, to the cloud |
 | `POST /journal/marginalia/{marginalia_id}/essay` | the entry body **and every prior letter**, to the cloud; then the mirror to the vault |
 | `POST /corpus/import` | the uploaded document, to the vault and the classifier |
+| `POST /corpus/import/bundle` | the uploaded ZIP of a folder's documents, to the vault |
 | `PUT /corpus/consent/{source}` | the grant's backfill sweep, to the classifier |
 
 plus the detached ontologization continuation, which belongs to no route.

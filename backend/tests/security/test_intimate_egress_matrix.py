@@ -483,6 +483,23 @@ async def _act_import(h: Harness, _entry_id: int) -> None:
     )
 
 
+async def _act_import_bundle(h: Harness, _entry_id: int) -> None:
+    """Send a folder's one-document ZIP to the vault as a bundle (#3884)."""
+    _ok(
+        await h.client.post(
+            "/corpus/import/bundle",
+            json={
+                "content_base64": _DOCUMENT_BASE64,
+                "classification": _PERSONAL,
+                "source_namespace": "field-notes",
+                "upload_run": uuid.uuid4().hex,
+                "members": ["field-notes.pdf"],
+            },
+            headers=h.headers,
+        )
+    )
+
+
 async def _act_consent(h: Harness, _entry_id: int) -> None:
     _ok(await h.consent(granted=True))
 
@@ -703,6 +720,12 @@ ROWS: Final[tuple[Row, ...]] = (
         boundary=ReflectionBoundary.VAULT_BOUND,
     ),
     Row(("POST", "/corpus/import"), "", _act_import, {Recorder.VAULT: Expect.FIRES}),
+    Row(
+        ("POST", "/corpus/import/bundle"),
+        "",
+        _act_import_bundle,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
     Row(
         ("PUT", "/corpus/consent/{source}"),
         "",

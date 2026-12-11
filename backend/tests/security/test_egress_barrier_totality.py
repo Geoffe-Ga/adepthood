@@ -117,6 +117,7 @@ BARRIERED: frozenset[_Route] = frozenset(
         ("POST", "/journal/{entry_id}/suggestions/detect"),
         ("POST", "/journal/marginalia/{marginalia_id}/essay"),
         ("POST", "/corpus/import"),
+        ("POST", "/corpus/import/bundle"),
         ("PUT", "/corpus/consent/{source}"),
         ("POST", "/corpus/sweep"),
         ("POST", "/corpus/import/complete"),
