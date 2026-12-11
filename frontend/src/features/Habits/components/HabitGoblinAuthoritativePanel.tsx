@@ -4,6 +4,8 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { habitGoblin, type HabitGoblinJson } from '@/api';
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { accent, colors, ink, radius, SPACING, surface, touchTarget } from '@/design/tokens';
+import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
 
 type HabitState = 'active' | 'paused' | 'archived';
 type HabitTransition = 'pause' | 'resume' | 'archive';
@@ -64,12 +66,41 @@ function useMountedRef(): React.MutableRefObject<boolean> {
   return mounted;
 }
 
+function useRecordCompletion(
+  isOnline: boolean,
+  mounted: React.MutableRefObject<boolean>,
+  setError: React.Dispatch<React.SetStateAction<string | null>>,
+) {
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const onComplete = useCallback(
+    async (habit: AuthoritativeHabit): Promise<void> => {
+      setRecordingId(habit.id);
+      setError(null);
+      try {
+        await enqueueHabitGoblinMutation({
+          kind: 'create_event',
+          habit_id: habit.id,
+          payload: { kind: 'completed', observed_at: new Date().toISOString() },
+        });
+        if (isOnline) await drainHabitGoblinQueue();
+      } catch {
+        if (mounted.current) setError(`Could not record ${habit.name}.`);
+      } finally {
+        if (mounted.current) setRecordingId(null);
+      }
+    },
+    [isOnline, mounted, setError],
+  );
+  return { recordingId, onComplete };
+}
+
 function useAuthoritativeHabits(isOnline: boolean) {
   const [habits, setHabits] = useState<AuthoritativeHabit[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [changingId, setChangingId] = useState<string | null>(null);
   const mounted = useMountedRef();
+  const completion = useRecordCompletion(isOnline, mounted, setError);
   const refresh = useCallback(async (): Promise<void> => {
     if (!isOnline) return setLoading(false);
     setLoading(true);
@@ -104,13 +135,15 @@ function useAuthoritativeHabits(isOnline: boolean) {
     },
     [mounted],
   );
-  return { habits, loading, error, changingId, refresh, onTransition };
+  return { habits, loading, error, changingId, refresh, onTransition, ...completion };
 }
 
 interface HabitActionsProps {
   habit: AuthoritativeHabit;
-  disabled: boolean;
+  lifecycleDisabled: boolean;
+  eventDisabled: boolean;
   onTransition: (_habit: AuthoritativeHabit, _transition: HabitTransition) => Promise<void>;
+  onComplete: (_habit: AuthoritativeHabit) => Promise<void>;
 }
 
 interface PanelStatusProps {
@@ -137,21 +170,39 @@ function PanelStatus({ isOnline, loading, error, isEmpty }: PanelStatusProps) {
   );
 }
 
-function HabitActions({ habit, disabled, onTransition }: HabitActionsProps): React.JSX.Element {
+function HabitActions({
+  habit,
+  lifecycleDisabled,
+  eventDisabled,
+  onTransition,
+  onComplete,
+}: HabitActionsProps): React.JSX.Element {
   const primary: HabitTransition | null =
     habit.state === 'active' ? 'pause' : habit.state === 'paused' ? 'resume' : null;
   const actions = primary === null ? [] : [primary, 'archive' as const];
   return (
     <View style={styles.actions}>
+      {habit.state === 'active' && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Mark ${habit.name} done`}
+          accessibilityState={{ disabled: eventDisabled }}
+          disabled={eventDisabled}
+          onPress={() => void onComplete(habit)}
+          style={[styles.action, eventDisabled && styles.disabled]}
+        >
+          <Text style={styles.actionText}>Done</Text>
+        </TouchableOpacity>
+      )}
       {actions.map((transition) => (
         <TouchableOpacity
           key={transition}
           accessibilityRole="button"
           accessibilityLabel={`${transitionLabel(transition)} ${habit.name}`}
-          accessibilityState={{ disabled }}
-          disabled={disabled}
+          accessibilityState={{ disabled: lifecycleDisabled }}
+          disabled={lifecycleDisabled}
           onPress={() => void onTransition(habit, transition)}
-          style={[styles.action, disabled && styles.disabled]}
+          style={[styles.action, lifecycleDisabled && styles.disabled]}
         >
           <Text style={styles.actionText}>{transitionLabel(transition)}</Text>
         </TouchableOpacity>
@@ -205,8 +256,12 @@ export function HabitGoblinAuthoritativePanel(): React.JSX.Element {
           </View>
           <HabitActions
             habit={habit}
-            disabled={!isOnline || state.changingId === habit.id}
+            lifecycleDisabled={
+              !isOnline || state.changingId === habit.id || state.recordingId === habit.id
+            }
+            eventDisabled={state.changingId === habit.id || state.recordingId === habit.id}
             onTransition={state.onTransition}
+            onComplete={state.onComplete}
           />
         </View>
       ))}

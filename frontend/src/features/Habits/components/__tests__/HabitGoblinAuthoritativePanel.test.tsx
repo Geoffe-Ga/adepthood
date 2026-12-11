@@ -6,6 +6,8 @@ import { HabitGoblinAuthoritativePanel } from '../HabitGoblinAuthoritativePanel'
 
 import { habitGoblin } from '@/api';
 import { useNetworkStatus } from '@/context/NetworkStatusContext';
+import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
+import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
 
 jest.mock('@/api', () => ({
   habitGoblin: {
@@ -14,15 +16,49 @@ jest.mock('@/api', () => ({
   },
 }));
 jest.mock('@/context/NetworkStatusContext', () => ({ useNetworkStatus: jest.fn() }));
+jest.mock('@/features/Habits/services/habitGoblinOfflineQueue', () => ({
+  drainHabitGoblinQueue: jest.fn(),
+}));
+jest.mock('@/storage/habitGoblinQueueStorage', () => ({
+  enqueueHabitGoblinMutation: jest.fn(),
+}));
 
 const mockNetwork = jest.mocked(useNetworkStatus);
 const mockList = jest.mocked(habitGoblin.listHabits);
 const mockTransition = jest.mocked(habitGoblin.transitionHabit);
+const mockEnqueue = jest.mocked(enqueueHabitGoblinMutation);
+const mockDrain = jest.mocked(drainHabitGoblinQueue);
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockNetwork.mockReturnValue({ isOnline: true });
   mockList.mockResolvedValue([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]);
+  mockEnqueue.mockResolvedValue({
+    kind: 'create_event',
+    habit_id: 'habit-1',
+    payload: {},
+    operation_id: 'operation-1',
+    queued_at: '2026-12-11T12:29:00Z',
+  });
+  mockDrain.mockResolvedValue({ sent: 1, remaining: 0 });
+});
+
+it('queues completion for the exact authoritative record and drains while online', async () => {
+  render(<HabitGoblinAuthoritativePanel />);
+
+  fireEvent.press(await screen.findByLabelText('Mark Morning walk done'));
+
+  await waitFor(() =>
+    expect(mockEnqueue).toHaveBeenCalledWith({
+      kind: 'create_event',
+      habit_id: 'habit-1',
+      payload: {
+        kind: 'completed',
+        observed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      },
+    }),
+  );
+  expect(mockDrain).toHaveBeenCalledTimes(1);
 });
 
 it('transitions the exact authoritative record selected in the UI', async () => {
