@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { backendUrl, bearer, openHabits, sessionFor, signUp } from './journalHabitsBrowserSupport';
+import { backendUrl, bearer, sessionFor, signUp } from './journalHabitsBrowserSupport';
 
 const HABIT_NAME = 'Sunrise mobility experiment';
 
@@ -29,7 +29,9 @@ test('the Habits UI transitions the exact record owned by Habit Goblin', async (
   expect(created.id).not.toBe('');
   expect(created.state).toBe('active');
 
-  await openHabits(page);
+  await page.getByRole('button', { name: 'Open Journal menu' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Habits', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Habit experiments' })).toBeVisible();
   const record = page.getByTestId(`habit-goblin-habit-${created.id}`);
   await expect(record).toContainText(HABIT_NAME);
   await expect(record).toContainText('active');
