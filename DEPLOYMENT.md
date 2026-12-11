@@ -112,16 +112,13 @@ service, and the frontend service.
 automatically injects `DATABASE_URL` as an environment variable into linked
 services — you never need to copy/paste connection strings.
 
-### Connecting locally (optional)
+### No standing database console
 
-To inspect the production database:
-```bash
-# Via Railway CLI
-railway connect postgres
-
-# Or copy the connection string from the Railway dashboard:
-# PostgreSQL service → Variables → DATABASE_URL
-```
+There is no standing way to inspect the production database: nobody runs
+`railway connect`, or copies a connection string out of the dashboard, as a
+matter of routine. When a step genuinely needs a console, it goes through
+[docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass), with its reason recorded
+first.
 
 ---
 
@@ -426,7 +423,11 @@ alembic upgrade head
 - **On deploy:** the Dockerfile `CMD` runs `python -m alembic upgrade head`
   before starting uvicorn, so every deploy applies any pending migrations
   automatically.
-- **Manually against Railway:** `railway run alembic upgrade head`.
+- **Manually, outside a deploy:** there is no standing way to. Running
+  `alembic upgrade head` against production by hand needs the database URL, so
+  it is **break-glass, reason `data_repair`**
+  ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)). During a restore it is
+  part of the restore session, reason `restore`.
 
 ### CI safety net
 
@@ -543,41 +544,53 @@ that confirmation.
 
 ### Restoring, step by step
 
-The single most important rule: **restore into a fresh, empty database.** Never
-into one that already has tables. See the failure table below for what that
-costs.
+The only backup is Railway's platform backup (see the table above). It is
+restored from the Postgres service's **Backups** tab, and only **into the same
+project and environment**. There is no dump to decrypt or `pg_restore`, and no
+other database to restore into.
+
+**Every step below that runs SQL, or a command against the database, is
+break-glass with reason `restore`**
+([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)).
+Record the reason before step 2. The public TCP proxy is turned on in step 2
+for this restore only, and off again in step 9.
 
 1. **Stop writes.** Take the backend service down from the Railway dashboard
    (removing the active deployment is enough) before touching the data.
    Restoring under live traffic produces a database that disagrees with itself.
-2. **Provision an empty target**, and name it once so every later step reaches
-   the same database. For a new Railway Postgres these come from its
-   `DATABASE_PUBLIC_URL`; locally they are your own cluster's.
+2. **Open the restore session.** Turn on the Postgres service's public TCP
+   proxy, and read its public connection URL into the shell without writing it
+   to history or to a file:
    ```bash
-   HOST=localhost; PORT=5432; USER="$(whoami)"; TARGET_DB=adepthood_restored
-
-   createdb -h "$HOST" -p "$PORT" -U "$USER" "$TARGET_DB"
+   read -rs DATABASE_URL; export DATABASE_URL
    ```
-3. **Decrypt the dump** (an encrypted dump only): `gpg --decrypt adepthood-<stamp>.dump.gpg > restore.dump`
-4. **Restore.** `--exit-on-error` is not optional: without it `pg_restore`
-   reports success-ish while skipping objects it could not create.
+3. **Export the tombstones**, while the live database can still be read. A
+   restore in place replaces what is there, so this is the last chance to
+   record the deletions made since the backup. Run the restore-suppression
+   CLI's `export --out tombstones.json` subcommand from `backend/`, in that
+   shell, before restoring. If the live database cannot be read, there is
+   nothing to export; see step 7.
+4. **Restore the backup.** Railway dashboard → Postgres service → **Backups** →
+   choose the backup → restore it. Railway restores it into the same project
+   and environment. `[HUMAN ACTION]` This path has not been rehearsed on
+   Railway (see the drill record below): the operator must confirm in the
+   dashboard what the restore replaces before confirming it.
+5. **Check the schema revision the backup carried.** The `alembic_version`
+   table travels inside the backup, so a restored database announces its own
+   revision:
    ```bash
-   pg_restore -h "$HOST" -p "$PORT" -U "$USER" -d "$TARGET_DB" \
-     --no-owner --no-privileges --exit-on-error restore.dump
+   psql "$DATABASE_URL" -c "SELECT version_num FROM alembic_version;"
    ```
-5. **Check the schema revision the dump carried.** The `alembic_version` table
-   travels inside the dump, so a restored database announces its own revision:
-   ```bash
-   psql -h "$HOST" -p "$PORT" -U "$USER" -d "$TARGET_DB" \
-     -c "SELECT version_num FROM alembic_version;"
-   ```
-   Compare it to the deployed code's head (`alembic heads` in `backend/`).
-6. **Reconcile the revision** — see "When the backup and the code disagree".
-7. **Supply the keys.** Set `JOURNAL_ENCRYPTION_KEYS` on the service that will
-   read this database, listing **every key that could have encrypted a row in
-   this dump**, newest first. The current production key alone is not enough if
-   the dump predates a rotation.
-8. **Suppress resurrected deletions.** *DRAFT for owner review (#3063); not yet
+   Compare it to the deployed code's head (`alembic heads` in `backend/`), and
+   reconcile the two as "When the backup and the code disagree" says.
+6. **Supply the keys.** `JOURNAL_ENCRYPTION_KEYS` on the service that will read
+   this database must list **every key that could have encrypted a row in this
+   backup**, newest first. The current production key alone is not enough if
+   the backup predates a rotation. The variable is sealed and cannot be read
+   back, so the list comes from the offline escrow
+   ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules)).
+   Set it, and seal it again.
+7. **Suppress resurrected deletions.** *DRAFT for owner review (#3063); not yet
    a ratified step of this procedure.* A backup taken before an account or a
    journal page was deleted still holds it, and the deletion's own record is
    restored away with it, so the deleted account could sign in again. The
@@ -591,11 +604,11 @@ costs.
    an earlier format is refused: export a fresh one. Before cutting over,
    reapply the tombstones to the restored database:
    ```bash
-   # From backend/, with DATABASE_URL pointing at the RESTORED database.
-   # TOMBSTONES is the content-free file exported with `export --out` from the
-   # live database before the restore (or from wherever it is kept -- where it
-   # lives is undecided, #3063 AC17; without one, deletions made after the
-   # backup cannot be suppressed and must be treated as resurrected).
+   # From backend/, in the step 2 shell, so DATABASE_URL is the RESTORED database.
+   # TOMBSTONES is the content-free file exported in step 3 with `export --out`
+   # from the live database before the restore (or from wherever it is kept --
+   # where it lives is undecided, #3063 AC17; without one, deletions made after
+   # the backup cannot be suppressed and must be treated as resurrected).
    # RESTORE_ID names THIS restore. Choose it once (e.g. after the backup you
    # restored) and paste the same value on any rerun: a completed id is refused,
    # which is what stops a second reapply after cutover.
@@ -610,11 +623,13 @@ costs.
    it: the app then refuses to boot until that restore's reapply completed, so
    nothing writes to a resurrected page first. Both are unset by default in the
    code and change nothing until set here.
-9. **Verify before cutting over** (next section). A restore is not finished when
-   `pg_restore` exits; it is finished when a journal entry decrypts.
-10. **Point the app at it** and bring the backend service back up. Watch the boot
-    log for `journal_encryption_enabled=True` and `/health` for
-    `{"status": "healthy", "database": "connected", ...}`.
+8. **Verify before cutting over** (next section). A restore is not finished when
+   the dashboard says it is done; it is finished when a journal entry decrypts.
+9. **Close the session, then bring the app back.** Turn the public TCP proxy
+   off, end the shell, and bring the backend service back up. Watch the boot
+   log for `journal_encryption_enabled=True` and `/health` for
+   `{"status": "healthy", "database": "connected", ...}`. Then add the
+   evidence digest to the access record.
 
 ### Verifying a restore
 
@@ -652,9 +667,9 @@ all agree. An entry that raises is proof they do not.
 
 | Situation | What you see | What to do |
 | --- | --- | --- |
-| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database *before* pointing the app at it. Forward migration of restored data is the supported path and was exercised in the drill below. |
+| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database, in the step 2 shell, *before* bringing the app back. Forward migration of restored data is the supported path and was exercised in the drill below. |
 | Backup **newer** than the deployed code | `alembic_version` names a revision absent from `migrations/versions/` | Deploy the commit that contains that revision first. Do **not** `alembic downgrade` to make it fit — that discards columns, and the data in them. |
-| Restored into a **non-empty** database | `relation "…" already exists`, then `pg_restore: warning: errors ignored on restore: N`, exit code 1 | Do not try to salvage it. Drop the database, create an empty one, restore again. A partially-merged restore can look plausible and be wrong. |
+| A dump restored into a **non-empty** database (no dump exists today; this row is for the next one) | `relation "…" already exists`, then `pg_restore: warning: errors ignored on restore: N`, exit code 1 | Do not try to salvage it. Drop the database, create an empty one, restore again. A partially-merged restore can look plausible and be wrong. |
 | Keys missing | `encrypted journal content found but JOURNAL_ENCRYPTION_KEYS is not configured` | Set the variable and restart. The data is fine; the reader is not. |
 | Keys wrong or incomplete | `journal ciphertext failed to decrypt (key rotated out?)` | A key that encrypted some rows is missing from the list. Add the retired key. There is no other fix. |
 
@@ -699,7 +714,7 @@ What was run, and what was observed:
     dangerous — it looks fine and is not trustworthy.
 
 **What this drill did not prove.** It ran against a local cluster, so the
-Railway-side restore path (steps 1 and 2 of the procedure) and the platform
+Railway-side restore path (steps 2, 4 and 9 of the procedure) and the platform
 Backups tab are documented from Railway's
 reference and from the local drill's logic — not from a production rehearsal.
 The next drill should be run against a Railway staging database restored from a
@@ -774,7 +789,11 @@ The `walletaudit` table is the forensic record for every wallet mutation
 **not** include a role-specific `GRANT`/`REVOKE` — role names differ
 between CI (`aptitude`) and production (`adepthood`) and a hardcoded name
 would break one of them. Apply the append-only lock manually once per
-environment, immediately after the first deploy that creates the table:
+environment, immediately after the first deploy that creates the table.
+Running it needs a database console, so it is **break-glass, reason
+`one_time_hardening`** ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)):
+record the reason first, run the two statements below in the same session,
+and record the evidence after.
 
 ```sql
 -- Run as the database owner / superuser, substituting your app role:
@@ -812,7 +831,9 @@ Unlike `walletaudit`, its append-only lock **is** in the migration
 Account deletion is the one sanctioned removal: it runs `SET LOCAL ROLE
 vault_access_eraser` for its one `DELETE` on the table and `RESET ROLE`
 straight after. Creating the role needs `CREATEROLE` (or a superuser). If the
-deploy role has neither, create the role once before deploying, as an owner:
+deploy role has neither, create the role once before deploying, as an owner.
+That is a database console, so it is **break-glass, reason
+`one_time_hardening`** ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)):
 
 ```sql
 CREATE ROLE vault_access_eraser NOLOGIN;
@@ -887,8 +908,11 @@ the operator out.
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Paste the output as the value. Treat it exactly like `SECRET_KEY`: it is held
-only in the platform's variable store, never committed, never logged (the
+Put the output in the offline escrow first, then paste it as the value and seal
+the variable ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules)):
+a sealed value cannot be read back, so escrow is its only other copy. Treat it
+exactly like `SECRET_KEY`: it is held in the platform's variable store and the
+escrow, never committed, never logged (the
 startup failure names the variable and never its contents), and never shared
 across environments — a staging key that reaches production means one leak
 compromises both.
@@ -910,7 +934,14 @@ stays plaintext. Dropping a key that some row still needs does not degrade to
 plaintext and does not return the ciphertext as if it were the user's text — the
 read raises. There is no recovery from a discarded key: the ciphertext is the
 only copy. So a rotation is finished by a sweep, run from `backend/` with
-`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` set exactly as the service has them:
+`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` set exactly as the service has them.
+
+**The sweep is break-glass, reason `key_rotation`**
+([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)), until #3998 moves it onto
+the platform. It needs the database URL and every key in one operator shell.
+The keys come from the escrow, because the sealed variable cannot be read back.
+Record the reason before step 2, turn the public TCP proxy on only for the
+sweep, and turn it off and record the evidence after step 5.
 
 1. Generate a new key, put it in escrow, prepend it, redeploy. The new key0
    must be **deployed and escrowed before** `--apply`: the sweep encrypts the
@@ -1458,9 +1489,14 @@ Before the first scheduled run, look at what it would do:
 4. Restore the start command to `python -m scripts.retention_sweep`. From then
    on, the schedule runs it every night.
 
-To run it by hand from a checkout instead, from `backend/`, with
-`DATABASE_URL` set to the database's **public** URL (Postgres service →
-Variables → `DATABASE_PUBLIC_URL`; paste it, do not persist it):
+The start-command path above needs no console, and is the one to use. Running
+the sweep by hand from a checkout instead needs the database's public URL, so
+it is **break-glass, reason `data_repair`**
+([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)), until #3998 moves
+maintenance jobs onto the platform. Record the reason first, turn the public
+TCP proxy on only for the run, and then, from `backend/`, with `DATABASE_URL`
+set to the database's **public** URL (Postgres service → Variables →
+`DATABASE_PUBLIC_URL`; paste it, do not persist it):
 
 ```bash
 PYTHONPATH=src python -m scripts.retention_sweep --dry-run
@@ -1679,25 +1715,39 @@ deployment is in.
 
 Sentry is therefore a **third-party recipient of adepthood error reports**, and
 the privacy policy has to say so. What a report carries is deliberately narrow:
+each side builds the event from an allowlist, so anything not named below is
+never copied, whatever the SDK or a future change attaches.
 
-- **Backend** — exception type, a credential-redacted and length-capped
-  message, the stack (file, function, line, source context), and the request
-  id / path / method. Every automatic capture channel is switched off:
-  no ASGI, logging, or HTTP instrumentation is installed at all, local
-  variables are not captured, request bodies are never captured, and the
-  breadcrumb buffer is sized to zero. A `before_send` scrubber then deletes
-  `request`, `extra`, `breadcrumbs` and frame `vars` wherever they appear.
-- **Frontend** — exception type, a credential-redacted and length-capped
-  message, the React component stack, and which error boundary caught it. The
-  payload is built field by field, so there is no channel for anything else;
-  there are no breadcrumbs anywhere in the design.
-- **Neither** — no journal, transcription or reflection content, no request
-  bodies, no credentials, and no user identity (not even an opaque id today).
+- **Backend** (`backend/src/sentry.py`, `scrub_event`, run as `before_send`).
+  The event is rebuilt, not filtered. It keeps `event_id`, `timestamp`,
+  `platform`, `level`, `environment` and `release`; the SDK's name and version;
+  the `request_id` tag; and the request context (request id, path and method).
+  Per exception, it keeps the type and module, the mechanism's type and
+  `handled` flag, and each frame's file name, function, line number and
+  `in_app` flag. The exception's message is **not** sent: its value is replaced
+  by a content-free reason code the exception declares, or `message_withheld`.
+  Source context, local variables, `abs_path`, request bodies, log entries,
+  `extra` and breadcrumbs are never copied. Credential redaction then runs over
+  the strings that survived, as a second lock. If an event cannot be rebuilt,
+  a minimal event naming only the environment and release is sent instead. The
+  SDK is also started with `default_integrations=False`,
+  `include_local_variables=False`, `max_breadcrumbs=0`,
+  `attach_stacktrace=False`, `send_default_pii=False` and
+  `traces_sample_rate=0.0`.
+- **Frontend** (`frontend/src/observability/sentryEnvelope.ts`, `buildEvent`).
+  Every key is written by hand: `event_id`, `timestamp`, `platform`, `level`,
+  `environment`, `release`, the exception type (from a closed list, else a
+  fallback), the value `message_withheld`, and which error boundary caught it
+  (boundary and feature name, each from a closed list). The message and the
+  React component stack are not sent. There are no breadcrumbs anywhere in the
+  design.
+- **Neither** sends journal, transcription or reflection content, request
+  bodies, credentials, or user identity (not even an opaque id today).
 
-The one field neither side can close by configuration is an exception message,
-because it is authored at the throw site. Keep raised messages static and
-capability-named, the way `backend/src/dependencies/creek_vault.py` does; the
-length cap is a bound on that discipline slipping, not a substitute for it.
+Who can read these reports is whoever is a member of the Sentry organisation;
+the quarterly review in
+[docs/ops/platform-access.md](docs/ops/platform-access.md#6-quarterly-review)
+checks that list.
 
 ### Logs
 
@@ -1710,9 +1760,8 @@ railway logs
 
 ### Database access
 
-```bash
-railway connect postgres   # Opens a psql shell
-```
+There is no standing console. See
+[docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass).
 
 ### Restarting a service
 
@@ -1753,6 +1802,8 @@ This runs:
 **Manual checklist:**
 - [ ] `SECRET_KEY` is a cryptographically random string (not `replace-me`)
 - [ ] `JOURNAL_ENCRYPTION_KEYS` holds a freshly generated Fernet key, unique to this environment
+- [ ] `JOURNAL_ENCRYPTION_KEYS`, `SECRET_KEY` and every provider secret are in offline escrow, then
+      sealed; the Postgres public TCP proxy is off ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules))
 - [ ] `ENV=production` on the backend
 - [ ] `PROD_DOMAIN` matches your frontend URL(s) exactly, with `https://`
 - [ ] `EXPO_PUBLIC_API_BASE_URL` on the frontend matches your backend URL

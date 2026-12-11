@@ -151,6 +151,13 @@ inbox access, etc.), the recovery path is account verification via
 your support channel + a one-shot Python REPL session that updates
 `password_hash` and advances `password_changed_at` directly in the DB.
 
+The REPL session is a shell in the backend container, so it is
+**break-glass, reason `owner_requested_support`**
+([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)): record the reason
+before opening the shell, run only this update, close the shell, and record
+the evidence after. It is never the way to read a writer's vault; that has
+its own route ("Reading a writer's vault", below).
+
 A reference snippet (run inside `python -m asyncio` from the backend
 container, with `SECRET_KEY` and `DATABASE_URL` already set):
 
@@ -197,7 +204,9 @@ deliberate -- it gives ops a full week of post-mortem data on every
 expired token.  No prior commit exists for this -- it is an open
 follow-up tracked in the SPEC's "Out of scope" section.
 
-Concrete recipe (PostgreSQL with `pg_cron`):
+Concrete recipe (PostgreSQL with `pg_cron`). Running it needs a database
+console as the superuser, so it is **break-glass, reason
+`one_time_hardening`** ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)):
 
 ```sql
 -- One-time setup (run as the DB superuser):
