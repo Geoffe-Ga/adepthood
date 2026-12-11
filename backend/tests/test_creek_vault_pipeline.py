@@ -54,6 +54,9 @@ from services import creek_vault_pipeline as pipeline
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services import creek_vault_pipeline_scope as pipeline_scope
 from services.creek_vault_client import (
+    _VAULT_TOTAL_DEADLINE_SECONDS as PRODUCTION_ADAPTER_DEADLINE_SECONDS,
+)
+from services.creek_vault_client import (
     CONTRACT_MINOR,
     HttpCreekVaultClient,
     LocalFallbackCreekVaultClient,
