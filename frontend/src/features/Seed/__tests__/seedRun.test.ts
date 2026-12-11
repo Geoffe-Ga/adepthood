@@ -2,7 +2,9 @@
 /* global describe, test, expect */
 import {
   EMPTY_SEED_RUN,
+  isLandedSeedStatus,
   isRetryableSeedStatus,
+  isSettledSeedStatus,
   seedRunReducer,
   seedRunTally,
   selectNextQueued,
@@ -152,6 +154,20 @@ describe('what the run reports', () => {
     state = seedRunReducer(state, { type: 'settle', id: 'c', status: 'consent_required' });
 
     expect(seedRunTally(state)).toEqual(counts({ total: 3, landed: 2, failed: 1 }));
+  });
+
+  test('counts a staged document as unconfirmed, never as landed, and never resends it', () => {
+    // #4006. A busy vault kept it to file later: nobody can say it landed yet,
+    // and Creek orders a resend behind the kept copy, so there is none.
+    let state = withThreeQueued();
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'staged' });
+
+    expect(isLandedSeedStatus('staged')).toBe(false);
+    expect(isSettledSeedStatus('staged')).toBe(true);
+    expect(isRetryableSeedStatus('staged')).toBe(false);
+    expect(seedRunTally(state)).toEqual(
+      counts({ total: 3, remaining: 2, failed: 1, unconfirmed: 1 }),
+    );
   });
 
   test('counts an upload nobody could confirm as failed, and again as unconfirmed', () => {

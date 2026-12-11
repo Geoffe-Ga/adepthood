@@ -962,6 +962,12 @@ class VaultUploadStatus(enum.StrEnum):
     nothing was stored and the writer chooses whether to replace it or keep
     both. Nothing failed, so it is neither retried nor logged as a failure.
     Last, after ``VAULT_UNRESPONSIVE``.
+
+    ``STAGED`` (#4006) is pending, never success: a busy vault serving Creek
+    0.59 kept the document to file once its pass lets go, and its job, not this
+    answer, says how it ended. Nothing is resent; the server follows the job
+    (:mod:`services.staged_uploads`) and keeps the receipt only once it
+    succeeds. Last, after ``NAME_CONFLICT``.
     """
 
     ACCEPTED = "accepted"
@@ -972,6 +978,7 @@ class VaultUploadStatus(enum.StrEnum):
     UNSUPPORTED_SOURCE = "unsupported_source"
     VAULT_UNRESPONSIVE = "vault_unresponsive"
     NAME_CONFLICT = "name_conflict"
+    STAGED = "staged"
 
 
 class UploadIfExists(enum.StrEnum):
@@ -1041,6 +1048,18 @@ class VaultUploadResult:
     vault_ref: str | None
     action: VaultIngestAction | None = None
     tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class VaultStagedUpload:
+    """An upload a busy vault kept to file later, and the job that reports it (Creek 0.59).
+
+    Not a result: nothing is known to have landed. ``job_id`` is the handle
+    ``GET /v1/jobs/{job_id}`` reports the outcome under (#4006).
+    """
+
+    external_id: str
+    job_id: UUID
 
 
 @dataclass(frozen=True)
@@ -1576,7 +1595,7 @@ class CreekVaultClient(Protocol):
     ) -> VaultJournalWithdrawResult:
         """Retract one stable journal identity without sending its content."""
 
-    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
+    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult | VaultStagedUpload:
         """Hand one user-supplied document to the vault for its ingestors to parse.
 
         Separate from :meth:`ingest` because the two carry different things and

@@ -101,6 +101,7 @@ from http import HTTPStatus
 from types import TracebackType
 from typing import Final, NoReturn
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -133,6 +134,7 @@ from domain.creek_vault import (
     VaultPipelineStage,
     VaultReflection,
     VaultSendSuspendedError,
+    VaultStagedUpload,
     VaultTierCeiling,
     VaultUploadRequest,
     VaultUploadResult,
@@ -172,6 +174,11 @@ from domain.vault_upload_bundle import (
     upload_bundle_offered,
 )
 from domain.vault_upload_conflict import UPLOAD_IF_EXISTS_SINCE_MINOR
+from domain.vault_upload_staged import (
+    UPLOAD_STAGED_SINCE_MINOR,
+    VaultUploadJob,
+    serves_staged_uploads,
+)
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -212,7 +219,6 @@ from services.creek_vault_payload import (
     _parse_http_ingest_result,
     _parse_http_journal_withdraw_result,
     _parse_http_letter_result,
-    _parse_http_upload_result,
     _parse_http_voice_draft_delete_result,
     _parse_http_voice_draft_result,
     _parse_link_pass,
@@ -249,6 +255,7 @@ from services.creek_vault_upload_if_exists import (
     with_if_exists,
 )
 from services.creek_vault_upload_limits import guard_managed_upload_body
+from services.creek_vault_upload_staged_wire import read_upload_job, upload_answer_from
 from services.creek_vault_url import (
     VaultUrlDefect,
     VaultUrlFinding,
@@ -1104,6 +1111,26 @@ _UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
 _IF_EXISTS_UPLOAD_CALL = _CallDepartures(
     contract_minor=UPLOAD_IF_EXISTS_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
 )
+
+# A single-file upload to a vault that stages a busy upload declares 0.59
+# (#4006), with or without ``if_exists``, on the same budget: 0.59 serves every
+# field 0.57 does, and a busy vault then answers ``202 staged`` rather than
+# making the call wait out its lock.
+_STAGED_UPLOAD_CALL = _CallDepartures(
+    contract_minor=UPLOAD_STAGED_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
+)
+
+# The poll of a staged upload's job, declared at 0.59 so its upload codes are
+# served (#4006). A status read, so the standing deadline.
+_UPLOAD_JOB_POLL = _CallDepartures(contract_minor=UPLOAD_STAGED_SINCE_MINOR)
+
+
+def _upload_departures(handshake: HandshakeResult, request: VaultUploadRequest) -> _CallDepartures:
+    """The minor a single-file upload declares: 0.59, else 0.57 with ``if_exists``, else the pin."""
+    if serves_staged_uploads(handshake):
+        return _STAGED_UPLOAD_CALL
+    return _UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL
+
 
 # The departures one bundle upload runs under (#3884): 0.58, on this call
 # alone, and the upload's own budget. A bundle is held to the upload's managed
@@ -2213,14 +2240,14 @@ class HttpCreekVaultClient:
                 f"{self._url}{_UPLOADS_PATH}",
                 body,
                 ceiling=ceiling,
-                departures=_UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL,
+                departures=_upload_departures(self._last_handshake, request),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
             raise VaultCallDroppedError(_UPLOAD_FAILED_MESSAGE) from None
 
-    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
+    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult | VaultStagedUpload:
         """Hand ``request`` to the vault, requiring the UPLOAD capability.
 
         A thin wrapper over :meth:`_upload` so the attempt is counted exactly
@@ -2238,7 +2265,7 @@ class HttpCreekVaultClient:
         with _CountingOutcome(CreekCapability.UPLOAD):
             return await self._upload(request)
 
-    async def _upload(self, request: VaultUploadRequest) -> VaultUploadResult:
+    async def _upload(self, request: VaultUploadRequest) -> VaultUploadResult | VaultStagedUpload:
         """Perform the document upload and report how it ended.
 
         The same four-way shape :meth:`_ingest` has, for the same reasons. Gated
@@ -2269,14 +2296,20 @@ class HttpCreekVaultClient:
             payload = response.json()
         except ValueError:
             raise CreekVaultUnavailableError(_UPLOAD_FAILED_MESSAGE) from None
-        result = _parse_http_upload_result(payload)
-        record_vault_outcome(
-            VaultTelemetryOutcome.SUCCESS
-            if result.stored
-            else VaultTelemetryOutcome.SCHEMA_FAILURE,
-            CreekCapability.UPLOAD,
-        )
-        return result
+        return upload_answer_from(payload, request)
+
+    async def upload_job(self, job_id: UUID, /) -> VaultUploadJob:
+        """Read a staged upload's job (0.59, #4006); see the staged wire module.
+
+        Gated on the last answered handshake, so a vault that does not stage is
+        never polled.
+        """
+        send = partial(self._authorized_request, departures=_UPLOAD_JOB_POLL)
+        served = serves_staged_uploads(self._last_answered)
+        with _CountingOutcome(CreekCapability.UPLOAD):
+            return await read_upload_job(
+                send, self._url, job_id, served=served, read_failure=_read_failure
+            )
 
     async def upload_bundle(self, request: VaultUploadBundleRequest, /) -> VaultUploadBundleResult:
         """File one bundle member by member (0.58, #3884); see the bundle wire module.

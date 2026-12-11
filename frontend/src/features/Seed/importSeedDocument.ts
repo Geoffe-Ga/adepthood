@@ -96,6 +96,7 @@ const VAULT_SEED_STATUS: Record<VaultUploadStatusT, VaultSeedStatus> = {
   unsupported_source: 'unsupported_source',
   vault_unresponsive: 'vault_unresponsive',
   name_conflict: 'name_conflict',
+  staged: 'staged',
 };
 
 /**

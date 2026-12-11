@@ -393,6 +393,14 @@ UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
             "A different document with this name is already in your Corpus. Nothing "
             "was changed. Choose whether to replace it or keep both."
         ),
+        # A busy vault kept the document to file once its pass lets go (#4006).
+        # Pending, never success: it says the document is held, not landed, and
+        # asks for no resend, because Creek orders a resend behind the kept copy.
+        VaultUploadStatus.STAGED: (
+            "Your Corpus is busy, so it kept this document to file as soon as it "
+            "is free. There is nothing more to do; it shows in your list once it "
+            "lands."
+        ),
     }
 )
 

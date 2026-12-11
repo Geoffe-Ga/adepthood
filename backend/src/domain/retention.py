@@ -616,6 +616,10 @@ RETENTION: Mapping[str, RetentionRule] = {
         )
     ),
     "stagecontent": shared_catalogue("Shared curriculum chapters."),
+    "stagedupload": until_account_deletion(
+        "A pending upload's names and the vault's job id (#4006); deleted when its "
+        "job ends or within a day, exported, and erased with the account.",
+    ),
     "stageprogress": until_account_deletion(
         "Where the account had reached, and the Course high-water mark."
     ),

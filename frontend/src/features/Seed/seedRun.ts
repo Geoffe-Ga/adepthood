@@ -36,6 +36,10 @@
  * `name_conflict` is the vault declining to replace a different document that
  * holds the same name (#3869): nothing was stored. Only an upload that asked
  * not to replace is answered so, and this run does not ask yet (#3992).
+ *
+ * `staged` is a busy vault keeping the document to file once it is free
+ * (#4006). Nobody can say it landed yet, so it counts as unconfirmed; and it is
+ * never sent again, because the vault already holds it and files it in order.
  */
 export type VaultSeedStatus =
   | 'ingested'
@@ -45,7 +49,8 @@ export type VaultSeedStatus =
   | 'vault_busy'
   | 'unsupported_source'
   | 'vault_unresponsive'
-  | 'name_conflict';
+  | 'name_conflict'
+  | 'staged';
 
 /**
  * The outcomes answered when no vault took the document.
@@ -255,6 +260,7 @@ const UNCONFIRMED_STATUSES: readonly SeedItemStatus[] = [
   'degraded',
   'unconfirmed',
   'vault_unresponsive',
+  'staged',
 ];
 
 /**

@@ -392,6 +392,11 @@ POLICY: Mapping[str, TablePolicy] = {
         "exists to sweep on, and the rows age out on their own.",
     ),
     "stagecontent": _retain("Shared curriculum chapters."),
+    "stagedupload": _erase(
+        "user_id",
+        "Uploads a busy vault kept to file later, awaiting their job's end "
+        "(#4006): filenames the account chose and opaque ids. They go with it.",
+    ),
     "stageprogress": _erase(
         "user_id",
         "Where the account had reached in the 36 weeks, and the Course high-water mark.",

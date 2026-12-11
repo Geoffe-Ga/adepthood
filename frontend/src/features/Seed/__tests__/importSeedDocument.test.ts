@@ -166,6 +166,8 @@ describe('an account that has a vault', () => {
     ['degraded', 'degraded'],
     // A 415 refusing the file's type (#3771): its own outcome, never `degraded`.
     ['unsupported_source', 'unsupported_source'],
+    // A busy vault kept it to file later (#4006): pending, never `ingested`.
+    ['staged', 'staged'],
   ])('renders the vault %s answer as %s', async (wire, expected) => {
     mockFetch.mockReturnValueOnce(vaultReply(wire as string));
 

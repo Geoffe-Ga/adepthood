@@ -172,6 +172,7 @@ from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in
 from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
+from services.staged_uploads import record_staged_upload
 from services.upload_receipts import record_bundle_receipts, record_upload_receipt
 from services.vault_bulk_import_run import BulkImportPress
 from services.vault_bulk_import_run import find_run as find_bulk_import_run
@@ -610,6 +611,9 @@ async def import_corpus_document(
         except ManagedUploadTooLargeError:
             raise payload_too_large("managed_document_too_large") from None
         record_upload_receipt(session, document, result)
+        # A staged upload (#4006) is pending, not landed: its row is followed
+        # to its job's end, and the receipt is written then.
+        record_staged_upload(session, document, result)
         await session.commit()
         if _drives_inline(payload, result):
             with forwarding_provider_key(vault.relay_key):

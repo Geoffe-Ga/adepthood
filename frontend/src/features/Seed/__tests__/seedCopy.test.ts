@@ -87,6 +87,7 @@ const EVERY_STATUS: readonly SeedItemStatus[] = [
   'name_collision',
   'subscriber_data',
   'unsupported_source',
+  'staged',
   'too_large',
   'managed_too_large',
   'unreadable',
@@ -384,6 +385,14 @@ describe('a skipped file says why, and that nothing was sent (#3771)', () => {
     expect(SEED_STATUS_LINES.unsupported_format).toMatch(
       /^Skipped · your Corpus doesn't read this type/u,
     );
+  });
+
+  test('a staged document says the vault kept it and asks for nothing (#4006)', () => {
+    const line = SEED_STATUS_LINES.staged;
+
+    expect(line).toContain('kept');
+    expect(line.toLowerCase()).not.toContain('again');
+    expect(line).not.toBe(SEED_STATUS_LINES.ingested);
   });
 
   test('a type the vault turned away says nothing was stored and offers no resend', () => {

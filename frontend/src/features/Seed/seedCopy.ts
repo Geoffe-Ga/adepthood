@@ -93,6 +93,12 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   name_conflict:
     'A different document with this name is already in your Corpus, so nothing was changed. ' +
     'It is still with you.',
+  // A busy vault kept it to file once it is free (#4006). Pending, not landed,
+  // so it does not say "in your Corpus"; and it asks for no resend, because the
+  // vault already holds it and files it in order.
+  staged:
+    'Your Corpus was busy, so it kept this one to file as soon as it is free. ' +
+    "There's nothing more to do — it shows in your list once it lands.",
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,
