@@ -105,7 +105,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: rubotpaul-assistant/habit-goblin
-          ref: 4e06998d664da4f6f20ad2225aa055a1fefa94d5
+          ref: 4f07a239c1e75ec2790166e7699efc52f27f330a
           path: habit-goblin-service
           persist-credentials: false
 

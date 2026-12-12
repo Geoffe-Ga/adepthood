@@ -22,7 +22,7 @@ docker run -d --name adepthood-e2e-pg \
   -p 5432:5432 postgres:16
 
 git clone https://github.com/rubotpaul-assistant/habit-goblin.git habit-goblin-service
-git -C habit-goblin-service checkout 4e06998d664da4f6f20ad2225aa055a1fefa94d5
+git -C habit-goblin-service checkout 4f07a239c1e75ec2790166e7699efc52f27f330a
 uv venv habit-goblin-service/.venv --python 3.12
 uv pip install --python habit-goblin-service/.venv/bin/python \
   -r habit-goblin-service/requirements.txt
