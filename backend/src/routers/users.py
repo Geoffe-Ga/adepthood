@@ -19,13 +19,13 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_session
 from dependencies.auth import get_current_user_model
 from dependencies.creek_vault import account_has_configured_vault
-from error_responses import build_router
+from error_responses import build_router, refusal_responses
 from errors import bad_request, service_unavailable
 from models.user import User
 from models.vault_activation import VaultActivationState
@@ -198,7 +198,11 @@ async def _release_vault_after_failed_account_sweep(
     await session.commit()
 
 
-@router.delete("/me", response_model=AccountDeletionReceipt)
+@router.delete(
+    "/me",
+    response_model=AccountDeletionReceipt,
+    responses=refusal_responses((status.HTTP_503_SERVICE_UNAVAILABLE,)),
+)
 async def delete_my_account(
     payload: AccountDeletionRequest,
     current_user: Annotated[User, Depends(get_current_user_model)],
