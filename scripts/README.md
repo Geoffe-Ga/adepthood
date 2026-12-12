@@ -20,7 +20,7 @@ scripts/
 │   │                  #   --coverage to report+gate, --coverage-data to collect only)
 │   │                  #   Positional paths run just those, unsharded; one whole-suite
 │   │                  #   run at a time per tree (exit 3 if another is in flight)
-│   ├── coverage.sh    # pytest with coverage (≥90%); --report-only reports on existing data
+│   ├── coverage.sh    # pytest with the coverage gate; --report-only reports on existing data
 │   ├── security.sh    # bandit + pip-audit
 │   ├── complexity.sh  # radon + xenon; gates at xenon A grade and MI rank ≥ B
 │   └── pr-status.sh   # gh CLI workflow monitor for PRs
@@ -35,8 +35,12 @@ scripts/
 ├── quality/           # Cross-cutting gate primitives
 │   └── verified.sh    # Gate receipts: fingerprint / record / check that a green
 │                      #   run still describes this tree (only exit 0 licenses reuse)
-├── dev-setup.sh       # Pre-existing: idempotent dev env bootstrap
-└── pre-deploy-check.sh # Pre-existing: deployment readiness check
+├── ci/                # CI helpers (see ci/README.md)
+├── graph/             # Knowledge-graph build and update (see graph/README.md)
+├── ralph/             # Autonomous development-loop tooling
+├── dev-setup.sh       # Idempotent dev env bootstrap
+├── setup-scan-labels.sh # Create the labels the maintenance pipeline relies on
+└── pre-deploy-check.sh # Deployment readiness check
 ```
 
 ## Adaptations from source
@@ -59,5 +63,4 @@ scripts/backend/fix-all.sh                 # Auto-fix what can be fixed
 scripts/frontend/check-all.sh              # Run every frontend gate
 ```
 
-New tools that aren't yet installed (`interrogate`, `xenon`) will
-be added in the next tranche of the integration.
+Thresholds for each gate are listed in [`../CLAUDE.md`](../CLAUDE.md).

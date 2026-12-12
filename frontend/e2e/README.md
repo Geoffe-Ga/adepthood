@@ -1,10 +1,10 @@
 # End-to-end lane: the real client against a real server
 
 Every other test in this repository runs on one side of the wire. The backend
-suite drives routes with an in-process client against SQLite; dozens of frontend
+suite drives routes with an in-process client against SQLite; many frontend
 test files mock `src/api` outright and the rest never reach the network.
-Both can be green while the two halves have never met — which is how six
-shipped features turned out to be wired to nothing.
+Both can be green while the two halves have never met — which is how a
+shipped feature can turn out to be wired to nothing.
 
 The API lane imports the production API client from
 `src/api/index.ts` — unmocked, with its real Zod response validation, its real
@@ -90,7 +90,7 @@ A separate success-only barrier preserves earlier failures when a maintainer
 selectively reruns one matrix job; the aggregate validates that barrier instead
 of reading the matrix result directly.
 
-## What is real, and the five external boundaries around it
+## What is real, and the external boundaries around it
 
 Real: the routers, the middleware stack, CORS, session handling, the Pydantic
 schemas, the migrations, the startup seeders, the JWTs, bcrypt password hashing,
@@ -147,7 +147,7 @@ cross-platform screen tests pin the matching operator-readable/not-confidential-
 compute copy and the absence of ceremony controls. The fake is killed with its
 generated credential directory at teardown.
 
-The spent-provider-balance journey adds the third external boundary: a
+The spent-provider-balance journey adds another external boundary: a
 loopback process that speaks both LLM providers' HTTP APIs. The lane's server
 runs the stub BotMason provider, which has no account, no key and no network and
 therefore cannot refuse for billing, so the one condition that journey is about
@@ -184,7 +184,7 @@ forensic surface for operators), and it is the only place that distinguishes
 deduction before the first dial, so the second is what actually happens on a
 refusal. The helper only ever reads.
 
-The two vault journeys add the fourth and last boundary: a loopback process
+The vault journeys add another boundary: a loopback process
 answering Creek Vault's published `/v1` surface, `fakeCreekVault.mjs`.
 `seed.upload-document` proves a document is accepted, while
 `journal.withdraw-connected-vault-copy` proves a page and its generated Voice
@@ -214,7 +214,7 @@ connect-your-own path cannot reach a stand-in vault beside the lane, and why
 this boundary is configured deployment-wide.
 
 Two things keep it from disturbing any other journey. The vault advertises only
-the seven capabilities those journeys exercise — capabilities, upload, journal
+the capabilities those journeys exercise — capabilities, upload, journal
 upsert, journal withdrawal, Voice Drafts, reflections, and letters (the
 vault-bound owner's letter is written by the vault itself, #3203) — with the
 exact list ratcheted by `e2eLaneGuard.test.ts`. And `CREEK_VAULT_OWNER_USER_ID` binds the
@@ -314,7 +314,7 @@ lane's **Python** for a module attribute rebound to a callable — a function, a
 lambda, a `Mock` — because that is what stubbing means on the request path. A
 loopback process that the production client genuinely dials over a real socket
 is the opposite of that: nothing is rebound, the transport is real, and the
-protocol is exercised rather than assumed. All four boundaries above are of that
+protocol is exercised rather than assumed. Every boundary above is of that
 second kind. The one in-process stub is still, and only, the Gumroad licence
 check.
 
