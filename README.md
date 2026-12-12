@@ -7,7 +7,7 @@ and the Archetypal Wavelength. Around that floor sit optional, self-chosen
 **depths** — habit scaffolding, a practice ramp, the Course reading, and the
 Digital Sangha. Nothing is mandatory and there is no gamified pressure: **you
 choose your depth**, and deeper rings are offered only as declinable
-invitations.
+invitations. Some readings follow a schedule.
 
 One program calendar paces whichever depths are turned on: eight stages of
 three weeks followed by two of six, for a 36-week cycle that can begin again.
@@ -97,7 +97,7 @@ app's own design system.
 └── DESIGN.md          # External inspiration reference
 ```
 
-## Getting started
+## 🚀 Getting Started
 
 ### Prerequisites
 
@@ -205,7 +205,7 @@ journeys are registered in
 [`frontend/e2e/journeys.json`](./frontend/e2e/journeys.json) and exercised by the
 end-to-end lane described in [`frontend/e2e/README.md`](./frontend/e2e/README.md).
 
-## Security scanning
+## 🔒 Security scanning
 
 Three DAST checks run against a running instance, all documented in
 [`backend/scripts/dast/README.md`](./backend/scripts/dast/README.md):
