@@ -35,6 +35,13 @@ You get two files, and a third if you use a Creek Vault.
 
 Entries you deleted are in neither of the first two files.
 
+If this deployment connects an independent Habit Goblin, the JSON file also
+contains its owner-scoped authoritative snapshot under `authoritative_habits`:
+habits, cadence and lifecycle history, events, reviews, and reminders. Its
+`complete` field is `true` only when that service answered. If it is asleep or
+unreachable, the rest of the archive still downloads, but this section says
+`"complete": false` and names `service_unavailable`; try again for a whole copy.
+
 Your entries are stored encrypted, and the export decrypts them. What you get
 is what you wrote, not what the database holds. Anyone who gets hold of the
 file can read it, which is the point and also the caution: it is a plaintext

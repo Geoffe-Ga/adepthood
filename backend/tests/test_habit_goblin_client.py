@@ -113,6 +113,42 @@ async def test_account_erasure_uses_the_authenticated_owner_only() -> None:
 
 
 @pytest.mark.asyncio
+async def test_account_export_uses_the_authenticated_owner_only() -> None:
+    requests: list[httpx.Request] = []
+    exported = {
+        "format": "habit-goblin-export",
+        "format_version": 1,
+        "habits": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=exported)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        result = await client.export_account(user_id=42)
+
+    assert result == exported
+    request = requests.pop()
+    assert request.method == "GET"
+    assert request.url == httpx.URL(f"{_BASE_URL}/v1/export")
+    _, token = request.headers["Authorization"].split(" ", maxsplit=1)
+    assert _decode_owner_token(token)["sub"] == "adepthood:user:42"
+
+
+@pytest.mark.asyncio
+async def test_account_export_translates_transport_failure() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("service unavailable", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = HttpHabitGoblinClient(_config(), http_client=http_client, now=lambda: _NOW)
+        with pytest.raises(HabitGoblinUnavailableError):
+            await client.export_account(user_id=42)
+
+
+@pytest.mark.asyncio
 async def test_account_erasure_translates_transport_failure() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("service unavailable", request=request)

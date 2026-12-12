@@ -170,6 +170,17 @@ class HttpHabitGoblinClient:
         except (httpx.HTTPError, TypeError, ValueError) as error:
             raise HabitGoblinUnavailableError from error
 
+    async def export_account(self, *, user_id: int) -> JsonObject:
+        """Export all Habit-domain data owned by one Adepthood account."""
+        try:
+            return await self._request(
+                user_id=user_id,
+                method="GET",
+                path="/v1/export",
+            )
+        except (httpx.HTTPError, TypeError, ValueError) as error:
+            raise HabitGoblinUnavailableError from error
+
     async def list_habits(self, *, user_id: int) -> list[JsonObject]:
         """List Habits from the authoritative owner-scoped service."""
         return await self._request_list(
