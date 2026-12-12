@@ -35,6 +35,13 @@ You get two files, and a third if you use a Creek Vault.
 
 Entries you deleted are in neither of the first two files.
 
+If this deployment connects an independent Habit Goblin, the JSON file also
+contains its owner-scoped authoritative snapshot under `authoritative_habits`:
+habits, cadence and lifecycle history, events, reviews, and reminders. Its
+`complete` field is `true` only when that service answered. If it is asleep or
+unreachable, the rest of the archive still downloads, but this section says
+`"complete": false` and names `service_unavailable`; try again for a whole copy.
+
 Your entries are stored encrypted, and the export decrypts them. What you get
 is what you wrote, not what the database holds. Anyone who gets hold of the
 file can read it, which is the point and also the caution: it is a plaintext
@@ -93,6 +100,8 @@ anything of yours: Railway, which hosts Adepthood's server and database and
 holds its backups; the language-model provider; your vault, Fly for a managed one, and the vault's
 model provider; Gumroad; Sentry; the email relay (Resend, or the deployment's
 own mail server); and Google or Apple if you sign in with one.
+If the deployment connects a Habit Goblin, that independently deployed service
+also receives the habit records and structured Habit interactions you submit.
 
 A vault and what your reflections draw on are two separate choices. Each
 reflection reads a few passages of your own writing: from your writing sorted

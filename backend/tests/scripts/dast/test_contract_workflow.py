@@ -85,10 +85,12 @@ _CANONICAL_TRIGGERS = """\
     branches: [main]
     paths:
       - "backend/**"
+      - "frontend/e2e/habitGoblinServer.py"
       - ".github/workflows/dast-contract.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "frontend/e2e/habitGoblinServer.py"
       - ".github/workflows/dast-contract.yml"
   workflow_dispatch:"""
 

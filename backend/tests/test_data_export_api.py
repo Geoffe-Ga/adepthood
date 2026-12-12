@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.fernet import Fernet
@@ -36,6 +37,11 @@ from models.journal_entry import JournalEntry
 from routers.data_export import _VAULT_FILENAME
 from services import journal_encryption as je
 from services.data_export import ExportSubject, stream_json_export
+from services.habit_goblin_client import (
+    HabitGoblinUnavailableError,
+    HttpHabitGoblinClient,
+    get_habit_goblin_client,
+)
 from tests.helpers.feedback_triage import make_account, seed_report
 
 _EXPORT_PATH = "/users/me/export"
@@ -136,6 +142,55 @@ async def test_export_returns_the_callers_own_writing(async_client: AsyncClient)
     assert _records(document, "account")[0]["email"] == "exporter@example.com"
     assert [entry["message"] for entry in _records(document, "journal_entries")] == [_MINE]
     assert _MINE in raw
+
+
+@pytest.mark.asyncio
+async def test_export_includes_authoritative_habit_goblin_snapshot(
+    async_client: AsyncClient,
+) -> None:
+    """The main archive carries the independently owned Habit-domain graph."""
+    headers, user_id = await _signup(async_client, "authoritative-habits")
+    authoritative = {
+        "format": "habit-goblin-export",
+        "format_version": 1,
+        "habits": [{"habit": {"id": "habit-service-owned"}, "events": []}],
+    }
+    habit_goblin = AsyncMock(spec=HttpHabitGoblinClient)
+    habit_goblin.export_account.return_value = authoritative
+    app.dependency_overrides[get_habit_goblin_client] = lambda: habit_goblin
+    try:
+        _, document = await _export(async_client, headers)
+    finally:
+        app.dependency_overrides.pop(get_habit_goblin_client, None)
+
+    habit_goblin.export_account.assert_awaited_once_with(user_id=user_id)
+    assert document["authoritative_habits"] == {
+        "source": "habit-goblin",
+        "complete": True,
+        "export": authoritative,
+    }
+
+
+@pytest.mark.asyncio
+async def test_export_marks_authoritative_habits_incomplete_when_service_is_unavailable(
+    async_client: AsyncClient,
+) -> None:
+    """A partial archive never silently presents itself as the whole account."""
+    headers, _ = await _signup(async_client, "unavailable-habits")
+    habit_goblin = AsyncMock(spec=HttpHabitGoblinClient)
+    habit_goblin.export_account.side_effect = HabitGoblinUnavailableError
+    app.dependency_overrides[get_habit_goblin_client] = lambda: habit_goblin
+    try:
+        _, document = await _export(async_client, headers)
+    finally:
+        app.dependency_overrides.pop(get_habit_goblin_client, None)
+
+    assert document["authoritative_habits"] == {
+        "source": "habit-goblin",
+        "complete": False,
+        "export": None,
+        "incomplete_reason": "service_unavailable",
+    }
 
 
 @pytest.mark.asyncio
@@ -699,7 +754,14 @@ async def test_rewording_the_reasons_moved_no_key_collection_field_or_file_name(
     _, document = await _export(async_client, headers)
     vault_download = await async_client.get(f"{_EXPORT_PATH}/vault", headers=headers)
 
-    assert list(document) == ["format", "format_version", "exported_at", "records", "not_included"]
+    assert list(document) == [
+        "format",
+        "format_version",
+        "exported_at",
+        "records",
+        "authoritative_habits",
+        "not_included",
+    ]
     assert set(_REWORDED_REASON_KEYS) <= set(document["not_included"])
     assert set(document["not_included"]) == {
         name for name, rule in MANIFEST.items() if isinstance(rule, Omitted)

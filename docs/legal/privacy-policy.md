@@ -330,6 +330,14 @@ that work, what it holds of yours — non-Intimate entries and documents — goe
 to that model's provider under the vault's configuration, not Adepthood's.
 Which provider that is depends on how the vault is set up.
 
+**Your Habit Goblin**, only if one is configured. It is the independently
+deployed service that owns your habit names, lifecycle state, observations,
+structured reviews and reminders. Adepthood sends those records to it over
+HTTPS when you use Habit controls, together with a short-lived owner token
+derived by Adepthood so the service can keep one account's records separate
+from another's. Private review prose is not kept in Adepthood's unencrypted
+offline queue.
+
 **Railway**, the platform the server and its database run on. Everything the
 database holds is on Railway's machines, and so is the key the server
 decrypts your writing with, so the encryption described above does not keep

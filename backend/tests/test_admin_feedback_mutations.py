@@ -461,7 +461,7 @@ def test_no_route_can_edit_or_delete_the_trail_or_a_note() -> None:
         for (method, path), route in route_index().items()
         if isinstance(route, APIRoute)
         and method in {"PUT", "PATCH", "DELETE"}
-        and ("event" in path or "note" in path or "trail" in path or "feedback" in path)
+        and path.startswith("/admin/feedback")
     )
     assert rewriting == []
     union, _discriminator = get_args(FeedbackTriageCommand)

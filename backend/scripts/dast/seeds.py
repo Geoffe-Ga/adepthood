@@ -44,7 +44,7 @@ import enum
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from types import MappingProxyType
 
@@ -177,6 +177,11 @@ class SeedSpec:
         singleton: The owner may hold only one of these at a time, so a second
             create while the first stands is refused. A route that seeds one
             must share it across its cells (:data:`SHARED_SEED_ROUTES`).
+        headers: Additional request headers, with the same interpolation fields
+            as the payload. Used for retry keys that are part of an API's
+            required write contract.
+        literal: A path value that names protocol vocabulary rather than a
+            stored object, such as an explicit lifecycle transition.
     """
 
     create_method: str
@@ -189,6 +194,8 @@ class SeedSpec:
     id_pattern: str | None = None
     paced: bool = False
     singleton: bool = False
+    headers: Mapping[str, str] = field(default_factory=dict)
+    literal: str | None = None
 
 
 # --- an agent grant, the way a person makes one (#3534) ----------------------
@@ -485,7 +492,86 @@ SEED_REGISTRY: Mapping[str, SeedSpec] = MappingProxyType(
             id_pointer=("user_practice_id",),
             depends_on=("user_practice_id",),
         ),
+        "event_id": SeedSpec(
+            create_method="POST",
+            create_path="/habit-goblin/habits/{habit_id}/events",
+            payload={"kind": "completion", "occurred_at": "{ended_at}"},
+            id_pointer=("id",),
+            depends_on=("habit_id",),
+            headers={"Idempotency-Key": "dast-event-{unique}"},
+        ),
+        "review_id": SeedSpec(
+            create_method="POST",
+            create_path="/habit-goblin/habits/{habit_id}/reviews",
+            payload={
+                "energy_answer": "steady",
+                "friction_answer": "manageable",
+                "decision": "keep",
+                "reviewed_at": "{ended_at}",
+            },
+            id_pointer=("id",),
+            depends_on=("habit_id",),
+            headers={"Idempotency-Key": "dast-review-{unique}"},
+        ),
+        "reminder_id": SeedSpec(
+            create_method="POST",
+            create_path="/habit-goblin/habits/{habit_id}/reminders",
+            payload={"local_time": "07:30:00", "timezone": "UTC"},
+            id_pointer=("id",),
+            depends_on=("habit_id",),
+            headers={"Idempotency-Key": "dast-reminder-{unique}"},
+        ),
+        "transition": SeedSpec(
+            create_method="GET",
+            create_path="/health/ready",
+            payload={},
+            id_pointer=(),
+            literal="pause",
+        ),
     },
+)
+
+
+_HABIT_GOBLIN_HABIT = SeedSpec(
+    create_method="POST",
+    create_path="/habit-goblin/habits",
+    payload={
+        "name": "DAST authoritative habit {unique}",
+        "start_date": "2024-01-01",
+        "smallest_completion_unit": 1,
+        "cadence": {
+            "target": 1,
+            "target_unit": "completion",
+            "frequency_unit": "per_day",
+            "days_of_week": [],
+        },
+    },
+    id_pointer=("id",),
+    headers={"Idempotency-Key": "dast-habit-{unique}"},
+)
+
+_HABIT_GOBLIN_ROUTES = (
+    ("GET", "/habit-goblin/habits/{habit_id}"),
+    ("POST", "/habit-goblin/habits/{habit_id}/transitions/{transition}"),
+    ("POST", "/habit-goblin/habits/{habit_id}/events"),
+    ("GET", "/habit-goblin/habits/{habit_id}/events"),
+    ("PATCH", "/habit-goblin/habits/{habit_id}/events/{event_id}"),
+    ("DELETE", "/habit-goblin/habits/{habit_id}/events/{event_id}"),
+    ("POST", "/habit-goblin/habits/{habit_id}/reviews"),
+    ("GET", "/habit-goblin/habits/{habit_id}/reviews"),
+    ("GET", "/habit-goblin/habits/{habit_id}/reviews/{review_id}"),
+    ("DELETE", "/habit-goblin/habits/{habit_id}/reviews/{review_id}/reflection"),
+    ("POST", "/habit-goblin/habits/{habit_id}/reminders"),
+    ("GET", "/habit-goblin/habits/{habit_id}/reminders"),
+    ("PATCH", "/habit-goblin/habits/{habit_id}/reminders/{reminder_id}"),
+    ("DELETE", "/habit-goblin/habits/{habit_id}/reminders/{reminder_id}"),
+)
+
+# ``habit_id`` is shared with Adepthood's legacy table. These route-local
+# overrides are the boundary: proxy probes create their ids in Habit Goblin,
+# while every legacy route continues to seed Adepthood's own row.
+ROUTE_SEED_OVERRIDES: Mapping[tuple[str, str], Mapping[str, SeedSpec]] = MappingProxyType(
+    {route: MappingProxyType({"habit_id": _HABIT_GOBLIN_HABIT}) for route in _HABIT_GOBLIN_ROUTES}
 )
 
 
@@ -521,7 +607,47 @@ REPLAY_BODIES: Mapping[tuple[str, str], Mapping[str, object]] = MappingProxyType
         # ``habit_id`` is required, so ``{}`` would be a 422; ``null`` (unlink)
         # names no other row, leaving the path's selection as the only object.
         ("PATCH", "/user-practices/{user_practice_id}/habit"): {"habit_id": None},
+        ("POST", "/habit-goblin/habits/{habit_id}/events"): {
+            "kind": "completion",
+            "occurred_at": "{ended_at}",
+        },
+        ("PATCH", "/habit-goblin/habits/{habit_id}/events/{event_id}"): {
+            "expected_version": 0,
+            "note": "corrected by the authorization matrix",
+        },
+        ("DELETE", "/habit-goblin/habits/{habit_id}/events/{event_id}"): {
+            "expected_version": 0,
+        },
+        ("POST", "/habit-goblin/habits/{habit_id}/reviews"): {
+            "energy_answer": "steady",
+            "friction_answer": "manageable",
+            "decision": "keep",
+            "reviewed_at": "{ended_at}",
+        },
+        ("POST", "/habit-goblin/habits/{habit_id}/reminders"): {
+            "local_time": "07:30:00",
+            "timezone": "UTC",
+        },
+        ("PATCH", "/habit-goblin/habits/{habit_id}/reminders/{reminder_id}"): {
+            "expected_version": 0,
+            "local_time": "08:00:00",
+        },
+        ("DELETE", "/habit-goblin/habits/{habit_id}/reminders/{reminder_id}"): {
+            "expected_version": 0,
+        },
+        ("POST", "/habit-goblin/habits/{habit_id}/transitions/{transition}"): {
+            "occurred_at": "{ended_at}",
+        },
     },
+)
+
+
+REPLAY_HEADERS: Mapping[tuple[str, str], Mapping[str, str]] = MappingProxyType(
+    {
+        (method, path): {"Idempotency-Key": "dast-replay-{unique}"}
+        for method, path in REPLAY_BODIES
+        if path.startswith("/habit-goblin/") and "transitions" not in path
+    }
 )
 
 
@@ -770,6 +896,9 @@ def replay_body(
         ownership check, so sending ``{}`` is strictly better than sending
         nothing.
     """
+    key = (route.method, route.path)
+    if key in replay_bodies:
+        return replay_bodies[key]
     if route.method not in _BODY_METHODS:
         return None
-    return replay_bodies.get((route.method, route.path), {})
+    return {}

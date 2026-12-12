@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from http import HTTPStatus
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.fernet import Fernet
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import SQLModel, col
 
 from dependencies.creek_vault import OWNER_ENV_VAR
+from main import app
 from models.account_deletion_audit import AccountDeletionAudit
 from models.user_vault_config import UserVaultConfig
 from services import journal_encryption
@@ -36,6 +38,13 @@ from services.account_deletion import (
     delete_account,
 )
 from services.creek_vault_client import CREEK_VAULT_URL_ENV_VAR
+from services.habit_goblin_client import (
+    HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR,
+    HABIT_GOBLIN_URL_ENV_VAR,
+    HabitGoblinUnavailableError,
+    HttpHabitGoblinClient,
+    get_habit_goblin_client,
+)
 from tests.helpers.feedback_triage import make_account, seed_report
 
 _PASSWORD = "securepassword123"  # pragma: allowlist secret
@@ -114,6 +123,83 @@ async def test_delete_me_erases_the_callers_own_data(
     assert resp.status_code == HTTPStatus.OK
     assert await _count(db_session, _USER_TABLE, _ID, user_id) == 0
     assert await _count(db_session, _JOURNAL_TABLE, _USER_ID, user_id) == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_me_erases_authoritative_habits_before_local_receipt(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """A configured owner service must acknowledge before local commit."""
+    headers, user_id, email = await _signup(async_client, "habit-owner")
+    habit_goblin = AsyncMock(spec=HttpHabitGoblinClient)
+    habit_goblin.erase_account.return_value = {"rows_erased": 3}
+    app.dependency_overrides[get_habit_goblin_client] = lambda: habit_goblin
+    try:
+        response = await async_client.request(
+            "DELETE",
+            "/users/me",
+            json={"confirm_email": email},
+            headers=headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_habit_goblin_client, None)
+
+    assert response.status_code == HTTPStatus.OK
+    habit_goblin.erase_account.assert_awaited_once_with(user_id=user_id)
+    assert await _count(db_session, _USER_TABLE, _ID, user_id) == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_me_keeps_local_account_when_authoritative_erasure_fails(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Never issue a local deletion receipt while owned Habit data remains."""
+    headers, user_id, email = await _signup(async_client, "habit-outage")
+    habit_goblin = AsyncMock(spec=HttpHabitGoblinClient)
+    habit_goblin.erase_account.side_effect = HabitGoblinUnavailableError
+    app.dependency_overrides[get_habit_goblin_client] = lambda: habit_goblin
+    try:
+        response = await async_client.request(
+            "DELETE",
+            "/users/me",
+            json={"confirm_email": email},
+            headers=headers,
+        )
+    finally:
+        app.dependency_overrides.pop(get_habit_goblin_client, None)
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response.json() == {"detail": "habit_goblin_unavailable"}
+    assert await _count(db_session, _USER_TABLE, _ID, user_id) == 1
+    audits = await db_session.execute(
+        select(AccountDeletionAudit).where(col(AccountDeletionAudit.user_id) == user_id)
+    )
+    assert audits.scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_delete_me_fails_closed_when_authoritative_service_is_misconfigured(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A declared integration cannot silently become an unowned local delete."""
+    headers, user_id, email = await _signup(async_client, "habit-misconfigured")
+    monkeypatch.setenv(HABIT_GOBLIN_URL_ENV_VAR, "https://habit-goblin.example.test")
+    monkeypatch.delenv(HABIT_GOBLIN_TOKEN_SECRET_ENV_VAR, raising=False)
+
+    response = await async_client.request(
+        "DELETE",
+        "/users/me",
+        json={"confirm_email": email},
+        headers=headers,
+    )
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response.json() == {"detail": "habit_goblin_unavailable"}
+    assert await _count(db_session, _USER_TABLE, _ID, user_id) == 1
 
 
 @pytest.mark.asyncio

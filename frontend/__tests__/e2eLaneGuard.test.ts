@@ -79,6 +79,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'feedback-resilience.browser.e2e.test.ts',
   'habit-add-cadence.browser.e2e.test.ts',
   'habit-energy-cold-handoff.browser.e2e.test.ts',
+  'habit-goblin-authoritative.browser.e2e.test.ts',
   'habit-linked-units.browser.e2e.test.ts',
   'habit-onboarding-long-name.browser.e2e.test.ts',
   'habit-owner-switch.browser.e2e.test.ts',
@@ -639,6 +640,28 @@ describe('e2e specs drive the unmocked production client', () => {
       );
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('e2e fixture startup is transactional', () => {
+  it('reaps partial process groups and credential directories before setup can fail', () => {
+    const setup = read(GLOBAL_SETUP, 'The e2e lane needs a transactional fixture launcher.');
+
+    expect(setup).toContain('await cleanupPartialLaneFixtures(cleanups);');
+    expect(setup).toContain('for (const cleanup of cleanups.reverse()) await cleanup();');
+    for (const [process, directory] of [
+      ['creek', 'credentialDir'],
+      ['provider', 'keyDir'],
+      ['vault', 'keyDir'],
+      ['habitGoblin', 'fixtureDir'],
+    ]) {
+      expect(setup).toContain(
+        `cleanups.push(() => cleanupProcessFixture(${process}.pid, ${process}.${directory}));`,
+      );
+    }
+    expect(setup).toContain(
+      'cleanups.push(() => rmSync(mail.mailDir, { recursive: true, force: true }));',
+    );
   });
 });
 

@@ -29,6 +29,7 @@ import {
 import { clearCheckInReplayState } from '@/storage/checkInReplayState';
 import { readDeviceOwner, stampDeviceOwner } from '@/storage/deviceOwnerStamp';
 import { clearFeedbackDraft } from '@/storage/feedbackDraftStorage';
+import { clearHabitGoblinQueue } from '@/storage/habitGoblinQueueStorage';
 import { clearDroppedCheckIns, clearHabits, clearPendingCheckIns } from '@/storage/habitStorage';
 import { clearLlmApiKey } from '@/storage/llmKeyStorage';
 import { clearAllNotificationData } from '@/storage/notificationStorage';
@@ -305,6 +306,7 @@ async function wipeUserState(): Promise<void> {
   const clears: Array<[string, Promise<void>]> = [
     ['habits', clearHabits()],
     ['pending check-ins', clearPendingCheckIns()],
+    ['Habit Goblin offline queue', clearHabitGoblinQueue()],
     ['dropped check-ins', clearDroppedCheckIns()],
     // #2473: the queue head's retry record names one of this user's check-ins.
     ['check-in replay state', clearCheckInReplayState()],

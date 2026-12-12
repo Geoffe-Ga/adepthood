@@ -130,6 +130,11 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # Signs agent access tokens with PyJWT, locally, under the configured
         # ES256 key; never fetches (#3533).
         "services.oauth_tokens",
+        # The Habit Goblin transport owns no database session. Its proxy router
+        # imports httpx only to translate upstream failures, and every handler
+        # derives identity from auth before calling the injected service client.
+        "services.habit_goblin_client",
+        "routers.habit_goblin",
     }
 )
 

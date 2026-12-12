@@ -41,6 +41,12 @@ export const styles = StyleSheet.create({
     backgroundColor: surface.canvas,
     padding: SPACING.md,
   },
+  zeroHabitScroll: {
+    flex: 1,
+  },
+  zeroHabitScrollContent: {
+    flexGrow: 1,
+  },
   habitsGrid: {
     justifyContent: JUSTIFY_SPACE_BETWEEN,
   },
