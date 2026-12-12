@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 import httpx
 import pytest
 
+from database import get_session
 from main import app
 from routers.auth import get_current_user
 from routers.habit_goblin import require_habit_goblin_client
@@ -51,6 +52,24 @@ def _install_client(client: object) -> None:
     )
 
 
+class _AuthenticationTransaction:
+    def __init__(self) -> None:
+        self.released = False
+
+    async def commit(self) -> None:
+        self.released = True
+
+
+class _TransactionAwareClient(_RecordingClient):
+    def __init__(self, transaction: _AuthenticationTransaction) -> None:
+        super().__init__()
+        self._transaction = transaction
+
+    async def list_habits(self, *, user_id: int) -> list[JsonObject]:
+        assert self._transaction.released
+        return await super().list_habits(user_id=user_id)
+
+
 @pytest.mark.asyncio
 async def test_list_uses_authenticated_user_without_accepting_an_owner(
     async_client: AsyncClient,
@@ -63,6 +82,20 @@ async def test_list_uses_authenticated_user_without_accepting_an_owner(
     assert response.status_code == httpx.codes.OK
     assert response.json() == [{"id": "habit-1", "name": "Morning pages"}]
     assert goblin.listed_for == [42]
+
+
+@pytest.mark.asyncio
+async def test_proxy_releases_authentication_transaction_before_upstream_wait(
+    async_client: AsyncClient,
+) -> None:
+    transaction = _AuthenticationTransaction()
+    _install_client(_TransactionAwareClient(transaction))
+    app.dependency_overrides[get_session] = lambda: transaction
+
+    response = await async_client.get("/habit-goblin/habits")
+
+    assert response.status_code == httpx.codes.OK
+    assert transaction.released is True
 
 
 @pytest.mark.asyncio
