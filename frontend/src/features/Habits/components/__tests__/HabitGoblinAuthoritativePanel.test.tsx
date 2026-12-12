@@ -9,6 +9,7 @@ import { useNetworkStatus } from '@/context/NetworkStatusContext';
 import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
 import { publishHabitGoblinQueueChange } from '@/storage/habitGoblinQueueEvents';
 import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
+import { beginActiveUserTransition, setActiveUser } from '@/storage/userScope';
 
 jest.mock('@/api', () => ({
   habitGoblin: {
@@ -32,6 +33,7 @@ const mockDrain = jest.mocked(drainHabitGoblinQueue);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  setActiveUser(1);
   mockNetwork.mockReturnValue({ isOnline: true });
   mockList.mockResolvedValue([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]);
   mockEnqueue.mockResolvedValue({
@@ -42,6 +44,32 @@ beforeEach(() => {
     queued_at: '2026-12-11T12:29:00Z',
   });
   mockDrain.mockResolvedValue({ sent: 1, remaining: 0 });
+});
+
+it('clears the departing owner immediately and rejects their late authoritative response', async () => {
+  let resolveDeparting!: (_value: { id: string; name: string; state: 'active' }[]) => void;
+  mockList
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDeparting = resolve;
+        }),
+    )
+    .mockResolvedValueOnce([{ id: 'habit-2', name: 'Incoming walk', state: 'active' }]);
+  render(<HabitGoblinAuthoritativePanel />);
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(1));
+
+  act(() => beginActiveUserTransition());
+  expect(screen.queryByTestId('habit-goblin-authoritative-panel')).toBeNull();
+
+  act(() => setActiveUser(2));
+  expect(await screen.findByText('Incoming walk')).toBeTruthy();
+
+  await act(async () =>
+    resolveDeparting([{ id: 'habit-1', name: 'Departing walk', state: 'active' }]),
+  );
+  expect(screen.getByText('Incoming walk')).toBeTruthy();
+  expect(screen.queryByText('Departing walk')).toBeNull();
 });
 
 it('queues completion for the exact authoritative record and drains while online', async () => {

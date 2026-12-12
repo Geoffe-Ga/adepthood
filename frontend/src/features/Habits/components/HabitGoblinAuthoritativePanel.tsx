@@ -7,6 +7,7 @@ import { accent, colors, ink, radius, SPACING, surface, touchTarget } from '@/de
 import { drainHabitGoblinQueue } from '@/features/Habits/services/habitGoblinOfflineQueue';
 import { subscribeHabitGoblinQueueChanges } from '@/storage/habitGoblinQueueEvents';
 import { enqueueHabitGoblinMutation } from '@/storage/habitGoblinQueueStorage';
+import { useAccountScope, useActiveUserTransitioning } from '@/storage/useActiveUser';
 
 type HabitState = 'active' | 'paused' | 'archived';
 type HabitTransition = 'pause' | 'resume' | 'archive';
@@ -677,7 +678,7 @@ function HabitActions({
  * out of the offline queue until the owning service gives transitions durable
  * idempotency receipts.
  */
-export function HabitGoblinAuthoritativePanel(): React.JSX.Element | null {
+function ScopedHabitGoblinAuthoritativePanel(): React.JSX.Element | null {
   const { isOnline } = useNetworkStatus();
   const state = useAuthoritativeHabits(isOnline);
   const [openForm, setOpenForm] = useState<{
@@ -716,6 +717,24 @@ export function HabitGoblinAuthoritativePanel(): React.JSX.Element | null {
       ))}
     </View>
   );
+}
+
+/**
+ * Bind every authoritative read, form, and in-flight mutation to one account epoch.
+ *
+ * Account cleanup announces its transition before replacing the active owner. The
+ * wrapper disappears on that first announcement, which immediately removes the
+ * departing owner's records and unmounts the scoped request guards. The epoch key
+ * then gives the incoming owner a fresh panel even for A -> B -> A transitions or
+ * same-owner reauthentication, so an obsolete response cannot repopulate it.
+ */
+export function HabitGoblinAuthoritativePanel(): React.JSX.Element | null {
+  const scope = useAccountScope();
+  const transitioning = useActiveUserTransitioning();
+
+  if (scope.owner === null || transitioning) return null;
+
+  return <ScopedHabitGoblinAuthoritativePanel key={`${scope.owner}:${scope.epoch}`} />;
 }
 
 const styles = StyleSheet.create({
