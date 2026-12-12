@@ -120,6 +120,11 @@ export interface HabitGoblinQueueDrainResult {
   };
 }
 
+interface HabitGoblinQueuePassResult extends HabitGoblinQueueDrainResult {
+  /** True only when every operation captured at the start of this pass was accepted. */
+  snapshotDrained: boolean;
+}
+
 type MutationAttempt =
   { kind: 'sent' } | { kind: 'blocked' } | { kind: 'rejected'; status: number };
 
@@ -175,15 +180,16 @@ function publishAcceptedReplay(sent: number): void {
 async function drainHabitGoblinQueuePass(
   send: HabitGoblinQueueSender = sendQueuedMutation,
   queueScope: HabitGoblinQueueScope = captureHabitGoblinQueueScope(),
-): Promise<HabitGoblinQueueDrainResult> {
+): Promise<HabitGoblinQueuePassResult> {
   const authScope = captureAuthScope();
   const token = captureSessionToken();
   const queue = await loadHabitGoblinQueue(queueScope);
   if (token === undefined || !isAuthScopeCurrent(authScope)) {
-    return { sent: 0, remaining: queue.length };
+    return { sent: 0, remaining: queue.length, snapshotDrained: false };
   }
 
   let sent = 0;
+  let blocked = false;
   for (const operation of queue) {
     const attempt = await sendAndSettleQueuedMutation(
       operation,
@@ -192,12 +198,16 @@ async function drainHabitGoblinQueuePass(
       queueScope,
       authScope,
     );
-    if (attempt.kind === 'blocked') break;
+    if (attempt.kind === 'blocked') {
+      blocked = true;
+      break;
+    }
     if (attempt.kind === 'rejected') {
       const result = {
         sent,
         remaining: (await loadHabitGoblinQueue(queueScope)).length,
         rejected: { operationId: operation.operation_id, status: attempt.status },
+        snapshotDrained: false,
       };
       publishAcceptedReplay(sent);
       return result;
@@ -205,34 +215,84 @@ async function drainHabitGoblinQueuePass(
     sent += 1;
   }
   if (!isHabitGoblinQueueScopeCurrent(queueScope)) {
-    return { sent, remaining: queue.length - sent };
+    return { sent, remaining: queue.length - sent, snapshotDrained: false };
   }
-  const result = { sent, remaining: (await loadHabitGoblinQueue(queueScope)).length };
+  const result = {
+    sent,
+    remaining: (await loadHabitGoblinQueue(queueScope)).length,
+    snapshotDrained: !blocked && sent === queue.length,
+  };
   publishAcceptedReplay(sent);
   return result;
 }
 
-const activeDefaultDrains = new Map<string, Promise<HabitGoblinQueueDrainResult>>();
+interface ActiveDefaultDrain {
+  promise: Promise<HabitGoblinQueueDrainResult>;
+  /** A caller arrived while this drain was active, so recheck after its current pass. */
+  rerunRequested: boolean;
+}
+
+const activeDefaultDrains = new Map<string, ActiveDefaultDrain>();
 
 function drainScopeKey(scope: HabitGoblinQueueScope): string {
   return `${scope.key}:${scope.generation}`;
+}
+
+function publicDrainResult(
+  pass: HabitGoblinQueuePassResult,
+  sent: number = pass.sent,
+): HabitGoblinQueueDrainResult {
+  const result: HabitGoblinQueueDrainResult = { sent, remaining: pass.remaining };
+  if (pass.rejected !== undefined) result.rejected = pass.rejected;
+  return result;
+}
+
+async function runDefaultDrain(
+  scope: HabitGoblinQueueScope,
+  active: ActiveDefaultDrain,
+): Promise<HabitGoblinQueueDrainResult> {
+  let sent = 0;
+  while (true) {
+    active.rerunRequested = false;
+    const pass = await drainHabitGoblinQueuePass(sendQueuedMutation, scope);
+    sent += pass.sent;
+
+    // A failed captured operation must keep its FIFO position and wait for a
+    // later explicit retry. If the captured snapshot drained successfully,
+    // recheck whenever a concurrent caller joined or newer work is visible.
+    if (
+      pass.rejected !== undefined ||
+      !pass.snapshotDrained ||
+      (pass.remaining === 0 && !active.rerunRequested)
+    ) {
+      return publicDrainResult(pass, sent);
+    }
+  }
 }
 
 /** Coalesce UI-triggered replay so enqueue invalidation cannot double-send a write. */
 export async function drainHabitGoblinQueue(
   send: HabitGoblinQueueSender = sendQueuedMutation,
 ): Promise<HabitGoblinQueueDrainResult> {
-  if (send !== sendQueuedMutation) return drainHabitGoblinQueuePass(send);
+  if (send !== sendQueuedMutation) return publicDrainResult(await drainHabitGoblinQueuePass(send));
   const scope = captureHabitGoblinQueueScope();
   const key = drainScopeKey(scope);
   const active = activeDefaultDrains.get(key);
-  if (active !== undefined) return active;
-  const drain = drainHabitGoblinQueuePass(sendQueuedMutation, scope);
-  activeDefaultDrains.set(key, drain);
+  if (active !== undefined) {
+    active.rerunRequested = true;
+    return active.promise;
+  }
+  const next: ActiveDefaultDrain = {
+    promise: Promise.resolve({ sent: 0, remaining: 0 }),
+    rerunRequested: false,
+  };
+  const drain = runDefaultDrain(scope, next);
+  next.promise = drain;
+  activeDefaultDrains.set(key, next);
   try {
     return await drain;
   } finally {
-    if (activeDefaultDrains.get(key) === drain) activeDefaultDrains.delete(key);
+    if (activeDefaultDrains.get(key) === next) activeDefaultDrains.delete(key);
   }
 }
 

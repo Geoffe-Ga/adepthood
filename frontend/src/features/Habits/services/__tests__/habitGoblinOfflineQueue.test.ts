@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { ApiError } from '@/api';
+import { ApiError, habitGoblin } from '@/api';
 import {
   beginAuthSession,
   captureAuthScope,
@@ -130,5 +130,43 @@ describe('Habit Goblin offline queue replay', () => {
       expect.objectContaining({ operation_id: 'later-completion' }),
       'session-token',
     );
+  });
+
+  it('sends work appended while the default replay is already in flight', async () => {
+    let finishFirst!: () => void;
+    const createEvent = jest
+      .spyOn(habitGoblin, 'createEvent')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = () => resolve({});
+          }),
+      )
+      .mockResolvedValueOnce({});
+    await enqueueHabitGoblinMutation(
+      { kind: 'create_event', habit_id: 'habit-1', payload: { kind: 'completion' } },
+      { operationId: 'first-completion' },
+    );
+
+    const firstDrain = drainHabitGoblinQueue();
+    while (createEvent.mock.calls.length === 0) await Promise.resolve();
+    await enqueueHabitGoblinMutation(
+      { kind: 'create_event', habit_id: 'habit-2', payload: { kind: 'completion' } },
+      { operationId: 'second-completion' },
+    );
+    const joinedDrain = drainHabitGoblinQueue();
+    finishFirst();
+
+    await expect(firstDrain).resolves.toEqual({ sent: 2, remaining: 0 });
+    await expect(joinedDrain).resolves.toEqual({ sent: 2, remaining: 0 });
+    expect(createEvent).toHaveBeenCalledTimes(2);
+    expect(createEvent).toHaveBeenNthCalledWith(
+      2,
+      'habit-2',
+      { kind: 'completion' },
+      'second-completion',
+      'session-token',
+    );
+    await expect(loadHabitGoblinQueue()).resolves.toEqual([]);
   });
 });
