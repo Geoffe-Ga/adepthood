@@ -564,18 +564,20 @@ function HabitCard(props: HabitCardProps): React.JSX.Element {
           <Text style={styles.name}>{habit.name}</Text>
           <Text style={styles.state}>{habit.state}</Text>
         </View>
-        <HabitActions
-          habit={habit}
-          lifecycleDisabled={!props.isOnline || busy}
-          eventDisabled={busy}
-          onTransition={props.onTransition}
-          onComplete={props.onComplete}
-        />
-        <HabitReviewActions
-          habit={habit}
-          onOpenReminder={props.onOpenReminder}
-          onOpenReview={props.onOpenReview}
-        />
+        <View style={styles.habitActionTray} testID={`habit-goblin-actions-${habit.id}`}>
+          <HabitActions
+            habit={habit}
+            lifecycleDisabled={!props.isOnline || busy}
+            eventDisabled={busy}
+            onTransition={props.onTransition}
+            onComplete={props.onComplete}
+          />
+          <HabitReviewActions
+            habit={habit}
+            onOpenReminder={props.onOpenReminder}
+            onOpenReview={props.onOpenReview}
+          />
+        </View>
       </View>
       {props.reminderOpen && (
         <ReminderForm habit={habit} isOnline={props.isOnline} onClose={props.onCloseReminder} />
@@ -767,14 +769,19 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.sm,
   },
   habitRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: 'stretch',
     gap: SPACING.sm,
   },
-  habitCopy: { flex: 1 },
+  habitCopy: { alignSelf: 'stretch' },
+  habitActionTray: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+  },
   name: { color: ink.primary, fontWeight: '600' },
   state: { color: ink.muted, textTransform: 'capitalize' },
-  actions: { flexDirection: 'row', gap: SPACING.xs },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
   action: {
     alignItems: 'center',
     justifyContent: 'center',

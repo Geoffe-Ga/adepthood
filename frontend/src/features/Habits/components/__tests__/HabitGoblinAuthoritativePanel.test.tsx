@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, jest } from '@jest/globals';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import { HabitGoblinAuthoritativePanel } from '../HabitGoblinAuthoritativePanel';
 
@@ -88,6 +89,21 @@ it('queues completion for the exact authoritative record and drains while online
     }),
   );
   expect(mockDrain).toHaveBeenCalledTimes(1);
+});
+
+it('keeps every authoritative action in a wrapping narrow-screen tray', async () => {
+  render(<HabitGoblinAuthoritativePanel />);
+
+  const tray = await screen.findByTestId('habit-goblin-actions-habit-1');
+  expect(StyleSheet.flatten(tray.props.style)).toEqual(
+    expect.objectContaining({ flexDirection: 'row', flexWrap: 'wrap' }),
+  );
+  const actions = within(tray);
+  expect(actions.getByLabelText('Mark Morning walk done')).toBeTruthy();
+  expect(actions.getByLabelText('Pause Morning walk')).toBeTruthy();
+  expect(actions.getByLabelText('Archive Morning walk')).toBeTruthy();
+  expect(actions.getByLabelText('Add reminder for Morning walk')).toBeTruthy();
+  expect(actions.getByLabelText('Review Morning walk')).toBeTruthy();
 });
 
 it('refreshes after replay and ignores an older authoritative read', async () => {
