@@ -107,7 +107,9 @@ function useRecordCompletion(
 
 function useHabitTransition(
   mounted: React.MutableRefObject<boolean>,
+  requestVersion: React.MutableRefObject<number>,
   setHabits: React.Dispatch<React.SetStateAction<AuthoritativeHabit[]>>,
+  setLoading: React.Dispatch<React.SetStateAction<boolean>>,
   setError: React.Dispatch<React.SetStateAction<string | null>>,
 ) {
   const [changingId, setChangingId] = useState<string | null>(null);
@@ -122,14 +124,21 @@ function useHabitTransition(
           new Date().toISOString(),
         );
         const updated = transitionHabitFrom(result);
-        if (updated !== null && mounted.current) setHabits((value) => replaceHabit(value, updated));
+        if (updated !== null && mounted.current) {
+          // A list request that started before this confirmed write may contain
+          // the pre-transition state. Invalidate it before applying the service
+          // response so it cannot restore stale lifecycle controls afterward.
+          requestVersion.current += 1;
+          setHabits((value) => replaceHabit(value, updated));
+          setLoading(false);
+        }
       } catch {
         if (mounted.current) setError(`Could not ${transition} ${habit.name}.`);
       } finally {
         if (mounted.current) setChangingId(null);
       }
     },
-    [mounted, setError, setHabits],
+    [mounted, requestVersion, setError, setHabits, setLoading],
   );
   return { changingId, onTransition };
 }
@@ -150,7 +159,7 @@ function useAuthoritativeHabits(isOnline: boolean) {
   const mounted = useMountedRef();
   const requestVersion = useRef(0);
   const completion = useRecordCompletion(isOnline, mounted, setError);
-  const transition = useHabitTransition(mounted, setHabits, setError);
+  const transition = useHabitTransition(mounted, requestVersion, setHabits, setLoading, setError);
   const refresh = useCallback(async (): Promise<void> => {
     if (!isOnline) return setLoading(false);
     const version = ++requestVersion.current;

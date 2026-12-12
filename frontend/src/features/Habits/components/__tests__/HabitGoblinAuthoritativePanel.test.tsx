@@ -198,6 +198,32 @@ it('transitions the exact authoritative record selected in the UI', async () => 
   expect(screen.getByLabelText('Resume Morning walk')).toBeTruthy();
 });
 
+it('does not let an older list response undo a confirmed lifecycle transition', async () => {
+  let resolveRefresh!: (_value: { id: string; name: string; state: 'active' }[]) => void;
+  mockList
+    .mockResolvedValueOnce([{ id: 'habit-1', name: 'Morning walk', state: 'active' }])
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+  mockTransition.mockResolvedValue({
+    changed: true,
+    habit: { id: 'habit-1', name: 'Morning walk', state: 'paused' },
+  });
+  render(<HabitGoblinAuthoritativePanel />);
+
+  fireEvent.press(await screen.findByLabelText('Refresh authoritative habits'));
+  await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+  fireEvent.press(screen.getByLabelText('Pause Morning walk'));
+  expect(await screen.findByLabelText('Resume Morning walk')).toBeTruthy();
+
+  await act(async () => resolveRefresh([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]));
+  expect(screen.getByLabelText('Resume Morning walk')).toBeTruthy();
+  expect(screen.queryByLabelText('Pause Morning walk')).toBeNull();
+});
+
 it('keeps non-idempotent lifecycle controls online-only', async () => {
   mockNetwork.mockReturnValue({ isOnline: false });
   render(<HabitGoblinAuthoritativePanel />);
