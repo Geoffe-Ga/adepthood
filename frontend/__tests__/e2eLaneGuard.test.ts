@@ -643,6 +643,28 @@ describe('e2e specs drive the unmocked production client', () => {
   });
 });
 
+describe('e2e fixture startup is transactional', () => {
+  it('reaps partial process groups and credential directories before setup can fail', () => {
+    const setup = read(GLOBAL_SETUP, 'The e2e lane needs a transactional fixture launcher.');
+
+    expect(setup).toContain('await cleanupPartialLaneFixtures(cleanups);');
+    expect(setup).toContain('for (const cleanup of cleanups.reverse()) await cleanup();');
+    for (const [process, directory] of [
+      ['creek', 'credentialDir'],
+      ['provider', 'keyDir'],
+      ['vault', 'keyDir'],
+      ['habitGoblin', 'fixtureDir'],
+    ]) {
+      expect(setup).toContain(
+        `cleanups.push(() => cleanupProcessFixture(${process}.pid, ${process}.${directory}));`,
+      );
+    }
+    expect(setup).toContain(
+      'cleanups.push(() => rmSync(mail.mailDir, { recursive: true, force: true }));',
+    );
+  });
+});
+
 describe('the external Creek boundary stays protocol-shaped and secret hostile', () => {
   it('launches the fake as a separate process and wires only production provisioning settings', () => {
     const setup = read(GLOBAL_SETUP, 'The activation journey needs its external Creek boundary.');

@@ -50,7 +50,7 @@ const wait = (ms: number): Promise<void> =>
   });
 
 /** SIGTERM the group, escalating to SIGKILL if it outstays the grace period. */
-async function stopServer(pid: number): Promise<void> {
+export async function stopServer(pid: number): Promise<void> {
   if (pid <= 0) return;
   signalGroup(pid, 'SIGTERM');
   const deadline = Date.now() + SIGTERM_GRACE_MS;

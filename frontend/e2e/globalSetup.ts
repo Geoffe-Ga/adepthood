@@ -4,7 +4,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import globalTeardown from './globalTeardown';
+import globalTeardown, { stopServer } from './globalTeardown';
 import {
   BACKEND_DIR,
   clearLaneState,
@@ -529,14 +529,45 @@ interface LaneFixtures {
   serverLog: ServerLogFixture;
 }
 
+/**
+ * Reap whichever fixtures started before a later fixture failed to boot.
+ *
+ * Jest never calls globalTeardown when globalSetup throws before returning, and
+ * the durable lane state cannot be written until every required fixture exists.
+ * Keep this local rollback in reverse launch order so a partial boot leaves no
+ * detached process group or credential-bearing temporary directory behind.
+ */
+type FixtureCleanup = () => Promise<void> | void;
+
+async function cleanupProcessFixture(pid: number, directory: string): Promise<void> {
+  await stopServer(pid);
+  rmSync(directory, { recursive: true, force: true });
+}
+
+async function cleanupPartialLaneFixtures(cleanups: FixtureCleanup[]): Promise<void> {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+}
+
 async function launchLaneFixtures(): Promise<LaneFixtures> {
-  const mail = createMailFixture();
-  const creek = await launchFakeCreek();
-  const provider = await launchFakeProvider();
-  const vault = await launchFakeVault();
-  const habitGoblin = await launchHabitGoblin();
-  const serverLog = createServerLogFixture();
-  return { creek, habitGoblin, mail, provider, vault, serverLog };
+  const cleanups: FixtureCleanup[] = [];
+  try {
+    const mail = createMailFixture();
+    cleanups.push(() => rmSync(mail.mailDir, { recursive: true, force: true }));
+    const creek = await launchFakeCreek();
+    cleanups.push(() => cleanupProcessFixture(creek.pid, creek.credentialDir));
+    const provider = await launchFakeProvider();
+    cleanups.push(() => cleanupProcessFixture(provider.pid, provider.keyDir));
+    const vault = await launchFakeVault();
+    cleanups.push(() => cleanupProcessFixture(vault.pid, vault.keyDir));
+    const habitGoblin = await launchHabitGoblin();
+    cleanups.push(() => cleanupProcessFixture(habitGoblin.pid, habitGoblin.fixtureDir));
+    const serverLog = createServerLogFixture();
+    cleanups.push(() => rmSync(serverLog.serverLogDir, { recursive: true, force: true }));
+    return { creek, habitGoblin, mail, provider, vault, serverLog };
+  } catch (error: unknown) {
+    await cleanupPartialLaneFixtures(cleanups);
+    throw error;
+  }
 }
 
 /** Where the server's own output is kept for the run. */
