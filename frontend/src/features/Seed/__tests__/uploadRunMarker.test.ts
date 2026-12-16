@@ -97,6 +97,29 @@ describe('the mark of an upload still going (#3811)', () => {
     expect(takeStoppedUploadRun()).toBeNull();
   });
 
+  test('a session storage the browser blocks outright reads as none, and nothing throws', () => {
+    // Where storage is blocked (a sandboxed frame, cookies refused), merely
+    // reading the global throws a SecurityError before any method is called.
+    Object.defineProperty(globalRef, 'sessionStorage', {
+      configurable: true,
+      get: () => {
+        throw new Error('SecurityError');
+      },
+    });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(() => markUploadRunGoing({ sent: 1, landed: 0 })).not.toThrow();
+    expect(() => clearUploadRunMarker()).not.toThrow();
+    expect(takeStoppedUploadRun()).toBeNull();
+    const storageNamed = { storage: 'upload_run_marker' };
+    expect(warn.mock.calls).toEqual([
+      ['storage_read_failed', storageNamed],
+      ['storage_read_failed', storageNamed],
+      ['storage_read_failed', storageNamed],
+    ]);
+    warn.mockRestore();
+  });
+
   test('storage that refuses (a private window, say) never stops the upload', () => {
     const refusing = {
       getItem: jest.fn(() => {

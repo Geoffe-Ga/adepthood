@@ -39,9 +39,18 @@ interface TabStorage {
 
 const DIAGNOSTIC = { storage: 'upload_run_marker' } as const;
 
-/** This tab's session storage, or null where there is none (a device). */
+/**
+ * This tab's session storage, or null where there is none (a device) or the
+ * browser blocks it: there, reading the property itself throws a SecurityError,
+ * so the read is guarded here rather than left to each caller.
+ */
 function tabStorage(): TabStorage | null {
-  return (globalThis as { sessionStorage?: TabStorage }).sessionStorage ?? null;
+  try {
+    return (globalThis as { sessionStorage?: TabStorage }).sessionStorage ?? null;
+  } catch {
+    reportDiagnostic('storage_read_failed', DIAGNOSTIC);
+    return null;
+  }
 }
 
 function isCount(value: unknown): value is number {
