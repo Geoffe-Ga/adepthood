@@ -38,8 +38,18 @@ jest.mock('@/features/Course/courseSession', () => ({
 }));
 
 let mockHabitsEnabled = true;
+let mockMapEnabled = true;
 jest.mock('@/store/useDepthPreferencesStore', () => ({
-  useDepthPreferencesStore: { getState: () => ({ enable_habits: mockHabitsEnabled }) },
+  useDepthPreferencesStore: {
+    getState: () => ({
+      enable_journal: true,
+      enable_prompts: true,
+      enable_habits: mockHabitsEnabled,
+      enable_practices: true,
+      enable_course: true,
+      enable_map: mockMapEnabled,
+    }),
+  },
 }));
 
 const { useRestartProgram } = require('@/features/Settings/useRestartProgram');
@@ -103,6 +113,23 @@ describe('useRestartProgram (#3954)', () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('Tabs', { screen: 'Map' });
+  });
+
+  it('with habits declined and the Map turned off it lands on the first screen kept (#4017)', async () => {
+    mockHabitsEnabled = false;
+    mockMapEnabled = false;
+    try {
+      const { result } = renderHook(() => useRestartProgram());
+      act(() => result.current.ask());
+
+      await act(async () => {
+        await result.current.confirm();
+      });
+
+      expect(mockNavigate).toHaveBeenCalledWith('Tabs', { screen: 'Journal' });
+    } finally {
+      mockMapEnabled = true;
+    }
   });
 
   it('a session that ended while it was on its way goes nowhere', async () => {

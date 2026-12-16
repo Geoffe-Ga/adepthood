@@ -1564,8 +1564,9 @@ export type LetterRelatedT = z.infer<typeof letterRelatedSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * The four optional-depth toggles (mirrors the backend ``DepthPreferences``).
- * Each ring is on by default; a user opts *out* of a depth by flipping its
+ * The optional-depth toggles (mirrors the backend ``DepthPreferences``): the
+ * four rings plus, since #4017, the Journal, Prompts and Map screen flags.
+ * Each is on by default; a user opts *out* of a depth by flipping its
  * flag false. Validated at the boundary so a mis-shaped payload (e.g. a
  * stringly-typed "yes") raises ``ApiValidationError`` instead of quietly
  * corrupting a boolean toggle. Unknown keys are stripped (plain object, not
@@ -1576,6 +1577,9 @@ export const depthPreferencesSchema = z.object({
   enable_practices: z.boolean(),
   enable_course: z.boolean(),
   enable_sangha: z.boolean(),
+  enable_journal: z.boolean(),
+  enable_prompts: z.boolean(),
+  enable_map: z.boolean(),
 });
 
 export type DepthPreferencesT = z.infer<typeof depthPreferencesSchema>;

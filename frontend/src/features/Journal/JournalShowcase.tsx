@@ -22,6 +22,7 @@ import { useMettaReturn } from '@/features/Return/useMettaReturn';
 import { useEntrance } from '@/hooks/useEntrance';
 import { useFocusRefreshKey } from '@/hooks/useFocusRefreshKey';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
+import { useScreenEnabled } from '@/navigation/useScreenFlags';
 
 type ShowcaseNav = BottomTabNavigationProp<RootTabParamList>;
 
@@ -30,11 +31,16 @@ function ReturnAwareHero(): React.JSX.Element {
   const navigation = useNavigation<ShowcaseNav>();
   const metta = useMettaReturn({ refreshKey: useFocusRefreshKey() });
   const entrance = useEntrance(0);
+  const mapShown = useScreenEnabled('enable_map');
   const arc = metta.arc;
   if (arc === null || arc.complete) return <JournalHero />;
   return (
     <Animated.View style={entrance}>
-      <RunningArcCard metta={metta} arc={arc} onOpenMap={() => navigation.navigate('Map')} />
+      <RunningArcCard
+        metta={metta}
+        arc={arc}
+        onOpenMap={mapShown ? () => navigation.navigate('Map') : undefined}
+      />
     </Animated.View>
   );
 }

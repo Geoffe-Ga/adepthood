@@ -719,6 +719,18 @@ describe('JournalShelfScreen — the Prompts door (#3142)', () => {
     expect(door.props.accessibilityLabel).toBe('Open prompts, 3 waiting');
   });
 
+  it('is absent while the Prompts screen is turned off (#4017)', async () => {
+    useDepthPreferencesStore.setState({ enable_prompts: false });
+    try {
+      mockList.mockResolvedValue(page([]));
+      const { findByTestId, queryByTestId } = render(<JournalShelfScreen />);
+      expect(await findByTestId('journal-new-entry')).toBeTruthy();
+      expect(queryByTestId('journal-notifications-open')).toBeNull();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_prompts: true });
+    }
+  });
+
   it('opens the Notification Center', async () => {
     mockList.mockResolvedValue(page([]));
     const { findByTestId } = render(<JournalShelfScreen />);

@@ -5,34 +5,35 @@ import ReturnModeRow from './ReturnModeRow';
 import { sanghaInviteUrl } from './sanghaInvite';
 import { SettingsSwitch } from './shared/SettingsSwitch';
 
-import type { DepthPreferencesUpdate } from '@/api';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { SANGHA_INVITE_URL } from '@/config';
 import { useAuth } from '@/context/AuthContext';
 import { ink, rhythm, surface, touchTarget, type as typeRamp } from '@/design/tokens';
+import { DEPTHS_SECTION_TITLE, type ScreenFlag } from '@/features/Depth/screens';
+import { ScreenToggleGroups } from '@/features/Depth/ScreenToggleGroups';
+import { useScreenFlags } from '@/navigation/useScreenFlags';
 import {
   load,
-  selectEnableCourse,
-  selectEnableHabits,
-  selectEnablePractices,
   selectEnableSangha,
   update,
   useDepthPreferencesStore,
 } from '@/store/useDepthPreferencesStore';
 
 /**
- * "Choose your depths" — the Settings surface for the you-choose-your-depth ring
- * toggles. The journal floor is always on and is stated as text, never a switch:
- * turning any of the optional depths off is a valid choice, not a loss, so the
- * copy stays invitational and free of streak-shame or pressure.
+ * "Choose your depths" — the Settings surface for the you-choose-your-depth
+ * toggles. Since #4017 it offers the same six screen switches as the
+ * first-login chooser, grouped the same way (Journaling, Praxis, APTITUDE)
+ * through the one shared ``ScreenToggleGroups``, then the Sangha. Turning any
+ * of them off is a valid choice, not a loss, so the copy stays invitational and
+ * free of streak-shame or pressure. The last screen still on cannot be turned
+ * off, and says why.
  *
- * A switch is offered only where the build has a destination for it to open or
- * close. Habits, Practice and Course always do. The Sangha's only destination
- * is the door ``SanghaSection`` renders directly below this section, and that
- * door exists only in a build with an ``https`` invite configured — so the
- * Sangha switch and the Digital Sangha section are always offered together, and
- * an unconfigured app says nothing about the Sangha here either. A switch with
- * nothing behind it would persist a choice that changes nothing visible.
+ * The Sangha's only destination is the door ``SanghaSection`` renders directly
+ * below this section, and that door exists only in a build with an ``https``
+ * invite configured — so the Sangha switch and the Digital Sangha section are
+ * always offered together, and an unconfigured app says nothing about the
+ * Sangha here either. A switch with nothing behind it would persist a choice
+ * that changes nothing visible.
  *
  * State is read straight from the depth-preferences store (no local mirror) and
  * loaded once on mount; each toggle dispatches a single-key partial update.
@@ -42,11 +43,9 @@ import {
  * are declined.
  */
 
-const SECTION_TITLE = 'Choose your depths';
-
-/** The always-on journal floor — stated, never toggled (em dash U+2014). */
+/** The journal floor, stated: it is the floor, and still a choice (em dash U+2014). */
 const FLOOR_STATEMENT =
-  'Your journal is always here — the floor beneath everything. Nothing below is required.';
+  'Your journal is the floor beneath everything — and, like every screen here, yours to keep or set aside. Nothing below is required.';
 
 /**
  * Framing caption: turning a depth off is a choice, not a loss. Optional is
@@ -56,56 +55,19 @@ const FRAMING_CAPTION =
   'Turn any depth on or off whenever it fits your life. Turning one off is a choice, not a loss. ' +
   'Some readings follow a schedule.';
 
-/** One optional depth: its label, store key, and stable testID slug. */
-interface DepthDefinition {
-  key: 'habits' | 'practices' | 'course' | 'sangha';
-  label: string;
-  gain: string;
-  enableKey: keyof DepthPreferencesUpdate;
-  /**
-   * Whether this build has a destination for the depth. Absent means the
-   * destination always ships (Habits, Practice and Course each own a drawer
-   * and tab route). Present, it is consulted at render — the same shape as
-   * ``ring?`` on ``NavDestination``. A switch with nothing behind it would
-   * persist a choice that changes nothing visible.
-   */
-  offered?: () => boolean;
-}
+/** The Sangha: a depth but not a screen, so it sits after the six. */
+const SANGHA = {
+  key: 'sangha',
+  label: 'Sangha',
+  gain: 'Find company that helps you feel less alone in the room you are actually in.',
+} as const;
 
-const DEPTHS: readonly DepthDefinition[] = [
-  {
-    key: 'habits',
-    label: 'Habits',
-    gain: 'Build one habit from one minute a day across three weeks.',
-    enableKey: 'enable_habits',
-  },
-  {
-    key: 'practices',
-    label: 'Practices',
-    gain: 'Grow a practice from one minute to 45 minutes across the arc.',
-    enableKey: 'enable_practices',
-  },
-  {
-    key: 'course',
-    label: 'Course',
-    gain: 'Explore ten capacities through readings paced by the calendar.',
-    enableKey: 'enable_course',
-  },
-  {
-    key: 'sangha',
-    label: 'Sangha',
-    gain: 'Find company that helps you feel less alone in the room you are actually in.',
-    enableKey: 'enable_sangha',
-    // The Sangha's only destination is the door ``SanghaSection`` opens. Both
-    // gates read the same resolver over the same config constant, at render
-    // rather than import, so a replaced invite needs no store release.
-    offered: () => sanghaInviteUrl(SANGHA_INVITE_URL) !== null,
-  },
-] as const;
-
-/** A depth is offered unless its registry entry says this build has no destination for it. */
-const isOffered = (depth: DepthDefinition): boolean =>
-  depth.offered === undefined || depth.offered();
+/**
+ * Whether this build has a door for the Sangha switch to open or close. Read
+ * at render rather than import, over the same resolver ``SanghaSection`` uses,
+ * so a replaced invite needs no store release.
+ */
+const sanghaOffered = (): boolean => sanghaInviteUrl(SANGHA_INVITE_URL) !== null;
 
 interface DepthToggleRowProps {
   label: string;
@@ -153,23 +115,19 @@ const ChooseDepthsSection = (): React.JSX.Element => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const { token } = useAuth();
-
-  const enabled = {
-    habits: useDepthPreferencesStore(selectEnableHabits),
-    practices: useDepthPreferencesStore(selectEnablePractices),
-    course: useDepthPreferencesStore(selectEnableCourse),
-    sangha: useDepthPreferencesStore(selectEnableSangha),
-  };
+  const screens = useScreenFlags();
+  const sangha = useDepthPreferencesStore(selectEnableSangha);
 
   useEffect(() => {
     if (token) void load(token);
   }, [token]);
 
-  // Filtered in the component body so the Sangha gate reads config at render.
-  const offeredDepths = DEPTHS.filter(isOffered);
+  const onScreenChange = (flag: ScreenFlag, value: boolean): void => {
+    void update({ [flag]: value }, token ?? undefined);
+  };
 
   return (
-    <EditorialSection title={SECTION_TITLE} testID="settings-group-depths">
+    <EditorialSection title={DEPTHS_SECTION_TITLE} testID="settings-group-depths">
       <Text
         style={[t.body, styles.floorLine]}
         accessibilityRole="text"
@@ -178,18 +136,18 @@ const ChooseDepthsSection = (): React.JSX.Element => {
         {FLOOR_STATEMENT}
       </Text>
       <Text style={[t.caption, styles.caption]}>{FRAMING_CAPTION}</Text>
-      {offeredDepths.map((depth) => (
+      <ScreenToggleGroups values={screens} onChange={onScreenChange} testIDPrefix="depth" />
+      {sanghaOffered() ? (
         <DepthToggleRow
-          key={depth.key}
-          label={depth.label}
-          gain={depth.gain}
-          gainTestID={`depth-gain-${depth.key}`}
-          value={enabled[depth.key]}
-          testID={`depth-toggle-${depth.key}`}
-          rowTestID={`depth-row-${depth.key}`}
-          onValueChange={(value) => void update({ [depth.enableKey]: value }, token ?? undefined)}
+          label={SANGHA.label}
+          gain={SANGHA.gain}
+          gainTestID={`depth-gain-${SANGHA.key}`}
+          value={sangha}
+          testID={`depth-toggle-${SANGHA.key}`}
+          rowTestID={`depth-row-${SANGHA.key}`}
+          onValueChange={(value) => void update({ enable_sangha: value }, token ?? undefined)}
         />
-      ))}
+      ) : null}
       {/* The Return is a way back into habits, so it sits with them (#3950). */}
       <ReturnModeRow />
     </EditorialSection>

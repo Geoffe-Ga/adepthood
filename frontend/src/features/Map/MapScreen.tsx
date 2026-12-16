@@ -23,6 +23,7 @@ import type { HabitHistoryItem, PracticeHistoryItem, StageHistoryResponse } from
 import { stages as stagesApi } from '../../api';
 import { MAP_BACKGROUND_URI } from '../../constants/images';
 import { useAppNavigation } from '../../navigation/hooks';
+import { useScreenEnabled } from '../../navigation/useScreenFlags';
 import { useDaysUntilStage, useDerivedCurrentStage } from '../../store/useProgramProgression';
 import {
   selectCurrentStage,
@@ -671,15 +672,7 @@ interface ActionLinksProps {
 // two distinct secondary destinations. Test ids name destinations, not rank.
 const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
   <View style={styles.actions}>
-    <TouchableOpacity
-      testID="course-link"
-      style={styles.primaryAction}
-      onPress={() => onNavigate('Course', stage)}
-      accessibilityRole="button"
-      accessibilityLabel="Continue this stage"
-    >
-      <Text style={styles.primaryActionText}>Continue</Text>
-    </TouchableOpacity>
+    <PrimaryActionLink stage={stage} onNavigate={onNavigate} />
     <View style={styles.secondaryActionsRow} testID="stage-secondary-actions">
       <TouchableOpacity
         testID="practice-link"
@@ -690,18 +683,40 @@ const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element
       >
         <Text style={styles.secondaryActionText}>Practice</Text>
       </TouchableOpacity>
-      <TouchableOpacity
-        testID="journal-link"
-        style={styles.secondaryAction}
-        onPress={() => onNavigate('Journal', stage)}
-        accessibilityRole="button"
-        accessibilityLabel="Journal about this stage"
-      >
-        <Text style={styles.secondaryActionText}>Journal</Text>
-      </TouchableOpacity>
+      <JournalActionLink stage={stage} onNavigate={onNavigate} />
     </View>
   </View>
 );
+
+/** The stage's Course: the primary continuation. */
+const PrimaryActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="course-link"
+    style={styles.primaryAction}
+    onPress={() => onNavigate('Course', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Continue this stage"
+  >
+    <Text style={styles.primaryActionText}>Continue</Text>
+  </TouchableOpacity>
+);
+
+/** Journal about this stage -- offered only while the Journal screen is shown (#4017). */
+const JournalActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element | null => {
+  const journalShown = useScreenEnabled('enable_journal');
+  if (!journalShown) return null;
+  return (
+    <TouchableOpacity
+      testID="journal-link"
+      style={styles.secondaryAction}
+      onPress={() => onNavigate('Journal', stage)}
+      accessibilityRole="button"
+      accessibilityLabel="Journal about this stage"
+    >
+      <Text style={styles.secondaryActionText}>Journal</Text>
+    </TouchableOpacity>
+  );
+};
 
 const GOAL_TIER_COLORS: Record<string, string> = {
   low: colors.medal.bronze,

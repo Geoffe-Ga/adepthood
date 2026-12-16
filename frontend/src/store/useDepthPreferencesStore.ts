@@ -22,6 +22,10 @@ export interface DepthPreferencesStoreState {
   enable_practices: boolean;
   enable_course: boolean;
   enable_sangha: boolean;
+  /** Screen flags (#4017): Journal, Prompts and Map, which have no ring of their own. */
+  enable_journal: boolean;
+  enable_prompts: boolean;
+  enable_map: boolean;
 
   /** Fetch the current ring toggles and replace local state with the result. */
   load: (_token?: string) => Promise<void>;
@@ -36,6 +40,9 @@ const INITIAL_STATE = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 type Field = keyof DepthPreferences;
@@ -53,6 +60,8 @@ const FIELDS = Object.keys(INITIAL_STATE) as Field[];
  * - confirmedReads prevents backwards GET publication and records recovered
  *   unknown fields. A failed write publishes nothing and only releases its
  *   pending count; its issued revision still fences pre-write GET snapshots.
+ * Every field in INITIAL_STATE -- rings and screen flags alike -- gets its own
+ * fences, so a new flag is ordered the moment it is added there.
  * Reset clears the four maps and advances generation, never reusing old fences.
  */
 let generation = 0;
@@ -195,3 +204,8 @@ export const selectEnableCourse = (state: DepthPreferencesStoreState): boolean =
   state.enable_course;
 export const selectEnableSangha = (state: DepthPreferencesStoreState): boolean =>
   state.enable_sangha;
+export const selectEnableJournal = (state: DepthPreferencesStoreState): boolean =>
+  state.enable_journal;
+export const selectEnablePrompts = (state: DepthPreferencesStoreState): boolean =>
+  state.enable_prompts;
+export const selectEnableMap = (state: DepthPreferencesStoreState): boolean => state.enable_map;

@@ -2,7 +2,7 @@
 
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   ActivityIndicator,
   Appearance,
@@ -32,8 +32,10 @@ import LoginScreen from './features/Auth/LoginScreen';
 import { ReauthSheet } from './features/Auth/ReauthSheet';
 import ResetPasswordScreen from './features/Auth/ResetPasswordScreen';
 import SignupScreen from './features/Auth/SignupScreen';
+import type { ScreenFlags } from './features/Depth/screens';
 import { useProgramAnchorSync } from './features/Program/useProgramAnchorSync';
 import { UploadQueueIndicator } from './features/Seed/UploadQueueIndicator';
+import { completeWelcome } from './features/Welcome/completeWelcome';
 import { WelcomeScreen } from './features/Welcome/WelcomeScreen';
 import { useLockPortraitUp } from './hooks/useLockPortraitUp';
 import { linking } from './navigation/linking';
@@ -92,18 +94,23 @@ function AuthNavigator() {
  */
 /**
  * Program welcome gate (#836). On first run — once the persisted
- * ``hasSeenWelcome`` flag has resolved to unset — the editorial intro shows
- * above the app shell. Begin *or* Skip persists the flag, which flips
- * ``isFirstRun`` to false and swaps to the app shell, which mounts at its
- * ``Journal`` initial route — so both paths land the user on the Journal home.
- * Returning users (flag set) never see it; before hydration ``isFirstRun`` is
- * false, so the shell renders without a flash.
+ * ``hasSeenWelcome`` flag has resolved to unset — the editorial intro and the
+ * screen chooser (#4017) show above the app shell. Begin saves the chosen
+ * screens and *then* persists the flag; Skip persists the flag alone, keeping
+ * every screen on. Either flips ``isFirstRun`` to false and swaps to the app
+ * shell, which lands on the first screen still shown — the Journal home unless
+ * it was set aside. Returning users (flag set) never see it; before hydration
+ * ``isFirstRun`` is false, so the shell renders without a flash.
  */
 function WelcomeGate(): React.JSX.Element {
   const { token } = useAuth();
   const { isFirstRun, markSeen } = useFirstRun(token);
+  const onComplete = useCallback(
+    (choices: ScreenFlags | null) => void completeWelcome(choices, token ?? undefined, markSeen),
+    [token, markSeen],
+  );
   if (isFirstRun) {
-    return <WelcomeScreen onComplete={markSeen} />;
+    return <WelcomeScreen onComplete={onComplete} />;
   }
   return <RootStack key="auth" />;
 }

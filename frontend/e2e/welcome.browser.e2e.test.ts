@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,35 +5,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { WELCOME_PANELS } from '../src/features/Welcome/welcomeContent';
 
-import { frontendUrl } from './journalHabitsBrowserSupport';
-import { freshLicenseKey } from './licenseKey';
-
-function uiFlagsRead(page: Page) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === 'GET' && new URL(response.url()).pathname === '/ui-flags',
-  );
-}
-
-/** Enter through real signup and verify this account has not seen the welcome. */
-async function arriveAtWelcome(page: Page): Promise<void> {
-  await page.goto(`${frontendUrl()}/get-started`);
-  await page.getByRole('button', { name: 'I have a license key' }).click();
-  await page
-    .getByRole('textbox', { name: 'Email' })
-    .fill(`welcome-${randomBytes(6).toString('hex')}@example.com`);
-  await page
-    .getByRole('textbox', { name: 'Password', exact: true })
-    .fill('Welcome-browser-passphrase');
-  await page.getByRole('textbox', { name: 'Confirm password' }).fill('Welcome-browser-passphrase');
-  await page.getByRole('textbox', { name: 'Gumroad license key' }).fill(freshLicenseKey());
-  const flagsRead = uiFlagsRead(page);
-  await page.getByRole('button', { name: 'Create account' }).click();
-  const flags = await flagsRead;
-  expect(flags.status()).toBe(200);
-  expect(await flags.json()).toMatchObject({ has_seen_welcome: false });
-  await expect(page.getByTestId('welcome-screen')).toBeVisible();
-}
+import {
+  ALL_SCREENS,
+  arriveAtWelcome,
+  openChooserAndContinue,
+  screensWrite,
+  uiFlagsRead,
+} from './welcomeBrowserSupport';
 
 /** Verify and capture the persistent control for panel review. */
 async function savePanelFrame(page: Page, path: string): Promise<void> {
@@ -71,6 +48,25 @@ async function dismissAndVerify(page: Page, action: Locator): Promise<void> {
   await expect(page.getByTestId('welcome-screen')).toHaveCount(0);
 }
 
+/**
+ * Keep the defaults through the chooser and start listening for their save,
+ * which Begin sends. Returned wrapped so the caller awaits it after pressing.
+ */
+async function keepEveryScreen(
+  page: Page,
+  framePath: string,
+): Promise<{ saved: ReturnType<typeof screensWrite> }> {
+  await openChooserAndContinue(page, framePath);
+  return { saved: screensWrite(page, ALL_SCREENS) };
+}
+
+/** The defaults reached the account: accepting them is a choice too. */
+async function expectDefaultsSaved(pending: { saved: ReturnType<typeof screensWrite> }) {
+  const response = await pending.saved;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject(ALL_SCREENS);
+}
+
 for (const viewport of [
   { width: 390, height: 844 },
   { width: 1280, height: 720 },
@@ -94,13 +90,15 @@ for (const viewport of [
         await expect(panel.getByText('Map', { exact: true })).toBeInViewport({ ratio: 1 });
       }
       const action = page.getByRole('button', {
-        name: index === WELCOME_PANELS.length - 1 ? 'Begin the journey' : 'Next panel',
+        name: index === WELCOME_PANELS.length - 1 ? 'Choose your screens' : 'Next panel',
       });
       await expect(action).toBeInViewport({ ratio: 1 });
       await savePanelFrame(page, join(artifactDir, `panel-${index}.png`));
       if (index < WELCOME_PANELS.length - 1) await action.click();
     }
+    const defaults = await keepEveryScreen(page, join(artifactDir, 'screens.png'));
     await dismissAndVerify(page, page.getByRole('button', { name: 'Begin the journey' }));
+    await expectDefaultsSaved(defaults);
   });
 }
 
@@ -171,12 +169,14 @@ for (const scenario of [
       if (content.note)
         await expect(panel.getByTestId('welcome-privacy-note')).toBeInViewport({ ratio: 1 });
       const action = page.getByRole('button', {
-        name: index === WELCOME_PANELS.length - 1 ? 'Begin the journey' : 'Next panel',
+        name: index === WELCOME_PANELS.length - 1 ? 'Choose your screens' : 'Next panel',
       });
       await expect(action).toBeInViewport({ ratio: 1 });
       await savePanelFrame(page, join(artifacts, `panel-${index}-bottom.png`));
       if (index < WELCOME_PANELS.length - 1) await action.click();
     }
+    const defaults = await keepEveryScreen(page, join(artifacts, 'screens.png'));
     await dismissAndVerify(page, page.getByRole('button', { name: 'Begin the journey' }));
+    await expectDefaultsSaved(defaults);
   });
 }

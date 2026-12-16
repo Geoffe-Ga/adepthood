@@ -77,15 +77,32 @@
   },
   {
     "id": "welcome.first-run-walkthrough-to-journal",
-    "description": "A fresh account reads all four Welcome panels naming the journal floor, independently chosen depths, user-named habits with check-ins, and grounding or timed practices (#3103). At 390x844 and 1280x720, every body, privacy note and pager control stays in view. On a 320x568 phone and with 200% text, each panel scrolls vertically while Skip and Next/Begin remain available. Begin and Skip each hand the reader to the Journal shelf through its real GET /journal/ request. The spec awaits PATCH /ui-flags has_seen_welcome=true before reload and verifies the subsequent GET /ui-flags returns true, proving account-owned persistence. It saves panel screenshots for visual inspection.",
+    "description": "A fresh account reads all four Welcome panels naming the journal floor, independently chosen depths, user-named habits with check-ins, and grounding or timed practices (#3103). At 390x844 and 1280x720, every body, privacy note and pager control stays in view. On a 320x568 phone and with 200% text, each panel scrolls vertically while Skip and Next/Begin remain available. After the last panel the reader opens the screen chooser (#4017), keeps every screen and sees the closing step name Settings › Choose your depths; Begin saves the six defaults through PATCH /depth-preferences, and Begin and Skip each hand the reader to the Journal shelf through its real GET /journal/ request. The spec awaits PATCH /ui-flags has_seen_welcome=true before reload and verifies the subsequent GET /ui-flags returns true, proving account-owned persistence. It saves panel screenshots for visual inspection.",
     "crosses": {
       "screen": "frontend/src/features/Welcome/WelcomeScreen.tsx",
-      "client": ["journal", "uiFlags"],
-      "routes": ["GET /journal/", "GET /ui-flags", "PATCH /ui-flags"],
-      "tables": ["journalentry", "useruiflags"]
+      "client": ["depthPreferences", "journal", "uiFlags"],
+      "routes": ["GET /journal/", "GET /ui-flags", "PATCH /ui-flags", "PATCH /depth-preferences"],
+      "tables": ["journalentry", "userdepthpreferences", "useruiflags"]
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/welcome.browser.e2e.test.ts"
+  },
+  {
+    "id": "welcome.choose-screens-on-first-login",
+    "description": "A new account finishing the welcome (#4017) meets a screen chooser: a short pitch for each of Journaling (Journal, Prompts), Praxis (Habits, Practice) and APTITUDE (Course, Map), each screen with its own switch, all on by default and the last one left on locked with a reason. The reader turns Journal and Prompts off, continues to a closing step that names Settings › Choose your depths as the place to change them later, and presses Begin: the browser awaits PATCH /depth-preferences carrying exactly those six choices and PATCH /ui-flags, then lands on Habits, the first screen still shown. After a reload the GET /depth-preferences read returns the same choices, the welcome does not return, and the drawer lists Habits but neither Journal nor Prompts.",
+    "crosses": {
+      "screen": "frontend/src/features/Welcome/WelcomeScreen.tsx",
+      "client": ["depthPreferences", "uiFlags"],
+      "routes": [
+        "GET /depth-preferences",
+        "PATCH /depth-preferences",
+        "GET /ui-flags",
+        "PATCH /ui-flags"
+      ],
+      "tables": ["userdepthpreferences", "useruiflags"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/welcome-choose-screens.browser.e2e.test.ts"
   },
   {
     "id": "habits.create-check-in-streak",
@@ -1604,7 +1621,7 @@
   },
   {
     "id": "depth.choose-rings",
-    "description": "Someone turns a depth ring on or off and the app they come back to is the one they chose: Habits, Practice and Course each add or remove their primary destination; Sangha adds or removes the Digital Sangha door in Settings (SanghaSection.tsx), and its switch is offered only in a build with EXPO_PUBLIC_SANGHA_INVITE_URL configured, because a switch with nothing to close would be a false choice. The live-wire spec proves enable_sangha round-trips independently; the in-process pairing of each switch with its destination is pinned by src/features/Settings/__tests__/depthSwitchesHaveEffect.test.tsx.",
+    "description": "Someone turns a depth ring on or off and the app they come back to is the one they chose: Habits, Practice and Course each add or remove their primary destination; Sangha adds or removes the Digital Sangha door in Settings (SanghaSection.tsx), and its switch is offered only in a build with EXPO_PUBLIC_SANGHA_INVITE_URL configured, because a switch with nothing to close would be a false choice. The live-wire spec proves enable_sangha round-trips independently; the in-process pairing of each switch with its destination is pinned by src/features/Settings/__tests__/depthSwitchesHaveEffect.test.tsx. Since #4017 the section offers six screen switches grouped as Journaling (Journal, Prompts), Praxis (Habits, Practice) and APTITUDE (Course, Map) beside the Sangha; the live-wire spec also proves enable_journal, enable_prompts and enable_map round-trip independently and that the server refuses (422 at_least_one_screen_required) to turn the last screen off.",
     "crosses": {
       "screen": "frontend/src/features/Settings/ChooseDepthsSection.tsx",
       "client": ["depthPreferences"],

@@ -41,6 +41,8 @@ import {
   mockMakeCanonicalStage,
 } from './stageVocabularyGolden';
 
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
+
 // The Return entry owns its state through ``useReturnMode`` and is pinned in
 // ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
 jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
@@ -176,6 +178,20 @@ describe('MapScreen', () => {
       tree.root.findByProps({ testID: 'practice-link' }).props.onPress();
     });
     expect(mockNavigate).toHaveBeenCalledWith('Practice', { stageNumber: 1 });
+  });
+
+  it('offers no Journal link while the Journal screen is turned off (#4017)', () => {
+    useDepthPreferencesStore.setState({ enable_journal: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'journal-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'practice-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_journal: true });
+    }
   });
 
   it('navigates to the Journal tab when Journal is tapped', () => {

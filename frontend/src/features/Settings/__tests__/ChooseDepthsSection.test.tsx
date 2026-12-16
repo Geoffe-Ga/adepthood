@@ -21,6 +21,9 @@ type MockState = {
   enable_practices: boolean;
   enable_course: boolean;
   enable_sangha: boolean;
+  enable_journal: boolean;
+  enable_prompts: boolean;
+  enable_map: boolean;
 };
 
 let mockStoreState: MockState = {
@@ -28,6 +31,9 @@ let mockStoreState: MockState = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 const setMockState = (patch: Partial<MockState>): void => {
@@ -49,6 +55,9 @@ jest.mock('@/store/useDepthPreferencesStore', () => ({
   selectEnablePractices: (s: MockState): boolean => s.enable_practices,
   selectEnableCourse: (s: MockState): boolean => s.enable_course,
   selectEnableSangha: (s: MockState): boolean => s.enable_sangha,
+  selectEnableJournal: (s: MockState): boolean => s.enable_journal,
+  selectEnablePrompts: (s: MockState): boolean => s.enable_prompts,
+  selectEnableMap: (s: MockState): boolean => s.enable_map,
   // Expose actions on the store mock so the component can call them
   get load() {
     return mockLoad;
@@ -83,6 +92,11 @@ jest.mock('@/config', () => ({
 import ChooseDepthsSection from '../ChooseDepthsSection';
 
 import { touchTarget } from '@/design/tokens';
+import {
+  DEPTHS_SECTION_TITLE,
+  LAST_SCREEN_EXPLANATION,
+  SCREEN_GROUPS,
+} from '@/features/Depth/screens';
 import { backendPath } from '@/testing/backendSource';
 
 // ---------------------------------------------------------------------------
@@ -106,6 +120,9 @@ beforeEach(() => {
     enable_practices: true,
     enable_course: true,
     enable_sangha: true,
+    enable_journal: true,
+    enable_prompts: true,
+    enable_map: true,
   };
 });
 
@@ -155,7 +172,7 @@ describe('ChooseDepthsSection — journal floor statement', () => {
     const { getByText } = render(<ChooseDepthsSection />);
     expect(
       getByText(
-        'Your journal is always here — the floor beneath everything. Nothing below is required.',
+        'Your journal is the floor beneath everything — and, like every screen here, yours to keep or set aside. Nothing below is required.',
       ),
     ).toBeTruthy();
   });
@@ -177,9 +194,9 @@ describe('ChooseDepthsSection — ring row labels', () => {
     expect(getByText('Habits')).toBeTruthy();
   });
 
-  it('renders the label "Practices"', () => {
+  it('renders the label "Practice", the name its screen wears in the drawer', () => {
     const { getByText } = render(<ChooseDepthsSection />);
-    expect(getByText('Practices')).toBeTruthy();
+    expect(getByText('Practice')).toBeTruthy();
   });
 
   it('renders the label "Course"', () => {
@@ -222,14 +239,14 @@ describe('ChooseDepthsSection — honest gain under every depth', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Exactly four switch elements; no floor switch
+// Exactly seven switch elements: six screens plus the Sangha (#4017)
 // ---------------------------------------------------------------------------
 
-describe('ChooseDepthsSection — switch count (journal floor is NOT a toggle)', () => {
-  it('renders exactly four elements with accessibilityRole="switch"', () => {
+describe('ChooseDepthsSection — switch count (six screens and the Sangha)', () => {
+  it('renders exactly seven elements with accessibilityRole="switch"', () => {
     const { getAllByRole } = render(<ChooseDepthsSection />);
     const switches = getAllByRole('switch');
-    expect(switches).toHaveLength(4);
+    expect(switches).toHaveLength(7);
   });
 
   it('does NOT render a switch with testID "depth-toggle-floor" or any floor-related switch', () => {
@@ -237,7 +254,7 @@ describe('ChooseDepthsSection — switch count (journal floor is NOT a toggle)',
     expect(queryByTestId('depth-toggle-floor')).toBeNull();
   });
 
-  it('does NOT render a disabled switch (floor is text, not a greyed-out toggle)', () => {
+  it('does NOT render a disabled switch while several screens are on', () => {
     const { getAllByRole } = render(<ChooseDepthsSection />);
     const switches = getAllByRole('switch');
     for (const sw of switches) {
@@ -427,11 +444,11 @@ describe('ChooseDepthsSection — accessibility: roles and labels', () => {
     expect(label).toMatch(/Habits/);
   });
 
-  it('depth-toggle-practices has a non-empty accessibilityLabel containing "Practices"', () => {
+  it('depth-toggle-practices has a non-empty accessibilityLabel containing "Practice"', () => {
     const { getByTestId } = render(<ChooseDepthsSection />);
     const label: string = getByTestId('depth-toggle-practices').props.accessibilityLabel;
     expect(label.length).toBeGreaterThan(0);
-    expect(label).toMatch(/Practices/);
+    expect(label).toMatch(/Practice/);
   });
 
   it('depth-toggle-course has a non-empty accessibilityLabel containing "Course"', () => {
@@ -500,5 +517,58 @@ describe('ChooseDepthsSection — accessibility: touch targets ≥44dp', () => {
     expect(flatMinHeight(getByTestId('depth-row-sangha'))).toBeGreaterThanOrEqual(
       touchTarget.minimum,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The six screens, grouped as on the first-login chooser (#4017)
+// ---------------------------------------------------------------------------
+
+describe('ChooseDepthsSection — screens grouped by feature (#4017)', () => {
+  it('takes its title from the one constant the first-login note names', () => {
+    const { getByRole } = render(<ChooseDepthsSection />);
+    expect(getByRole('header', { name: DEPTHS_SECTION_TITLE })).toBeTruthy();
+  });
+
+  it('groups the six screens under Journaling, Praxis and APTITUDE, Sangha after them', () => {
+    const { getByTestId } = render(<ChooseDepthsSection />);
+    const section = getByTestId('settings-group-depths');
+
+    for (const group of SCREEN_GROUPS) {
+      const block = within(section).getByTestId(`depth-group-${group.key}`);
+      expect(within(block).getByText(group.pitch)).toBeTruthy();
+      for (const screen of group.screens) {
+        expect(within(block).getByTestId(`depth-toggle-${screen.key}`)).toBeTruthy();
+      }
+    }
+    expect(within(section).getByTestId('depth-toggle-sangha')).toBeTruthy();
+  });
+
+  it.each([
+    ['journal', 'enable_journal'],
+    ['prompts', 'enable_prompts'],
+    ['map', 'enable_map'],
+  ])('turning %s off dispatches only %s', (key, flag) => {
+    const { getByTestId } = render(<ChooseDepthsSection />);
+
+    fireEvent(getByTestId(`depth-toggle-${key}`), 'valueChange', false);
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).toHaveBeenCalledWith({ [flag]: false }, mockToken);
+  });
+
+  it('locks the last screen on, says why, and leaves the Sangha free', () => {
+    setMockState({
+      enable_journal: false,
+      enable_prompts: false,
+      enable_habits: false,
+      enable_practices: false,
+      enable_course: false,
+    });
+    const { getByTestId } = render(<ChooseDepthsSection />);
+
+    expect(getByTestId('depth-toggle-map').props.disabled).toBe(true);
+    expect(getByTestId('depth-locked-map').props.children).toBe(LAST_SCREEN_EXPLANATION);
+    expect(getByTestId('depth-toggle-sangha').props.disabled).toBeFalsy();
   });
 });

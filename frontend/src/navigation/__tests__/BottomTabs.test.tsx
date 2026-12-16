@@ -42,6 +42,9 @@ type MockStoreState = {
   enable_practices: boolean;
   enable_course: boolean;
   enable_sangha: boolean;
+  enable_journal: boolean;
+  enable_prompts: boolean;
+  enable_map: boolean;
 };
 
 const DEFAULT_STORE_STATE: MockStoreState = {
@@ -49,6 +52,9 @@ const DEFAULT_STORE_STATE: MockStoreState = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 let mockStoreState: MockStoreState = { ...DEFAULT_STORE_STATE };
@@ -67,6 +73,9 @@ jest.mock('@/store/useDepthPreferencesStore', () => ({
   selectEnablePractices: (s: MockStoreState): boolean => s.enable_practices,
   selectEnableCourse: (s: MockStoreState): boolean => s.enable_course,
   selectEnableSangha: (s: MockStoreState): boolean => s.enable_sangha,
+  selectEnableJournal: (s: MockStoreState): boolean => s.enable_journal,
+  selectEnablePrompts: (s: MockStoreState): boolean => s.enable_prompts,
+  selectEnableMap: (s: MockStoreState): boolean => s.enable_map,
   get load() {
     return mockLoad;
   },
@@ -655,5 +664,104 @@ describe('BottomTabs — the header title does not squeeze the controls on iOS (
     if (row === null) throw new Error('header row not found');
     const [start] = row.findAll(isStartSlot);
     expect(start === undefined ? 'missing' : flat(start).flexGrow).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Screen flags (#4017): Journal, Prompts and Map leave navigation too, and the
+// landing route follows the first screen still on.
+// ---------------------------------------------------------------------------
+
+/** The mounted tab route names, once the navigation state has committed. */
+async function mountedRoutes(
+  navRef: React.RefObject<NavigationContainerRef<RootTabParamList> | null>,
+): Promise<string[]> {
+  let names: string[] = [];
+  await waitFor(() => {
+    const routes = navRef.current?.getRootState()?.routes ?? [];
+    names = routes.map((r: { name: string }) => r.name);
+    expect(names.length).toBeGreaterThan(0);
+  });
+  return names;
+}
+
+/** The tab shell inside a container whose ref the test reads. */
+function shellWith(
+  navRef: React.RefObject<NavigationContainerRef<RootTabParamList> | null>,
+): React.JSX.Element {
+  return (
+    <NavigationContainer ref={navRef}>
+      <BottomTabs />
+    </NavigationContainer>
+  );
+}
+
+describe('BottomTabs — screen flags (#4017)', () => {
+  it.each([
+    ['enable_journal', 'Journal'],
+    ['enable_prompts', 'Prompts'],
+    ['enable_map', 'Map'],
+  ] as const)('%s=false removes the %s route', async (flag, route) => {
+    setMockState({ [flag]: false });
+    const navRef = React.createRef<NavigationContainerRef<RootTabParamList>>();
+
+    render(
+      <NavigationContainer ref={navRef}>
+        <BottomTabs />
+      </NavigationContainer>,
+    );
+
+    expect(await mountedRoutes(navRef)).not.toContain(route);
+  });
+
+  it('lands on the first enabled destination when Journal is off', async () => {
+    setMockState({ enable_journal: false, enable_prompts: false });
+    const navRef = React.createRef<NavigationContainerRef<RootTabParamList>>();
+
+    render(
+      <NavigationContainer ref={navRef}>
+        <BottomTabs />
+      </NavigationContainer>,
+    );
+
+    await waitFor(() => {
+      expect(navRef.current?.getCurrentRoute()?.name).toBe('Habits');
+    });
+  });
+
+  it('moves focus to the first enabled destination when the focused Journal is turned off', async () => {
+    const navRef = React.createRef<NavigationContainerRef<RootTabParamList>>();
+    const tree = (): React.JSX.Element => shellWith(navRef);
+    const { rerender } = render(tree());
+    await waitFor(() => {
+      expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal');
+    });
+
+    act(() => {
+      setMockState({ enable_journal: false });
+    });
+    rerender(tree());
+
+    await waitFor(() => {
+      expect(navRef.current?.getCurrentRoute()?.name).toBe('Prompts');
+    });
+  });
+
+  it('restores a screen when its flag turns back on', async () => {
+    setMockState({ enable_map: false });
+    const navRef = React.createRef<NavigationContainerRef<RootTabParamList>>();
+    const tree = (): React.JSX.Element => shellWith(navRef);
+    const { rerender } = render(tree());
+    expect(await mountedRoutes(navRef)).not.toContain('Map');
+
+    act(() => {
+      setMockState({ enable_map: true });
+    });
+    rerender(tree());
+
+    await waitFor(() => {
+      const routes = navRef.current?.getRootState()?.routes ?? [];
+      expect(routes.map((r: { name: string }) => r.name)).toContain('Map');
+    });
   });
 });

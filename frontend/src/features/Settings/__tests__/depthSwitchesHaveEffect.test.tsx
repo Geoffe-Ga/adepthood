@@ -60,6 +60,9 @@ const ALL_ON: DepthPreferences = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 // The fake server. Read lazily inside the jest.fn bodies, never in the mock
@@ -92,6 +95,9 @@ import { settle } from '@/testing/asyncSettle';
 
 /** Each switch under Choose-your-depths, and the destination it governs. */
 const DESTINATION_BY_SWITCH: ReadonlyMap<string, string> = new Map([
+  ['depth-toggle-journal', 'drawer-nav-Journal'],
+  ['depth-toggle-prompts', 'drawer-nav-Prompts'],
+  ['depth-toggle-map', 'drawer-nav-Map'],
   ['depth-toggle-habits', 'drawer-nav-Habits'],
   ['depth-toggle-practices', 'drawer-nav-Practice'],
   ['depth-toggle-course', 'drawer-nav-Course'],
@@ -165,6 +171,34 @@ describe('the ring switches and their drawer rows', () => {
     expect(getByTestId('drawer-nav-Map')).toBeTruthy();
 
     fireEvent(getByTestId(`depth-toggle-${ring}`), 'valueChange', true);
+
+    await settle();
+    expect(queryByTestId(`drawer-nav-${row}`)).toBeTruthy();
+  });
+});
+
+describe('the Journal, Prompts and Map switches and their drawer rows (#4017)', () => {
+  it.each([
+    ['journal', 'Journal'],
+    ['prompts', 'Prompts'],
+    ['map', 'Map'],
+  ])('turning %s off removes the %s drawer row; turning it on restores it', async (key, row) => {
+    const { getByTestId, queryByTestId } = render(
+      <>
+        <ChooseDepthsSection />
+        <DrawerNavSection currentScreen="Course" onNavigate={jest.fn()} />
+      </>,
+    );
+
+    expect(getByTestId(`drawer-nav-${row}`)).toBeTruthy();
+
+    fireEvent(getByTestId(`depth-toggle-${key}`), 'valueChange', false);
+
+    await settle();
+    expect(queryByTestId(`drawer-nav-${row}`)).toBeNull();
+    expect(getByTestId('drawer-nav-Course')).toBeTruthy();
+
+    fireEvent(getByTestId(`depth-toggle-${key}`), 'valueChange', true);
 
     await settle();
     expect(queryByTestId(`drawer-nav-${row}`)).toBeTruthy();

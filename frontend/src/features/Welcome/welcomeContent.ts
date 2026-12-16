@@ -4,7 +4,10 @@
 //
 // Data only, and importable from plain Node: the browser lane's welcome spec
 // reads this file outside the bundler, where an icon library cannot load. A
-// pillar's icon is looked up by its name in ``welcomePillarIcons.ts``.
+// pillar's icon is looked up by its name in ``welcomePillarIcons.ts``. The
+// screen vocabulary is imported by relative path for the same reason.
+
+import { SCREENS_SETTINGS_NOTE } from '../Depth/screens';
 
 /** The five pillars, by the name each wears in the navigation drawer. */
 export type WelcomePillarName = 'Habits' | 'Practice' | 'Course' | 'Journal' | 'Map';
@@ -61,6 +64,34 @@ export const WELCOME_PANELS: readonly WelcomePanel[] = [
   {
     eyebrow: 'Ready',
     title: 'Let’s begin',
-    body: 'Press Begin to land on your Journal, your daily home, and put a first thought on the page. Your journal can be the whole practice. To explore habits, open the Habits tab to name a habit and record your check-ins. You choose your depth.',
+    body: 'Next, choose the screens you want to keep. Then press Begin to land on the first of them — your Journal, your daily home, unless you set it aside — and put a first thought on the page. Your journal can be the whole practice. To explore habits, open the Habits tab to name a habit and record your check-ins. You choose your depth.',
   },
 ] as const;
+
+/** The heading copy of one of the two steps that follow the panels. */
+export interface WelcomeStep {
+  eyebrow: string;
+  title: string;
+  body: string;
+}
+
+/**
+ * The screen chooser (#4017), shown after the last panel: the three features,
+ * each with a short pitch and two switches. Every switch starts on.
+ */
+export const WELCOME_SCREENS_STEP: WelcomeStep = {
+  eyebrow: 'Your screens',
+  title: 'Choose what you see',
+  body: 'Each feature below is a way into the work. Keep what serves your days and set the rest aside; nothing here is final.',
+};
+
+/**
+ * The closing step: says where the choice lives from now on. Its body is the
+ * shared Settings note, so it names the Settings section by the same constant
+ * Settings renders as that section's title.
+ */
+export const WELCOME_DONE_STEP: WelcomeStep = {
+  eyebrow: 'Ready',
+  title: 'Your screens are set',
+  body: SCREENS_SETTINGS_NOTE,
+};

@@ -6,12 +6,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PILLAR_ICON_COLOR, welcomeStyles as s } from './Welcome.styles';
 import { WELCOME_PANELS, type WelcomePanel, type WelcomePillarName } from './welcomeContent';
 import { WELCOME_PILLAR_ICONS } from './welcomePillarIcons';
+import { WelcomeDoneStep, WelcomeScreensStep } from './WelcomeSteps';
 
 import { decorativeHidden } from '@/components/a11yHidden';
 import { NAV_ICON_SIZE, NAV_ICON_STROKE } from '@/components/drawer';
 import { CalloutBand } from '@/components/layout/CalloutBand';
 import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 import useResponsive from '@/design/useResponsive';
+import { ALL_SCREENS_ON, type ScreenFlag, type ScreenFlags } from '@/features/Depth/screens';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 interface PanelProps {
@@ -107,19 +109,24 @@ interface FooterProps {
   page: number;
   isLast: boolean;
   onNext: () => void;
-  onBegin: () => void;
+  onChooseScreens: () => void;
 }
 
-/** Page dots plus the contextual Next / Begin control. */
-const WelcomeFooter = ({ page, isLast, onNext, onBegin }: FooterProps): React.JSX.Element => (
+/** Page dots plus the contextual Next / Choose-your-screens control. */
+const WelcomeFooter = ({
+  page,
+  isLast,
+  onNext,
+  onChooseScreens,
+}: FooterProps): React.JSX.Element => (
   <View style={s.footer}>
     <PagerDots count={WELCOME_PANELS.length} active={page} />
     {isLast ? (
       <CalloutBand
-        label="Begin"
-        onPress={onBegin}
-        accessibilityLabel="Begin the journey"
-        testID="welcome-begin"
+        label="Choose your screens"
+        onPress={onChooseScreens}
+        accessibilityLabel="Choose your screens"
+        testID="welcome-choose-screens"
       />
     ) : (
       <Pressable
@@ -175,49 +182,90 @@ const useWelcomePager = (): Pager => {
   return { page, width, scrollRef, onScroll, goNext };
 };
 
+/** Where the reader is: the editorial panels, the screen chooser, or the closing step. */
+type WelcomeStage = 'panels' | 'screens' | 'done';
+
 export interface WelcomeScreenProps {
-  /** Persist the flag and dismiss the welcome; fired once by Begin or Skip. */
-  onComplete: () => void;
+  /**
+   * Persist the flag and dismiss the welcome; fired once. Begin hands over the
+   * chooser's six screen choices (#4017) for the gate to save; Skip hands over
+   * ``null``, which keeps the defaults and writes no choices.
+   */
+  onComplete: (_choices: ScreenFlags | null) => void;
 }
+
+/** The chooser's draft and the dismissal latched so a double tap completes once. */
+const useWelcomeFlow = (onComplete: WelcomeScreenProps['onComplete']) => {
+  const [stage, setStage] = useState<WelcomeStage>('panels');
+  const [choices, setChoices] = useState<ScreenFlags>(ALL_SCREENS_ON);
+  const dismissed = useRef(false);
+  const dismiss = useCallback(
+    (result: ScreenFlags | null) => {
+      if (dismissed.current) return;
+      dismissed.current = true;
+      onComplete(result);
+    },
+    [onComplete],
+  );
+  const choose = useCallback((flag: ScreenFlag, value: boolean) => {
+    setChoices((current) => ({ ...current, [flag]: value }));
+  }, []);
+  return { stage, setStage, choices, choose, dismiss };
+};
+
+/** The editorial panels and their pager footer. */
+const WelcomePanels = ({ onChooseScreens }: { onChooseScreens: () => void }): React.JSX.Element => {
+  const { page, width, scrollRef, onScroll, goNext } = useWelcomePager();
+  return (
+    <>
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={onScroll}
+        testID="welcome-pager"
+      >
+        {WELCOME_PANELS.map((panel, index) => (
+          <WelcomePanelView key={panel.title} panel={panel} index={index} width={width} />
+        ))}
+      </ScrollView>
+      <WelcomeFooter
+        page={page}
+        isLast={page === WELCOME_PANELS.length - 1}
+        onNext={goNext}
+        onChooseScreens={onChooseScreens}
+      />
+    </>
+  );
+};
 
 /**
  * The program welcome (#836): a swipeable editorial intro to the 36-week
- * journey. Paging works with or without animation (reduced-motion-safe), a
- * persistent Skip sits on every panel, and the final panel's Begin CTA lands
- * the user on the Journal home (the app shell's initial route). Begin and Skip
- * share one dismissal path, latched so a rapid double-tap persists only once.
+ * journey, then (#4017) a chooser for which of the six screens to keep and a
+ * closing step naming where in Settings to change them later. Paging works with
+ * or without animation (reduced-motion-safe). Skip sits on every panel and on
+ * the chooser and keeps the defaults; Begin on the closing step hands over the
+ * choices and lands the user on the first screen they kept. Both share one
+ * dismissal path, latched so a rapid double-tap persists only once.
  */
 export const WelcomeScreen = ({ onComplete }: WelcomeScreenProps): React.JSX.Element => {
-  const { page, width, scrollRef, onScroll, goNext } = useWelcomePager();
-  const dismissed = useRef(false);
-  const dismiss = useCallback(() => {
-    if (dismissed.current) return;
-    dismissed.current = true;
-    onComplete();
-  }, [onComplete]);
+  const { contentWidth: width } = useResponsive();
+  const { stage, setStage, choices, choose, dismiss } = useWelcomeFlow(onComplete);
 
   return (
     <SafeAreaView style={s.ground} testID="welcome-screen">
       <View style={[s.column, { width }]} testID="welcome-column">
-        <SkipButton onSkip={dismiss} />
-        <ScrollView
-          ref={scrollRef}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={onScroll}
-          testID="welcome-pager"
-        >
-          {WELCOME_PANELS.map((panel, index) => (
-            <WelcomePanelView key={panel.title} panel={panel} index={index} width={width} />
-          ))}
-        </ScrollView>
-        <WelcomeFooter
-          page={page}
-          isLast={page === WELCOME_PANELS.length - 1}
-          onNext={goNext}
-          onBegin={dismiss}
-        />
+        {stage === 'done' ? null : <SkipButton onSkip={() => dismiss(null)} />}
+        {stage === 'panels' ? <WelcomePanels onChooseScreens={() => setStage('screens')} /> : null}
+        {stage === 'screens' ? (
+          <WelcomeScreensStep
+            choices={choices}
+            onChange={choose}
+            onContinue={() => setStage('done')}
+          />
+        ) : null}
+        {stage === 'done' ? <WelcomeDoneStep onBegin={() => dismiss(choices)} /> : null}
       </View>
     </SafeAreaView>
   );
