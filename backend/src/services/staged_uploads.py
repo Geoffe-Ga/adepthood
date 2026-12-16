@@ -256,8 +256,31 @@ def _earns_receipt(settlement: StagedUploadSettlement) -> bool:
     return isinstance(settlement, VaultUploadStatus) and settlement not in UNSETTLED_VAULT_STATUSES
 
 
+async def _claimed(session: AsyncSession, pending: _Pending) -> bool:
+    """Delete the pending row; whether this worker's delete is the one that took it.
+
+    The delete is the claim: two workers polling the same row both reach here,
+    and only one delete finds the row.
+    """
+    taken = await session.execute(
+        delete(StagedUpload)
+        .where(col(StagedUpload.id) == pending.id)
+        .returning(col(StagedUpload.id))
+        .execution_options(synchronize_session=False)
+    )
+    return taken.scalar_one_or_none() is not None
+
+
 async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> None:
-    """Replace the pending row with the receipt it earned, or with nothing."""
+    """Replace the pending row with the receipt it earned, or with nothing.
+
+    The receipt is added only after this worker's delete took the row, in the
+    same transaction, so a row another worker already settled earns no second
+    receipt and is not logged settled twice.
+    """
+    if not await _claimed(session, pending):
+        await session.rollback()
+        return
     if _earns_receipt(ended.settlement):
         session.add(
             UploadReceipt(
@@ -271,7 +294,6 @@ async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> N
                 upload_run=pending.upload_run,
             )
         )
-    await session.execute(delete(StagedUpload).where(col(StagedUpload.id) == pending.id))
     await session.commit()
     _LOGGER.info(
         SETTLED_EVENT,

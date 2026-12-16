@@ -269,6 +269,37 @@ class TestTheImportRoute:
         assert len(creek.polls()) == polls
 
     @pytest.mark.asyncio
+    async def test_two_workers_settling_one_row_keep_one_receipt(
+        self, async_client: AsyncClient, creek: StagedCreek, db_session: AsyncSession
+    ) -> None:
+        """The pending row's delete is the claim: the worker that loses it writes nothing.
+
+        Worker B reads the pending row, then -- while it resolves the account's
+        vault -- worker A settles that same row. B goes on with the row it read,
+        and finds it already gone.
+        """
+        headers, user_id = await _signup(async_client)
+        await _import(async_client, headers)
+        creek.succeed(creek.only_job())
+        factory = vault_bulk_import_run.factory_for(db_session)
+
+        class _RacedResolver(_Resolver):
+            """Settle the whole tick as worker A the first time B resolves."""
+
+            raced = False
+
+            async def __call__(self, session: AsyncSession, user_id: int) -> CreekVaultClient:
+                if not self.raced:
+                    self.raced = True
+                    await settle_staged_uploads(factory, _Resolver(self.double))
+                return await super().__call__(session, user_id)
+
+        await settle_staged_uploads(factory, _RacedResolver(creek))
+
+        assert [r.vault_status for r in await _receipts(db_session, user_id)] == ["accepted"]
+        assert await _pending(db_session, user_id) == []
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("code", "receipt_status"),
         [
