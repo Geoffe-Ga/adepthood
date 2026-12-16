@@ -13,7 +13,11 @@ previous one read, wrapping to the oldest at the end of the table
 unreachable vault cannot starve the rows behind it until they are given up:
 
 * **Succeeded** with a document adepthood can name: the receipt a synchronous
-  upload would have written, ``accepted`` with the vault's ref.
+  upload would have written, ``accepted`` with the vault's ref. A document sent
+  on its own (no upload run) also earns the vault pass its synchronous twin
+  drives from the import route, which drove none while it was only staged: one
+  pass per account per tick, however many of its documents landed. A run's
+  document leaves the pass to the run's single press, as it always does.
 * **Failed**: the plain status its synchronous twin answers
   (:data:`~domain.vault_upload_staged.STAGED_UPLOAD_SETTLEMENT_BY_CODE`). A
   ``degraded`` or ``unsupported_source`` keeps its receipt, as it would have
@@ -38,11 +42,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
@@ -63,10 +68,13 @@ from domain.vault_upload_staged import (
 )
 from models.staged_upload import StagedUpload
 from models.upload_receipt import UNSETTLED_VAULT_STATUSES, UploadReceipt
+from services.account_egress_barrier import account_is_live, hold_account
 from services.corpus_import import DocumentImportResult, VaultImportResult
+from services.creek_vault_pipeline_scope import VaultPipelineTrigger
 from services.creek_vault_upload import UploadedDocument, upload_external_id
 from services.upload_receipts import batch_digest
 from services.vault_bulk_import_run import VaultClientResolver
+from services.vault_pass_start import drive_vault_pipeline
 from telemetry_safety import exception_type_name
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,6 +89,7 @@ STAGED_UPLOAD_SETTLE_BATCH: Final = 50
 
 SETTLED_EVENT: Final[str] = "staged_upload_settled"
 UNRESOLVED_EVENT: Final[str] = "staged_upload_set_aside_unresolved"
+PIPELINE_REFUSED_EVENT: Final[str] = "staged_upload_pipeline_refused_unordered"
 
 
 def record_staged_upload(
@@ -245,9 +254,17 @@ async def _resolve_or_raise(
         raise _UnresolvedError(exception_type_name(failure)) from failure
 
 
+@dataclass(frozen=True)
+class _Account:
+    """One account's vault this tick: the client, and the same client as a job reader."""
+
+    client: CreekVaultClient
+    reader: StagedUploadJobReader
+
+
 async def _reader_for(
     session: AsyncSession, resolve_client: VaultClientResolver, user_id: int
-) -> StagedUploadJobReader | None:
+) -> _Account | None:
     """The account's job reader, probed once, or ``None`` after an ids-only line.
 
     Contained per account, as the upload-run sweep's resolution is. The
@@ -265,7 +282,7 @@ async def _reader_for(
     if not isinstance(client, StagedUploadJobReader):
         return None
     await client.handshake()
-    return client
+    return _Account(client, client)
 
 
 async def _job(
@@ -299,11 +316,9 @@ async def _polled(reader: StagedUploadJobReader, pending: _Pending) -> _Settled 
     return _ended(job) if isinstance(job, VaultUploadJob) else job
 
 
-async def _settled(
-    reader: StagedUploadJobReader | None, pending: _Pending, tick: datetime
-) -> _Settled | None:
+async def _settled(account: _Account | None, pending: _Pending, tick: datetime) -> _Settled | None:
     """How the row ends this tick, or ``None`` to keep it for the next."""
-    ended = None if reader is None else await _polled(reader, pending)
+    ended = None if account is None else await _polled(account.reader, pending)
     if ended is None and tick - pending.created_at > STAGED_UPLOAD_GIVE_UP_AFTER:
         return _UNCONFIRMED
     return ended
@@ -329,8 +344,8 @@ async def _claimed(session: AsyncSession, pending: _Pending) -> bool:
     return taken.scalar_one_or_none() is not None
 
 
-async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> None:
-    """Replace the pending row with the receipt it earned, or with nothing.
+async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> bool:
+    """Replace the pending row with the receipt it earned, or with nothing; whether it did.
 
     The receipt is added only after this worker's delete took the row, in the
     same transaction, so a row another worker already settled earns no second
@@ -338,7 +353,7 @@ async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> N
     """
     if not await _claimed(session, pending):
         await session.rollback()
-        return
+        return False
     if _earns_receipt(ended.settlement):
         session.add(
             UploadReceipt(
@@ -361,6 +376,70 @@ async def _close(session: AsyncSession, pending: _Pending, ended: _Settled) -> N
             "settlement": ended.settlement.value,
         },
     )
+    return True
+
+
+def _lands_alone(pending: _Pending, ended: _Settled) -> bool:
+    """Whether a settlement is a document sent on its own that the vault kept.
+
+    The import route's own test for driving a pass inline: stored, and not part
+    of an upload run.
+    """
+    return pending.upload_run is None and ended.settlement is VaultUploadStatus.ACCEPTED
+
+
+async def _drive_pass(session: AsyncSession, account: _Account, user_id: int) -> None:
+    """Drive the vault pass a landed document earns, inside the account barrier.
+
+    Best-effort, as the import route's is: the receipts are already committed,
+    and :func:`~services.vault_pass_start.drive_vault_pipeline` hands the pass
+    to the durable tick and never raises. A gone account is left to its
+    erasure; a barrier that cannot order the dial refuses it.
+    """
+    try:
+        async with hold_account(session, user_id):
+            if await account_is_live(session, user_id):
+                await drive_vault_pipeline(
+                    session,
+                    account.client,
+                    user_id=user_id,
+                    trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
+                )
+    except HTTPException:
+        await session.rollback()
+        _LOGGER.warning(PIPELINE_REFUSED_EVENT, extra={"user_id": user_id})
+
+
+@dataclass
+class _Tick:
+    """One settle tick's state: each account's vault, and the accounts owed a pass."""
+
+    session: AsyncSession
+    resolve_client: VaultClientResolver
+    now: datetime
+    accounts: dict[int, _Account | None] = field(default_factory=dict)
+    landed: set[int] = field(default_factory=set)
+
+    async def account(self, user_id: int) -> _Account | None:
+        """The account's vault, resolved and probed once a tick."""
+        if user_id not in self.accounts:
+            self.accounts[user_id] = await _reader_for(self.session, self.resolve_client, user_id)
+        return self.accounts[user_id]
+
+    async def settle(self, pending: _Pending) -> None:
+        """Settle one row if its job ended, noting an account owed a pass."""
+        ended = await _settled(await self.account(pending.user_id), pending, self.now)
+        if ended is None or not await _close(self.session, pending, ended):
+            return
+        if _lands_alone(pending, ended):
+            self.landed.add(pending.user_id)
+
+    async def drive_passes(self) -> None:
+        """Drive one pass for each account a document landed alone for."""
+        for user_id in sorted(self.landed):
+            account = self.accounts[user_id]
+            if account is not None:
+                await _drive_pass(self.session, account, user_id)
 
 
 async def settle_staged_uploads(
@@ -372,18 +451,15 @@ async def settle_staged_uploads(
 ) -> None:
     """Poll one batch of pending staged uploads' jobs and settle those that ended.
 
-    Called on the recovery loop. One reader per account per tick. ``now`` is
-    the tick's clock, the wall clock unless one is injected; ``rotation`` is
-    where the batch resumes, the worker's own unless one is injected.
+    Called on the recovery loop. One reader per account per tick, and at most
+    one vault pass per account per tick, driven once the batch is settled.
+    ``now`` is the tick's clock, the wall clock unless one is injected;
+    ``rotation`` is where the batch resumes, the worker's own unless one is
+    injected.
     """
-    tick = datetime.now(UTC) if now is None else now
+    tick_clock = datetime.now(UTC) if now is None else now
     async with factory() as session:
-        readers: dict[int, StagedUploadJobReader | None] = {}
+        tick = _Tick(session, resolve_client, tick_clock)
         for pending in await _pending_rows(session, rotation):
-            if pending.user_id not in readers:
-                readers[pending.user_id] = await _reader_for(
-                    session, resolve_client, pending.user_id
-                )
-            ended = await _settled(readers[pending.user_id], pending, tick)
-            if ended is not None:
-                await _close(session, pending, ended)
+            await tick.settle(pending)
+        await tick.drive_passes()
