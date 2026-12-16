@@ -40,6 +40,7 @@ from domain.upload_source import (
     normalize_source_text,
     source_basename,
 )
+from domain.vault_upload_conflict import MAX_UPLOAD_FILENAME_LENGTH, UploadOnConflict
 from models.journal_entry import JournalClassification
 
 # The decoded-bytes ceiling for one document. Ten megabytes comfortably admits a
@@ -103,8 +104,9 @@ def decode_document(content_base64: str) -> bytes:
 
 
 # Longest filename accepted. Generous for real documents, and short enough that a
-# name cannot itself become a payload.
-MAX_FILENAME_LENGTH = 255
+# name cannot itself become a payload. The same bound a kept-both sibling name
+# is held to (#3869).
+MAX_FILENAME_LENGTH = MAX_UPLOAD_FILENAME_LENGTH
 
 # The two characters that turn a name into a path. Rejected rather than escaped,
 # because the name is what the vault reads an ingestor choice off -- a name whose
@@ -227,6 +229,19 @@ class UploadDocumentRequest(BaseModel):
         ),
     )
 
+    # What to do when a loose file's name already holds a different document
+    # (#3869). Absent behaves as ``replace``, so a client that predates the field
+    # is answered exactly as before.
+    on_conflict: UploadOnConflict | None = Field(
+        default=None,
+        description=(
+            "Loose files only: what to do when this filename already holds a different "
+            "document. ask stores nothing and answers name_conflict; replace replaces it; "
+            "keep_both stores this one beside it under the first free name "
+            "'{stem} ({n}){ext}', answered in stored_as. Absent means replace."
+        ),
+    )
+
     @field_validator("filename")
     @classmethod
     def _reject_unsafe_filename(cls, value: str) -> str:
@@ -288,6 +303,19 @@ class UploadDocumentRequest(BaseModel):
             message = "source_namespace and source_relative_path must be sent together"
             raise ValueError(message)
         _require_path_to_name_the_file(path, self.filename)
+        return self
+
+    @model_validator(mode="after")
+    def _keep_the_choice_to_a_loose_file(self) -> UploadDocumentRequest:
+        """Refuse ``on_conflict`` beside any folder field (#3869).
+
+        A folder file's identity is its path, and re-importing a folder updates
+        in place by design: there is no name conflict to choose on.
+        """
+        has_source = self.source_namespace is not None or self.source_relative_path is not None
+        if self.on_conflict is not None and has_source:
+            message = "on_conflict applies to a single file, not a folder import"
+            raise ValueError(message)
         return self
 
 
@@ -356,6 +384,14 @@ UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
             "Your Corpus is slow to answer right now, so we couldn't tell yet whether "
             "this document arrived. Give it a little while, then send the same file "
             "again — it updates in place rather than adding a second copy."
+        ),
+        # The upload asked not to replace, and its name holds a different
+        # document (#3869): nothing was stored and the first is untouched. A
+        # question rather than a failure, so it names both answers. Static, like
+        # every message here, so it quotes no filename.
+        VaultUploadStatus.NAME_CONFLICT: (
+            "A different document with this name is already in your Corpus. Nothing "
+            "was changed. Choose whether to replace it or keep both."
         ),
     }
 )

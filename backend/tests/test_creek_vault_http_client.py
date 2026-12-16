@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
-from typing import cast
+from typing import Final, cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -43,6 +43,7 @@ from domain.creek_vault import (
     CreekVaultRateLimitedError,
     CreekVaultUnavailableError,
     HandshakeResult,
+    UploadIfExists,
     VaultErrorCode,
     VaultIngestAction,
     VaultIngestRequest,
@@ -54,12 +55,14 @@ from domain.creek_vault import (
     VaultRelatedEddy,
     VaultRelatedPraxis,
     VaultTierCeiling,
+    VaultUploadRequest,
     VaultWheelAspect,
     VaultWheelBalance,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX, VALID_KINDS
 from domain.vault_journal_revision import CreekVaultStaleRevisionError
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_upload_conflict import CreekVaultDocumentExistsError
 from main import app, lifespan
 from scripts.creek_contract_drift import BUNDLE_ROOT
 from services import creek_vault_url_resolution
@@ -106,6 +109,7 @@ from services.creek_vault_telemetry import (
 )
 from services.creek_vault_write import VaultWriteStatus, store_and_classify
 from tests.creek_bundle_facts import CREEK_NOTE_KINDS
+from tests.creek_if_exists_vault import IfExistsCreek
 from tests.creek_revision_vault import RevisionedCreek
 
 _VAULT_URL = "https://vault.example.test"
@@ -3314,6 +3318,31 @@ async def _drive_ingest_superseded(
     await creek.aclose()
 
 
+#: A refusing upload of a document its id's held bytes differ from (#3869).
+_CONFLICTING_UPLOAD: Final = VaultUploadRequest(
+    external_id="adepthood-upload-0123456789abcdef0123456789abcdef",
+    filename="notes.md",
+    content_base64="bm90ZXM=",
+    tier=VaultTierCeiling.PERSONAL,
+    tier_ceiling=VaultTierCeiling.PERSONAL,
+    created_at=datetime(2026, 12, 10, tzinfo=UTC),
+    if_exists=UploadIfExists.REFUSE,
+)
+
+
+async def _drive_upload_name_conflict(
+    _http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive contract 0.57's ``document_exists``: the name holds a different document."""
+    creek = IfExistsCreek()
+    client = creek.client()
+    await client.handshake()
+    creek.staged[_CONFLICTING_UPLOAD.external_id] = b"a different document"
+    with pytest.raises(CreekVaultDocumentExistsError):
+        await client.upload(_CONFLICTING_UPLOAD)
+    await creek.aclose()
+
+
 async def _drive_reflect_escalated(
     http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3394,6 +3423,7 @@ _OUTCOME_DRIVERS: tuple[tuple[VaultTelemetryOutcome, CreekCapability, OutcomeDri
         _drive_reflect_key_rejected,
     ),
     (VaultTelemetryOutcome.SUPERSEDED, CreekCapability.JOURNAL, _drive_ingest_superseded),
+    (VaultTelemetryOutcome.NAME_CONFLICT, CreekCapability.UPLOAD, _drive_upload_name_conflict),
     (
         VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED,
         CreekCapability.CLASSIFY,

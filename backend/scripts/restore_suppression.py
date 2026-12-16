@@ -3,14 +3,18 @@ r"""Export deletion tombstones before a restore, and reapply them after (#3063).
 The operator half of :mod:`services.restore_suppression`. See DEPLOYMENT.md
 "Restoring, step by step" for where each command runs in the procedure.
 
-Usage, from ``backend/`` with ``DATABASE_URL`` pointing at the database::
+Usage: as the start commands of one restore job on Railway (DEPLOYMENT.md,
+"One-off maintenance job"; #3998), a temporary service from the backend's image
+that references the backend's ``DATABASE_URL`` (and, for ``reapply``, which
+reads journal pages through the models, ``JOURNAL_ENCRYPTION_KEYS``). The
+file lives on the job's own volume, because the restore replaces the database::
 
     # Against the LIVE database, before restoring anything:
-    PYTHONPATH=src python -m scripts.restore_suppression export --out tombstones.json
+    python -m scripts.restore_suppression export --out /run/adepthood-secrets/tombstones.json
 
     # Against the RESTORED database, before cutover:
-    PYTHONPATH=src python -m scripts.restore_suppression reapply \
-        --in tombstones.json --restore-id 2026-10-07-staging
+    python -m scripts.restore_suppression reapply \
+        --in /run/adepthood-secrets/tombstones.json --restore-id 2026-10-07-staging
 
 The tombstone file is content-free (ids, instants, a closed obligation state
 and an opaque vault fingerprint -- #3214) but it is still a
@@ -20,7 +24,8 @@ overwrites an existing file. Where it is kept is undecided (#3063 AC17).
 Exit codes:
     0 -- done.
     1 -- refused: a registry gap, an already-complete restore, an existing
-         output file, or a database error (reported by class name only).
+         output file, or a database error or failed connect (reported by
+         class name only).
     2 -- the input file is missing or is not a tombstone set; or a usage error.
 """
 
@@ -38,6 +43,7 @@ from typing import Final
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import async_session_factory
+from observability import configure_cli_logging
 from services.account_deletion import ErasurePolicyGapError
 from services.restore_suppression import (
     MalformedTombstoneError,
@@ -136,14 +142,16 @@ async def run(argv: Sequence[str] | None = None) -> int:
     except _REFUSALS as exc:
         _warn(f"refused: {type(exc).__name__}: {exc}")
         return EXIT_REFUSED
-    except SQLAlchemyError as exc:
-        # Class name only: a driver message can carry bind parameters.
+    except (SQLAlchemyError, OSError) as exc:
+        # Class name only: a driver message can carry bind parameters, and a
+        # failed connect (an ``OSError`` the driver does not wrap) names the host.
         _warn(f"database stop: {type(exc).__name__}")
         return EXIT_REFUSED
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Synchronous entry point."""
+    """Synchronous entry point; output is content-free before anything runs."""
+    configure_cli_logging()
     return asyncio.run(run(argv))
 
 

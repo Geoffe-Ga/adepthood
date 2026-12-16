@@ -46,6 +46,8 @@ from services.creek_vault_client import (
     LocalFallbackCreekVaultClient,
 )
 from services.creek_vault_pipeline import VaultPipelineTrigger, resume_vault_pipeline_runs
+from services.vault_pass_tick import tick_vault_passes
+from tests.support.tick_vault import recover_on_ticks
 
 _OWNER = 1
 _OWNER_PASSWORD_HASH = "not-a-real-hash"  # pragma: allowlist secret
@@ -169,12 +171,18 @@ async def _admitted_run(db_session: AsyncSession) -> int:
 
 
 async def _tick(
-    db_session: AsyncSession, run_id: int, client: CreekVaultPipelineClient
+    db_session: AsyncSession,
+    run_id: int,
+    client: CreekVaultPipelineClient,
+    *,
+    until_settled: bool = True,
 ) -> VaultPipelineRun:
-    """Run one recovery scan against ``client``, wait it out, and reread the row.
+    """Hand the run to the tick, advance it against ``client``, and reread the row.
 
-    Each scan resolves the client afresh, as the recovery loop does, so a
-    client built here has never heard the vault before this scan.
+    Every step resolves the client afresh, as the tick does, so a client built
+    here has never heard the vault before the first step. ``until_settled``
+    keeps ticking on a clock that jumps to each next check; otherwise exactly
+    one tick runs.
     """
 
     async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
@@ -182,8 +190,11 @@ async def _tick(
 
     assert db_session.bind is not None
     factory = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
-    await resume_vault_pipeline_runs(factory, _resolve)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    if until_settled:
+        await recover_on_ticks(factory, _resolve)
+    else:
+        await resume_vault_pipeline_runs(factory)
+        await tick_vault_passes(factory, _resolve, concurrency=1)
     db_session.expire_all()
     settled = await db_session.scalar(
         select(VaultPipelineRun).where(col(VaultPipelineRun.id) == run_id)
@@ -193,13 +204,16 @@ async def _tick(
 
 
 async def _tick_against(
-    db_session: AsyncSession, run_id: int, vault: _ScriptedVault
+    db_session: AsyncSession, run_id: int, vault: _ScriptedVault, *, until_settled: bool = True
 ) -> VaultPipelineRun:
-    """Run one recovery scan through a fresh HTTP client reaching ``vault``."""
+    """Advance the run through a fresh HTTP client reaching ``vault``."""
     http = httpx.AsyncClient(transport=httpx.MockTransport(vault))
     try:
         return await _tick(
-            db_session, run_id, HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
+            db_session,
+            run_id,
+            HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http),
+            until_settled=until_settled,
         )
     finally:
         await http.aclose()
@@ -288,7 +302,7 @@ async def test_a_resume_whose_first_handshake_goes_unheard_keeps_the_job_for_the
     run_id = await _admitted_run(db_session)
     silent = _ScriptedVault(handshakes=[unheard()], polls=[])
 
-    deferred = await _tick_against(db_session, run_id, silent)
+    deferred = await _tick_against(db_session, run_id, silent, until_settled=False)
 
     # Nothing but the probe was sent: no poll refused locally, no second pass.
     assert silent.paths == [_CAPABILITIES]

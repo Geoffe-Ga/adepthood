@@ -50,13 +50,19 @@ _VOCABULARY_WIDTH = 32
 _UPLOAD_RUN_WIDTH = 64
 
 
-#: Outcomes that are a wait rather than an answer, so no receipt is kept for them.
-#: A busy vault (#3770) kept nothing, and an unresponsive one (#3852) never
-#: answered. In both cases the client sends the same document again after the
-#: wait named. A receipt per wait would list one file several times, and the
-#: resend that lands is the one worth keeping.
+#: Outcomes that are not yet an answer, so no receipt is kept for them. A busy
+#: vault (#3770) kept nothing, and an unresponsive one (#3852) never answered:
+#: in both cases the client sends the same document again after the wait named.
+#: A name conflict (#3869) kept nothing either, and waits on the writer's
+#: choice; its receipt would also sit under the identity of the different
+#: document that still holds the name. A receipt per wait would list one file
+#: several times, and the resend that lands is the one worth keeping.
 UNSETTLED_VAULT_STATUSES: Final = frozenset(
-    {VaultUploadStatus.VAULT_BUSY, VaultUploadStatus.VAULT_UNRESPONSIVE}
+    {
+        VaultUploadStatus.VAULT_BUSY,
+        VaultUploadStatus.VAULT_UNRESPONSIVE,
+        VaultUploadStatus.NAME_CONFLICT,
+    }
 )
 
 #: Every status a receipt may carry, in the enum's order: each settled outcome,

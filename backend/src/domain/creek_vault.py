@@ -128,7 +128,10 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    The access-log read (`GET /v1/access-log`, Creek-Vault#2210/#2213, #3886)
 #    declares 0.54 to a vault listing it and 0.53 otherwise, only to a vault that
 #    advertises `access-log`; `tests/test_creek_contract_0_53_access_log.py`
-#    pins it.
+#    pins it. The bundle upload (`POST /v1/upload-bundles`, Creek-Vault#2309,
+#    #3884) declares 0.58 only to a vault that advertises `upload-bundle` and
+#    lists 0.58 (`UPLOAD_BUNDLE_SINCE_MINOR`); any other vault is sent nothing.
+#    `tests/test_creek_contract_0_58_upload_bundle.py` pins it.
 CONTRACT_VERSION = "0.22.0"
 
 
@@ -172,7 +175,9 @@ class CreekCapability(enum.StrEnum):
     operator-grant reasons from 0.54) is the vault's content-free, separately
     chained record of every call that reached it, which the app copies into
     its own append-only table and shows the writer as "Who has read your
-    Corpus" (#3886).
+    Corpus" (#3886). ``UPLOAD_BUNDLE`` (contract 0.58) is one ZIP of a
+    folder's small documents filed member by member, each exactly as a lone
+    ``UPLOAD`` of it would have been (#3884).
     """
 
     HANDSHAKE = "creek.handshake"
@@ -192,6 +197,7 @@ class CreekCapability(enum.StrEnum):
     EXPORT = "creek.export"
     PRAXIS = "creek.praxis"
     ACCESS_LOG = "creek.access_log"
+    UPLOAD_BUNDLE = "creek.upload_bundle"
 
 
 class VaultTierCeiling(enum.StrEnum):
@@ -950,6 +956,12 @@ class VaultUploadStatus(enum.StrEnum):
     the document. A starved vault answers nothing at all, and settling each
     document while sending the next at full pace is how the 2026-11-29
     incident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.
+
+    ``NAME_CONFLICT`` (#3869) is a question rather than an outcome: the upload
+    asked not to replace, and the name already holds a different document, so
+    nothing was stored and the writer chooses whether to replace it or keep
+    both. Nothing failed, so it is neither retried nor logged as a failure.
+    Last, after ``VAULT_UNRESPONSIVE``.
     """
 
     ACCEPTED = "accepted"
@@ -959,6 +971,21 @@ class VaultUploadStatus(enum.StrEnum):
     VAULT_BUSY = "vault_busy"
     UNSUPPORTED_SOURCE = "unsupported_source"
     VAULT_UNRESPONSIVE = "vault_unresponsive"
+    NAME_CONFLICT = "name_conflict"
+
+
+class UploadIfExists(enum.StrEnum):
+    """What an upload asks Creek to do when its id holds a different document (0.57).
+
+    Creek's published ``UploadIfExists``, member for member. ``REPLACE`` updates
+    the held document in place, as every upload did before 0.57; ``REFUSE``
+    answers ``409 document_exists`` and writes nothing. Identical bytes are
+    never a conflict under either. Sent only to a vault that lists 0.57, and
+    only when the uploader's choice needs it (#3869).
+    """
+
+    REPLACE = "replace"
+    REFUSE = "refuse"
 
 
 @dataclass(frozen=True)
@@ -991,6 +1018,8 @@ class VaultUploadRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
+    #: Creek 0.57's ``if_exists``; ``None`` sends today's request, without it.
+    if_exists: UploadIfExists | None = None
 
 
 @dataclass(frozen=True)

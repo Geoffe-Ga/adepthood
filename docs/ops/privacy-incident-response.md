@@ -30,7 +30,7 @@ targets below are `[OPERATOR]` until the owner sets them.
 | Severity | Meaning | Examples | First action | Target to safe state |
 |---|---|---|---|---|
 | SEV-1 | Journal content of identifiable users has reached, or is reaching, a party it must not reach | A content canary in a vendor or log sink. A leaked provider or vault credential in active use. Intimate content sent to a model | Flip the relevant suspension switch(es) in §2 now, before you investigate | [OPERATOR] |
-| SEV-2 | A control is broken, but there is no evidence that content has reached the wrong party | A guard bypassed in a release. A vendor policy change. A stuck account deletion | Flip the switch for the affected path, then investigate | [OPERATOR] |
+| SEV-2 | A control is broken, but there is no evidence that content has reached the wrong party | A guard bypassed in a release. A vendor policy change. A stuck account deletion. A shell or console session with no access-record entry ([platform-access.md](platform-access.md#5-break-glass)) | Flip the switch for the affected path, then investigate | [OPERATOR] |
 | SEV-3 | A weakness with no live exposure | A misconfigured, unused credential. A documentation overclaim | Fix it in the normal flow and record it | [OPERATOR] |
 
 When in doubt, treat the incident as the higher severity. Every switch only
@@ -42,6 +42,14 @@ user has written.
 These four controls are environment variables on the backend service. Set one
 in the platform's variables panel, then restart or redeploy the service. Each
 switch is read at call time, so a restart is all it takes.
+
+Setting a switch in the panel needs no shell or database console. Anything
+beyond the panel during an incident (a shell, a console, a manual query, or
+reading a secret) goes through the break-glass procedure in
+[platform-access.md](platform-access.md#5-break-glass), with reason
+`security_incident`, recorded before the session opens. In an outage the work
+need not wait for the record to merge, but it must not start before the entry
+exists.
 
 | Control | What it refuses | What keeps working |
 |---|---|---|
@@ -113,7 +121,10 @@ is being replaced. Then:
 - **Creek bearers.** The provisioning bearer and the handoff bearer are
   mounted files (`CREEK_PROVISIONING_AUTH_FILE`,
   `CREEK_PROVISIONING_HANDOFF_AUTH_FILE`), never environment values. Rotate
-  each at Creek, replace the mounted file, and restart. The single-owner vault
+  each at Creek, replace the mounted file, and restart. Replacing the file is
+  an SSH session into the service, so it is break-glass
+  ([platform-access.md](platform-access.md#5-break-glass)), reason
+  `security_incident`. The single-owner vault
   bearer is read from the environment. It is not yet in the `DEPLOYMENT.md`
   reference, so the owner must document it before it can be rehearsed.
 - **Journal encryption key (`JOURNAL_ENCRYPTION_KEYS`). ESCALATION, owner

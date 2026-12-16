@@ -86,7 +86,7 @@ import enum
 import hashlib
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Final, Protocol, runtime_checkable
 
@@ -100,6 +100,8 @@ from domain.creek_vault import (
     CreekVaultError,
     CreekVaultRateLimitedError,
     CreekVaultUnavailableError,
+    HandshakeResult,
+    UploadIfExists,
     VaultErrorCode,
     VaultSendSuspendedError,
     VaultTierCeiling,
@@ -110,6 +112,12 @@ from domain.creek_vault import (
     wire_ceiling_for,
 )
 from domain.upload_source import normalize_source_text
+from domain.vault_upload_conflict import (
+    CreekVaultDocumentExistsError,
+    UploadOnConflict,
+    keep_both_names,
+    refuses_existing_documents,
+)
 from services.creek_vault_client import HandshakeDegradeReason
 from services.creek_vault_telemetry import VaultCallDroppedError, VaultCallTimedOutError
 from services.upload_handshake_memo import UPLOAD_HANDSHAKE_MEMO
@@ -214,6 +222,8 @@ _UNNEGOTIABLE_CODES: frozenset[VaultErrorCode] = frozenset(
 # content, not metadata.
 _DEGRADED_EVENT = "creek vault upload degraded"
 _UPLOADED_EVENT = "creek vault upload stored"
+# A question for the writer rather than a failure (#3869), so its own INFO event.
+_NAME_CONFLICT_EVENT = "creek vault upload name conflict"
 
 
 @dataclass(frozen=True)
@@ -259,6 +269,11 @@ class UploadedDocument:
     ``content_base64`` is excluded from ``repr()`` for the same reason it is on
     :class:`~domain.creek_vault.VaultUploadRequest`: this object is the document,
     and a generated ``repr`` is what a traceback would otherwise render in full.
+
+    ``on_conflict`` is what the writer chose for a loose file whose name holds a
+    different document (#3869); ``REPLACE``, today's behaviour, unless they chose
+    otherwise. A folder document cannot carry another choice: its identity is
+    its path, and re-importing a folder updates in place by design.
     """
 
     owner_user_id: int
@@ -268,6 +283,17 @@ class UploadedDocument:
     created_at: datetime
     source: FolderSource | None = field(default=None, repr=False)
     run_id: str | None = None
+    on_conflict: UploadOnConflict = UploadOnConflict.REPLACE
+
+    def __post_init__(self) -> None:
+        """Refuse a folder document that carries a conflict choice.
+
+        Raises:
+            ValueError: ``source`` is set and ``on_conflict`` is not ``REPLACE``.
+        """
+        if self.source is not None and self.on_conflict is not UploadOnConflict.REPLACE:
+            message = "on_conflict applies to a loose file only"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True)
@@ -284,12 +310,16 @@ class VaultUploadOutcome:
     :attr:`VaultUploadStatus.VAULT_BUSY` and
     :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE`: how long to wait before
     sending the same document again.
+
+    ``stored_as`` is set only on an accepted ``keep_both`` upload that landed
+    under a sibling name (#3869): the filename it was stored under.
     """
 
     status: VaultUploadStatus
     vault_ref: str | None
     tags: tuple[str, ...]
     retry_after_seconds: int | None = None
+    stored_as: str | None = None
 
 
 # The four interned non-accepted outcomes are value-identical every time, so they are
@@ -304,6 +334,9 @@ _DEGRADED_OUTCOME = VaultUploadOutcome(status=VaultUploadStatus.DEGRADED, vault_
 _UNSUPPORTED_SOURCE_OUTCOME = VaultUploadOutcome(
     status=VaultUploadStatus.UNSUPPORTED_SOURCE, vault_ref=None, tags=()
 )
+_NAME_CONFLICT_OUTCOME = VaultUploadOutcome(
+    status=VaultUploadStatus.NAME_CONFLICT, vault_ref=None, tags=()
+)
 _UNRESPONSIVE_OUTCOME = VaultUploadOutcome(
     status=VaultUploadStatus.VAULT_UNRESPONSIVE,
     vault_ref=None,
@@ -312,9 +345,14 @@ _UNRESPONSIVE_OUTCOME = VaultUploadOutcome(
 )
 
 #: The statuses that keep a Seed run's probe: the vault was reachable, only
-#: occupied or slow, so the resend need not ask it again.
+#: occupied or slow, so the resend need not ask it again -- or it answered a
+#: name conflict, which is the vault working as asked (#3869).
 _PROBE_KEEPING_STATUSES: Final = frozenset(
-    {VaultUploadStatus.VAULT_BUSY, VaultUploadStatus.VAULT_UNRESPONSIVE}
+    {
+        VaultUploadStatus.VAULT_BUSY,
+        VaultUploadStatus.VAULT_UNRESPONSIVE,
+        VaultUploadStatus.NAME_CONFLICT,
+    }
 )
 
 
@@ -591,10 +629,15 @@ async def _try_upload(
     frame still holds the error that decides which.
 
     Each path logs its own reason on the way out, because this is where the
-    document is dropped and nothing downstream will hear of it again.
+    document is dropped and nothing downstream will hear of it again. A name
+    conflict (#3869) is no failure: the vault refused to replace a different
+    document, as asked, so it is logged at INFO and answered as a question.
     """
     try:
         result = await client.upload(request)
+    except CreekVaultDocumentExistsError:
+        _LOGGER.info(_NAME_CONFLICT_EVENT, extra=_log_extra(request, {}))
+        return _NAME_CONFLICT_OUTCOME
     except CreekVaultError as error:
         _log_degraded(request, _degrade_fields(error))
         return _failed_outcome_for(error)
@@ -662,10 +705,8 @@ def _probe_timed_out(client: CreekVaultClient) -> bool:
     )
 
 
-async def _vault_refusal(
-    client: CreekVaultClient, document: UploadedDocument
-) -> VaultUploadOutcome | None:
-    """Probe the vault and name what stops the upload, or ``None`` if nothing does.
+def _vault_refusal(client: CreekVaultClient) -> VaultUploadOutcome | None:
+    """Name what the probe found stops the upload, or ``None`` if nothing does.
 
     An unreachable vault and a vault that cannot take files are separated because
     they are separate problems with separate fixes, and the person holding the
@@ -676,17 +717,14 @@ async def _vault_refusal(
     other would put a user's document on the wire toward a surface that never
     claimed it.
 
-    A document sent as part of a Seed run reuses the run's handshake while it is
-    fresh rather than probing again (#3770, :mod:`services.upload_handshake_memo`).
+    The probe itself is :func:`store_upload`'s, so the handshake it returns can
+    also say what the vault offers a conflicting name (#3869).
 
     A probe that *timed out* is a vault that is there and too slow, not one that
     is absent (#3852), so it answers the wait rather than "connect or fix your
     vault". A refused connection, a 5xx, or a vault reporting itself down stays
     unavailable.
     """
-    await UPLOAD_HANDSHAKE_MEMO.prepare(
-        client, owner_user_id=document.owner_user_id, run_id=document.run_id
-    )
     if not client.is_available():
         if _probe_timed_out(client):
             return _UNRESPONSIVE_OUTCOME
@@ -734,6 +772,10 @@ async def store_upload(
        route refused to our version, lands on
        :attr:`VaultUploadStatus.CAPABILITY_UNSUPPORTED` alongside step 3. See
        :func:`_failed_outcome_for` for why those two are not the same sentence.
+    4a. How the upload is sent follows the writer's ``on_conflict`` choice for a
+       name that may hold a different document (#3869) -- see
+       :func:`_store_as_chosen`. A refused replacement answers
+       :attr:`VaultUploadStatus.NAME_CONFLICT`, with nothing stored.
     5. On a durable upload the call returns :attr:`VaultUploadStatus.ACCEPTED`
        with the fragment ref and whatever tags the vault's own pipeline assigned.
 
@@ -745,9 +787,21 @@ async def store_upload(
     if not _expressible_on_the_wire(tier_ceiling):
         _log_degraded(request, {"reason": UploadDegradeReason.CEILING_UNREPRESENTABLE.value})
         return _UNSUPPORTED_OUTCOME
-    refusal = await _vault_refusal(client, document)
+    # A document sent as part of a Seed run reuses the run's handshake while it
+    # is fresh rather than probing again (#3770, services.upload_handshake_memo).
+    handshake = await UPLOAD_HANDSHAKE_MEMO.prepare(
+        client, owner_user_id=document.owner_user_id, run_id=document.run_id
+    )
+    refusal = _vault_refusal(client)
     if refusal is not None:
         return refusal
+    return await _store_as_chosen(client, request, document, handshake)
+
+
+async def _store(
+    client: CreekVaultClient, request: VaultUploadRequest, document: UploadedDocument
+) -> VaultUploadOutcome:
+    """Send ``request`` once and answer the outcome it earned."""
     attempt = await _try_upload(client, request)
     if isinstance(attempt, VaultUploadOutcome):
         if attempt.status not in _PROBE_KEEPING_STATUSES:
@@ -758,3 +812,57 @@ async def store_upload(
     return VaultUploadOutcome(
         status=VaultUploadStatus.ACCEPTED, vault_ref=attempt.vault_ref, tags=attempt.tags
     )
+
+
+async def _store_as_chosen(
+    client: CreekVaultClient,
+    request: VaultUploadRequest,
+    document: UploadedDocument,
+    handshake: HandshakeResult,
+) -> VaultUploadOutcome:
+    """Upload as the writer chose for a name that may hold a different document (#3869).
+
+    ``REPLACE`` -- and an absent choice -- is today's request, byte for byte.
+    ``ASK`` and ``KEEP_BOTH`` need Creek 0.57's refusal to replace. A vault that
+    does not list 0.57 cannot say whether a name is taken: ``ASK`` is then sent
+    today's request and answered as today, and ``KEEP_BOTH`` stores nothing,
+    because storing it would replace the very document the writer chose to keep.
+    """
+    choice = document.on_conflict
+    if choice is UploadOnConflict.REPLACE:
+        return await _store(client, request, document)
+    if not refuses_existing_documents(handshake):
+        if choice is UploadOnConflict.KEEP_BOTH:
+            return _UNSUPPORTED_OUTCOME
+        return await _store(client, request, document)
+    refusing = replace(request, if_exists=UploadIfExists.REFUSE)
+    if choice is UploadOnConflict.ASK:
+        return await _store(client, refusing, document)
+    return await _keep_both(client, refusing, document)
+
+
+async def _keep_both(
+    client: CreekVaultClient, refusing: VaultUploadRequest, document: UploadedDocument
+) -> VaultUploadOutcome:
+    """Store beside a different document under the first free sibling name.
+
+    Each name is tried under its own ordinary loose identity, refusing to
+    replace, so it settles on the first name that is free (``created``) or
+    already holds these bytes (``unchanged``) -- which is why keeping the same
+    file twice lands on the same sibling and never makes a third copy. A
+    conflict tries the next name; any other outcome ends the search as it is.
+    The names exhausted answer ``name_conflict``, with nothing stored.
+    """
+    for filename in keep_both_names(document.filename):
+        attempt = replace(
+            refusing,
+            filename=filename,
+            external_id=upload_external_id(document.owner_user_id, filename),
+        )
+        outcome = await _store(client, attempt, document)
+        if outcome.status is VaultUploadStatus.NAME_CONFLICT:
+            continue
+        if outcome.status is VaultUploadStatus.ACCEPTED and filename != document.filename:
+            return replace(outcome, stored_as=filename)
+        return outcome
+    return _NAME_CONFLICT_OUTCOME

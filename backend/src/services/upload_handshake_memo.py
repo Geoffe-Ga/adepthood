@@ -115,19 +115,23 @@ class UploadHandshakeMemo:
 
     async def prepare(
         self, client: CreekVaultClient, *, owner_user_id: int, run_id: str | None
-    ) -> None:
-        """Leave ``client`` handshaken: from this run's probe if fresh, else by probing."""
+    ) -> HandshakeResult:
+        """Leave ``client`` handshaken, from this run's probe if fresh, else by probing.
+
+        Returns the handshake ``client`` now holds, so a caller can read what the
+        vault offers (#3869) without probing it a second time.
+        """
         if run_id is None or not isinstance(client, AdoptsHandshake):
-            await client.handshake()
-            return
+            return await client.handshake()
         key = (owner_user_id, client.base_url, run_id)
         remembered = self._fresh(key)
         if remembered is not None:
             client.adopt_handshake(remembered)
-            return
+            return remembered
         result = await client.handshake()
         if _worth_reusing(result):
             self._remember(key, result)
+        return result
 
     def clear(self) -> None:
         """Drop every remembered probe."""

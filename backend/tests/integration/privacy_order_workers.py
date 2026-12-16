@@ -64,6 +64,7 @@ from services.account_egress_barrier import (
     hold_account,
 )
 from services.creek_vault_pipeline import resume_vault_pipeline_runs
+from services.vault_pass_tick import tick_vault_passes
 from tests.vault_client_doubles import NoPipelineVaultDouble
 
 if TYPE_CHECKING:
@@ -466,10 +467,10 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
     async with _evidence(worker) as evidence, _worker_database(worker.url) as factory:
 
         async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
-            """Reached only by the worker holding the run's claim; hold it, then fail.
+            """Reached only by the worker whose tick claimed the run; hold it, then fail.
 
-            Since #3897 the pipeline sets such a run aside rather than letting
-            the failure escape, so this worker records RETURNED, not STOOD_DOWN.
+            Since #3897 a run whose client cannot be resolved is set aside rather
+            than letting the failure escape, so this worker records RETURNED.
             """
             await evidence.record(CLAIMED)
             await asyncio.sleep(hold_seconds)
@@ -478,7 +479,8 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
         await _started_together(start)
         await evidence.record(RESUME_STARTED)
         try:
-            await resume_vault_pipeline_runs(factory, _resolve)
+            await resume_vault_pipeline_runs(factory)
+            await tick_vault_passes(factory, _resolve)
         except StandDownError:
             await evidence.record(STOOD_DOWN)
         else:
@@ -486,5 +488,5 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
 
 
 def run_resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
-    """Resume every persisted pipeline run, as each worker does at boot."""
+    """Hand every persisted pipeline run to the tick and tick once, as each worker does."""
     asyncio.run(_resume(worker, start, hold_seconds))

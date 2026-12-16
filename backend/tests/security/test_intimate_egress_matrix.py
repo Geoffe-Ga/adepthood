@@ -112,6 +112,7 @@ from tests.support.egress_recorders import (
     record_provider_dials,
     recording_telemetry,
 )
+from tests.support.tick_vault import recover_on_ticks
 from tests.vault_client_doubles import RECORDED_VAULT, bind_every_account_to_a_recorded_vault
 
 if TYPE_CHECKING:
@@ -412,7 +413,7 @@ async def _seed_attempted_run(h: Harness) -> int:
 async def _restart(h: Harness) -> None:
     """Stop in-process work, then run what a fresh process runs before traffic.
 
-    The boot-time resume of durable pipeline runs (``main.lifespan``) and the
+    The recovery hand-off and vault pass tick over durable pipeline runs, and the
     recovery loop's withdrawal and retraction sweep, both against this vault.
     """
     await pipeline.close_vault_pipeline_tasks()
@@ -424,8 +425,7 @@ async def _restart(h: Harness) -> None:
     async def _destination(_session: AsyncSession, _user_id: int) -> str | None:
         return RECORDED_VAULT
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
     await resume_voice_draft_retractions(h.factory, _client, _destination)
 
 
@@ -483,6 +483,23 @@ async def _act_import(h: Harness, _entry_id: int) -> None:
     )
 
 
+async def _act_import_bundle(h: Harness, _entry_id: int) -> None:
+    """Send a folder's one-document ZIP to the vault as a bundle (#3884)."""
+    _ok(
+        await h.client.post(
+            "/corpus/import/bundle",
+            json={
+                "content_base64": _DOCUMENT_BASE64,
+                "classification": _PERSONAL,
+                "source_namespace": "field-notes",
+                "upload_run": uuid.uuid4().hex,
+                "members": ["field-notes.pdf"],
+            },
+            headers=h.headers,
+        )
+    )
+
+
 async def _act_consent(h: Harness, _entry_id: int) -> None:
     _ok(await h.consent(granted=True))
 
@@ -532,8 +549,7 @@ async def _act_resume(h: Harness, _entry_id: int) -> None:
     async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:
         return h.vault
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
 
 
 async def _act_bulk_complete(h: Harness, _entry_id: int) -> None:
@@ -705,6 +721,12 @@ ROWS: Final[tuple[Row, ...]] = (
     ),
     Row(("POST", "/corpus/import"), "", _act_import, {Recorder.VAULT: Expect.FIRES}),
     Row(
+        ("POST", "/corpus/import/bundle"),
+        "",
+        _act_import_bundle,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
         ("PUT", "/corpus/consent/{source}"),
         "",
         _act_consent,
@@ -757,7 +779,7 @@ ROWS: Final[tuple[Row, ...]] = (
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
-        "the boot-time resume of durable pipeline runs",
+        "the vault pass tick over durable pipeline runs",
         "",
         _act_resume,
         {Recorder.VAULT: Expect.FIRES},

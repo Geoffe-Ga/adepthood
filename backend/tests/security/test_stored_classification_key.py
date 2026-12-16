@@ -54,6 +54,7 @@ from services.creek_vault_relay import PROVIDER_HEADER, PROVIDER_KEY_HEADER, for
 from services.encryption_inventory import EncryptedColumn, raw_table
 from services.user_vault_config import clear_vault_config
 from services.vault_classification_key import retire_on_enrolment
+from tests.support.tick_vault import recover_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent.parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -429,8 +430,7 @@ async def test_restart_recovery_submits_queued_classification_with_the_stored_ke
         async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
             return client
 
-        await pipeline.resume_vault_pipeline_runs(factory, _resolve)
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await recover_on_ticks(factory, _resolve)
 
     assert vault.classification_keys() == [_WRITER_KEY]
 

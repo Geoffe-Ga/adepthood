@@ -71,12 +71,16 @@ class VaultImportResult:
     ``retry_after_seconds`` is the wait a ``vault_busy`` (#3770) or
     ``vault_unresponsive`` (#3852) answer names, and ``None`` for every other
     status.
+
+    ``stored_as`` is the sibling filename a ``keep_both`` upload landed under
+    when it differs from the one sent (#3869), and ``None`` otherwise.
     """
 
     status: VaultUploadStatus
     vault_ref: str | None
     tags: tuple[str, ...]
     retry_after_seconds: int | None = None
+    stored_as: str | None = None
 
     @property
     def stored(self) -> bool:
@@ -146,6 +150,7 @@ async def _to_vault(client: CreekVaultClient, document: UploadedDocument) -> Vau
         vault_ref=outcome.vault_ref,
         tags=outcome.tags,
         retry_after_seconds=outcome.retry_after_seconds,
+        stored_as=outcome.stored_as,
     )
 
 

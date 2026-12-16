@@ -36,11 +36,13 @@ successor stages continue.
 **Long work has a durable handle.** Contract 0.14 answers LLM classification and
 embedding preparation with a consumer-bound job id. The id is committed before
 polling, status failures retry with capped exponential backoff, and the
-recovery loop -- at startup and every tick after -- resumes every
-still-attempted row nobody is driving (#3864). Startup and normal continuations acquire an
-atomic, heartbeated run/account lease first, so exactly one worker polls and
-climbs a chain. A foreground request may admit classification for that owner,
-but never borrows its lease. A dead worker's timestamp expires under the same
+recovery loop -- at startup and every tick after -- hands every
+still-attempted row nobody is driving to the vault pass tick (#3864, #3879),
+which advances it one bounded step at a time from its ``next_check_at``. The
+tick and in-process continuations acquire an atomic, heartbeated run/account
+lease first, so exactly one worker polls or climbs a row at a time. A
+foreground request may admit classification for that owner, but never borrows
+its lease. A dead worker's timestamp expires under the same
 bounded recovery policy and makes the row recoverable. A timeout is
 therefore ambiguity, never proof that Creek failed. New admissions are also
 retried off-request, at most three times; exhausting them records ``ambiguous``
@@ -174,12 +176,6 @@ from services.creek_vault_pipeline_scope import (
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
-from services.creek_vault_pipeline_unheard import resume_waits_for_vault
-from services.creek_vault_pipeline_unresolved import (
-    RunClientUnresolvedError,
-    log_unresolved,
-    resolve_run_client,
-)
 from services.creek_vault_pipeline_yield import yield_when_ordering_fails
 from services.creek_vault_relay import has_forwarded_provider_key, keyless_context
 from services.vault_classification_key import (
@@ -328,8 +324,8 @@ _JOB_POLL_MAX_SECONDS = 5.0
 # one that reports queued/running forever must not own the user's in-process
 # continuation slot forever. The ceiling is the shared multi-hour one
 # (:data:`~services.creek_vault_pipeline_scope.LONG_JOB_POLL_CEILING_SECONDS`,
-# which says why); the cadence above stays at most five seconds throughout,
-# because those polls are the proxied traffic that keeps a managed vault up.
+# which says why); the cadence above stays under the keep-awake cap
+# (:data:`~services.creek_vault_pipeline_scope.KEEP_AWAKE_MAX_CHECK_SECONDS`).
 # Reaching it records ambiguity without admitting a duplicate.
 _JOB_RECONCILIATION_BUDGET_SECONDS = LONG_JOB_POLL_CEILING_SECONDS
 
@@ -1074,6 +1070,21 @@ async def _retry_once(
     than ``None``: it was answered, so it adds no doubt about what landed.
     """
     await _back_off(run, client, state)
+    return await _resubmit_once(session, client, run, stage, state)
+
+
+async def _resubmit_once(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    run: VaultPipelineRun,
+    stage: VaultPipelineStage,
+    state: _Reconciliation,
+) -> _RetryResult:
+    """Recheck and publish one admission under the account fence, without waiting first.
+
+    The back-off is the caller's: the in-process continuation sleeps it, and the
+    vault pass tick has already waited it out as the row's ``next_check_at``.
+    """
     async with _ordered_dial():
         await _refresh_owned_run(session, run)
         if run.outcome != VaultPipelineOutcome.ATTEMPTED.value:
@@ -1172,6 +1183,16 @@ async def _reconcile_existing_job(
     polled = await _poll_until_terminal(client, job)
     if polled is None:
         return await _finish_exhausted_run(session, run, replace(state, ambiguous=True))
+    return await _settle_polled_job(session, run, polled, state)
+
+
+async def _settle_polled_job(
+    session: AsyncSession,
+    run: VaultPipelineRun,
+    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob,
+    state: _Reconciliation,
+) -> VaultPipelineOutcome | _Reconciliation:
+    """Land a job's terminal answer, or retire its handle for the bounded retry."""
     spent = run.attempt_count >= _MAX_STAGE_ATTEMPTS
     if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
@@ -1735,99 +1756,23 @@ def _rungs_after(
     )
 
 
-async def _build_resume_continuation(
-    factory: async_sessionmaker[AsyncSession],
-    resolve_client: VaultClientResolver,
-    session: AsyncSession,
-    run: VaultPipelineRun,
-) -> _Continuation | None:
-    """Build one claimed continuation, releasing its resolver's transaction.
-
-    ``None`` sets the run back a tick: it holds a job the vault has not yet
-    answered a handshake about, and polling it now would be refused locally
-    and read as a lost job (#3900).
-    """
-    if run.id is None or run.trigger is None:
-        raise RuntimeError("claimed vault pipeline run has no durable identity")
-    stage = VaultPipelineStage(run.stage)
-    trigger = VaultPipelineTrigger(run.trigger)
-    client = await resolve_run_client(resolve_client, session, run_id=run.id, user_id=run.user_id)
-    await session.commit()
-    await client.handshake()
-    if resume_waits_for_vault(client, run_id=run.id, user_id=run.user_id, job_id=run.job_id):
-        return None
-    return _Continuation(
-        factory=factory,
-        client=client,
-        user_id=run.user_id,
-        trigger=trigger,
-        pending=_RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED),
-        stage=stage,
-        remaining=_rungs_after(stage, trigger),
-        resume_claim_id=run.resume_claim_id,
-    )
-
-
-async def _release_run_claim(
-    factory: async_sessionmaker[AsyncSession],
-    run: VaultPipelineRun,
-) -> None:
-    """Release ``run`` when it owns a startup claim."""
-    if run.resume_claim_id is not None:
-        await _release_resume_claim(factory, run.resume_claim_id)
-
-
-async def _resume_run(
-    factory: async_sessionmaker[AsyncSession],
-    resolve_client: VaultClientResolver,
-    session: AsyncSession,
-    run: VaultPipelineRun,
-) -> None:
-    """Schedule one valid persisted run using its original trigger scope."""
-    try:
-        continuation = await _build_resume_continuation(factory, resolve_client, session, run)
-        if continuation is None or not _schedule_continuation(continuation):
-            # Set back until the vault answers, or already driven by this
-            # process: either way a claim kept here would only hold the row
-            # away from the next taker until it went stale.
-            await _release_run_claim(factory, run)
-    except RunClientUnresolvedError as unresolved:
-        # Set aside, not released: the claim this scan stamped goes stale
-        # unbeaten, so the row comes back once per horizon, not every tick.
-        await session.rollback()
-        log_unresolved(unresolved)
-    except BaseException:
-        await session.rollback()
-        await _release_run_claim(factory, run)
-        raise
-
-
-async def _release_run_claims(
-    factory: async_sessionmaker[AsyncSession],
-    runs: list[VaultPipelineRun],
-) -> None:
-    """Release rows claimed in a batch but not yet scheduled."""
-    for run in runs:
-        await _release_run_claim(factory, run)
-
-
 async def resume_vault_pipeline_runs(
     factory: async_sessionmaker[AsyncSession],
-    resolve_client: VaultClientResolver,
     *,
     now: datetime | None = None,
     unowned_grace: timedelta = timedelta(0),
 ) -> None:
-    """Resume every persisted in-flight run nobody is driving any more.
+    """Hand every persisted in-flight run nobody is driving any more to the vault pass tick.
 
-    Run at process start and on the recovery loop's every tick (#3864), so a
-    chain whose task died while its process lived is taken back within one
-    interval of its claim going stale. A run whose vault client cannot be
-    resolved is set aside on its own (#3897) and the scan carries on with the
-    rest. ``unowned_grace`` is how long an
-    unclaimed row is left to the request that may still be driving it: the
-    loop passes :data:`VAULT_PIPELINE_UNOWNED_GRACE`; ``now`` is the scan's
-    clock, injectable so a test can step past a horizon without waiting it.
+    Run on the recovery loop's every tick (#3864), so a chain whose task died
+    while its process lived is taken back within one interval of its claim
+    going stale. Nothing is dialled here and no task is started (#3879): an
+    orphaned row is made due now, and the tick -- in whichever worker reaches
+    it first -- advances it one step at a time from there. ``unowned_grace`` is
+    how long an unclaimed row is left to the request that may still be driving
+    it: the loop passes :data:`VAULT_PIPELINE_UNOWNED_GRACE`; ``now`` is the
+    scan's clock, injectable so a test can step past a horizon without waiting
+    it.
     """
     async with factory() as session:
         await _materialize_orphaned_follow_ups(session)
@@ -1835,13 +1780,7 @@ async def resume_vault_pipeline_runs(
         window = pipeline_lease.ResumeWindow.at(
             datetime.now(UTC) if now is None else now, _RESUME_CLAIM_STALE_AFTER, unowned_grace
         )
-        runs = await pipeline_lease.claim_resumable_runs(session, window)
-        for index, run in enumerate(runs):
-            try:
-                await _resume_run(factory, resolve_client, session, run)
-            except BaseException:
-                await _release_run_claims(factory, runs[index + 1 :])
-                raise
+        await pipeline_lease.hand_orphans_to_tick(session, window)
 
 
 async def close_vault_pipeline_tasks() -> None:

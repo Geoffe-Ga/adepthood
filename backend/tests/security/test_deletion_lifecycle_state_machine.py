@@ -157,6 +157,7 @@ from tests.support.egress_recorders import (
     record_classifier_inputs,
     record_provider_dials,
 )
+from tests.support.tick_vault import recover_on_ticks
 
 if TYPE_CHECKING:
     from httpx import AsyncClient, Response
@@ -552,8 +553,7 @@ class Machine:
         self.begin(Rule.RESTART, _crash(crash_at))
         await pipeline.close_vault_pipeline_tasks()
         await _seed_attempted_runs(self)
-        await pipeline.resume_vault_pipeline_runs(self.factory, self._client)
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await recover_on_ticks(self.factory, self._client)
         self.clock += _RESTART_INTERVAL
         with self.trap.crashing_after(crash_at):
             killed = await _killed(

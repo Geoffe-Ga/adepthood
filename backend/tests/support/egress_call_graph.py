@@ -138,6 +138,7 @@ VAULT_EGRESS_METHODS: Final[frozenset[str]] = frozenset(
         "complete",
         "ingest",
         "upload",
+        "upload_bundle",
         "withdraw_journal_entry",
         "upsert_voice_draft",
         "delete_voice_draft",

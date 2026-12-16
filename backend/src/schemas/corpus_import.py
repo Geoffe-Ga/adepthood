@@ -150,6 +150,14 @@ class DocumentImportResponse(BaseModel):
             "idempotent, and the wait is 15."
         ),
     )
+    stored_as: str | None = Field(
+        default=None,
+        description=(
+            "For a vault destination answered with on_conflict keep_both: the filename the "
+            "document was stored under when that differs from the one sent, such as "
+            "'notes (2).md'. Null otherwise."
+        ),
+    )
     vault_pass_running: bool = Field(
         default=False,
         description=(

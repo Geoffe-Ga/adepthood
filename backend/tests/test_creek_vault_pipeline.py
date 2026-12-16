@@ -49,7 +49,7 @@ from domain.vault_model_only import CreekVaultClassifierRefusedError
 from models.user import User
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_client
+from services import creek_vault_client, vault_pass_tick
 from services import creek_vault_pipeline as pipeline
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services import creek_vault_pipeline_scope as pipeline_scope
@@ -87,6 +87,7 @@ from services.creek_vault_telemetry import (
     vault_outcome_counts,
 )
 from services.privacy_suspension import VAULT_SEND_SUSPEND_ENV_VAR
+from tests.support.tick_vault import recover_on_ticks
 
 _VAULT_URL = "https://vault.example.test"
 _API_KEY = "test-key"  # pragma: allowlist secret
@@ -926,8 +927,7 @@ async def test_a_resumed_unanswered_run_under_suspension_stays_ambiguous(
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(_test_session_factory(db_session), _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(_test_session_factory(db_session), _resolve)
     await http.aclose()
 
     assert _CLASSIFICATIONS_PATH not in recorder.paths
@@ -1450,8 +1450,7 @@ async def test_an_accepted_job_resumes_after_the_adepthood_process_restarts(
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(_test_session_factory(db_session), _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(_test_session_factory(db_session), _resolve)
     await http.aclose()
 
     assert _CLASSIFICATIONS_PATH not in recorder.paths
@@ -1464,12 +1463,36 @@ async def test_an_accepted_job_resumes_after_the_adepthood_process_restarts(
     assert all(row.resume_claim_id is None and row.resume_claimed_at is None for row in rows)
 
 
+def _record_steps(
+    monkeypatch: pytest.MonkeyPatch, hold: asyncio.Event | None = None
+) -> tuple[list[int], asyncio.Event]:
+    """Stand in for a tick's step, so which rows a tick claimed is all a scenario observes."""
+    stepped: list[int] = []
+    first_stepped = asyncio.Event()
+
+    async def _step(
+        _factory: async_sessionmaker[AsyncSession],
+        _resolve: object,
+        run: VaultPipelineRun,
+        _now: datetime,
+    ) -> None:
+        assert run.id is not None
+        stepped.append(run.id)
+        first_stepped.set()
+        if hold is not None:
+            await hold.wait()
+
+    monkeypatch.setattr(vault_pass_tick, "_advance_within_budget", _step)
+    return stepped, first_stepped
+
+
 @pytest.mark.asyncio
-async def test_two_startups_claim_a_persisted_run_only_once(
+async def test_two_workers_ticking_at_once_claim_a_persisted_run_only_once(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two worker processes must not both resume and retry-admit one run."""
+    """Two worker processes must not both advance and retry-admit one run."""
+    now = datetime.now(UTC)
     async with concurrent_session_factory() as session:
         session.add(
             VaultPipelineRun(
@@ -1481,47 +1504,31 @@ async def test_two_startups_claim_a_persisted_run_only_once(
                 fragments_seen=0,
                 fragments_touched=0,
                 fragments_lost=0,
+                next_check_at=now,
             )
         )
         await session.commit()
-
-    first_claimed = asyncio.Event()
     release_first = asyncio.Event()
-    claimed_ids: list[int] = []
-
-    async def _hold_claim(
-        _factory: async_sessionmaker[AsyncSession],
-        _resolve: object,
-        _session: AsyncSession,
-        run: VaultPipelineRun,
-    ) -> None:
-        assert run.id is not None
-        claimed_ids.append(run.id)
-        first_claimed.set()
-        await release_first.wait()
-
-    monkeypatch.setattr(pipeline, "_resume_run", _hold_claim)
+    stepped, first_stepped = _record_steps(monkeypatch, hold=release_first)
 
     first = asyncio.create_task(
-        pipeline.resume_vault_pipeline_runs(concurrent_session_factory, AsyncMock())
+        vault_pass_tick.tick_vault_passes(concurrent_session_factory, AsyncMock(), now=now)
     )
-    await asyncio.wait_for(first_claimed.wait(), _CONCURRENT_RACE_SETTLE_SECONDS)
-    second = asyncio.create_task(
-        pipeline.resume_vault_pipeline_runs(concurrent_session_factory, AsyncMock())
-    )
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(first_stepped.wait(), _CONCURRENT_RACE_SETTLE_SECONDS)
+    await vault_pass_tick.tick_vault_passes(concurrent_session_factory, AsyncMock(), now=now)
     release_first.set()
-    await asyncio.gather(first, second)
+    await first
 
-    assert len(claimed_ids) == 1
+    assert len(stepped) == 1
 
 
 @pytest.mark.asyncio
-async def test_a_lost_claim_race_continues_to_the_next_resumable_row(
+async def test_a_lost_claim_race_continues_to_the_next_due_row(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Losing the oldest row to a peer is not the same as an empty queue."""
+    now = datetime.now(UTC)
     async with concurrent_session_factory() as session:
         for stage in (VaultPipelineStage.CLASSIFY, VaultPipelineStage.EMBEDDINGS):
             session.add(
@@ -1534,44 +1541,36 @@ async def test_a_lost_claim_race_continues_to_the_next_resumable_row(
                     fragments_seen=0,
                     fragments_touched=0,
                     fragments_lost=0,
+                    next_check_at=now,
                 )
             )
         await session.commit()
 
-    original_claim_one = pipeline_lease.claim_one_resumable_run
+    original_claim_one = pipeline_lease.claim_one_due_run
     lose_oldest_once = True
 
     async def _lose_once(
-        session: AsyncSession, window: pipeline_lease.ResumeWindow
+        session: AsyncSession, window: pipeline_lease.DueWindow, hold_until: datetime
     ) -> VaultPipelineRun | None:
         nonlocal lose_oldest_once
         if lose_oldest_once:
             lose_oldest_once = False
             return None
-        return await original_claim_one(session, window)
+        return await original_claim_one(session, window, hold_until)
 
-    resumed: list[int] = []
+    monkeypatch.setattr(pipeline_lease, "claim_one_due_run", _lose_once)
+    stepped, _first = _record_steps(monkeypatch)
 
-    async def _record_claim(
-        _factory: async_sessionmaker[AsyncSession],
-        _resolve: object,
-        _session: AsyncSession,
-        run: VaultPipelineRun,
-    ) -> None:
-        assert run.id is not None
-        resumed.append(run.id)
+    await vault_pass_tick.tick_vault_passes(
+        concurrent_session_factory, AsyncMock(), now=now, concurrency=1
+    )
 
-    monkeypatch.setattr(pipeline_lease, "claim_one_resumable_run", _lose_once)
-    monkeypatch.setattr(pipeline, "_resume_run", _record_claim)
-
-    await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, AsyncMock())
-
-    assert len(resumed) == 2
-    assert len(set(resumed)) == 2
+    assert len(stepped) == 2
+    assert len(set(stepped)) == 2
 
 
 @pytest.mark.asyncio
-async def test_a_stale_startup_claim_is_recoverable(
+async def test_a_stale_claim_is_handed_back_to_the_tick(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1593,23 +1592,13 @@ async def test_a_stale_startup_claim_is_recoverable(
             )
         )
         await session.commit()
+    stepped, _first = _record_steps(monkeypatch)
+    now = datetime.now(UTC)
 
-    resumed: list[int] = []
+    await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, now=now)
+    await vault_pass_tick.tick_vault_passes(concurrent_session_factory, AsyncMock(), now=now)
 
-    async def _record_claim(
-        _factory: async_sessionmaker[AsyncSession],
-        _resolve: object,
-        _session: AsyncSession,
-        run: VaultPipelineRun,
-    ) -> None:
-        assert run.id is not None
-        resumed.append(run.id)
-
-    monkeypatch.setattr(pipeline, "_resume_run", _record_claim)
-
-    await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, AsyncMock())
-
-    assert len(resumed) == 1
+    assert len(stepped) == 1
 
 
 @pytest.mark.asyncio
@@ -2037,8 +2026,7 @@ async def test_a_joined_write_follow_up_survives_process_restart(
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(_test_session_factory(db_session), _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(_test_session_factory(db_session), _resolve)
     await http.aclose()
 
     assert recorder.classification_submissions == 1
@@ -2099,8 +2087,7 @@ async def test_a_weaker_joined_follow_up_preserves_import_scope_after_restart(
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(_test_session_factory(db_session), _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(_test_session_factory(db_session), _resolve)
     await http.aclose()
 
     assert recorder.classification_submissions == 1
@@ -2147,8 +2134,7 @@ async def test_an_orphaned_follow_up_intent_is_materialized_after_restart(
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(_test_session_factory(db_session), _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(_test_session_factory(db_session), _resolve)
     await http.aclose()
 
     rows = await _rows(db_session)
@@ -2227,8 +2213,7 @@ async def test_a_joined_follow_up_survives_lost_status_and_background_cancellati
         assert user_id == _OWNER
         return client
 
-    await pipeline.resume_vault_pipeline_runs(concurrent_session_factory, _resolve)
-    await _wait_for_background_pipeline()
+    await recover_on_ticks(concurrent_session_factory, _resolve)
     await http.aclose()
 
     assert recorder.classification_submissions == 2

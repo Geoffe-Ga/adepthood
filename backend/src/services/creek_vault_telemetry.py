@@ -67,6 +67,7 @@ from domain.creek_vault import (
 )
 from domain.vault_journal_revision import CreekVaultStaleRevisionError
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_upload_conflict import CreekVaultDocumentExistsError
 from observability import SUPPRESS_TRACE_CORRELATION
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,7 +99,10 @@ class VaultTelemetryOutcome(enum.StrEnum):
     replace, which no restore, retry or pin change on either side can cure.
     ``SUPERSEDED`` is a journal write Creek 0.52 refused ``stale_revision``
     because a later write or a withdrawal of the entry came first (#3917): the
-    ordering doing its job, logged at INFO.
+    ordering doing its job, logged at INFO. ``NAME_CONFLICT`` is an upload Creek
+    0.57 refused ``document_exists`` because it asked not to replace a different
+    document held under its name (#3869): a question for the writer, not a
+    fault, and logged at INFO too.
 
     ``FALLBACK_NOT_OWNER`` is the twelfth, and it sits next to
     ``FALLBACK_UNCONFIGURED`` because it is the other half of the same sentence
@@ -132,6 +136,7 @@ class VaultTelemetryOutcome(enum.StrEnum):
     ESCALATED = "vault_escalated"
     KEY_REJECTED = "vault_key_rejected"
     SUPERSEDED = "vault_superseded"
+    NAME_CONFLICT = "vault_name_conflict"
 
 
 class VaultCallTimedOutError(CreekVaultUnavailableError):
@@ -202,6 +207,7 @@ _OUTCOME_BY_ERROR_TYPE: tuple[tuple[type[BaseException], VaultTelemetryOutcome],
     (CreekVaultAuthError, VaultTelemetryOutcome.AUTH_FAILED),
     (CreekVaultRequestKeyRejectedError, VaultTelemetryOutcome.KEY_REJECTED),
     (CreekVaultStaleRevisionError, VaultTelemetryOutcome.SUPERSEDED),
+    (CreekVaultDocumentExistsError, VaultTelemetryOutcome.NAME_CONFLICT),
     (CreekVaultPayloadError, VaultTelemetryOutcome.SCHEMA_FAILURE),
     (CreekCapabilityUnsupportedError, VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED),
 )
@@ -242,6 +248,8 @@ _SEVERITY_BY_OUTCOME: Mapping[VaultTelemetryOutcome, int] = {
     VaultTelemetryOutcome.SUCCESS: logging.INFO,
     # A journal write a later revision superseded (#3917): the ordering working.
     VaultTelemetryOutcome.SUPERSEDED: logging.INFO,
+    # An upload that asked not to replace a different document (#3869): a question.
+    VaultTelemetryOutcome.NAME_CONFLICT: logging.INFO,
     VaultTelemetryOutcome.ESCALATED: logging.DEBUG,
 }
 

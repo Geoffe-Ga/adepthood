@@ -32,6 +32,10 @@
  * vault that never answered as many times as it will (#3852), or has stopped
  * for now because the vault did not catch up. Nobody can say whether it
  * arrived, and it can go again: the same file updates in place.
+ *
+ * `name_conflict` is the vault declining to replace a different document that
+ * holds the same name (#3869): nothing was stored. Only an upload that asked
+ * not to replace is answered so, and this run does not ask yet (#3992).
  */
 export type VaultSeedStatus =
   | 'ingested'
@@ -40,7 +44,8 @@ export type VaultSeedStatus =
   | 'degraded'
   | 'vault_busy'
   | 'unsupported_source'
-  | 'vault_unresponsive';
+  | 'vault_unresponsive'
+  | 'name_conflict';
 
 /**
  * The outcomes answered when no vault took the document.
