@@ -7,7 +7,10 @@ pending row exists exactly when that answer does. No receipt is written then:
 a staged document has not landed, and only its job can say it did.
 
 :func:`settle_staged_uploads`, on the recovery loop, polls the job of each
-pending row, oldest first and a bounded batch a tick:
+pending row, a bounded batch a tick. Each tick resumes after the last row the
+previous one read, wrapping to the oldest at the end of the table
+(:class:`StagedUploadRotation`), so a batch of rows stuck behind a busy or
+unreachable vault cannot starve the rows behind it until they are given up:
 
 * **Succeeded** with a document adepthood can name: the receipt a synchronous
   upload would have written, ``accepted`` with the vault's ref.
@@ -40,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import delete
+from sqlalchemy import ColumnElement, and_, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
@@ -73,7 +76,7 @@ _LOGGER = logging.getLogger(__name__)
 #: lets go, and its longest pass runs minutes, so a job a day old is lost.
 STAGED_UPLOAD_GIVE_UP_AFTER: Final = timedelta(days=1)
 
-#: How many pending rows one tick polls, oldest first.
+#: How many pending rows one tick polls, resuming where the last tick stopped.
 STAGED_UPLOAD_SETTLE_BATCH: Final = 50
 
 SETTLED_EVENT: Final[str] = "staged_upload_settled"
@@ -137,35 +140,81 @@ def _aware(instant: datetime) -> datetime:
     return instant if instant.tzinfo is not None else instant.replace(tzinfo=UTC)
 
 
-async def _pending_rows(session: AsyncSession) -> list[_Pending]:
-    """The oldest pending rows, at most one batch of them."""
-    rows: Sequence[StagedUpload] = (
-        (
-            await session.execute(
-                select(StagedUpload)
-                .order_by(col(StagedUpload.created_at), col(StagedUpload.id))
-                .limit(STAGED_UPLOAD_SETTLE_BATCH)
-            )
-        )
-        .scalars()
-        .all()
+class StagedUploadRotation:
+    """Where this worker's last tick stopped reading the pending rows.
+
+    A keyset position, ``(created_at, id)``, in the order the rows are read.
+    Held in memory by the worker -- no column records it, so no migration --
+    which makes the rotation best-effort per worker: a restart starts again at
+    the oldest row, and two workers rotate independently. Neither costs
+    correctness: any worker may settle any row, and the pending row's delete is
+    the claim that decides which one writes its receipt.
+    """
+
+    def __init__(self) -> None:
+        """Start at the oldest row."""
+        self.after: tuple[datetime, int] | None = None
+
+
+#: The worker's own rotation, used whenever a caller does not pass one.
+_ROTATION: Final = StagedUploadRotation()
+
+
+def _past(position: tuple[datetime, int]) -> ColumnElement[bool]:
+    """Rows after ``position`` in read order."""
+    created_at, row_id = position
+    return or_(
+        col(StagedUpload.created_at) > created_at,
+        and_(col(StagedUpload.created_at) == created_at, col(StagedUpload.id) > row_id),
     )
+
+
+async def _page(
+    session: AsyncSession, where: ColumnElement[bool] | None, limit: int
+) -> list[StagedUpload]:
+    """Up to ``limit`` pending rows in read order, from those ``where`` admits."""
+    query = select(StagedUpload).order_by(col(StagedUpload.created_at), col(StagedUpload.id))
+    if where is not None:
+        query = query.where(where)
+    rows: Sequence[StagedUpload] = (await session.execute(query.limit(limit))).scalars().all()
+    return list(rows)
+
+
+def _snapshot(row: StagedUpload) -> _Pending | None:
+    """The row read out of the session; ``None`` for one never flushed."""
+    if row.id is None:
+        return None
+    return _Pending(
+        id=row.id,
+        user_id=row.user_id,
+        filename=row.filename,
+        batch=row.batch,
+        external_id=row.external_id,
+        upload_run=row.upload_run,
+        job_id=UUID(row.job_id),
+        created_at=_aware(row.created_at),
+    )
+
+
+async def _pending_rows(session: AsyncSession, rotation: StagedUploadRotation) -> list[_Pending]:
+    """One batch of pending rows, resuming after where the last tick stopped.
+
+    The rows after the rotation's position come first; when they do not fill a
+    batch, the batch wraps to the oldest rows. A table smaller than a batch is
+    read whole every tick, as before.
+    """
+    batch = STAGED_UPLOAD_SETTLE_BATCH
+    position = rotation.after
+    rows = await _page(session, None if position is None else _past(position), batch)
+    if position is not None and len(rows) < batch:
+        rows += await _page(session, ~_past(position), batch - len(rows))
+    if rows and rows[-1].id is not None:
+        # The position is kept as the database handed it back, so it compares
+        # exactly against the stored column on the next tick.
+        rotation.after = (rows[-1].created_at, rows[-1].id)
     # Released before any vault is dialled: no connection is held across a call.
     await session.commit()
-    return [
-        _Pending(
-            id=row.id,
-            user_id=row.user_id,
-            filename=row.filename,
-            batch=row.batch,
-            external_id=row.external_id,
-            upload_run=row.upload_run,
-            job_id=UUID(row.job_id),
-            created_at=_aware(row.created_at),
-        )
-        for row in rows
-        if row.id is not None
-    ]
+    return [pending for pending in map(_snapshot, rows) if pending is not None]
 
 
 class _UnresolvedError(Exception):
@@ -310,16 +359,18 @@ async def settle_staged_uploads(
     resolve_client: VaultClientResolver,
     *,
     now: datetime | None = None,
+    rotation: StagedUploadRotation | None = None,
 ) -> None:
-    """Poll each pending staged upload's job and settle those that ended.
+    """Poll one batch of pending staged uploads' jobs and settle those that ended.
 
     Called on the recovery loop. One reader per account per tick. ``now`` is
-    the tick's clock, the wall clock unless one is injected.
+    the tick's clock, the wall clock unless one is injected; ``rotation`` is
+    where the batch resumes, the worker's own unless one is injected.
     """
     tick = datetime.now(UTC) if now is None else now
     async with factory() as session:
         readers: dict[int, StagedUploadJobReader | None] = {}
-        for pending in await _pending_rows(session):
+        for pending in await _pending_rows(session, _ROTATION if rotation is None else rotation):
             if pending.user_id not in readers:
                 readers[pending.user_id] = await _reader_for(
                     session, resolve_client, pending.user_id

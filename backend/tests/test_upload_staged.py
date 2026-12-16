@@ -44,10 +44,14 @@ from main import app
 from models.staged_upload import StagedUpload
 from models.upload_receipt import UNSETTLED_VAULT_STATUSES, UploadReceipt
 from schemas.journal_upload import UPLOAD_MESSAGES
-from services import vault_bulk_import_run
+from services import staged_uploads, vault_bulk_import_run
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_upload import UploadedDocument, store_upload, upload_external_id
-from services.staged_uploads import STAGED_UPLOAD_GIVE_UP_AFTER, settle_staged_uploads
+from services.staged_uploads import (
+    STAGED_UPLOAD_GIVE_UP_AFTER,
+    StagedUploadRotation,
+    settle_staged_uploads,
+)
 from tests.creek_staged_upload_vault import StagedCreek, capabilities, fragment_id_for
 
 _IMPORT_PATH: Final = "/corpus/import"
@@ -172,9 +176,11 @@ async def _signup(client: AsyncClient) -> tuple[dict[str, str], int]:
     return {"Authorization": f"Bearer {body['token']}"}, int(body["user_id"])
 
 
-async def _import(client: AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
-    """POST one loose ``notes.md`` and return the 202 body."""
-    body = {"filename": _NOTES, "content_base64": _b64(_CONTENT), "classification": "personal"}
+async def _import(
+    client: AsyncClient, headers: dict[str, str], *, filename: str = _NOTES
+) -> dict[str, Any]:
+    """POST one loose document (``notes.md`` by default) and return the 202 body."""
+    body = {"filename": filename, "content_base64": _b64(_CONTENT), "classification": "personal"}
     response = await client.post(_IMPORT_PATH, json=body, headers=headers)
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
     answer: dict[str, Any] = response.json()
@@ -219,7 +225,9 @@ async def _pending(db_session: AsyncSession, user_id: int) -> list[StagedUpload]
     """The account's pending staged uploads."""
     db_session.expire_all()
     rows = await db_session.execute(
-        select(StagedUpload).where(col(StagedUpload.user_id) == user_id)
+        select(StagedUpload)
+        .where(col(StagedUpload.user_id) == user_id)
+        .order_by(col(StagedUpload.created_at), col(StagedUpload.id))
     )
     return list(rows.scalars().all())
 
@@ -267,6 +275,37 @@ class TestTheImportRoute:
         polls = len(creek.polls())
         await _settle(db_session, creek)
         assert len(creek.polls()) == polls
+
+    @pytest.mark.asyncio
+    async def test_rows_stuck_ahead_of_a_batch_do_not_starve_a_newer_one(
+        self,
+        async_client: AsyncClient,
+        creek: StagedCreek,
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Each tick resumes after the last row it read, so a newer row gets its turn.
+
+        More rows than one batch stay queued (a vault still busy); the newest
+        one's job has landed. Polling the oldest batch every tick would never
+        reach it before the give-up horizon.
+        """
+        batch = 3
+        stuck = batch + 1
+        monkeypatch.setattr(staged_uploads, "STAGED_UPLOAD_SETTLE_BATCH", batch)
+        headers, user_id = await _signup(async_client)
+        for index in range(stuck + 1):
+            await _import(async_client, headers, filename=f"note-{index}.md")
+        newest = (await _pending(db_session, user_id))[-1]
+        creek.succeed(newest.job_id)
+        factory = vault_bulk_import_run.factory_for(db_session)
+        rotation = StagedUploadRotation()
+
+        for _ in range(-(-(stuck + 1) // batch)):
+            await settle_staged_uploads(factory, _Resolver(creek), rotation=rotation)
+
+        assert [r.filename for r in await _receipts(db_session, user_id)] == [newest.filename]
+        assert len(await _pending(db_session, user_id)) == stuck
 
     @pytest.mark.asyncio
     async def test_two_workers_settling_one_row_keep_one_receipt(
