@@ -29,6 +29,7 @@ import {
   DEPTHS_SECTION_TITLE,
   LAST_SCREEN_EXPLANATION,
   SCREEN_GROUPS,
+  SCREENS_SETTINGS_NOTE,
 } from '@/features/Depth/screens';
 
 beforeEach(() => {
@@ -137,12 +138,26 @@ describe('WelcomeScreen — the screen chooser (#4017)', () => {
     expect(utils.getByText(LAST_SCREEN_EXPLANATION)).toBeTruthy();
   });
 
+  it('Skip shows where in Settings the screens live before it closes', () => {
+    const { getByTestId, queryByTestId, onComplete } = setup();
+
+    fireEvent.press(getByTestId('welcome-skip'));
+
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(getByTestId('welcome-done-step')).toBeTruthy();
+    expect(getByTestId('welcome-screens-settings-note').props.children).toBe(SCREENS_SETTINGS_NOTE);
+    expect(SCREENS_SETTINGS_NOTE).toContain(`Settings › ${DEPTHS_SECTION_TITLE}`);
+    expect(queryByTestId('welcome-skip')).toBeNull();
+  });
+
   it('Skip on the chooser keeps the defaults and writes no choices', () => {
     const utils = setup();
     openChooser(utils);
 
     fireEvent(utils.getByTestId('welcome-screens-toggle-journal'), 'valueChange', false);
     fireEvent.press(utils.getByTestId('welcome-skip'));
+    expect(utils.onComplete).not.toHaveBeenCalled();
+    fireEvent.press(utils.getByTestId('welcome-begin'));
 
     expect(utils.onComplete).toHaveBeenCalledTimes(1);
     expect(utils.onComplete).toHaveBeenCalledWith(null);
@@ -152,7 +167,8 @@ describe('WelcomeScreen — the screen chooser (#4017)', () => {
     const { getByTestId, onComplete } = setup();
 
     fireEvent.press(getByTestId('welcome-skip'));
-    fireEvent.press(getByTestId('welcome-skip'));
+    fireEvent.press(getByTestId('welcome-begin'));
+    fireEvent.press(getByTestId('welcome-begin'));
 
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onComplete).toHaveBeenCalledWith(null);

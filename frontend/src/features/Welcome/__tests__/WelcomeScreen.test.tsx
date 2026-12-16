@@ -94,9 +94,11 @@ describe('WelcomeScreen', () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
-  it('Skip completes (sets flag)', () => {
+  it('Skip completes (sets flag) from the closing step', () => {
     const { getByTestId, onComplete } = setup();
     fireEvent.press(getByTestId('welcome-skip'));
+    expect(onComplete).not.toHaveBeenCalled();
+    fireEvent.press(getByTestId('welcome-begin'));
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -115,9 +117,10 @@ describe('WelcomeScreen', () => {
 
   it('persists once when Skip is double-tapped rapidly', () => {
     const { getByTestId, onComplete } = setup();
-    const skip = getByTestId('welcome-skip');
-    fireEvent.press(skip);
-    fireEvent.press(skip);
+    fireEvent.press(getByTestId('welcome-skip'));
+    const begin = getByTestId('welcome-begin');
+    fireEvent.press(begin);
+    fireEvent.press(begin);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -197,6 +200,7 @@ describe('WelcomeScreen — onboarding privacy note (issue #897)', () => {
   it('Skip still fires onComplete after privacy note added', () => {
     const { getByTestId, onComplete } = setup();
     fireEvent.press(getByTestId('welcome-skip'));
+    fireEvent.press(getByTestId('welcome-begin'));
 
     expect(onComplete).toHaveBeenCalledTimes(1);
   });

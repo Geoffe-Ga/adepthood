@@ -188,16 +188,21 @@ type WelcomeStage = 'panels' | 'screens' | 'done';
 export interface WelcomeScreenProps {
   /**
    * Persist the flag and dismiss the welcome; fired once. Begin hands over the
-   * chooser's six screen choices (#4017) for the gate to save; Skip hands over
-   * ``null``, which keeps the defaults and writes no choices.
+   * chooser's six screen choices (#4017) for the gate to save. Skip leads to the
+   * same closing step, so it too names where in Settings the screens live, and
+   * its Begin hands over ``null``: the defaults are kept and no choices written.
    */
   onComplete: (_choices: ScreenFlags | null) => void;
 }
 
-/** The chooser's draft and the dismissal latched so a double tap completes once. */
+/**
+ * The chooser's draft, whether the reader skipped, and the dismissal latched so
+ * a double tap completes once.
+ */
 const useWelcomeFlow = (onComplete: WelcomeScreenProps['onComplete']) => {
   const [stage, setStage] = useState<WelcomeStage>('panels');
   const [choices, setChoices] = useState<ScreenFlags>(ALL_SCREENS_ON);
+  const [skipped, setSkipped] = useState(false);
   const dismissed = useRef(false);
   const dismiss = useCallback(
     (result: ScreenFlags | null) => {
@@ -210,7 +215,12 @@ const useWelcomeFlow = (onComplete: WelcomeScreenProps['onComplete']) => {
   const choose = useCallback((flag: ScreenFlag, value: boolean) => {
     setChoices((current) => ({ ...current, [flag]: value }));
   }, []);
-  return { stage, setStage, choices, choose, dismiss };
+  const skip = useCallback(() => {
+    setSkipped(true);
+    setStage('done');
+  }, []);
+  const begin = useCallback(() => dismiss(skipped ? null : choices), [dismiss, skipped, choices]);
+  return { stage, setStage, choices, choose, skip, begin };
 };
 
 /** The editorial panels and their pager footer. */
@@ -245,18 +255,19 @@ const WelcomePanels = ({ onChooseScreens }: { onChooseScreens: () => void }): Re
  * journey, then (#4017) a chooser for which of the six screens to keep and a
  * closing step naming where in Settings to change them later. Paging works with
  * or without animation (reduced-motion-safe). Skip sits on every panel and on
- * the chooser and keeps the defaults; Begin on the closing step hands over the
- * choices and lands the user on the first screen they kept. Both share one
- * dismissal path, latched so a rapid double-tap persists only once.
+ * the chooser and keeps the defaults, but still passes through the closing step
+ * so every way out names where in Settings the screens can be changed. Begin
+ * there hands over the choices (or none, after Skip) and lands the user on the
+ * first screen they kept, latched so a rapid double-tap persists only once.
  */
 export const WelcomeScreen = ({ onComplete }: WelcomeScreenProps): React.JSX.Element => {
   const { contentWidth: width } = useResponsive();
-  const { stage, setStage, choices, choose, dismiss } = useWelcomeFlow(onComplete);
+  const { stage, setStage, choices, choose, skip, begin } = useWelcomeFlow(onComplete);
 
   return (
     <SafeAreaView style={s.ground} testID="welcome-screen">
       <View style={[s.column, { width }]} testID="welcome-column">
-        {stage === 'done' ? null : <SkipButton onSkip={() => dismiss(null)} />}
+        {stage === 'done' ? null : <SkipButton onSkip={skip} />}
         {stage === 'panels' ? <WelcomePanels onChooseScreens={() => setStage('screens')} /> : null}
         {stage === 'screens' ? (
           <WelcomeScreensStep
@@ -265,7 +276,7 @@ export const WelcomeScreen = ({ onComplete }: WelcomeScreenProps): React.JSX.Ele
             onContinue={() => setStage('done')}
           />
         ) : null}
-        {stage === 'done' ? <WelcomeDoneStep onBegin={() => dismiss(choices)} /> : null}
+        {stage === 'done' ? <WelcomeDoneStep onBegin={begin} /> : null}
       </View>
     </SafeAreaView>
   );

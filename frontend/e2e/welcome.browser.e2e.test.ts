@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { SCREENS_SETTINGS_NOTE } from '../src/features/Depth/screens';
 import { WELCOME_PANELS } from '../src/features/Welcome/welcomeContent';
 
 import {
@@ -102,9 +103,13 @@ for (const viewport of [
   });
 }
 
-test('Skip persists and reaches the Journal without paging', async ({ page }) => {
+test('Skip names where the screens live, then persists and reaches the Journal', async ({
+  page,
+}) => {
   await arriveAtWelcome(page);
-  await dismissAndVerify(page, page.getByRole('button', { name: 'Skip the welcome' }));
+  await page.getByRole('button', { name: 'Skip the welcome' }).click();
+  await expect(page.getByTestId('welcome-screens-settings-note')).toHaveText(SCREENS_SETTINGS_NOTE);
+  await dismissAndVerify(page, page.getByRole('button', { name: 'Begin the journey' }));
 });
 
 /** Browser equivalent of enlarged text: preserve each text style's relative size. */
