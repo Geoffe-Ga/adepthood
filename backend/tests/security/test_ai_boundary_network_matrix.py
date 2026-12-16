@@ -89,7 +89,6 @@ from services import botmason, creek_vault_url_resolution, journal_encryption
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
 from services.botmason import ImagePayload, LLMResponse
-from services.creek_vault_pipeline import wait_for_vault_pipeline_tasks
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE
 from services.user_vault_config import store_vault_config
 from tests.provider_transport import OPENAI_KEY, OPENAI_MODEL
@@ -436,12 +435,7 @@ async def network_edge(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Network
     # their own real asyncio sleep and cannot spin on this fixture's database.
     monkeypatch.setattr(botmason, "_RETRY_BASE_DELAY", 0.0)
     monkeypatch.setenv("LLM_MODEL", OPENAI_MODEL)
-    try:
-        yield edge
-    finally:
-        # The network patch and StaticPool schema must outlive the bounded
-        # continuation this real request admitted.
-        await wait_for_vault_pipeline_tasks()
+    yield edge
 
 
 @dataclass(frozen=True, slots=True)
@@ -613,11 +607,9 @@ async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> 
     )
     if created.status_code != HTTPStatus.CREATED:
         return created
-    response = await client.patch(
+    return await client.patch(
         f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
     )
-    await wait_for_vault_pipeline_tasks()
-    return response
 
 
 async def _transcribe(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Response:

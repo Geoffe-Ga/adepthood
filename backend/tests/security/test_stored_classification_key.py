@@ -46,15 +46,17 @@ from main import app
 from models.user import User
 from models.vault_classification_key import STORED_KEY_PROVIDERS, VaultClassificationKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services import journal_encryption
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_relay import PROVIDER_HEADER, PROVIDER_KEY_HEADER, forwarding_provider_key
 from services.encryption_inventory import EncryptedColumn, raw_table
 from services.user_vault_config import clear_vault_config
 from services.vault_classification_key import retire_on_enrolment
-from tests.support.tick_vault import recover_on_ticks
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import recover_on_ticks, settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent.parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -68,7 +70,6 @@ _JOURNAL_ENTRIES: Final = "/v1/journal-entries/"
 _JOB_ID: Final = "55555555-5555-4555-8555-555555555555"
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
-_FAST: Final = 0.001
 _WRITER: Final = 1
 _NEIGHBOUR: Final = 2
 _KEY_COLUMN: Final = EncryptedColumn("vaultclassificationkey", "api_key")
@@ -196,9 +197,6 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so background work finishes inside the test."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture
@@ -209,9 +207,7 @@ async def _accounts(db_session: AsyncSession) -> AsyncIterator[None]:
             User(id=user_id, email=f"stored-key-{user_id}@example.com", password_hash=_UNUSED_HASH)
         )
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
     yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
 def _key(secret: str = _WRITER_KEY) -> VaultProviderKey:
@@ -228,7 +224,7 @@ async def _drive(
     user_id: int = _WRITER,
     request_key: VaultProviderKey | None = None,
 ) -> None:
-    """One journal write's pass for ``user_id``, then whatever it left running in the background."""
+    """One journal write's pass for ``user_id``, then the ticks that carry what it left."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _VAULT_CREDENTIAL, http_client=http)
         await client.handshake()
@@ -241,7 +237,7 @@ async def _drive(
                 await drive_vault_pipeline(
                     session, client, user_id=user_id, trigger=VaultPipelineTrigger.JOURNAL_WRITE
                 )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
 
 
 async def _age_passes(session: AsyncSession) -> None:
@@ -636,7 +632,7 @@ async def test_a_keyed_journal_finish_on_a_managed_vault_keeps_the_key(
                 json={"message": "a synthetic line", "classification": "personal"},
                 headers=keyed,
             )
-            await pipeline.wait_for_vault_pipeline_tasks()
+            await settle_on_ticks(db_session, client)
             assert vault.classification_keys() == []
             assert await _stored_rows(db_session) == {}
             finished = await async_client.patch(

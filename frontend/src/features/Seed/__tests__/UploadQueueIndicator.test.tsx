@@ -5,6 +5,8 @@ import React from 'react';
 import { Platform } from 'react-native';
 
 import {
+  SEED_KEEP_TAB_OPEN_LINE,
+  SEED_RESUMED_AFTER_AWAY_LINE,
   SETTLE_DEFERRED_LINE,
   SETTLE_UNFINISHED_LINE,
   SETTLED_LINE,
@@ -27,7 +29,20 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
 }));
 
-const globalRef = globalThis as { window?: Window & typeof globalThis };
+const globalRef = globalThis as {
+  window?: Window & typeof globalThis;
+  document?: unknown;
+};
+
+/** A browser window whose pointer is `pointer` -- coarse on a phone, fine at a desk. */
+function browserWindow(pointer: 'coarse' | 'fine'): void {
+  const view = {
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+    matchMedia: (query: string) => ({ matches: query === `(pointer: ${pointer})` }),
+  };
+  globalRef.window = view as unknown as Window & typeof globalThis;
+}
 const originalOS = Platform.OS;
 
 function setPlatform(os: string): void {
@@ -58,6 +73,7 @@ beforeEach(() => {
 afterEach(() => {
   setPlatform(originalOS);
   delete globalRef.window;
+  delete globalRef.document;
 });
 
 describe('the upload queue indicator', () => {
@@ -122,6 +138,70 @@ describe('the upload queue indicator', () => {
     expect(view.addEventListener).toHaveBeenCalledWith('beforeunload', expect.any(Function));
     unmount();
     expect(view.removeEventListener).toHaveBeenCalledWith('beforeunload', expect.any(Function));
+  });
+});
+
+describe('on a phone browser, where leaving the tab pauses the queue (#3811)', () => {
+  test('says plainly, while it runs, to keep this tab open', () => {
+    setPlatform('web');
+    browserWindow('coarse');
+    queueMidRun(1);
+
+    const { getByTestId } = render(<UploadQueueIndicator />);
+
+    expect(getByTestId('upload-queue-keep-tab-open').props.children).toBe(SEED_KEEP_TAB_OPEN_LINE);
+  });
+
+  test('a desk browser keeps its own warning and needs no line', () => {
+    setPlatform('web');
+    browserWindow('fine');
+    queueMidRun(1);
+
+    const { queryByTestId } = render(<UploadQueueIndicator />);
+
+    expect(queryByTestId('upload-queue-keep-tab-open')).toBeNull();
+  });
+
+  test('a device says nothing of tabs', () => {
+    setPlatform('ios');
+    queueMidRun(1);
+
+    const { queryByTestId } = render(<UploadQueueIndicator />);
+
+    expect(queryByTestId('upload-queue-keep-tab-open')).toBeNull();
+  });
+
+  test('says once, on coming back, that it paused and is carrying on', () => {
+    queueMidRun(3);
+    useUploadQueueStore.setState({ resumedAfterAway: true });
+
+    const { getByTestId } = render(<UploadQueueIndicator />);
+
+    expect(getByTestId('upload-queue-indicator-line').props.children).toBe(
+      SEED_RESUMED_AFTER_AWAY_LINE,
+    );
+    act(() => {
+      useUploadQueueStore.setState({ resumedAfterAway: false });
+    });
+    expect(getByTestId('upload-queue-indicator-line').props.children).toBe(
+      'Uploading · 4 remaining',
+    );
+  });
+
+  test('listens for the page coming and going while the queue sends', () => {
+    setPlatform('web');
+    browserWindow('coarse');
+    const page = {
+      visibilityState: 'visible',
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    };
+    globalRef.document = page;
+    queueMidRun(1);
+
+    render(<UploadQueueIndicator />);
+
+    expect(page.addEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
   });
 });
 

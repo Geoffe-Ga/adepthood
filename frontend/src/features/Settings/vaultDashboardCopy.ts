@@ -228,9 +228,13 @@ export function documentStageMark(outcome: DocumentOutcome): string {
  * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
  * a stage the server held back rather than send: another pass held the Corpus,
  * or the step it reads from had not finished. ``unrun`` is a stage of the
- * ladder no pass is recorded for yet. ``waitingForAi`` is a stage that failed
- * because no model could run it: nothing stands in for the model, so the stage
- * waits until there is one.
+ * ladder no pass is recorded for yet. ``waitingForAi`` is a classification
+ * that failed because no model could run it: nothing stands in for the model,
+ * and the owner's own key is one that can. ``cannotYet`` is a linking stage
+ * that failed for the same reason (#3813): no key is ever spent on linking, so
+ * nothing the owner presses can run it, and the row says so plainly.
+ * ``waitingOnLinks`` is eddies or threads held behind such a stage: they read
+ * what it makes, so they wait on it rather than on the owner.
  */
 export type PassState =
   | 'done'
@@ -238,8 +242,10 @@ export type PassState =
   | 'running'
   | 'unfinished'
   | 'waitingForAi'
+  | 'cannotYet'
   | 'unconfirmed'
   | 'deferred'
+  | 'waitingOnLinks'
   | 'unrun';
 
 /** One stage's newest pass, worded by :func:`passLine`. */
@@ -270,6 +276,7 @@ const PASS_STAGE_FALLBACK = 'Another pass';
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
   request_key_rejected: 'your own provider key was refused',
   busy: 'your Corpus was busy, so it will try again',
+  interrupted: 'your Corpus restarted partway through; its next pass picks up where it stopped',
 };
 const FAILURE_REASON_FALLBACK = 'your Corpus will try again on its next pass';
 
@@ -291,8 +298,10 @@ const PASS_LINE_TAILS: Readonly<Record<Exclude<PassState, 'done' | 'unfinished'>
   running: 'running',
   partly: 'partly done; some writing is still to be sorted',
   waitingForAi: PASS_WAITING_FOR_AI,
+  cannotYet: "your Corpus can't do this yet",
   unconfirmed: "may have finished; your Corpus didn't say",
   deferred: 'waiting on the steps before it to finish',
+  waitingOnLinks: `waiting on ${PASS_STAGE_LABELS.embeddings ?? PASS_STAGE_FALLBACK}`,
   unrun: "hasn't run yet",
 };
 
@@ -335,8 +344,10 @@ const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> =
   unfinished: "Didn't finish",
   // "Waiting for AI" is one character too wide for the column at 360px.
   waitingForAi: 'Awaiting AI',
+  cannotYet: "Can't yet",
   unconfirmed: 'Unknown',
   deferred: 'Waiting',
+  waitingOnLinks: 'Waiting',
   unrun: 'Not run yet',
 };
 const PASS_DONE_LABEL = 'Done';

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import CLAIM_HOLD
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
@@ -38,7 +39,6 @@ from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
     resume_vault_pipeline_runs,
 )
-from services.creek_vault_pipeline_scope import KEEP_AWAKE_MAX_CHECK_SECONDS
 from services.creek_vault_pipeline_unresolved import UNRESOLVED_EVENT
 from services.creek_vault_pipeline_yield import YIELDED_EVENT
 from services.vault_pass_tick import tick_vault_passes
@@ -62,7 +62,7 @@ _PAST_HORIZON = VAULT_PIPELINE_UNOWNED_GRACE + timedelta(seconds=1)
 #: A foreground request's pass, started this long before the tick that sees it.
 _A_REQUEST_AGO = timedelta(seconds=30)
 #: How far a claim pushes its row back, so the tick after a yield is this much later.
-_PAST_CLAIM_HOLD = timedelta(seconds=KEEP_AWAKE_MAX_CHECK_SECONDS + 1)
+_PAST_CLAIM_HOLD = CLAIM_HOLD + timedelta(seconds=1)
 
 
 @pytest_asyncio.fixture
@@ -89,16 +89,6 @@ async def _owner(db_session: AsyncSession) -> None:
         )
     )
     await db_session.commit()
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def _isolated_tasks() -> AsyncGenerator[None, None]:
-    """Give every scenario an empty in-process continuation registry."""
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
 
 
 @pytest_asyncio.fixture

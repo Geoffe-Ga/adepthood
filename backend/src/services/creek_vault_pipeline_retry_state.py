@@ -21,6 +21,7 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineStage,
 )
+from domain.vault_link_jobs import LINK_JOB_STAGES, CreekVaultLinkJobs
 from models.vault_pipeline_run import VaultPipelineOutcome
 from services.creek_vault_pipeline_hold import outlived_its_deadline, refused_busy
 from services.creek_vault_pipeline_results import StageCounts
@@ -31,10 +32,35 @@ from services.creek_vault_pipeline_results import StageCounts
 #: already have been accepted, and its handle is then lost for good (#2933).
 #: Only these submits outlive the stage clock. Every other rung is synchronous,
 #: has no handle to lose, and stays under the clock so a trickling linker cannot
-#: stretch a foreground request to the adapter's much longer deadline.
+#: stretch a foreground request to the adapter's much longer deadline -- unless
+#: its vault admits it as a job too (:func:`admits_job`, contract 0.55, #3995).
 JOB_ADMITTING_STAGES: frozenset[VaultPipelineStage] = frozenset(
     {VaultPipelineStage.CLASSIFY, VaultPipelineStage.EMBEDDINGS}
 )
+
+#: The rungs a vault listing 0.55 admits as jobs as well: eddies and threads.
+_LINK_JOB_RUNGS: Final = frozenset(VaultPipelineStage(stage.value) for stage in LINK_JOB_STAGES)
+
+
+def admits_job(client: object, stage: VaultPipelineStage) -> bool:
+    """Whether ``stage``'s submit to ``client``'s vault is answered with a durable job handle.
+
+    Always for :data:`JOB_ADMITTING_STAGES`. For the clustering rungs, only when
+    the adapter says its vault lists 0.55 (#3995); an adapter that cannot say
+    (:class:`~domain.vault_link_jobs.CreekVaultLinkJobs`) keeps them
+    synchronous, as every vault answered them before.
+    """
+    if stage in JOB_ADMITTING_STAGES:
+        return True
+    return (
+        stage in _LINK_JOB_RUNGS
+        and isinstance(client, CreekVaultLinkJobs)
+        and client.admits_link_jobs()
+    )
+
+
+#: What a failed job that was lost reads as: no reason, or ``interrupted``.
+_LOST_JOB_CODES: Final = frozenset({None, VaultJobFailureCode.INTERRUPTED})
 
 
 @dataclass(frozen=True)
@@ -51,28 +77,26 @@ class RunResult:
     timed_out: bool = False
 
 
-def answered_busy(exc: BaseException, stage: VaultPipelineStage) -> bool:
+def answered_busy(exc: BaseException, *, job: bool) -> bool:
     """Whether a synchronous rung's refusal was a busy answer, not a lost one.
 
-    Only a synchronous linker: a job-admitting submit (:data:`JOB_ADMITTING_STAGES`)
-    may have created its job before any answer, so its refusal stays
-    unanswered -- an earlier admission may have landed labels.
+    Only a synchronous linker: a job-admitting submit (``job``, from
+    :func:`admits_job`) may have created its job before any answer, so its
+    refusal stays unanswered -- an earlier admission may have landed labels.
     """
-    return stage not in JOB_ADMITTING_STAGES and refused_busy(exc)
+    return not job and refused_busy(exc)
 
 
-def outlived(exc: BaseException, stage: VaultPipelineStage) -> bool:
+def outlived(exc: BaseException, *, job: bool) -> bool:
     """Whether a synchronous linker ran out of time with the vault perhaps still at it."""
-    return stage not in JOB_ADMITTING_STAGES and outlived_its_deadline(exc)
+    return not job and outlived_its_deadline(exc)
 
 
-def unanswered_or_busy(
-    exc: BaseException, stage: VaultPipelineStage
-) -> RefusedBusy | OutlivedDeadline | None:
+def unanswered_or_busy(exc: BaseException, *, job: bool) -> RefusedBusy | OutlivedDeadline | None:
     """A resubmit that raised: answered ``busy``, a linker that timed out, or unanswered."""
-    if answered_busy(exc, stage):
+    if answered_busy(exc, job=job):
         return REFUSED_BUSY
-    return OUTLIVED_DEADLINE if outlived(exc, stage) else None
+    return OUTLIVED_DEADLINE if outlived(exc, job=job) else None
 
 
 @dataclass(frozen=True)
@@ -129,11 +153,14 @@ def after_failed_poll(
 
     ``busy`` when the vault named lock contention. ``lost`` when it named
     nothing, which is how a job lost to a dead worker reads, and that earns the
-    long cooldown before the same pass is resubmitted (#3854).
+    long cooldown before the same pass is resubmitted (#3854). A job a
+    restarted vault names ``interrupted`` (0.56, #3995) was lost the same way,
+    only said so, and earns the same cooldown.
     """
     failed_job = polled if isinstance(polled, VaultPipelineJob) else None
-    busy = failed_job is not None and failed_job.failure_code is VaultJobFailureCode.BUSY
-    lost = failed_job is not None and failed_job.failure_code is None
+    code = None if failed_job is None else failed_job.failure_code
+    busy = code is VaultJobFailureCode.BUSY
+    lost = failed_job is not None and code in _LOST_JOB_CODES
     return Reconciliation(job=None, ambiguous=state.ambiguous, busy=busy, lost=lost)
 
 

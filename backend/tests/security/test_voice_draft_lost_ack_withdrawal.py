@@ -35,7 +35,6 @@ from domain.creek_vault import CreekVaultUnavailableError
 from domain.frequencies import Frequency
 from main import app
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_voice_drafts import _aware as aware
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
 from services.reflection_boundary import ReflectionBoundary
@@ -129,16 +128,6 @@ def _drafts(vault: RecordingVault) -> list[str]:
     return sorted(key for key in vault.remote if key.startswith("draft:"))
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _isolate_background_pipeline_tasks() -> AsyncGenerator[None, None]:
-    """Give each test an empty in-process continuation registry, before and after."""
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
-
-
 @pytest_asyncio.fixture
 async def harness(
     concurrent_async_client: AsyncClient,
@@ -209,7 +198,6 @@ async def _restart_and_sweep(h: Harness) -> None:
     attempt backed the row off, so the sweep runs at the moment it is due --
     a restart that came later, not a clock this test bends past the backoff.
     """
-    await pipeline.close_vault_pipeline_tasks()
     due = [aware(row.next_attempt_at) for row in await _retractions(h) if row.next_attempt_at]
 
     async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:

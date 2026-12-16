@@ -4,7 +4,7 @@ Creek contract 0.29 (Creek-Vault#2090) ends a durable pass that could not take
 the vault content-mutation lock in time ``failed`` with ``failure_code:
 "busy"``. Nothing was written and the condition is transient, so -- unlike a
 refused writer key, which is final -- the run joins the same bounded retry an
-unnamed failure does (``_MAX_STAGE_ATTEMPTS`` admissions, backed off):
+unnamed failure does (``STAGE_ATTEMPTS`` admissions, backed off):
 
 * busy once, then a clean pass: two admissions, the run completes;
 * busy on every admission: the retry is spent, and the run lands ``failed``
@@ -48,14 +48,15 @@ from domain.creek_vault import (
     VaultPipelineJobState,
     VaultPipelineStage,
 )
+from domain.vault_pass_waits import STAGE_ATTEMPTS
 from models.user import User
 from models.vault_classification_key import VaultClassificationKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services import journal_encryption
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import _MAX_STAGE_ATTEMPTS as MAX_STAGE_ATTEMPTS
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_pipeline_results import (
     StageCounts,
     lands_polled_job,
@@ -64,6 +65,8 @@ from services.creek_vault_pipeline_results import (
 from services.user_vault_config import store_vault_config
 from services.vault_classification_key import forget_if_rejected
 from services.vault_classification_status import classification_status
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -76,7 +79,6 @@ _CLASSIFICATIONS: Final = "/v1/classifications"
 _JOBS: Final = "/v1/jobs/"
 _BUSY: Final = "busy"
 _REJECTED: Final = "request_key_rejected"
-_FAST: Final = 0.001
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
 _NO_MINOR: Final = "0.0"
 #: Creek's own gates, as literals: the ``failure_code`` key (0.26) and ``busy`` (0.29).
@@ -234,9 +236,6 @@ class _BusyReadingClient(HttpCreekVaultClient):
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so the whole bounded retry runs inside the test."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest.fixture
@@ -250,12 +249,10 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest_asyncio.fixture
 async def _owner(db_session: AsyncSession) -> AsyncIterator[None]:
-    """The account the ladder climbs for, and an empty continuation registry around it."""
+    """The account the ladder climbs for, ."""
     db_session.add(User(id=_OWNER, email="busy-owner@example.com", password_hash=_UNUSED_HASH))
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
     yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
 async def _drive(
@@ -265,7 +262,7 @@ async def _drive(
     over_the_wire: bool = False,
     served_code: VaultJobFailureCode = VaultJobFailureCode.BUSY,
 ) -> None:
-    """One journal write's pass, and the continuation it leaves running, to the end.
+    """One journal write's pass, carried to the end by ticks.
 
     ``over_the_wire`` drives the unmodified adapter, so each busy job is read
     from what the poll's own negotiated minor was served. Otherwise each scripted
@@ -281,7 +278,7 @@ async def _drive(
         await drive_vault_pipeline(
             session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
 
 
 async def _classify_rows(session: AsyncSession) -> list[tuple[str, str | None, int]]:
@@ -361,9 +358,9 @@ async def test_a_vault_busy_on_every_pass_spends_the_retry_then_records_busy(
     vault = _LadderVault(busy_passes=_ALWAYS)
     await _drive(db_session, vault)
 
-    assert vault.submissions == MAX_STAGE_ATTEMPTS
+    assert vault.submissions == STAGE_ATTEMPTS
     assert await _classify_rows(db_session) == [
-        (VaultPipelineOutcome.FAILED.value, _BUSY, MAX_STAGE_ATTEMPTS)
+        (VaultPipelineOutcome.FAILED.value, _BUSY, STAGE_ATTEMPTS)
     ]
 
 
@@ -376,9 +373,9 @@ async def test_busy_exhaustion_after_a_lost_admission_stays_ambiguous_and_uncode
     vault = _LadderVault(busy_passes=_ALWAYS, lose_first_admission=True)
     await _drive(db_session, vault)
 
-    assert vault.submissions == MAX_STAGE_ATTEMPTS
+    assert vault.submissions == STAGE_ATTEMPTS
     assert await _classify_rows(db_session) == [
-        (VaultPipelineOutcome.AMBIGUOUS.value, None, MAX_STAGE_ATTEMPTS)
+        (VaultPipelineOutcome.AMBIGUOUS.value, None, STAGE_ATTEMPTS)
     ]
 
 
@@ -435,7 +432,7 @@ async def test_the_stored_key_survives_a_busy_ladder_to_the_end(
     vault = _LadderVault(busy_passes=_ALWAYS)
     await _drive(db_session, vault)
 
-    assert vault.submissions == MAX_STAGE_ATTEMPTS
+    assert vault.submissions == STAGE_ATTEMPTS
     assert await _stored_keys(db_session) == [_OWNER]
 
 
@@ -629,9 +626,9 @@ async def test_busy_on_every_pass_over_the_wire_records_busy_and_keeps_the_key(
     await _drive(db_session, vault, over_the_wire=True)
 
     assert set(vault.declared_on_polls) == {_BUSY_MINOR}
-    assert vault.submissions == MAX_STAGE_ATTEMPTS
+    assert vault.submissions == STAGE_ATTEMPTS
     assert await _classify_rows(db_session) == [
-        (VaultPipelineOutcome.FAILED.value, _BUSY, MAX_STAGE_ATTEMPTS)
+        (VaultPipelineOutcome.FAILED.value, _BUSY, STAGE_ATTEMPTS)
     ]
     assert await _stored_keys(db_session) == [_OWNER]
     assert (await classification_status(db_session, _OWNER)).key_rejected is False
@@ -658,6 +655,6 @@ async def test_a_vault_rolled_back_below_0_29_mid_pass_is_re_handshaken_and_poll
     assert set(later) == {_FAILURE_CODE_MINOR}
     assert vault.handshakes >= _OPENING_AND_FORCED_HANDSHAKES
     assert await _classify_rows(db_session) == [
-        (VaultPipelineOutcome.FAILED.value, None, MAX_STAGE_ATTEMPTS)
+        (VaultPipelineOutcome.FAILED.value, None, STAGE_ATTEMPTS)
     ]
     assert await _stored_keys(db_session) == [_OWNER]

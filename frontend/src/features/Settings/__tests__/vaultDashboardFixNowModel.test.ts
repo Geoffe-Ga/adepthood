@@ -86,6 +86,35 @@ describe('stageTotalsNeedFixing', () => {
 describe('canTryToFix', () => {
   const unfinished = runs(['classify', 'completed'], ['embeddings', 'failed']);
 
+  // #3813: another pass cannot give the vault the model it lacks, and the
+  // clustering stages held back behind it wait on that, not on a press.
+  test('offers no pass when all that is short is a linking stage the Corpus cannot do yet', () => {
+    const noModel = [
+      stageRun({ stage: 'threads', outcome: 'deferred' }),
+      stageRun({ stage: 'eddies', outcome: 'deferred' }),
+      stageRun({
+        stage: 'embeddings',
+        outcome: 'failed',
+        failure_code: 'inference_unavailable',
+      }),
+      stageRun({ stage: 'classify', outcome: 'completed' }),
+    ];
+    const answer = pipelineAnswer({ stage_runs: noModel });
+    const counts = { ...answer, vault: { ...VAULT_SNAPSHOT, stage_totals: EVERY_STAGE_DONE } };
+
+    expect(canTryToFix(counts)).toBe(false);
+  });
+
+  test('still offers one for a classification waiting for AI, which a key can run', () => {
+    const waiting = [
+      stageRun({ stage: 'classify', outcome: 'failed', failure_code: 'inference_unavailable' }),
+    ];
+    const answer = pipelineAnswer({ stage_runs: waiting });
+    const counts = { ...answer, vault: { ...VAULT_SNAPSHOT, stage_totals: EVERY_STAGE_DONE } };
+
+    expect(canTryToFix(counts)).toBe(true);
+  });
+
   test('offers another pass when one did not finish and nothing is going', () => {
     expect(canTryToFix(pipelineAnswer({ stage_runs: unfinished }))).toBe(true);
   });

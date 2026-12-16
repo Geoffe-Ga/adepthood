@@ -427,7 +427,7 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
 
 /**
  * What the vault did with one uploaded document — the wire strings of the
- * backend's ``VaultUploadStatus``. All six are distinct outcomes with distinct
+ * backend's ``VaultUploadStatus``. Each is a distinct outcome with a distinct
  * remedies, so the enum is pinned rather than left as a bare string: a sixth
  * value the client has no honest sentence for must surface as
  * ``ApiValidationError`` rather than render as a blank row.
@@ -448,6 +448,10 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  * whose name already holds a different document: nothing was stored, and the
  * writer chooses whether to replace it or keep both. This client does not ask
  * yet (#3992), so it is accepted here only to keep the vocabulary whole.
+ *
+ * ``staged`` (#4006) is pending, never success: a busy vault kept the document
+ * to file once its pass lets go. Nothing is resent; the server follows the
+ * vault's job and the receipt appears once the document lands.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
@@ -458,6 +462,7 @@ export const vaultUploadStatusSchema = z.enum([
   'unsupported_source',
   'vault_unresponsive',
   'name_conflict',
+  'staged',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 

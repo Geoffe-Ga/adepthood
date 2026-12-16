@@ -5,9 +5,9 @@ are left partly done, unfinished, or unconfirmed. "Try to fix now" asks for the
 whole ladder again, at once, for the caller's own vault: one ``on_demand`` pass
 (:class:`~services.creek_vault_pipeline_scope.VaultPipelineTrigger`), window
 free, queued on the durable pipeline exactly as a drained bulk upload's pass is
-(:func:`services.creek_vault_pipeline.drive_vault_pipeline`). The request
-returns as soon as it is queued; the keyless continuation climbs it, and the
-dashboard's own polling follows it.
+(:func:`services.vault_pass_start.drive_vault_pipeline`). The request
+submits its classification and returns; the vault pass tick climbs the rest,
+and the dashboard's own polling follows it.
 
 **Single-flight per account.** A pass already queued or awaiting its answer --
 any rung, any trigger -- refuses the press rather than queueing another behind
@@ -31,12 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from domain.creek_vault import CreekCapability, CreekVaultPipelineClient
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.corpus_import import reaches_a_vault
-from services.creek_vault_pipeline import (
-    VaultPipelineTrigger,
-    drive_vault_pipeline,
-    pipeline_pass_in_flight,
-)
+from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
 from services.seed_run_activity import seed_run_sending
+from services.vault_pass_start import drive_vault_pipeline
 
 
 class RunNowRefusal(enum.StrEnum):

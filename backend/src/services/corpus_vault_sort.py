@@ -50,10 +50,11 @@ from models.journal_entry import JournalEntry
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.corpus_consent import load_consent
 from services.corpus_ingest import INGEST_SOURCE
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_write import VaultWriteOutcome
 from services.journal_vault_write import record_vault_outcome
 from services.journal_withdrawal_obligation import deletion_in_progress_clause
+from services.vault_pass_start import drive_vault_pipeline
 from services.voice_draft_privacy import journal_vault_mutations
 
 logger = logging.getLogger(__name__)
@@ -207,7 +208,7 @@ async def nudge_vault_pipeline(session: AsyncSession, target: VaultTarget) -> No
     """Ask the vault to classify what it was sent, once, after a batch of sends.
 
     The nudge a journal save makes after each write, made once for many:
-    :func:`services.creek_vault_pipeline.drive_vault_pipeline` with the save's
+    :func:`services.vault_pass_start.drive_vault_pipeline` with the save's
     own trigger, so it joins a classification already running or starts the
     one this batch made due, and never raises. Inside the account barrier, as
     every dial to this account's vault is.

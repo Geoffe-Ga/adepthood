@@ -24,10 +24,16 @@
  * rows; the pickers stay open while a batch is going over, and each new pick or
  * folder is queued behind it under its own header. Closing the tab or the app
  * does stop it, and the screen says so while anything is going over.
+ *
+ * **A phone browser (#3811).** There, switching apps pauses the upload and no
+ * close prompt is ever shown, so the screen says beneath the picker that the
+ * tab has to stay open until it finishes. When the browser discarded the page
+ * mid-run, the next open says the last upload stopped partway and how many
+ * landed, so the person knows to choose the rest again.
  */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
@@ -36,11 +42,13 @@ import {
   SEED_CONSENT_LINK_LABEL,
   SEED_CONSENT_PROMPT,
   SEED_EMPTY_INVITATION,
+  SEED_KEEP_TAB_OPEN_LINE,
   SEED_STOP_ALL_LABEL,
   SEED_VAULT_INVITATION,
   SEED_VAULT_INVITATION_LINK_LABEL,
   seedProgressLine,
   seedRetryLabel,
+  seedStoppedRunLine,
   seedSummaryLine,
   seedUnconfirmedLine,
 } from './seedCopy';
@@ -49,6 +57,8 @@ import { SeedFolderReview } from './SeedFolderReview';
 import { SEED_JSON_EXPORT_NOTE } from './seedJsonExport';
 import { SeedRunList } from './SeedRunList';
 import { SeedVaultReceiptsLink } from './SeedVaultReceipts';
+import { isTouchFirstWeb } from './touchFirstWeb';
+import { takeStoppedUploadRun } from './uploadRunMarker';
 import { useKeyConsent } from './useKeyConsent';
 import { useSeedFolder, type SeedFolderController } from './useSeedFolder';
 import { useSeedRun, type SeedRunController } from './useSeedRun';
@@ -62,9 +72,45 @@ import PrivacyTierControl from '@/features/Journal/PrivacyTierControl';
 import { useVaultConnectionState } from '@/features/Settings/useVaultConnectionState';
 import { vaultComesFirst } from '@/features/Settings/vaultConnectionState';
 import type { RootStackParamList } from '@/navigation/RootStack';
+import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
 /** Sits above the tier control, so the choice reads as a choice. */
 const TIER_PROMPT = 'Everything you choose now is kept at the privacy level you pick here.';
+
+/**
+ * A run this tab marked as going that never finished in its page: the browser
+ * discarded it (#3811). Read once, on the first open with the queue idle; a
+ * queue still sending is this page's own run, and its mark is left alone.
+ */
+function useStoppedUploadRun(): number | null {
+  const [landed] = useState<number | null>(() => {
+    if (useUploadQueueStore.getState().isSending) return null;
+    return takeStoppedUploadRun()?.landed ?? null;
+  });
+  return landed;
+}
+
+/** What became of the upload a discarded page stopped; nothing when there was none. */
+const SeedStoppedRunNotice = (): React.JSX.Element | null => {
+  const landed = useStoppedUploadRun();
+  if (landed === null) return null;
+  return (
+    <Text style={styles.notice} testID="seed-stopped-run">
+      {seedStoppedRunLine(landed)}
+    </Text>
+  );
+};
+
+/** On a phone browser: the upload only runs while this tab is open and in front. */
+const SeedKeepTabOpenNote = (): React.JSX.Element | null => {
+  const [touchFirst] = useState(isTouchFirstWeb);
+  if (!touchFirst) return null;
+  return (
+    <Text style={styles.notice} testID="seed-keep-tab-open">
+      {SEED_KEEP_TAB_OPEN_LINE}
+    </Text>
+  );
+};
 
 /** A picker or action button; pickers stay open while a batch goes over (#3772). */
 const ChooseButton = ({
@@ -306,7 +352,9 @@ const SeedCorpusTopMatter = ({
       <Text style={styles.notice} testID="seed-json-export-note">
         {SEED_JSON_EXPORT_NOTE}
       </Text>
+      <SeedStoppedRunNotice />
       <ChooseButton onPress={() => void run.choose()} disabled={false} />
+      <SeedKeepTabOpenNote />
       <SeedFolderSection folder={folder} />
       <SeedProgress
         line={seedProgressLine(

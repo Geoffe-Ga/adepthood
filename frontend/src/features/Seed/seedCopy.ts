@@ -93,6 +93,12 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   name_conflict:
     'A different document with this name is already in your Corpus, so nothing was changed. ' +
     'It is still with you.',
+  // A busy vault kept it to file once it is free (#4006). Pending, not landed,
+  // so it does not say "in your Corpus"; and it asks for no resend, because the
+  // vault already holds it and files it in order.
+  staged:
+    'Your Corpus was busy, so it kept this one to file as soon as it is free. ' +
+    "There's nothing more to do — it shows in your list once it lands.",
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,
@@ -436,6 +442,37 @@ export const SEED_BACKGROUND_NOTE =
 export const SEED_LEAVE_BROWSER_WARNING =
   'Documents are still going over. Closing this tab stops them, and everything still waiting ' +
   'is never sent.';
+
+// ---------------------------------------------------------------------------
+// A phone browser, where leaving the tab pauses the queue (#3811)
+// ---------------------------------------------------------------------------
+//
+// A phone browser shows no prompt before a tab goes, and switching apps
+// suspends the page outright, so the warning above never appears there. These
+// lines say instead, before and while it runs, what keeps an upload going --
+// and, afterwards, what became of one the browser cut short.
+
+/**
+ * Before a run and while it runs, on a touch-first browser: the upload only
+ * goes while this tab is open and in front.
+ */
+export const SEED_KEEP_TAB_OPEN_LINE =
+  'Keep this tab open until it finishes. Switching apps pauses it.';
+
+/** Said once, in the indicator, when the page comes back to the front mid-run. */
+export const SEED_RESUMED_AFTER_AWAY_LINE = 'Paused while you were away. Continuing…';
+
+/**
+ * On the next open of the seeding screen after the browser discarded a page
+ * mid-run: the picked files went with it, so the rest has to be chosen again.
+ * What landed stays landed, and the server still finishes it (#3810).
+ */
+export function seedStoppedRunLine(landed: number): string {
+  if (landed === 0) {
+    return 'Your last upload stopped before anything landed. Choose those documents again to send them.';
+  }
+  return `Your last upload stopped partway, after ${landed} landed. Choose the rest again to send them.`;
+}
 
 /** Stops the whole queue; what is with the server already finishes. */
 export const SEED_STOP_ALL_LABEL = 'Stop sending the rest';

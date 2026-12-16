@@ -58,11 +58,12 @@ def _model_check_text() -> str:
     return str(check.sqltext)
 
 
-def test_only_the_two_waits_and_the_open_question_are_unsettled() -> None:
-    """A wait or a question is no answer; every other outcome, ``unsupported_source`` too, is.
+def test_only_the_two_waits_the_open_question_and_staged_are_unsettled() -> None:
+    """A wait, a question or a pending job is no answer; every other outcome is.
 
     The two waits are a busy vault (#3770) and an unresponsive one (#3852); the
-    question is a name conflict waiting on the writer's choice (#3869).
+    question is a name conflict waiting on the writer's choice (#3869); a staged
+    upload (#4006) earns its receipt only when its job succeeds.
     """
     assert (
         frozenset(
@@ -70,6 +71,7 @@ def test_only_the_two_waits_and_the_open_question_are_unsettled() -> None:
                 VaultUploadStatus.VAULT_BUSY,
                 VaultUploadStatus.VAULT_UNRESPONSIVE,
                 VaultUploadStatus.NAME_CONFLICT,
+                VaultUploadStatus.STAGED,
             }
         )
         == UNSETTLED_VAULT_STATUSES

@@ -6,7 +6,10 @@ import {
   SEED_CONSENT_LINK_LABEL,
   SEED_CONSENT_PROMPT,
   SEED_BACKGROUND_NOTE,
+  SEED_KEEP_TAB_OPEN_LINE,
   SEED_LEAVE_BROWSER_WARNING,
+  SEED_RESUMED_AFTER_AWAY_LINE,
+  seedStoppedRunLine,
   SEED_STOP_ALL_LABEL,
   SEED_STOP_BATCH_LABEL,
   seedBatchHeaderLine,
@@ -87,6 +90,7 @@ const EVERY_STATUS: readonly SeedItemStatus[] = [
   'name_collision',
   'subscriber_data',
   'unsupported_source',
+  'staged',
   'too_large',
   'managed_too_large',
   'unreadable',
@@ -386,6 +390,14 @@ describe('a skipped file says why, and that nothing was sent (#3771)', () => {
     );
   });
 
+  test('a staged document says the vault kept it and asks for nothing (#4006)', () => {
+    const line = SEED_STATUS_LINES.staged;
+
+    expect(line).toContain('kept');
+    expect(line.toLowerCase()).not.toContain('again');
+    expect(line).not.toBe(SEED_STATUS_LINES.ingested);
+  });
+
   test('a type the vault turned away says nothing was stored and offers no resend', () => {
     const line = SEED_STATUS_LINES.unsupported_source;
 
@@ -677,5 +689,40 @@ describe('the line a batch’s skipped files fold into (#3882)', () => {
   test('offers one file as itself and many by their count', () => {
     expect(seedShowSkippedLabel(1)).toBe('Show the skipped file');
     expect(seedShowSkippedLabel(12)).toBe('Show the 12 skipped files');
+  });
+});
+
+describe('a phone browser, where leaving the tab pauses the queue (#3811)', () => {
+  test('says plainly that the tab has to stay open and in front', () => {
+    expect(SEED_KEEP_TAB_OPEN_LINE).toBe(
+      'Keep this tab open until it finishes. Switching apps pauses it.',
+    );
+  });
+
+  test('says on return that it paused and is carrying on', () => {
+    expect(SEED_RESUMED_AFTER_AWAY_LINE).toBe('Paused while you were away. Continuing…');
+  });
+
+  test('after a discarded page: that it stopped partway, how many landed, and what to do', () => {
+    expect(seedStoppedRunLine(11)).toBe(
+      'Your last upload stopped partway, after 11 landed. Choose the rest again to send them.',
+    );
+    expect(seedStoppedRunLine(1)).toContain('after 1 landed');
+  });
+
+  test('a run that stopped before anything landed says so, without a zero', () => {
+    expect(seedStoppedRunLine(0)).toBe(
+      'Your last upload stopped before anything landed. Choose those documents again to send them.',
+    );
+  });
+
+  test.each([
+    SEED_KEEP_TAB_OPEN_LINE,
+    SEED_RESUMED_AFTER_AWAY_LINE,
+    seedStoppedRunLine(0),
+    seedStoppedRunLine(4),
+  ])('neither ranks nor shames, nor names the plumbing: %s', (line) => {
+    expect(ranksOrShames(line)).toBe(false);
+    expect(line).not.toMatch(/corpus|vault|wake lock|suspend/iu);
   });
 });

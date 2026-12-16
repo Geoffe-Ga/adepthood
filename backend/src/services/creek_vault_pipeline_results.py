@@ -22,7 +22,11 @@ from domain.creek_vault import (
     VaultPipelineStage,
 )
 from domain.vault_job_failure import failure_code_is_final
-from domain.vault_model_only import CreekVaultClassifierRefusedError, model_praxis_count
+from domain.vault_model_only import (
+    CreekVaultClassifierRefusedError,
+    CreekVaultLinkerModelUnavailableError,
+    model_praxis_count,
+)
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,9 +112,11 @@ def refusal_counts(exc: BaseException) -> StageCounts:
     A classification answered by anything but the model (#3817) is the vault
     having no model to run the pass on, whatever its contract calls that
     today, so it is recorded with the same closed reason Creek-Vault#2152
-    publishes for it. Every other refusal stays uncoded.
+    publishes for it. So is a linker that answered it has no model to link
+    with (#3813). Every other refusal stays uncoded.
     """
-    return NO_MODEL_RAN if classifier_refused(exc) else _NOTHING_REACHED
+    no_model = classifier_refused(exc) or isinstance(exc, CreekVaultLinkerModelUnavailableError)
+    return NO_MODEL_RAN if no_model else _NOTHING_REACHED
 
 
 def note_link_loss(stage: VaultLinkStage, result: VaultLinkPass) -> None:

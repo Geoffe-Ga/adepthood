@@ -1089,6 +1089,7 @@ async def test_upload_empty_cell_is_an_unchanged_resend(vault_clients: ClientFac
 
     result = await client.upload(_upload_request())
 
+    assert isinstance(result, VaultUploadResult)
     assert result.stored is True
     assert result.action is VaultIngestAction.UNCHANGED
     assert result.vault_ref == str(published["fragment_id"])

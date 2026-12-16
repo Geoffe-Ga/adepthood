@@ -26,10 +26,12 @@ from sqlmodel import col, select
 from domain.creek_vault import VaultPipelineStage
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
-from services.creek_vault_pipeline import _reconcile_run as reconcile_run
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -39,7 +41,6 @@ _JOB_ID: Final = "44444444-4444-4444-8444-444444444444"
 _CLASSIFICATIONS: Final = "/v1/classifications"
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
 _REJECTED: Final = "request_key_rejected"
-_FAST: Final = 0.001
 # Never verified against: the ladder only needs the account row to exist.
 _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
 
@@ -99,9 +100,6 @@ class _RejectingVault:
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink the poll and retry backoff so a retry, if any, happens inside the test."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -111,7 +109,6 @@ async def _owner(db_session: AsyncSession) -> None:
         User(id=_OWNER, email="key-rejection-owner@example.com", password_hash=_UNUSED_HASH)
     )
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
 
 
 async def _rows(session: AsyncSession) -> list[VaultPipelineRun]:
@@ -121,14 +118,14 @@ async def _rows(session: AsyncSession) -> list[VaultPipelineRun]:
 
 
 async def _drive(session: AsyncSession, vault: _RejectingVault) -> None:
-    """One journal write's pass, and whatever continuation it leaves running."""
+    """One journal write's pass, carried to the end by ticks."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
         await drive_vault_pipeline(
             session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.JOURNAL_WRITE
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
 
 
 @pytest.mark.asyncio
@@ -150,10 +147,10 @@ async def test_a_rejected_key_lands_failed_with_its_code_and_is_not_resubmitted(
 
 
 @pytest.mark.asyncio
-async def test_a_continuation_polling_a_rejected_key_does_not_readmit_it(
+async def test_a_tick_reading_a_rejected_key_does_not_readmit_it(
     db_session: AsyncSession,
 ) -> None:
-    """The off-request reconciler reads the code the same way and stops there."""
+    """The tick, following a job off any request, reads the code the same way and stops."""
     vault = _RejectingVault()
     run = VaultPipelineRun(
         user_id=_OWNER,
@@ -171,9 +168,9 @@ async def test_a_continuation_polling_a_rejected_key_does_not_readmit_it(
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
         await client.handshake()
-        outcome = await reconcile_run(db_session, client, run.id, VaultPipelineStage.CLASSIFY)
+        await settle_on_ticks(db_session, client)
+    db_session.expire_all()
 
-    assert outcome is VaultPipelineOutcome.FAILED
     assert vault.submissions == 0
     rows = await _rows(db_session)
     assert [(row.outcome, row.failure_code, row.attempt_count) for row in rows] == [

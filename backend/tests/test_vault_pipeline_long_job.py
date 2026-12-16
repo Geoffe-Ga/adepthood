@@ -4,19 +4,18 @@ A ~13,000-fragment managed vault's LLM classification ran past the old
 thirty-minute polling ceiling. Adepthood then stopped polling, recorded the
 run ``ambiguous``, and four minutes later Fly's proxy auto-stopped the vault
 Machine mid-pass: it counts only proxied traffic, and the status polls *were*
-that traffic. The pipeline now keeps polling, at the same <= 5 s cadence, up to
-one multi-hour cap shared with the wait on a pass the vault reports going.
+that traffic. The tick now reads the job at most a minute apart, up to one
+multi-hour cap shared with the wait on a pass the vault reports going (#3994).
 
-The clock is patched, not waited out: every status read that answers
-``running`` advances the event loop's clock by ten minutes, so the job reports
-going for fifty minutes of loop time before it succeeds.
+The clock is a tick's, not waited out: the ticks that follow the job run fifty
+minutes after it was admitted.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -25,47 +24,31 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import JOB_CEILING, KEEP_AWAKE_MAX_CHECK, PassCondition, pass_wait
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
-from services import creek_vault_pipeline_hold as hold
-from services import creek_vault_pipeline_scope as scope
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import (
-    _JOB_POLL_MAX_SECONDS as JOB_POLL_MAX_SECONDS,
-)
-from services.creek_vault_pipeline import (
-    _JOB_RECONCILIATION_BUDGET_SECONDS as JOB_POLL_CEILING_SECONDS,
-)
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import VaultPipelineTrigger
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import settle_on_ticks
 from tests.test_creek_vault_pipeline import _OWNER, _example, _link_body, _seed_owner
 
 _VAULT_URL = "https://vault.example.test"
 _API_KEY = "long-job-test-key"  # pragma: allowlist secret
 _JOB = "55555555-5555-4555-8555-555555555555"
 _OLD_CEILING_SECONDS = 30 * 60
-_TEN_MINUTES = 10 * 60.0
+#: How long after its admission the ticks that follow the job run.
+_FIFTY_MINUTES = timedelta(minutes=50)
 _RUNNING_POLLS = 5
 #: Fly's proxy stops an idle Machine about four minutes after proxied traffic
 #: stops; a poll gap anywhere near that lets it stop the vault mid-pass.
 _FLY_IDLE_STOP_SECONDS = 4 * 60
 
 
-class _SlowClock:
-    """The running loop's clock, which a test can push forward without waiting."""
-
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._real = loop.time
-        self.offset = 0.0
-
-    def __call__(self) -> float:
-        return self._real() + self.offset
-
-
 class _LongJobVault:
     """A vault whose LLM classification job reports running for a long while, then lands."""
 
-    def __init__(self, clock: _SlowClock) -> None:
-        self._clock = clock
+    def __init__(self) -> None:
         self.polls = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -83,7 +66,6 @@ class _LongJobVault:
     def _status(self) -> httpx.Response:
         self.polls += 1
         if self.polls <= _RUNNING_POLLS:
-            self._clock.offset += _TEN_MINUTES
             return httpx.Response(
                 200, json={"status": "ok", "job_id": _JOB, "state": "running", "result": None}
             )
@@ -95,25 +77,18 @@ class _LongJobVault:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _owner_and_an_empty_registry(db_session: AsyncSession) -> AsyncGenerator[None, None]:
-    """A live owner row for the detached ladder, and no continuation left from another test."""
+async def _a_live_owner(db_session: AsyncSession) -> AsyncGenerator[None, None]:
+    """A live owner row, so the tick's steps find the account still live."""
     await _seed_owner(db_session)
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
+    yield
 
 
 @pytest.mark.asyncio
 async def test_a_job_running_past_the_old_ceiling_is_followed_to_its_end(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    db_session: AsyncSession,
 ) -> None:
-    """Fifty minutes of ``running`` then success lands completed, never ambiguous."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.001)
-    clock = _SlowClock(asyncio.get_running_loop())
-    monkeypatch.setattr(asyncio.get_running_loop(), "time", clock)
-    vault = _LongJobVault(clock)
+    """Fifty minutes after admission the job still reads ``running``, then lands completed."""
+    vault = _LongJobVault()
     http = httpx.AsyncClient(transport=httpx.MockTransport(vault))
     client = HttpCreekVaultClient(_VAULT_URL, _API_KEY, http_client=http)
     await client.handshake()
@@ -122,7 +97,7 @@ async def test_a_job_running_past_the_old_ceiling_is_followed_to_its_end(
         await drive_vault_pipeline(
             db_session, client, user_id=_OWNER, trigger=VaultPipelineTrigger.ON_DEMAND
         )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(db_session, client, now=datetime.now(UTC) + _FIFTY_MINUTES)
     finally:
         await http.aclose()
 
@@ -132,21 +107,21 @@ async def test_a_job_running_past_the_old_ceiling_is_followed_to_its_end(
     assert (rows[0].stage, rows[0].outcome) == ("classify", VaultPipelineOutcome.COMPLETED.value)
     assert {row.outcome for row in rows} == {VaultPipelineOutcome.COMPLETED.value}
     assert vault.polls == _RUNNING_POLLS + 1
-    assert clock.offset > _OLD_CEILING_SECONDS
+    assert _FIFTY_MINUTES.total_seconds() > _OLD_CEILING_SECONDS
 
 
-def test_one_multi_hour_cap_bounds_both_waits_and_polls_never_stretch_toward_fly_idle_stop() -> (
+def test_one_multi_hour_cap_bounds_both_waits_and_checks_never_stretch_toward_fly_idle_stop() -> (
     None
 ):
-    """The job poll and the wait on a pass the vault reports going share one ceiling.
+    """The job's ceiling and the wait on a pass the vault reports going are one cap.
 
-    Polling stays at most five seconds apart however long the job runs, far
-    inside the gap after which Fly stops an idle vault, and the foreign-pass
-    re-read stays inside it too.
+    The tick reads a running job, and re-reads a vault busy with another pass,
+    at most a keep-awake interval apart however long either lasts, far inside
+    the gap after which Fly stops an idle vault.
     """
-    ceiling = scope.LONG_JOB_POLL_CEILING_SECONDS
+    ceiling = JOB_CEILING.total_seconds()
     assert ceiling >= 2 * _OLD_CEILING_SECONDS
-    assert ceiling == JOB_POLL_CEILING_SECONDS
-    assert ceiling == hold.FOREIGN_PASS_WAIT_SECONDS
-    assert JOB_POLL_MAX_SECONDS <= 5.0
-    assert hold.FOREIGN_PASS_POLL_MAX_SECONDS < _FLY_IDLE_STOP_SECONDS
+    for stage in VaultPipelineStage:
+        assert pass_wait(stage, PassCondition.JOB_GOING).ceiling == JOB_CEILING
+        assert pass_wait(stage, PassCondition.LOCK_HELD).ceiling == JOB_CEILING
+    assert KEEP_AWAKE_MAX_CHECK.total_seconds() < _FLY_IDLE_STOP_SECONDS
