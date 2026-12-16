@@ -156,7 +156,7 @@ class StagedUploadRotation:
         self.after: tuple[datetime, int] | None = None
 
 
-#: The worker's own rotation, used whenever a caller does not pass one.
+#: The worker's own rotation, the default for every tick that is not handed one.
 _ROTATION: Final = StagedUploadRotation()
 
 
@@ -196,6 +196,19 @@ def _snapshot(row: StagedUpload) -> _Pending | None:
     )
 
 
+async def _rotated(
+    session: AsyncSession, position: tuple[datetime, int] | None
+) -> list[StagedUpload]:
+    """One batch read after ``position``, wrapping to the oldest rows to fill it."""
+    batch = STAGED_UPLOAD_SETTLE_BATCH
+    if position is None:
+        return await _page(session, None, batch)
+    rows = await _page(session, _past(position), batch)
+    if len(rows) < batch:
+        rows += await _page(session, ~_past(position), batch - len(rows))
+    return rows
+
+
 async def _pending_rows(session: AsyncSession, rotation: StagedUploadRotation) -> list[_Pending]:
     """One batch of pending rows, resuming after where the last tick stopped.
 
@@ -203,11 +216,7 @@ async def _pending_rows(session: AsyncSession, rotation: StagedUploadRotation) -
     batch, the batch wraps to the oldest rows. A table smaller than a batch is
     read whole every tick, as before.
     """
-    batch = STAGED_UPLOAD_SETTLE_BATCH
-    position = rotation.after
-    rows = await _page(session, None if position is None else _past(position), batch)
-    if position is not None and len(rows) < batch:
-        rows += await _page(session, ~_past(position), batch - len(rows))
+    rows = await _rotated(session, rotation.after)
     if rows and rows[-1].id is not None:
         # The position is kept as the database handed it back, so it compares
         # exactly against the stored column on the next tick.
@@ -359,7 +368,7 @@ async def settle_staged_uploads(
     resolve_client: VaultClientResolver,
     *,
     now: datetime | None = None,
-    rotation: StagedUploadRotation | None = None,
+    rotation: StagedUploadRotation = _ROTATION,
 ) -> None:
     """Poll one batch of pending staged uploads' jobs and settle those that ended.
 
@@ -370,7 +379,7 @@ async def settle_staged_uploads(
     tick = datetime.now(UTC) if now is None else now
     async with factory() as session:
         readers: dict[int, StagedUploadJobReader | None] = {}
-        for pending in await _pending_rows(session, _ROTATION if rotation is None else rotation):
+        for pending in await _pending_rows(session, rotation):
             if pending.user_id not in readers:
                 readers[pending.user_id] = await _reader_for(
                     session, resolve_client, pending.user_id
