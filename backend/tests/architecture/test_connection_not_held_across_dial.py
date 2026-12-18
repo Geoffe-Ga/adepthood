@@ -127,6 +127,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         "services.oidc",
         # Encodes and decodes tokens with the same library; never fetches.
         "routers.auth",
+        # Verifies the access token Habit Goblin forwards (ADR 0015 D4) with
+        # PyJWT against this server's own configured keys, locally; it builds
+        # no key client and never fetches.
+        "services.habit_goblin_tokens",
         # Signs and reads the OAuth consent ticket with PyJWT, locally, under a
         # derived HMAC key; never fetches (#3532).
         "services.oauth_authorization",

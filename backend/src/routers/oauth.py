@@ -82,6 +82,11 @@ from schemas.oauth import (
     OAuthErrorResponse,
 )
 from services.creek_vault_agent_connection import adopt_requested_allocation
+from services.habit_goblin_agents import (
+    account_in_pilot,
+    account_may_name,
+    is_habit_goblin_resource,
+)
 from services.oauth_authorization import (
     GRANT_TYPES,
     PUBLIC_CLIENT_AUTH_METHOD,
@@ -141,6 +146,7 @@ _APPROVE: Final = "approve"
 _DECLINE: Final = "decline"
 _NO_STORE: Final = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 _RESOURCE_REFUSED_EVENT: Final = "oauth_resource_refused"
+_HABIT_GOBLIN_REFUSED_EVENT: Final = "oauth_habit_goblin_refused"
 
 _HTML_MEDIA_TYPE: Final = "text/html"
 _FORM_BODY: Final[dict[str, object]] = {
@@ -302,18 +308,8 @@ async def _signed_in_user(session: AsyncSession, authorization: str | None) -> i
         return None
 
 
-async def _consent_or_refusal(
-    session: AsyncSession, client: OAuthClient, request: AuthorizationRequest, user_id: int
-) -> HTMLResponse:
-    """Render the decision page if the resource is this account's vault; refuse if not."""
-    own_resource = await account_vault_resource(session, user_id)
-    if own_resource is not None and own_resource != request.resource:
-        await adopt_requested_allocation(session, user_id, request.resource)
-        own_resource = await account_vault_resource(session, user_id)
-    if own_resource != request.resource:
-        logger.warning(_RESOURCE_REFUSED_EVENT, extra={"user_id": user_id})
-        kind = RefusalKind.NO_VAULT if own_resource is None else RefusalKind.OTHER_VAULT
-        return _refusal(kind, AuthorizationError.INVALID_TARGET)
+def _consent_page(client: OAuthClient, request: AuthorizationRequest, user_id: int) -> HTMLResponse:
+    """The decision page for a request this account may approve, carrying its ticket."""
     ticket = sign_consent_ticket(
         request, user_id, secret=session_signing_secret(), now=datetime.now(UTC)
     )
@@ -326,6 +322,42 @@ async def _consent_or_refusal(
             ticket=ticket,
         )
     )
+
+
+def _habit_goblin_refusal(user_id: int) -> HTMLResponse:
+    """Stop a Habit Goblin request from an account that is not on the list (ADR 0015 D10)."""
+    logger.warning(_HABIT_GOBLIN_REFUSED_EVENT, extra={"user_id": user_id})
+    return _refusal(RefusalKind.HABITS_NOT_OPEN, AuthorizationError.ACCESS_DENIED)
+
+
+async def _consent_or_refusal(
+    session: AsyncSession, client: OAuthClient, request: AuthorizationRequest, user_id: int
+) -> HTMLResponse:
+    """Render the decision page if this account may name the resource; refuse if not.
+
+    The Habit Goblin address is one shared address, open to listed accounts. Any
+    other resource must be this account's own vault.
+    """
+    if is_habit_goblin_resource(request.resource):
+        if not account_in_pilot(user_id):
+            return _habit_goblin_refusal(user_id)
+        return _consent_page(client, request, user_id)
+    return await _vault_consent_or_refusal(session, client, request, user_id)
+
+
+async def _vault_consent_or_refusal(
+    session: AsyncSession, client: OAuthClient, request: AuthorizationRequest, user_id: int
+) -> HTMLResponse:
+    """Render the decision page if the resource is this account's vault; refuse if not."""
+    own_resource = await account_vault_resource(session, user_id)
+    if own_resource is not None and own_resource != request.resource:
+        await adopt_requested_allocation(session, user_id, request.resource)
+        own_resource = await account_vault_resource(session, user_id)
+    if own_resource != request.resource:
+        logger.warning(_RESOURCE_REFUSED_EVENT, extra={"user_id": user_id})
+        kind = RefusalKind.NO_VAULT if own_resource is None else RefusalKind.OTHER_VAULT
+        return _refusal(kind, AuthorizationError.INVALID_TARGET)
+    return _consent_page(client, request, user_id)
 
 
 def _carried(params: dict[str, str]) -> dict[str, str]:
@@ -464,7 +496,9 @@ async def _approve(
     """Issue the code -- after checking, once more, that the account and its vault still stand."""
     if not await account_may_authorize(session, user_id):
         return _refusal(RefusalKind.EXPIRED, AuthorizationError.ACCESS_DENIED)
-    if await account_vault_resource(session, user_id) != request.resource:
+    if not await account_may_name(session, user_id, request.resource):
+        if is_habit_goblin_resource(request.resource):
+            return _habit_goblin_refusal(user_id)
         logger.warning(_RESOURCE_REFUSED_EVENT, extra={"user_id": user_id})
         return _refusal(RefusalKind.OTHER_VAULT, AuthorizationError.INVALID_TARGET)
     code = await issue_authorization_code(session, request, user_id)

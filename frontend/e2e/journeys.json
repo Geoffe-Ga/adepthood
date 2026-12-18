@@ -4068,5 +4068,25 @@
     },
     "status": "uncovered",
     "issue": 3722
+  },
+  {
+    "id": "habits.habit-goblin-agent-records-completion",
+    "description": "A person in the Habit Goblin pilot connects Habit Goblin's Adepthood address from an agent they run, signs in on Adepthood's own consent page with their Adepthood account and approves 'See your habits and what you logged' and 'Log what you did for a habit' (#4026, ADR 0015). The agent's access token names the Habit Goblin address as its audience and carries habits:read and habits:write and no vault permission; Habit Goblin's gateway presents it to GET /agents/habits/session, reads the day's habits from GET /agents/habits/today (the account's time zone decides the day) and records with POST /agents/habits/{habit_id}/completions under an Idempotency-Key (#4027). The completion is the same goal completion the app writes, so GET /habits/ shows it with its streak; Settings lists the agent (GET /vault/agents) and Stop (DELETE /vault/agents/{agent_id}) ends its tokens, after which the agent routes answer 401. An account outside the pilot list is told 'Connecting an agent to your habits is not open for this account yet. Nothing was shared.' and nothing is written. Uncovered in the lane: the lane's server starts before the spec's account exists, so the pilot list cannot name it without a lane seam the owner has not decided on, and the agent's half has no app wrapper. Pinned in-process meanwhile by backend/tests/routers/test_oauth_habit_goblin_flow.py (the consent page, approve, the token and its refresh, the refusal outside the pilot list, a vault grant and a habit grant held side by side) and backend/tests/routers/test_agent_habits.py (session, today, record, the app's own GET /habits/ reading the completion, a recording said at 11:58 PM America/Los_Angeles landing on that day, replays, Stop in Settings ending the next call, scope and pilot refusals) and the cross-account case in backend/tests/security/test_idor.py. The seam-crossing spec is tracked with the Settings wording by #4030.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/ConnectedAgentsSection.tsx",
+      "client": ["habits", "vault"],
+      "routes": ["GET /habits/", "GET /vault/agents", "DELETE /vault/agents/{agent_id}"],
+      "tables": [
+        "user",
+        "habit",
+        "goal",
+        "goalcompletion",
+        "oauth_client",
+        "oauth_authorization_code",
+        "agent_grant"
+      ]
+    },
+    "status": "uncovered",
+    "issue": 4030
   }
 ]

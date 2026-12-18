@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1><span class="agent">{{ agent_name }}</span> {{ copy.CONSENT_HEADING_SUFFIX }}</h1>
+<h1><span class="agent">{{ agent_name }}</span> {{ heading_suffix }}</h1>
 {% if named %}<p class="muted">{{ copy.CONSENT_NAME_NOTE }}</p>{% endif %}
 <form method="post" action="{{ action }}" class="decision">
 <input type="hidden" name="ticket" value="{{ ticket }}">
@@ -12,7 +12,7 @@
 <span>{{ sentence }}</span>
 </label>
 {% endfor %}</fieldset>
-<p class="floor">{{ copy.CONSENT_FLOOR }}</p>
+<p class="floor">{{ floor }}</p>
 <p>{{ copy.CONSENT_RETURN_PREFIX }} <strong class="return-host">{{ return_host }}</strong>.</p>
 {% if local_program %}<p class="notice">{{ copy.CONSENT_LOCAL_PROGRAM_NOTE }}</p>{% endif %}
 <div class="decision-buttons">

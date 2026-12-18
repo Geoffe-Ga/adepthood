@@ -147,5 +147,7 @@ export const AGENT_GRANT_PHRASES: ReadonlyMap<string, string> = new Map([
   ['vault:desk', 'Draft and reflect from your Open and Personal writing'],
   ['vault:journal', 'Add journal entries'],
   ['vault:pipeline', 'Re-sort your Corpus'],
+  ['habits:read', 'See your habits and what you logged'],
+  ['habits:write', 'Log what you did for a habit'],
   ['offline_access', 'Stay connected without asking you again'],
 ]);

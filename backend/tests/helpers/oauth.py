@@ -27,7 +27,9 @@ from sqlmodel import col, update
 from models.user_vault_config import UserVaultConfig
 from models.vault_activation import VaultActivation, VaultActivationState
 from services import creek_provisioning_client as provisioning_client
+from services.habit_goblin_agents import PILOT_USER_IDS_ENV_VAR
 from services.managed_vault_activation_config import HANDOFF_AUTH_FILE_ENV_VAR
+from services.oauth_authorization import HABIT_GOBLIN_RESOURCE_ENV_VAR
 from services.oauth_signing_keys import SIGNING_KEYS_ENV_VAR
 from services.oauth_signing_keys import reset_cache as reset_signing_key_cache
 from services.user_vault_config import store_vault_config
@@ -42,6 +44,9 @@ LOOPBACK_REDIRECT: Final = "http://127.0.0.1/callback"
 PRESENTED_REDIRECT: Final = "http://127.0.0.1:3118/callback"
 VAULT_KEY: Final = "vault-key-0123456789"  # pragma: allowlist secret
 ISSUER: Final = "https://api.adepthood.example"
+#: Habit Goblin's Adepthood-facing MCP address, as a deployment would configure it.
+HABIT_GOBLIN_RESOURCE: Final = "https://goblins.example/workshop/habit-goblin/adepthood/mcp"
+HABIT_SCOPE: Final = "habits:read habits:write offline_access"
 
 _TICKET: Final = re.compile(r'name="ticket" value="([^"]+)"')
 
@@ -284,3 +289,33 @@ def token_status_claims(access_token: str) -> dict[str, object]:
     """The three claims the vault sends to ask whether ``access_token`` still stands."""
     claims = jwt.decode(access_token, options={"verify_signature": False})
     return {"sub": claims["sub"], "client_id": claims["client_id"], "iat": claims["iat"]}
+
+
+# --- Habit Goblin's address (ADR 0015, #4026) -----------------------------------
+
+
+def enable_habit_goblin(monkeypatch: pytest.MonkeyPatch, *pilot_user_ids: int) -> str:
+    """Switch the Habit Goblin address on for ``pilot_user_ids``; return the address."""
+    monkeypatch.setenv(HABIT_GOBLIN_RESOURCE_ENV_VAR, HABIT_GOBLIN_RESOURCE)
+    monkeypatch.setenv(PILOT_USER_IDS_ENV_VAR, ",".join(str(uid) for uid in pilot_user_ids))
+    return HABIT_GOBLIN_RESOURCE
+
+
+async def habit_tokens(
+    client: AsyncClient,
+    headers: dict[str, str],
+    client_id: str,
+    *,
+    scope: str = HABIT_SCOPE,
+) -> dict[str, str]:
+    """Approve Habit Goblin as the signed-in account and exchange the code."""
+    code = await approve(client, headers, client_id, HABIT_GOBLIN_RESOURCE, scope=scope)
+    response = await exchange(client, code_exchange_form(code, client_id))
+    assert response.status_code == HTTPStatus.OK, response.text
+    body: dict[str, str] = response.json()
+    return body
+
+
+def agent_bearer(tokens: dict[str, str]) -> dict[str, str]:
+    """The header Habit Goblin forwards an access token in."""
+    return {"Authorization": f"Bearer {tokens['access_token']}"}

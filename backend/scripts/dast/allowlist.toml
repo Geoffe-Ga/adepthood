@@ -323,3 +323,14 @@ path     = "/internal/vault-provisioning/agent-token-status"
 category = "admin_only"
 field    = "client_id"
 reason   = "gated on Creek's mounted handoff bearer, an operator credential no user session holds, so both probe identities are refused 401 before the body is read; client_id names the public OAuth client registry and is resolved only as a pair with sub, so another account's agent finds no grant and answers the uniform {active: false} (#3585, tests/security/test_idor.py)"
+
+# The agent habit API (ADR 0015) is reached with an access token this server
+# issued for the Habit Goblin address, never with an app session. Both probe
+# identities hold sessions, so both are refused before the habit is looked up
+# and the route's own owner cannot be shown to reach it from here.
+
+[[route]]
+method   = "POST"
+path     = "/agents/habits/{habit_id}/completions"
+category = "admin_only"
+reason   = "gated on a Habit Goblin access token, a credential no app session holds, so both probe identities are refused (404 while the address is off, 401 once it is on) before habit_id is read; with such a token the habit is resolved through resolve_owned_habit, and tests/security/test_idor.py asserts another account's habit is refused and no completion is written (#4027; probing with agent tokens is left to #4034)"
