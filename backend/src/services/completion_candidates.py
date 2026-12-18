@@ -31,12 +31,13 @@ _HABIT_TARGET = "habit"
 _PRACTICE_TARGET = "practice"
 
 
-def _pick_representative(goals: list[Goal]) -> Goal | None:
+def representative_goal(goals: list[Goal]) -> Goal | None:
     """Return the goal that stands for a habit: clear-tier, else first, else None.
 
     The single source of truth for "which goal represents this habit", used by
     :func:`gather_candidates` over each habit's eager-loaded goals so the accept
-    path checks off exactly the goal detection matched.
+    path checks off exactly the goal detection matched, and by the agent habit
+    API (ADR 0015 D6) so an agent's log lands on the goal a suggestion would.
     """
     if not goals:
         return None
@@ -52,7 +53,7 @@ def _habit_candidates(habits: list[Habit]) -> list[DetectionCandidate]:
     """
     candidates: list[DetectionCandidate] = []
     for habit in habits:
-        goal = _pick_representative(sorted(habit.goals, key=lambda g: g.id or 0))
+        goal = representative_goal(sorted(habit.goals, key=lambda g: g.id or 0))
         if goal is None or goal.id is None:
             continue  # goal-less habits have nothing to check off
         candidates.append(

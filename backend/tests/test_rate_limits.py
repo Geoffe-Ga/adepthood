@@ -806,13 +806,19 @@ async def test_a_decorated_route_still_refuses_at_its_own_tighter_limit(
     assert responses[_LIMIT_5].status_code == HTTPStatus.TOO_MANY_REQUESTS
 
 
-# The 39 limits declared with ``@limiter.limit``, frozen. This table is the
+# The 42 limits declared with ``@limiter.limit``, frozen. This table is the
 # ratchet for #2909: the ambient floor was added *underneath* these, and the
 # one way that change could do harm is by disturbing one of them. Reading it
 # back from the limiter proves the decorators registered what the source says,
 # which a grep over the router modules could not.
 _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.admin.adjust_user_balance": ("10 per 1 minute",),
+    # The habit API Habit Goblin calls (ADR 0015 D6), budgeted per account from
+    # the token's verified subject: every Habit Goblin user arrives from Habit
+    # Goblin's one address, so a per-address budget would be one shared budget.
+    "routers.agent_habits.read_session": ("30 per 1 minute",),
+    "routers.agent_habits.read_today": ("30 per 1 minute",),
+    "routers.agent_habits.record_completion": ("20 per 1 minute",),
     "routers.admin.grant_entitlement": ("10 per 1 minute",),
     "routers.admin.revoke_entitlement": ("10 per 1 minute",),
     "routers.admin_feedback.act_on_feedback_report": ("60 per 1 minute",),
