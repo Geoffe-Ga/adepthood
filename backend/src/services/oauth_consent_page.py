@@ -30,6 +30,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 
 from services import oauth_consent_copy as copy
 from services.email_templates import PALETTE
+from services.oauth_authorization import HABIT_SCOPES
 from services.oauth_consent_selection import (
     DEFAULT_SELECTION,
     GRANT_CHECKED_VALUE,
@@ -52,6 +53,8 @@ _SANS: Final = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial,
 # A comfortable reading measure on a laptop that still fits a phone.
 _CONTENT_WIDTH_PX: Final = 520
 
+_HABIT_SCOPE_SET: Final = frozenset(HABIT_SCOPES)
+
 _ENVIRONMENT: Final = Environment(
     loader=FileSystemLoader(_TEMPLATE_DIR),
     autoescape=select_autoescape(enabled_extensions=("html",), default=False),
@@ -68,6 +71,7 @@ class RefusalKind(enum.StrEnum):
     MALFORMED = "malformed"
     OTHER_VAULT = "other_vault"
     NO_VAULT = "no_vault"
+    HABITS_NOT_OPEN = "habits_not_open"
     EXPIRED = "expired"
     UNAVAILABLE = "unavailable"
 
@@ -99,6 +103,28 @@ def render_sign_in(carried: Mapping[str, str], *, refused: bool) -> str:
     )
 
 
+class ConsentSubject(enum.Enum):
+    """What an approval is about, which decides the heading and what it says is left out."""
+
+    CORPUS = (copy.CONSENT_HEADING_SUFFIX, copy.CONSENT_FLOOR)
+    HABITS = (copy.HABITS_HEADING_SUFFIX, copy.HABITS_FLOOR)
+
+    @classmethod
+    def of(cls, scopes: Iterable[str]) -> ConsentSubject:
+        """The subject a set of requested grants is about."""
+        return cls.HABITS if not _HABIT_SCOPE_SET.isdisjoint(scopes) else cls.CORPUS
+
+    @property
+    def heading_suffix(self) -> str:
+        """What follows the agent's name in the heading."""
+        return str(self.value[0])
+
+    @property
+    def floor(self) -> str:
+        """The sentence naming what no approval of this kind includes."""
+        return str(self.value[1])
+
+
 def render_consent(
     *,
     agent_name: str,
@@ -107,12 +133,20 @@ def render_consent(
     local_program: bool,
     ticket: str,
 ) -> str:
-    """Render the decision page for one validated, signed-in request."""
+    """Render the decision page for one validated, signed-in request.
+
+    What the page says it is about follows from what was asked for: a request
+    carries habit grants or vault grants, never both.
+    """
     named = bool(agent_name)
+    scopes = tuple(scopes)
+    subject = ConsentSubject.of(scopes)
     return _render(
         "consent.html",
         agent_name=agent_name if named else copy.CONSENT_UNNAMED_AGENT,
         named=named,
+        heading_suffix=subject.heading_suffix,
+        floor=subject.floor,
         grants=[
             (
                 f"{GRANT_FIELD_PREFIX}{scope}",

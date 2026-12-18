@@ -10,7 +10,8 @@ from services.oauth_authorization import AuthorizationError, AuthorizationReques
 
 # These are defaults for the controls, never implicit approvals on POST. In
 # particular, a browser omits an unchecked checkbox entirely.
-DEFAULT_SELECTION: Final = frozenset({"vault:read", "vault:desk"})
+# Staying connected (``offline_access``) is never pre-checked at either address.
+DEFAULT_SELECTION: Final = frozenset({"vault:read", "vault:desk", "habits:read", "habits:write"})
 GRANT_FIELD_PREFIX: Final = "grant."
 GRANT_CHECKED_VALUE: Final = "on"
 

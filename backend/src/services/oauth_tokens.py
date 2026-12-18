@@ -64,7 +64,7 @@ from datetime import datetime, timedelta
 from typing import Final
 
 import jwt
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select, update
 
@@ -74,13 +74,15 @@ from models.oauth_authorization_code import OAuthAuthorizationCode
 from models.oauth_refresh_token import OAuthRefreshToken
 from models.user_vault_config import UserVaultConfig
 from models.vault_activation import VaultActivation, VaultActivationState
+from services.habit_goblin_agents import account_may_name, is_habit_goblin_resource
 from services.oauth_authorization import (
     account_may_authorize,
-    account_vault_resource,
     code_challenge_is_valid,
+    habit_goblin_resource,
     hash_code,
     normalize_resource,
     parse_scope,
+    same_kind_of_grant,
 )
 from services.oauth_signing_keys import SIGNING_ALGORITHM, SigningKey
 
@@ -286,10 +288,23 @@ class _Issuance:
     family_id: str
 
 
+async def _subject_for(session: AsyncSession, issuance: _Issuance, secret: str) -> str:
+    """The ``sub`` for this issuance's audience.
+
+    A managed vault pins ``sub`` to its own consumer identity, and that value is
+    the vault's business. A token for Habit Goblin always carries the derived
+    subject, so nothing about a person's vault travels to another service.
+    """
+    user_id = issuance.grant.user_id
+    if is_habit_goblin_resource(issuance.audience):
+        return derived_subject(user_id, secret)
+    return await agent_subject(session, user_id, secret=secret)
+
+
 async def _issue(session: AsyncSession, issuance: _Issuance, signer: Signer) -> IssuedTokens:
     """Sign access, and issue refresh only when the person approved staying connected."""
     grant = issuance.grant
-    subject = await agent_subject(session, grant.user_id, secret=signer.subject_secret)
+    subject = await _subject_for(session, issuance, signer.subject_secret)
     refresh_token = None
     if "offline_access" in issuance.scope.split():
         refresh_token = mint_refresh_token()
@@ -378,10 +393,14 @@ async def _load_grant(
 
 
 async def _account_holds(session: AsyncSession, user_id: int, resource: str) -> bool:
-    """The account may still authorize, and ``resource`` is still its own vault."""
+    """The account may still authorize, and may still name ``resource``.
+
+    For a vault that means it is still the account's own; for the Habit Goblin
+    address, that the account is still on the list.
+    """
     if not await account_may_authorize(session, user_id):
         return False
-    return await account_vault_resource(session, user_id) == resource
+    return await account_may_name(session, user_id, resource)
 
 
 # --- authorization_code ------------------------------------------------------------
@@ -416,7 +435,10 @@ async def _replayed(
 ) -> TokenError:
     """A spent code came back: revoke what its grant issued, and refuse."""
     grant = await _load_grant(
-        session, AgentGrant.user_id == code.user_id, AgentGrant.client_id == code.client_id
+        session,
+        AgentGrant.user_id == code.user_id,
+        AgentGrant.client_id == code.client_id,
+        same_kind_of_grant(code.resource),
     )
     if grant is not None:
         await revoke_grant_tokens(session, _persisted_id(grant), now)
@@ -440,7 +462,10 @@ async def _consume(session: AsyncSession, code: OAuthAuthorizationCode, now: dat
 async def _grant_for_code(session: AsyncSession, code: OAuthAuthorizationCode) -> AgentGrant | None:
     """The standing grant ``code`` was issued under, if the account and its vault still hold."""
     grant = await _load_grant(
-        session, AgentGrant.user_id == code.user_id, AgentGrant.client_id == code.client_id
+        session,
+        AgentGrant.user_id == code.user_id,
+        AgentGrant.client_id == code.client_id,
+        same_kind_of_grant(code.resource),
     )
     if grant is None or not _grant_covers(grant, code.created_at):
         return None
@@ -663,6 +688,24 @@ _STATUS_EVENT: Final = "oauth_agent_token_status"
 _IAT_LAST_INSTANT: Final = timedelta(seconds=1) - timedelta(microseconds=1)
 
 
+def _vault_grants() -> ColumnElement[bool]:
+    """Match vault grants only: the vault's lookup never answers for a Habit Goblin grant."""
+    habit_resource = habit_goblin_resource()
+    if habit_resource is None:
+        return true()
+    return col(AgentGrant.resource) != habit_resource
+
+
+def grant_covers_token(grant: AgentGrant, issued_at: datetime) -> bool:
+    """Whether ``grant`` still stands for an access token stamped ``issued_at``.
+
+    :func:`_grant_covers`, judged against the last instant a whole-second
+    ``iat`` can stand for. Shared with the habit API's own token check
+    (:mod:`services.habit_goblin_tokens`) so both ask one question.
+    """
+    return _grant_covers(grant, ensure_aware(issued_at) + _IAT_LAST_INSTANT)
+
+
 async def _managed_account(session: AsyncSession, subject: str) -> int | None:
     """The account whose ready managed vault was provisioned with ``subject``, if any."""
     result = await session.execute(
@@ -691,7 +734,7 @@ async def _derived_account(
     if not subject.startswith(AGENT_SUBJECT_PREFIX):
         return None
     result = await session.execute(
-        select(AgentGrant.user_id).where(col(AgentGrant.client_id) == client_id)
+        select(AgentGrant.user_id).where(col(AgentGrant.client_id) == client_id, _vault_grants())
     )
     for candidate in result.scalars().all():
         if hmac.compare_digest(derived_subject(candidate, secret), subject):
@@ -705,11 +748,14 @@ async def _grant_status(
 ) -> TokenStatus:
     """Whether ``user_id``'s grant to ``client_id`` still covers a token stamped ``issued_at``."""
     grant = await _load_grant(
-        session, col(AgentGrant.user_id) == user_id, col(AgentGrant.client_id) == client_id
+        session,
+        col(AgentGrant.user_id) == user_id,
+        col(AgentGrant.client_id) == client_id,
+        _vault_grants(),
     )
     if grant is None:
         return TokenStatus.NO_GRANT
-    if not _grant_covers(grant, ensure_aware(issued_at) + _IAT_LAST_INSTANT):
+    if not grant_covers_token(grant, issued_at):
         return TokenStatus.GRANT_WITHDRAWN
     if not await account_may_authorize(session, user_id):
         return TokenStatus.ACCOUNT_INACTIVE
