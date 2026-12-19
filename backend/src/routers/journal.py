@@ -54,6 +54,7 @@ from domain.reflection_hierarchy import ReflectionLevel
 from domain.resonance import (
     PRIOR_DRAFT_CHARS,
     PRIOR_DRAFT_LIMIT,
+    CarefulReading,
     MarginaliaAnchored,
     MarginaliaOutcome,
     ResonanceLLM,
@@ -1551,7 +1552,11 @@ async def _generate_marginalia_or_error(
     """
     try:
         return await generate_marginalia(
-            message, llm=llm, prior_entries=prior, prior_drafts=prior_drafts
+            message,
+            # A flagged entry is still read, just more carefully (NORTH-STAR §10).
+            llm=llm if context.care is None else CarefulReading(llm),
+            prior_entries=prior,
+            prior_drafts=prior_drafts,
         )
     except LLMCreditExhaustedError as exc:
         await _refund_failed_pass(
@@ -1732,10 +1737,9 @@ async def _escalated_care(
     no BotMason charge, and the same helper safely performs only its rollback.
 
     The care payload is built fresh rather than threaded in from the handler's own
-    screen, and that is provably right: a vault-bound entry adepthood flagged
-    locally is answered with care before the vault is selected, and an
-    app-provider-bound one never selects the vault at all, so ``care`` is always
-    ``None`` on this path. The copy is adepthood's own reviewed
+    screen, because an escalation arrives whether or not adepthood's narrower
+    local screen flagged the entry, and both build the same reviewed payload
+    (:func:`~domain.care.build_care_payload`). The copy is adepthood's own reviewed
     surface — Creek's reason, message, and resource list are Creek's writing and
     are dropped at the adapter.
     """
@@ -1864,9 +1868,15 @@ async def _reflect_or_answer(
         # surface instead of a reflection, and settle any committed charge.
         return await _escalated_care(context.session, context.user_id, context.spent, context.trace)
     except VaultSourceUnavailableError as exc:
-        raise await _fail_closed_unavailable(
+        refusal = await _fail_closed_unavailable(
             context, entry_id=request.entry_id, reason=exc.reason
-        ) from None
+        )
+        if context.care is not None:
+            # Settled and logged like any unreachable vault, but a flagged writer
+            # is answered with care rather than a 503: care never waits on a
+            # reflection (NORTH-STAR §10).
+            return _CareInstead(context.care)
+        raise refusal from None
     if anchored is None:
         # The reflection failed but the entry is flagged: surface care anyway.
         return _CareInstead(cast("CareResponse", context.care))
@@ -2289,10 +2299,11 @@ async def run_resonance(
     provisioning, or currently undialable -- the vault answers the reflection or
     nothing does: a vault with nothing to say is a refunded zero-note pass, a
     vault that cannot answer is a refunded, retryable 503
-    ``reflection_source_unavailable``, a locally flagged entry gets the care
-    surface alone, and completion detection is skipped (``checked`` false on the
-    standalone route). None of those reaches the app provider, whatever key the
-    request carries.
+    ``reflection_source_unavailable`` (or, for a locally flagged entry, the
+    care surface instead of the 503), a locally flagged entry is still read by
+    its vault with the care surface beside the notes, and completion detection
+    is skipped (``checked`` false on the standalone route). None of those
+    reaches the app provider, whatever key the request carries.
 
     The context that accompanies the entry is chosen by
     :func:`~services.higher_self_grounding.gather_grounding` — the account's own
@@ -2361,7 +2372,7 @@ async def run_resonance(
                 disclosed_route=clients.disclosed_route,
                 boundary=clients.boundary,
             ),
-            reaches_vault=pass_reaches_vault(message, entry.classification),
+            reaches_vault=pass_reaches_vault(entry.classification),
         ),
     )
     clients = replace(clients, vault_key=reading.key, vault_probed=reading.probed)
@@ -2461,11 +2472,6 @@ async def _run_admitted_resonance(
                 session, current_user, care_response(care_for(entry.message))
             )
         message, care = await _body_under_hold(session, entry, spent=spent, trace=trace)
-        if app_llm is None and care is not None:
-            # Vault-bound and flagged locally: adepthood's care surface alone. No
-            # vault and no model is asked, and the committed charge is refunded.
-            await _refund_failed_pass(session, current_user, spent, trace=trace)
-            return await care_only_response(session, current_user, care)
         grounding, prior_letters = await _pass_context_under_hold(session, entry)
         # The writer's key rides only this dial, and only to their own vault.
         with forwarding_provider_key(clients.vault_key):
