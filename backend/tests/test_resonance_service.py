@@ -10,7 +10,9 @@ import pytest
 from domain import resonance
 from domain.care import MEDICATION_GUARDRAIL
 from domain.resonance import (
+    CARE_READING_INSTRUCTION,
     NO_NOTES_MESSAGES,
+    CarefulReading,
     DropReason,
     MarginaliaOutcome,
     NoNotesReason,
@@ -647,3 +649,63 @@ class TestEssayIsRefusedWhenItIsNotALetter:
         assert result is not None
         assert len(result) <= resonance.ESSAY_MAX
         assert "\u200b" not in result
+
+
+class TestCareReading:
+    """A care-flagged entry is read carefully, and still read (NORTH-STAR §10)."""
+
+    @pytest.mark.asyncio
+    async def test_care_reading_puts_the_instruction_in_the_system_half(self) -> None:
+        """The careful-reading rule is task instruction, never user material."""
+        llm = FakeLLM(_notes_json())
+
+        await generate_marginalia(_BODY, llm=CarefulReading(llm))
+
+        assert llm.prompt is not None
+        instructions, material = resonance.split_resonance_prompt(llm.prompt)
+        assert CARE_READING_INSTRUCTION in instructions
+        assert CARE_READING_INSTRUCTION not in material
+        # The medication guardrail still leads; care adds to it, never replaces it.
+        assert instructions.startswith(MEDICATION_GUARDRAIL)
+
+    @pytest.mark.asyncio
+    async def test_an_ordinary_reading_carries_no_care_instruction(self) -> None:
+        """Default is unchanged for every unflagged entry."""
+        llm = FakeLLM(_notes_json())
+
+        await generate_marginalia(_BODY, llm=llm)
+
+        assert llm.prompt is not None
+        assert CARE_READING_INSTRUCTION not in llm.prompt
+
+    @pytest.mark.asyncio
+    async def test_the_retry_keeps_the_care_instruction(self) -> None:
+        """A re-ask of a flagged entry is just as careful as the first ask."""
+        absent = {"kind": "theme", "quote": "not in the entry at all", "note": "n"}
+        present = {"kind": "theme", "quote": "the willow bending", "note": "kept"}
+        llm = SequencedLLM(_notes_json(absent), _notes_json(present))
+
+        out = await generate_marginalia(_BODY, llm=CarefulReading(llm))
+
+        assert [note.note for note in out.notes] == ["kept"]
+        assert all(CARE_READING_INSTRUCTION in prompt for prompt in llm.prompts)
+
+    @pytest.mark.asyncio
+    async def test_a_plain_prompt_still_gets_the_rule_as_its_system_half(self) -> None:
+        """A legacy one-string prompt gains a system half holding only the rule."""
+        llm = FakeLLM(_notes_json())
+
+        await CarefulReading(llm).complete("just a body")
+
+        assert llm.prompt is not None
+        instructions, material = resonance.split_resonance_prompt(llm.prompt)
+        assert instructions == CARE_READING_INSTRUCTION
+        assert material == "just a body"
+
+    def test_the_instruction_keeps_reflection_real_and_points_to_people(self) -> None:
+        """Pin the substance a reviewer signed off on, not merely its presence."""
+        text = CARE_READING_INSTRUCTION.lower()
+        assert "still" in text  # a real reflection, not a refusal
+        assert "method" in text  # no specifics of means or method
+        assert "support" in text  # gently points toward people
+        assert "verbatim" not in text  # anchoring rules stay where they live

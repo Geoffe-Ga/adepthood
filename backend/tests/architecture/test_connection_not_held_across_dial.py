@@ -222,6 +222,7 @@ _CLASSES_IMPLEMENTING = {
     ),
     "domain.resonance.ResonanceLLM": frozenset(
         {
+            "domain.resonance.CarefulReading",
             "domain.resonance.ResonanceLLM",
             "services.creek_vault_reflect.VaultResonanceLLM",
             "services.marginalia.BotmasonResonanceLLM",
