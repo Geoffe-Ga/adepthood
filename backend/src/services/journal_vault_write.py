@@ -90,7 +90,11 @@ from services.creek_vault_write import (
     send_ingest,
 )
 from services.folded_quote_privacy import egress_body
-from services.journal_finish_classify import classify_finished_entry
+from services.journal_finish_classify import (
+    classify_finished_entry,
+    close_finish_classifications,
+    wait_for_finish_classifications,
+)
 from services.journal_vault_landing import owe_landing, settle_landing
 from services.journal_vault_late_copy import withdraw_late_copy
 from services.journal_vault_revision import bump_vault_revision
@@ -724,9 +728,17 @@ async def _entry_row(session: AsyncSession, *, user_id: int, entry_id: int) -> J
 
 
 async def wait_for_deferred_journal_writes() -> None:
-    """Wait for every off-request replication this process started (tests, shutdown)."""
-    while _DEFERRED:
-        await asyncio.gather(*tuple(_DEFERRED), return_exceptions=True)
+    """Wait for every off-request replication, and the Finish passes they start (tests, shutdown).
+
+    A continuation can start a Finish's scoped pass as it ends, so the two are
+    drained together until neither has anything running (#4038).
+    """
+    while True:
+        while _DEFERRED:
+            await asyncio.gather(*tuple(_DEFERRED), return_exceptions=True)
+        await wait_for_finish_classifications()
+        if not _DEFERRED:
+            return
 
 
 async def close_deferred_journal_writes() -> None:
@@ -734,9 +746,11 @@ async def close_deferred_journal_writes() -> None:
 
     A continuation waiting on a dialled ingest stops waiting, but the dial is
     shielded and the entry's landing stamp stays, so the recovery loop
-    reconciles it after the restart (#3918 review).
+    reconciles it after the restart (#3918 review). A Finish's scoped pass
+    still running off-request is cancelled too (#4038).
     """
     tasks = tuple(_DEFERRED)
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    await close_finish_classifications()

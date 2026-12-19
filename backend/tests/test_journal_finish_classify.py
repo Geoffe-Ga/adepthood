@@ -204,6 +204,7 @@ async def test_finish_classifies_only_the_finished_entry(
         entry_id,
         {"message": _MORE, "title": "Done", "status": "finished"},
     )
+    await wait_for_deferred_journal_writes()
 
     assert vault.scoped_passes == [(entry_id,)]
     assert vault.corpus_passes == 0
@@ -222,6 +223,7 @@ async def test_a_status_only_finish_classifies_an_entry_the_vault_holds(
     entry_id = await _create(async_client, headers)
 
     await _patch(async_client, headers, entry_id, {"status": "finished"})
+    await wait_for_deferred_journal_writes()
 
     assert len(vault.ingest_calls) == 1
     assert vault.scoped_passes == [(entry_id,)]
@@ -283,6 +285,7 @@ async def test_a_failed_scoped_pass_still_finishes_the_entry(
     resp = await async_client.patch(
         f"{_JOURNAL}{entry_id}", json={"message": _MORE, "status": "finished"}, headers=headers
     )
+    await wait_for_deferred_journal_writes()
 
     assert resp.status_code == HTTPStatus.OK
     assert resp.json()["status"] == "finished"
@@ -357,5 +360,78 @@ async def test_the_seam_itself_never_dials_for_an_intimate_entry() -> None:
     )
 
     await classify_finished_entry(cast("AsyncSession", None), vault, entry)
+
+    assert vault.scoped_passes == []
+
+
+class _QueuedVault(_ScopedVault):
+    """A 0.40 vault whose scoped pass waits behind the consumer's own running job.
+
+    Creek answers a scoped ``POST /v1/classifications`` only once the same
+    consumer's active pipeline job has ended, or after ``OWN_JOB_WAIT_SECONDS``
+    (#4038). A bulk upload's ladder is such a job, so after an import every
+    Finish's scoped pass waits here until the test lets it go.
+    """
+
+    def __init__(self) -> None:
+        """Hold every scoped pass until :attr:`job_ended` is set."""
+        super().__init__()
+        self.job_ended = asyncio.Event()
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Wait for the running job to end, then record the pass."""
+        await self.job_ended.wait()
+        return await super().classify_journal_entries(entry_ids)
+
+
+#: Far below the five seconds a Finish used to wait on a queued scoped pass.
+_FINISH_ANSWER_SECONDS: Final = 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_finish_answers_before_its_scoped_pass_is_accepted(
+    async_client: AsyncClient,
+) -> None:
+    """A vault busy with the consumer's own job no longer holds the Finish open (#4038)."""
+    vault = _QueuedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "queued_finisher")
+    entry_id = await _create(async_client, headers)
+
+    resp = await asyncio.wait_for(
+        async_client.patch(
+            f"{_JOURNAL}{entry_id}",
+            json={"message": _MORE, "title": "Done", "status": "finished"},
+            headers=headers,
+        ),
+        _FINISH_ANSWER_SECONDS,
+    )
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert resp.json()["status"] == "finished"
+    assert vault.scoped_passes == []
+    vault.job_ended.set()
+    await wait_for_deferred_journal_writes()
+    assert vault.scoped_passes == [(entry_id,)]
+    assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_a_finished_entry_deleted_before_its_pass_is_not_classified(
+    async_client: AsyncClient,
+) -> None:
+    """The off-request pass re-reads the entry first: one deleted meanwhile is left alone."""
+    vault = _QueuedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "deleted_before_pass")
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    resp = await async_client.delete(f"{_JOURNAL}{entry_id}", headers=headers)
+    assert resp.status_code in {HTTPStatus.OK, HTTPStatus.NO_CONTENT}, resp.text
+    vault.job_ended.set()
+    await wait_for_deferred_journal_writes()
 
     assert vault.scoped_passes == []
