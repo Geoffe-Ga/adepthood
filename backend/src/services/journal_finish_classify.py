@@ -31,7 +31,8 @@ entry and starts :func:`_classify_off_request`, which takes the account barrier
 itself, re-reads the entry (one deleted or moved to Intimate meanwhile is left
 alone) and submits under the same bound. The task runs in a copy of the
 request's context, so a key the Finish relayed reaches this one pass and is
-retained exactly as before; it is spent on nothing else and ends with the task.
+retained exactly as before; it is spent on nothing else and ends with the task,
+which :data:`FINISH_PASS_DEADLINE_SECONDS` bounds end to end.
 """
 
 from __future__ import annotations
@@ -66,6 +67,12 @@ logger = logging.getLogger(__name__)
 #: a ``202`` with a durable job id, so a healthy vault answers at once; this
 #: bounds only a struggling one, the same five seconds a save gives replication.
 FINISH_CLASSIFY_SECONDS: Final = 5.0
+
+#: The longest a Finish's off-request pass may live, the wait for the account
+#: barrier included (#4038). A key the Finish relayed rides in that task's
+#: context, so this bounds how long past the response the key can exist: past
+#: it the pass is abandoned, logged, and the entry stays finished unclassified.
+FINISH_PASS_DEADLINE_SECONDS: Final = 30.0
 
 _SUBMITTED_EVENT: Final = "journal_finish_classify_submitted"
 _UNSCOPED_VAULT_EVENT: Final = "journal_finish_classify_unsupported"
@@ -131,14 +138,22 @@ async def _classify_off_request(
     """Submit one Finished entry's scoped pass under the account barrier.
 
     The barrier orders the submit against the account's erasure, as it did
-    when the Finish request held it. The entry is re-read inside it: one that
+    when the Finish request held it. :data:`FINISH_PASS_DEADLINE_SECONDS`
+    bounds the whole task, the barrier wait included, so a relayed key never
+    outlives the response by more than that. The entry is re-read inside it: one that
     was deleted, or moved to Intimate, after the Finish answered is not
     classified. A refused barrier or a database fault is logged by entry id;
     the entry stays saved and finished either way.
     """
     try:
-        async with factory() as session, hold_account(session, user_id):
+        async with (
+            asyncio.timeout(FINISH_PASS_DEADLINE_SECONDS),
+            factory() as session,
+            hold_account(session, user_id),
+        ):
             await _classify_if_still_due(session, vault_client, user_id=user_id, entry_id=entry_id)
+    except TimeoutError:
+        logger.warning(_FAILED_EVENT, extra={"entry_id": entry_id, "error": "TimeoutError"})
     except (SQLAlchemyError, HTTPException, OSError):
         logger.warning(_FAULT_EVENT, extra={"entry_id": entry_id})
 

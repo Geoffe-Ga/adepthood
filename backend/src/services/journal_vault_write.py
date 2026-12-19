@@ -737,6 +737,7 @@ async def wait_for_deferred_journal_writes() -> None:
         while _DEFERRED:
             await asyncio.gather(*tuple(_DEFERRED), return_exceptions=True)
         await wait_for_finish_classifications()
+        # Another continuation may have started while the passes drained: go round again.
         if not _DEFERRED:
             return
 
