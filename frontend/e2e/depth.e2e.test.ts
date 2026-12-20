@@ -25,6 +25,7 @@ const PASSWORD = 'correct horse battery staple'; // pragma: allowlist secret
 const TIMEZONE = 'UTC';
 const LICENSE_KEY = freshLicenseKey();
 const SECOND_LICENSE_KEY = freshLicenseKey();
+const SCREENS_LICENSE_KEY = freshLicenseKey();
 const HTTP_UNPROCESSABLE = 422;
 
 /** What a fresh account is provisioned with: nothing declined yet. */
@@ -33,6 +34,9 @@ const ALL_RINGS_ON: DepthPreferences = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 /** The state the account chooses: two rings quieted, two left open. */
@@ -43,6 +47,20 @@ const SANGHA_BACK = { ...CHOSEN, enable_sangha: true };
 
 const email = `e2e-depth-${randomUUID()}${EMAIL_DOMAIN}`;
 const neighbourEmail = `e2e-depth-neighbour-${randomUUID()}${EMAIL_DOMAIN}`;
+const screensEmail = `e2e-depth-screens-${randomUUID()}${EMAIL_DOMAIN}`;
+
+/** The detail the server refuses with when a PATCH would hide every screen. */
+const LAST_SCREEN_DETAIL = 'at_least_one_screen_required';
+
+/** Every screen but the Map off: the state the last-screen refusal must keep. */
+const ONLY_MAP = {
+  ...ALL_RINGS_ON,
+  enable_journal: false,
+  enable_prompts: false,
+  enable_habits: false,
+  enable_practices: false,
+  enable_course: false,
+};
 
 /** Resolve with whatever a request rejected with; fail if it resolved instead. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -136,5 +154,63 @@ describe('depth-ring journey against a live server', () => {
     const back = await auth.login({ email, password: PASSWORD });
     sessionToken = back.token;
     expect(await depthPreferences.get()).toEqual(SANGHA_BACK);
+  });
+});
+
+/**
+ * The six screens of the first-login chooser and Settings (#4017), across the
+ * wire: Journal, Prompts and Map carry flags of their own under the same field
+ * names the client sends, and the server keeps at least one screen on no
+ * matter what a client asks -- the rule the disabled last switch states.
+ */
+describe('screen flags against a live server (#4017)', () => {
+  let screensToken: string | null = null;
+
+  afterAll(() => {
+    setTokenGetter(null);
+  });
+
+  it('provisions Journal, Prompts and Map on for a new account', async () => {
+    const response = await auth.signup({
+      email: screensEmail,
+      password: PASSWORD,
+      timezone: TIMEZONE,
+      license_key: SCREENS_LICENSE_KEY,
+    });
+    screensToken = response.token;
+    setTokenGetter(() => screensToken);
+
+    expect(await depthPreferences.get()).toEqual(ALL_RINGS_ON);
+  });
+
+  it("saves the chooser's choices in one PATCH and hands them to a fresh session", async () => {
+    const updated = await depthPreferences.update({
+      enable_journal: false,
+      enable_prompts: false,
+      enable_habits: false,
+      enable_practices: false,
+      enable_course: false,
+      enable_map: true,
+    });
+    expect(updated).toEqual(ONLY_MAP);
+
+    const returning = await auth.login({ email: screensEmail, password: PASSWORD });
+    screensToken = returning.token;
+    expect(await depthPreferences.get()).toEqual(ONLY_MAP);
+  });
+
+  it('refuses to turn the last screen off and writes nothing', async () => {
+    const failure = await rejection(depthPreferences.update({ enable_map: false }));
+
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).status).toBe(HTTP_UNPROCESSABLE);
+    expect((failure as ApiError).detail).toBe(LAST_SCREEN_DETAIL);
+    expect(await depthPreferences.get()).toEqual(ONLY_MAP);
+  });
+
+  it('turns a screen back on independently of the others', async () => {
+    const updated = await depthPreferences.update({ enable_journal: true });
+
+    expect(updated).toEqual({ ...ONLY_MAP, enable_journal: true });
   });
 });

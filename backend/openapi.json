@@ -2283,7 +2283,7 @@
         "type": "object"
       },
       "DepthPreferencesResponse": {
-        "description": "The four ring toggles returned to the caller.\n\n``user_id`` is intentionally excluded — the caller already knows its own\nidentity from the JWT, and surfacing surrogate keys aids enumeration.",
+        "description": "The ring and screen toggles returned to the caller.\n\nThe four rings (habits, practices, course, sangha) and, since #4017, the\nthree screens that had no ring of their own (journal, prompts, map).\n\n``user_id`` is intentionally excluded — the caller already knows its own\nidentity from the JWT, and surfacing surrogate keys aids enumeration.",
         "properties": {
           "enable_course": {
             "title": "Enable Course",
@@ -2293,8 +2293,20 @@
             "title": "Enable Habits",
             "type": "boolean"
           },
+          "enable_journal": {
+            "title": "Enable Journal",
+            "type": "boolean"
+          },
+          "enable_map": {
+            "title": "Enable Map",
+            "type": "boolean"
+          },
           "enable_practices": {
             "title": "Enable Practices",
+            "type": "boolean"
+          },
+          "enable_prompts": {
+            "title": "Enable Prompts",
             "type": "boolean"
           },
           "enable_sangha": {
@@ -2306,13 +2318,16 @@
           "enable_habits",
           "enable_practices",
           "enable_course",
-          "enable_sangha"
+          "enable_sangha",
+          "enable_journal",
+          "enable_prompts",
+          "enable_map"
         ],
         "title": "DepthPreferencesResponse",
         "type": "object"
       },
       "DepthPreferencesUpdate": {
-        "description": "Partial update for the ring toggles (PATCH).\n\nEvery field is a plain boolean defaulting to its column's own default, so an\nexplicit ``null`` is refused by the annotation at a ``loc`` naming the ring\nrather than reaching a NOT NULL column. Only the fields the caller sets are\napplied -- unspecified rings keep their stored value, because the router\ndumps with ``exclude_unset=True`` and no default here is ever written on its\nown. An empty payload is rejected (422) by\n:class:`~schemas.partial_update.PartialUpdateModel`.",
+        "description": "Partial update for the ring and screen toggles (PATCH).\n\nEvery field is a plain boolean defaulting to its column's own default, so an\nexplicit ``null`` is refused by the annotation at a ``loc`` naming the ring\nrather than reaching a NOT NULL column. Only the fields the caller sets are\napplied -- unspecified rings keep their stored value, because the router\ndumps with ``exclude_unset=True`` and no default here is ever written on its\nown. An empty payload is rejected (422) by\n:class:`~schemas.partial_update.PartialUpdateModel`. A payload that would\nleave all six screens off is refused (422) by the router, against the\nstored row, not here -- a single field cannot know the others' state.",
         "properties": {
           "enable_course": {
             "title": "Enable Course",
@@ -2322,8 +2337,20 @@
             "title": "Enable Habits",
             "type": "boolean"
           },
+          "enable_journal": {
+            "title": "Enable Journal",
+            "type": "boolean"
+          },
+          "enable_map": {
+            "title": "Enable Map",
+            "type": "boolean"
+          },
           "enable_practices": {
             "title": "Enable Practices",
+            "type": "boolean"
+          },
+          "enable_prompts": {
+            "title": "Enable Prompts",
             "type": "boolean"
           },
           "enable_sangha": {
@@ -21812,7 +21839,7 @@
         ]
       },
       "patch": {
-        "description": "Partially update the caller's ring toggles and return the full new state.\n\nOnly the fields present in the request are applied; unspecified rings keep\ntheir stored value. An empty body is rejected upstream (422) by\n:class:`~schemas.depth_preferences.DepthPreferencesUpdate`.",
+        "description": "Partially update the caller's ring toggles and return the full new state.\n\nOnly the fields present in the request are applied; unspecified rings keep\ntheir stored value. An empty body is rejected upstream (422) by\n:class:`~schemas.depth_preferences.DepthPreferencesUpdate`. A payload that\nwould leave none of the six screens on is refused (422) before anything is\nwritten, so the user always keeps somewhere to land.",
         "operationId": "update_depth_preferences_depth_preferences_patch",
         "parameters": [
           {

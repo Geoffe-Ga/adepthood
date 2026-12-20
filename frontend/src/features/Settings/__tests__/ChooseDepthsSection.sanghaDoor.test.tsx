@@ -53,6 +53,9 @@ interface MockState {
   enable_practices: boolean;
   enable_course: boolean;
   enable_sangha: boolean;
+  enable_journal: boolean;
+  enable_prompts: boolean;
+  enable_map: boolean;
 }
 
 let mockStoreState: MockState = {
@@ -60,6 +63,9 @@ let mockStoreState: MockState = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 jest.mock('@/store/useDepthPreferencesStore', () => ({
@@ -70,6 +76,9 @@ jest.mock('@/store/useDepthPreferencesStore', () => ({
   selectEnablePractices: (s: MockState): boolean => s.enable_practices,
   selectEnableCourse: (s: MockState): boolean => s.enable_course,
   selectEnableSangha: (s: MockState): boolean => s.enable_sangha,
+  selectEnableJournal: (s: MockState): boolean => s.enable_journal,
+  selectEnablePrompts: (s: MockState): boolean => s.enable_prompts,
+  selectEnableMap: (s: MockState): boolean => s.enable_map,
   get load() {
     return mockLoad;
   },
@@ -90,8 +99,8 @@ jest.mock('@/context/AuthContext', () => ({
 
 import ChooseDepthsSection from '../ChooseDepthsSection';
 
-/** The three depths whose destinations ship in every build. */
-const ALWAYS_OFFERED_SWITCHES = 3;
+/** The six screens (#4017), whose destinations ship in every build. */
+const ALWAYS_OFFERED_SWITCHES = 6;
 /** Those three plus the Sangha, once its door exists. */
 const ALL_SWITCHES = ALWAYS_OFFERED_SWITCHES + 1;
 
@@ -103,6 +112,9 @@ beforeEach(() => {
     enable_practices: true,
     enable_course: true,
     enable_sangha: true,
+    enable_journal: true,
+    enable_prompts: true,
+    enable_map: true,
   };
 });
 
@@ -116,7 +128,7 @@ describe('ChooseDepthsSection when no Sangha invite is configured', () => {
     expect(getAllByRole('switch')).toHaveLength(ALWAYS_OFFERED_SWITCHES);
   });
 
-  it('still offers the three depths whose destinations always ship', () => {
+  it('still offers the screens whose destinations always ship', () => {
     const { getByTestId } = render(<ChooseDepthsSection />);
 
     expect(getByTestId('depth-toggle-habits')).toBeTruthy();

@@ -18,6 +18,8 @@ import { RESTART_ERROR } from './restartProgramCopy';
 import { useAuth } from '@/context/AuthContext';
 import { captureCourseSession, type CourseSession } from '@/features/Course/courseSession';
 import { stageService } from '@/features/Map/services/stageService';
+import { landingDestination } from '@/navigation/destinations';
+import { navigateToTab } from '@/navigation/navigateToTab';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 
@@ -35,8 +37,10 @@ type Navigate = NavigationProp<RootStackParamList>['navigate'];
 /** Where a finished Restart goes: scaffolding for a habits keeper, else the Map. */
 function handOn(navigate: Navigate, session: CourseSession): void {
   if (!session.current()) return;
-  if (!useDepthPreferencesStore.getState().enable_habits) {
-    navigate('Tabs', { screen: 'Map' });
+  const preferences = useDepthPreferencesStore.getState();
+  if (!preferences.enable_habits) {
+    // The Map, unless it was turned off too (#4017): then the first screen kept.
+    navigateToTab({ navigate }, preferences.enable_map ? 'Map' : landingDestination(preferences));
     return;
   }
   navigate('Tabs', {

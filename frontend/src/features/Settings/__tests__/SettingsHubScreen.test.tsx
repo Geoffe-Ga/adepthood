@@ -836,8 +836,8 @@ describe('SettingsHubScreen — sort the rest of your writing', () => {
 
 describe('SettingsHubScreen — the Digital Sangha door', () => {
   const SANGHA_URL = 'https://discord.gg/hub-test-sangha';
-  /** Habits, Practices and Course: depths whose destinations ship in every build. */
-  const ALWAYS_OFFERED_SWITCHES = 3;
+  /** The six screens (#4017), whose destinations ship in every build. */
+  const ALWAYS_OFFERED_SWITCHES = 6;
   /** Those three plus the Sangha, once its door exists. */
   const ALL_SWITCHES = ALWAYS_OFFERED_SWITCHES + 1;
 

@@ -2,8 +2,8 @@
  * The navigation section pinned at the top of every screen drawer: one row per
  * enabled primary destination (from ``NAV_DESTINATIONS``), the current screen
  * highlighted, followed by a hairline divider that separates it from the screen's
- * own drawer contents. Optional depth rings appear only while their toggle is on,
- * subscribed live so a ring flip adds or removes its row without a manual refresh.
+ * own drawer contents. Each destination appears only while its screen is on (#4017),
+ * subscribed live so a flip adds or removes its row without a manual refresh.
  */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -16,38 +16,12 @@ import { NAV_ICON_SIZE, NAV_ICON_STROKE } from './navIcon';
 
 import { accent, ink } from '@/design/tokens';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
-import { NAV_DESTINATIONS, type NavDestinationRing } from '@/navigation/destinations';
+import { visibleDestinations } from '@/navigation/destinations';
+import { navigateToTab } from '@/navigation/navigateToTab';
 import type { RootStackParamList } from '@/navigation/RootStack';
-import {
-  selectEnableCourse,
-  selectEnableHabits,
-  selectEnablePractices,
-  useDepthPreferencesStore,
-} from '@/store/useDepthPreferencesStore';
+import { useScreenFlags } from '@/navigation/useScreenFlags';
 
 type RootStackNavigation = NativeStackNavigationProp<RootStackParamList>;
-
-/**
- * Per-route navigate thunks. Every drawer nav row dispatches through the root
- * stack's ``Tabs`` route (``navigate('Tabs', { screen })``) rather than a
- * tab-scoped ``navigate(name)``: that resolves from any drawer host -- a tab
- * screen bubbles the action up to the parent stack, and the root-stack
- * ``JournalEntry`` screen (whose nearest navigator IS the stack) resolves it
- * directly, so the action is no longer dropped there. Each thunk hard-codes a
- * literal screen name because a union-typed ``screen`` is not assignable to
- * ``Tabs``'s distributive ``NavigatorScreenParams`` union; one literal per
- * destination matches a single member and type-checks.
- */
-const NAVIGATE_BY_NAME: Readonly<
-  Record<keyof RootTabParamList, (nav: RootStackNavigation) => void>
-> = {
-  Journal: (nav) => nav.navigate('Tabs', { screen: 'Journal' }),
-  Prompts: (nav) => nav.navigate('Tabs', { screen: 'Prompts' }),
-  Habits: (nav) => nav.navigate('Tabs', { screen: 'Habits' }),
-  Practice: (nav) => nav.navigate('Tabs', { screen: 'Practice' }),
-  Course: (nav) => nav.navigate('Tabs', { screen: 'Course' }),
-  Map: (nav) => nav.navigate('Tabs', { screen: 'Map' }),
-};
 
 export interface DrawerNavSectionProps {
   /** The screen the drawer belongs to; its row renders selected. */
@@ -58,27 +32,15 @@ export interface DrawerNavSectionProps {
 
 /**
  * Renders the drawer's primary-navigation rows plus a trailing hairline divider.
- * Only destinations whose depth ring is enabled (or that have no ring) are shown,
- * and the ``currentScreen`` row is marked selected.
+ * Only destinations whose screen is on are shown, and the ``currentScreen`` row
+ * is marked selected.
  */
 export default function DrawerNavSection({
   currentScreen,
   onNavigate,
 }: DrawerNavSectionProps): React.JSX.Element {
   const navigation = useNavigation<RootStackNavigation>();
-  const enableHabits = useDepthPreferencesStore(selectEnableHabits);
-  const enablePractices = useDepthPreferencesStore(selectEnablePractices);
-  const enableCourse = useDepthPreferencesStore(selectEnableCourse);
-
-  const enabledByRing: Readonly<Record<NavDestinationRing, boolean>> = {
-    habits: enableHabits,
-    practices: enablePractices,
-    course: enableCourse,
-  };
-
-  const visible = NAV_DESTINATIONS.filter(
-    (destination) => destination.ring === undefined || enabledByRing[destination.ring],
-  );
+  const visible = visibleDestinations(useScreenFlags());
 
   return (
     <View>
@@ -99,7 +61,7 @@ export default function DrawerNavSection({
               />
             }
             onPress={() => {
-              NAVIGATE_BY_NAME[destination.name](navigation);
+              navigateToTab(navigation, destination.name);
               onNavigate();
             }}
           />

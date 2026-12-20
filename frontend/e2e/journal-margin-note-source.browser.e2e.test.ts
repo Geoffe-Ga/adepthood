@@ -178,6 +178,7 @@ test('bound Creek source and unrecorded model survive a real backend reload', as
       (r) => r.request().method() === 'PATCH' && new URL(r.url()).pathname === '/ui-flags',
     );
     await skip.click();
+    await page.getByRole('button', { name: 'Begin the journey' }).click();
     expect((await savedFlags).status()).toBe(200);
   }
   await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();

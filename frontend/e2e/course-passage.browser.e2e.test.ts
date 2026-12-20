@@ -24,6 +24,7 @@ async function signUpAndOpenChapter(page: Page): Promise<void> {
   await page.getByRole('textbox', { name: 'Gumroad license key' }).fill(LICENSE_KEY);
   await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByRole('button', { name: 'Skip the welcome' }).click();
+  await page.getByRole('button', { name: 'Begin the journey' }).click();
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Course', exact: true }).click();
   await page.getByTestId('stage-pill-1').click();

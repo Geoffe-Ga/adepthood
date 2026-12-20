@@ -259,6 +259,11 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'features/Practice/configurator/forms/CardMeditationForm.tsx::photoNote',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::sectionTitle',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::summaryCount',
+  // Audited (#4017): the gain line under each screen toggle and the
+  // last-screen explanation are plain Text, read, never tapped; the tap
+  // target is the switch itself.
+  'features/Depth/ScreenToggleGroups.tsx::gain',
+  'features/Depth/ScreenToggleGroups.tsx::locked',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::summaryDescription',
   'features/Practice/configurator/forms/IntervalBellForm.tsx::subLabel',
   'features/Practice/screens/CreatePracticeWizard.tsx::entryCardSubtitle',

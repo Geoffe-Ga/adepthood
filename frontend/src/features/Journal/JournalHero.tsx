@@ -8,6 +8,7 @@ import { ShowcaseGreeting } from './ShowcaseGreeting';
 import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 import { useEntrance } from '@/hooks/useEntrance';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
+import { useScreenEnabled } from '@/navigation/useScreenFlags';
 import { useStageColorName } from '@/store/stageColorName';
 import {
   TOTAL_PROGRAM_WEEKS,
@@ -35,12 +36,14 @@ const JournalHero = (): React.JSX.Element => {
   // The stage's served colour name, following the store as the stages arrive.
   const stageName = useStageColorName(programStage(anchor));
   const entrance = useEntrance(0);
+  // No door into a Map the person turned off (#4017): the position reads as text.
+  const mapShown = useScreenEnabled('enable_map');
   return (
     <Animated.View style={entrance}>
       <ShowcaseCard testID="journal-hero">
         <ShowcaseGreeting
           position={heroPosition(week, stageName)}
-          onOpenMap={() => navigation.navigate('Map')}
+          onOpenMap={mapShown ? () => navigation.navigate('Map') : undefined}
           positionTestID="journal-hero-position"
         />
       </ShowcaseCard>
