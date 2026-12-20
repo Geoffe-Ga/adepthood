@@ -1669,15 +1669,15 @@
   },
   {
     "id": "seed.same-name-different-file",
-    "description": "A writer who has a single file named notes.md in their Corpus brings in a different file that is also named notes.md. POST /corpus/import now takes an optional on_conflict for a loose file (#3869): ask stores nothing and answers name_conflict when the name holds different bytes (a re-send of the same bytes still lands on the same document, unasked), keep_both stores the new file beside the first under the first free sibling name such as notes (2).md and answers it in stored_as, and replace (or an absent choice, so every older client) replaces it as before. ask and keep_both ride on Creek 0.57's if_exists: refuse and are offered only by a vault that lists 0.57; against an older vault ask is sent today's request and keep_both stores nothing (capability_unsupported). Uncovered because no screen asks yet: Seed still sends every loose file without on_conflict, so the second file replaces the first exactly as before, and the Replace it / Keep both row with its seam-crossing browser spec is #3992. Pinned meanwhile on the server side by test_upload_name_conflict.py (the issue's examples through the real route and HTTP adapter against a Creek 0.57 double, receipts included) and test_creek_contract_0_57_upload_if_exists.py (the vendored 0.57 schema, the 0.57 declaration, and document_exists).",
+    "description": "A writer who has a single file named notes.md in their Corpus brings in a different file that is also named notes.md. Seed sends every loose file with on_conflict ask (#3992); a folder file is sent without it, exactly as before. POST /corpus/import (#3869) stores nothing and answers name_conflict when the name holds different bytes (a re-send of the same bytes still lands on the same document, unasked). The row shows the server's own message with two text buttons, Keep both then Replace it, each named for the file; a run with more than one conflict also offers one answer for all of them. Leaving the row alone sends nothing: the upload queue keeps the document's handle until it is answered, the queue is emptied or the app session ends, and it is never offered to Try again. An answer re-sends the same document through the same paced, one-at-a-time queue: keep_both stores it beside the first under the first free sibling name such as notes (2).md, which the row names (Kept as notes (2).md) and its receipt is matched by; replace replaces the first in place. ask and keep_both ride on Creek 0.57's if_exists: refuse and are offered only by a vault that lists 0.57; against an older vault ask is sent today's request. Covered across the seam by seed-same-name-different-file.browser.e2e.test.ts: the lane's Creek vault lists 0.57, one file lands, a different file under its name is refused 409 document_exists with nothing stored and answered Keep both (landing beside the first under a new id), and a third is answered Replace it (updating the first in place), each read from the vault's ledger, the wire and the screen.",
     "crosses": {
       "screen": "frontend/src/features/Seed/SeedCorpusScreen.tsx",
       "client": ["auth", "corpus"],
       "routes": ["POST /corpus/import"],
       "tables": ["user", "uploadreceipt"]
     },
-    "status": "uncovered",
-    "issue": 3992
+    "status": "covered",
+    "coveredBy": "frontend/e2e/seed-same-name-different-file.browser.e2e.test.ts"
   },
   {
     "id": "seed.upload-staged-while-the-vault-is-busy",

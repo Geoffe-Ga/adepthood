@@ -173,6 +173,18 @@ import { fileURLToPath } from 'node:url';
  * `refused`) until `POST /__lane/accept-journal-ingest`; the vault-bound sort
  * journey uses it to leave writing the vault does not have (#3663).
  *
+ * An upload's `if_exists` (contract 0.57, Creek-Vault#2308, #3869/#3992) is
+ * opt-in the same way, because a loose file asking before it replaces would
+ * change what every other journey's same-named re-send does: by default 0.57 is
+ * not listed, and adepthood sends no `if_exists`. `POST
+ * /__lane/advertise-upload-if-exists` lists 0.57; an upload that then declares
+ * 0.57 may carry `if_exists`, and one saying `refuse` whose id already holds
+ * different bytes is answered Creek's `409 document_exists`, storing nothing
+ * (the ledger records it with action `exists`). Identical bytes are still
+ * `unchanged`, as Creek answers them. `if_exists` under any other declaration
+ * is a 422 `invalid_request`. `POST /__lane/withdraw-upload-if-exists` restores
+ * the default.
+ *
  * `GET /__lane/uploads` reports what actually arrived: every `/v1` request in
  * order, and the fragments the ledger holds. Requests are recorded by shape and
  * by a digest of the bytes, never by the bytes -- which is what lets a spec
@@ -199,6 +211,8 @@ const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
 const HTTP_INCOMPATIBLE_VERSION = 409;
+/** Creek 0.57's `document_exists`: the same status, a different code. */
+const HTTP_CONFLICT = 409;
 const HTTP_UNSUPPORTED_MEDIA_TYPE = 415;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 /** The production client makes one call plus two bounded idempotent retries. */
@@ -271,6 +285,12 @@ let praxisServed = false;
 const ACCESS_LOG_MINORS = ['0.53', '0.54'];
 /** Whether this vault names `access-log`, lists 0.53/0.54 and serves its log; and how. */
 let accessLogMode = 'absent';
+/** The minor that published an upload's `if_exists` (contract 0.57, #3992). */
+const UPLOAD_IF_EXISTS_MINOR = '0.57';
+/** The two `if_exists` values Creek 0.57 publishes. */
+const IF_EXISTS_VALUES = ['replace', 'refuse'];
+/** Whether this vault lists 0.57 and honours an upload's `if_exists`. */
+let uploadIfExistsServed = false;
 const CONTRACT_HEADER = 'x-creek-contract-version';
 const CEILING_HEADER = 'x-creek-tier-ceiling';
 
@@ -720,7 +740,8 @@ function capabilities(response) {
     .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR, PRAXIS_BY_MODEL_MINOR] : [])
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
     .concat(praxisServed ? [PRAXIS_MINOR] : [])
-    .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS);
+    .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS)
+    .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
       .concat(pipelineAdvertised ? ['pipeline'] : [])
@@ -831,12 +852,46 @@ function uploadRouting(filename, contentBase64) {
   return sourceType === null || isEmptyExport(document) ? null : { sourceType };
 }
 
+/** Whether an upload declares a minor this vault answers uploads under. */
+function declaresUploadMinor(declared) {
+  return (
+    declared === CONTRACT_MINOR || (uploadIfExistsServed && declared === UPLOAD_IF_EXISTS_MINOR)
+  );
+}
+
+/**
+ * The upload body without its `if_exists`, and that value; or null when the
+ * field is there but this declaration may not carry it, or names no published
+ * value -- Creek's 422 `invalid_request` either way.
+ */
+function splitIfExists(body, declared) {
+  if (body === null || typeof body !== 'object' || !('if_exists' in body)) {
+    return { body, ifExists: null };
+  }
+  const { if_exists: ifExists, ...rest } = body;
+  if (declared !== UPLOAD_IF_EXISTS_MINOR || !IF_EXISTS_VALUES.includes(ifExists)) return null;
+  return { body: rest, ifExists };
+}
+
+/** Whether a refusing upload names an id that holds different bytes (Creek 0.57). */
+function refusesExisting(ifExists, externalId, digest) {
+  if (ifExists !== 'refuse') return false;
+  const held = fragments.get(`upload:${externalId}`);
+  return held !== undefined && held.digest !== digest;
+}
+
 async function uploads(request, response) {
-  if (request.headers[CONTRACT_HEADER] !== CONTRACT_MINOR) {
+  const declared = request.headers[CONTRACT_HEADER];
+  if (!declaresUploadMinor(declared)) {
     refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
     return;
   }
-  const body = await readJson(request);
+  const split = splitIfExists(await readJson(request), declared);
+  if (split === null) {
+    refuse(response, HTTP_UNPROCESSABLE, 'invalid_request');
+    return;
+  }
+  const { body, ifExists } = split;
   if (
     malformed(body, UPLOAD_REQUEST_FIELDS) ||
     typeof body.external_id !== 'string' ||
@@ -894,6 +949,20 @@ async function uploads(request, response) {
       action: 'refused',
     });
     refuse(response, HTTP_UNSUPPORTED_MEDIA_TYPE, 'unsupported_source');
+    return;
+  }
+  if (refusesExisting(ifExists, body.external_id, digest)) {
+    // Asked not to replace a different document: nothing is written.
+    received.push({
+      method: 'POST',
+      path: '/v1/uploads',
+      externalId: body.external_id,
+      tier: body.tier,
+      ceiling: request.headers[CEILING_HEADER] ?? null,
+      digest,
+      action: 'exists',
+    });
+    refuse(response, HTTP_CONFLICT, 'document_exists');
     return;
   }
   const { fragment, action } = store('upload', body.external_id, digest);
@@ -1952,6 +2021,15 @@ const server = createServer((request, response) => {
     if (request.method === 'POST' && pathname === '/__lane/escalate-next-letter') {
       request.resume();
       letterEscalationArmed = true;
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-upload-if-exists', '/__lane/withdraw-upload-if-exists'].includes(pathname)
+    ) {
+      request.resume();
+      uploadIfExistsServed = pathname === '/__lane/advertise-upload-if-exists';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }
