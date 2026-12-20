@@ -156,12 +156,16 @@ minversion = "7.0"
 # backend-ci.yml. The measured file set stays {src, scripts}, declared once in
 # [tool.coverage.run] source below rather than restated per invocation.
 addopts = "-q --strict-markers --strict-config"
-# A test still running after 5 minutes dumps every thread's stack (pytest's
-# built-in faulthandler; it does not fail or kill the test). The suite has
-# stalled intermittently near 90% in CI -- PR #4042 and the weekly pip
-# Dependabot runs -- with all xdist workers alive and idle and nothing in the
-# -q log to say which test. This turns the next stall into a named file and line.
+# A test still running after 5 minutes dumps every thread's stack and ends its
+# process (pytest's built-in faulthandler, no plugin), so xdist reports that
+# test as a crashed-worker failure and the run finishes. The suite has stalled
+# intermittently near 90% in CI -- PR #4042 and the weekly pip Dependabot runs
+# -- with all xdist workers alive and idle and nothing in the -q log to say
+# which test. Exiting matters as much as the dump: backend-quality runs the
+# suite inside a pre-commit hook, which prints a hook's output only when the
+# hook ends, so a dump from a test that never ends would never be seen.
 faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 testpaths = ["tests"]
 pythonpath = ["."]
 xfail_strict = true
