@@ -89,6 +89,7 @@ from services import botmason, creek_vault_url_resolution, journal_encryption
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
 from services.botmason import ImagePayload, LLMResponse
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE
 from services.user_vault_config import store_vault_config
 from tests.provider_transport import OPENAI_KEY, OPENAI_MODEL
@@ -607,9 +608,12 @@ async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> 
     )
     if created.status_code != HTTPStatus.CREATED:
         return created
-    return await client.patch(
+    response = await client.patch(
         f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
     )
+    # The Finish's scoped pass goes out just after the Finish answers (#4038).
+    await wait_for_deferred_journal_writes()
+    return response
 
 
 async def _transcribe(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Response:

@@ -53,6 +53,7 @@ from services.creek_vault_relay import (
     PROVIDER_HEADER,
     PROVIDER_KEY_HEADER,
 )
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from tests.provider_transport import ANTHROPIC_KEY
 from tests.support.tick_vault import settle_served_vault
 
@@ -679,6 +680,8 @@ async def test_a_finish_relays_the_key_to_its_scoped_classification(
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await settle_served_vault()
+    # The Finish's scoped pass goes out just after the Finish answers (#4038).
+    await wait_for_deferred_journal_writes()
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert any(path.startswith(_JOURNAL_ENTRIES) for path in managed_vault.paths())

@@ -1438,16 +1438,16 @@ async def test_a_connected_vault_reflects_the_body_a_mid_wait_edit_left(
 
 
 @pytest.mark.asyncio
-async def test_a_mid_wait_edit_into_distress_surfaces_care_and_skips_the_vault(
+async def test_a_mid_wait_edit_into_distress_surfaces_care_beside_the_reading(
     concurrent_async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Care is screened on the body actually reflected, so an edit into distress is cared for.
 
     The local screen ran on the pre-wait body, which was calm. A care verdict
-    kept from that reading would answer a writer in crisis with no care surface
-    and would route their distressed writing to the vault, which a flagged entry
-    never reaches. The screen is pure and local, so it re-runs under the hold.
+    kept from that reading would answer a writer in crisis with no care surface.
+    The screen is pure and local, so it re-runs under the hold, and the vault
+    reads the edited body -- the one the care verdict was made on.
     """
     _released_provider(monkeypatch)
     vault = _connect_vault(monkeypatch)
@@ -1465,7 +1465,8 @@ async def test_a_mid_wait_edit_into_distress_surfaces_care_and_skips_the_vault(
 
     assert answered.status_code == HTTPStatus.OK, answered.text
     assert answered.json()["care"] is not None, "the edit into distress got no care surface"
-    assert vault.reflect_calls == [], f"a flagged body reached the vault: {vault.reflect_calls}"
+    reflected = [body for body, _tier in vault.reflect_calls]
+    assert reflected == [_DISTRESS_BODY], f"the vault read a stale body: {reflected}"
 
 
 #: A body that sanitizes to nothing: zero-width spaces only.

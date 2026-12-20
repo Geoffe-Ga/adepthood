@@ -101,7 +101,6 @@ from services.reflection_boundary import (
     VaultSourceUnavailableError,
     VaultSourceUnavailableReason,
 )
-from services.resonance_care import care_for
 
 
 @dataclass(frozen=True)
@@ -310,14 +309,15 @@ def maps_to_vault_tier(classification: str) -> bool:
     return True
 
 
-def pass_reaches_vault(body: str, classification: str) -> bool:
+def pass_reaches_vault(classification: str) -> bool:
     """Whether an admitted vault-bound pass would dial its vault at all (#3501).
 
-    A locally care-flagged entry is answered with care alone, and a
-    classification with no vault tier fails closed before any handshake, so
-    the router's pre-charge keyless probe must reach the vault for neither.
+    A classification with no vault tier fails closed before any handshake, so
+    the router's pre-charge keyless probe must not reach the vault for it. A
+    locally care-flagged entry *is* read by its vault -- care rides beside that
+    reflection rather than replacing it -- so it is probed like any other.
     """
-    return care_for(body) is None and maps_to_vault_tier(classification)
+    return maps_to_vault_tier(classification)
 
 
 async def select_reflection_llm(
@@ -331,7 +331,8 @@ async def select_reflection_llm(
 
     Only called for a caller whose boundary is
     :attr:`~services.reflection_boundary.ReflectionBoundary.VAULT_BOUND`, with a
-    non-intimate entry the router's local care screen did not flag. The order of
+    non-intimate entry, whether or not the router's local care screen flagged
+    it (a flagged entry's care rides beside this reflection). The order of
     the gates is load-bearing:
 
     1. :func:`~domain.privacy_tier.admits_egress` decides the tier: anything
