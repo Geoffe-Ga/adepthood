@@ -2,11 +2,18 @@
 /* global describe, test, expect, afterEach, beforeEach, jest */
 
 const mockPipeline = jest.fn<Promise<VaultPipeline>, [VaultPipelineQuery?]>();
+const mockPraxis = jest.fn<Promise<VaultPraxisList>, []>();
 let mockFocused = true;
 
 jest.mock('@/api', () => {
   const actual = jest.requireActual<Record<string, unknown>>('@/api');
-  return { ...actual, vault: { pipeline: (query?: VaultPipelineQuery) => mockPipeline(query) } };
+  return {
+    ...actual,
+    vault: {
+      pipeline: (query?: VaultPipelineQuery) => mockPipeline(query),
+      praxis: () => mockPraxis(),
+    },
+  };
 });
 
 jest.mock('@react-navigation/native', () => {
@@ -40,7 +47,7 @@ import {
 } from '../vaultDashboardCopy';
 import VaultDashboardScreen, { VAULT_DASHBOARD_POLL_INTERVAL_MS } from '../VaultDashboardScreen';
 
-import type { VaultPipeline, VaultPipelineQuery } from '@/api';
+import type { VaultPipeline, VaultPipelineQuery, VaultPraxisList } from '@/api';
 import { touchTarget } from '@/design/tokens';
 import { setActiveUser } from '@/storage/userScope';
 import { resetAllStores } from '@/store/registry';
@@ -96,6 +103,35 @@ function textOf(screen: ReturnType<typeof render>): string[] {
   return found;
 }
 
+interface TestIdNode {
+  props?: { testID?: unknown };
+  children?: (TestIdNode | string)[] | null;
+}
+
+/** Every host testID the screen renders, in the order a reader meets them. */
+function testIdsInOrder(screen: ReturnType<typeof render>): string[] {
+  const found: string[] = [];
+  const walk = (node: TestIdNode | string | null): void => {
+    if (node === null || typeof node === 'string') return;
+    if (typeof node.props?.testID === 'string') found.push(node.props.testID);
+    for (const child of node.children ?? []) walk(child);
+  };
+  const root = screen.toJSON() as TestIdNode | TestIdNode[] | null;
+  for (const node of Array.isArray(root) ? root : [root]) walk(node);
+  return found;
+}
+
+/** The dashboard's sections, by the testID each one carries. */
+const SECTION_IDS: readonly string[] = [
+  'vault-dashboard-update-needed',
+  'vault-dashboard-creek',
+  'corpus-totals',
+  'vault-praxis',
+  'vault-dashboard-uploads',
+  'vault-dashboard-documents',
+  'vault-dashboard-shape',
+];
+
 async function renderScreen(navigate = jest.fn()): Promise<ReturnType<typeof render>> {
   const screen = render(<VaultDashboardScreen navigation={{ navigate }} />);
   await waitFor(() => expect(mockPipeline).toHaveBeenCalled());
@@ -104,6 +140,7 @@ async function renderScreen(navigate = jest.fn()): Promise<ReturnType<typeof ren
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPraxis.mockRejectedValue(new Error('no praxis listing in this suite'));
   mockFocused = true;
   setActiveUser(1);
   resetAllStores();
@@ -115,6 +152,28 @@ afterEach(() => {
 });
 
 describe('VaultDashboardScreen', () => {
+  test('leads with the reach notice, then what has been done and the whole corpus, then what came in', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        vault_status: 'update_needed',
+        stage_runs: [stageRun({ stage: 'classify', emitted: 20 })],
+      }),
+    );
+    mockPraxis.mockResolvedValue({
+      vault_status: 'ok',
+      vault_unreachable: false,
+      vault_waking: false,
+      pages: [],
+      keyword_derived: 0,
+    });
+    const screen = await renderScreen();
+    await screen.findByTestId('vault-praxis');
+
+    const sections = testIdsInOrder(screen).filter((id) => SECTION_IDS.includes(id));
+
+    expect(sections).toEqual(SECTION_IDS);
+  });
+
   test('shows what came in, what Creek has done, and the vault’s shape, in words', async () => {
     mockPipeline.mockResolvedValue(
       pipelineAnswer({

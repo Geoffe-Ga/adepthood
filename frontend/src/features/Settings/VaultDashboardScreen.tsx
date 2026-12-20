@@ -740,7 +740,12 @@ const ReadFailure = ({ onRetry }: { onRetry: () => void }): React.JSX.Element =>
   );
 };
 
-/** Everything the answer holds, section by section. */
+/**
+ * Everything the answer holds, section by section (#3812): the reach notice
+ * first, since it explains an empty table; then what has been done and the
+ * whole corpus together, so a person sees whether their Corpus was processed
+ * without scrolling past every file; then Praxis, then what came in.
+ */
 const DashboardBody = ({
   answer,
   navigation,
@@ -753,10 +758,10 @@ const DashboardBody = ({
   <>
     <VaultReachNotice answer={answer} navigation={navigation} waking={waking} />
     <CreekSection answer={answer} />
+    <CorpusTotalsSection answer={answer} />
     <VaultPraxisSection
       onOpen={(praxisId) => navigation?.navigate?.('VaultPraxisPage', { praxisId })}
     />
-    <CorpusTotalsSection answer={answer} />
     <UploadsSection answer={answer} navigation={navigation} />
     <DocumentsSection answer={answer} />
     {answer.vault ? <ShapeSection folders={answer.vault.folders} /> : null}
