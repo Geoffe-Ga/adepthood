@@ -197,11 +197,15 @@ function orderedItems(run: SeedRunState): SeedItem[] {
 /** The status a vault answers a document it took with. */
 const VAULT_LANDED: SeedItemStatus = 'ingested';
 
-/** The names of the documents the vault took, in queue order. */
+/**
+ * The names of the documents the vault took, in queue order: each under the
+ * name its receipt keeps, which for a kept-both document is the one it landed
+ * as (#3992).
+ */
 function landedNames(run: SeedRunState): string[] {
   return orderedItems(run)
     .filter((item) => item.status === VAULT_LANDED)
-    .map((item) => item.name);
+    .map((item) => item.storedAs ?? item.name);
 }
 
 /** The names of what the vault took in the queue as it stands now: read when asked. */

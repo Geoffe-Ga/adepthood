@@ -11,6 +11,7 @@ import {
   SEED_DOCUMENT_READ_TIMEOUT_MS,
 } from '../readSeedDocument';
 import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from '../seedCopy';
+import { EMPTY_SEED_RUN, seedRunReducer } from '../seedRun';
 import { EXPORT_PART_MAX_BYTES } from '../splitSeedExport';
 import { useSeedRun } from '../useSeedRun';
 
@@ -373,6 +374,7 @@ describe('a multi-document run', () => {
       remaining: 0,
       skipped: 0,
       stopped: 0,
+      awaitingAnswer: 0,
       unconfirmed: 0,
     });
   });
@@ -397,6 +399,7 @@ describe('a multi-document run', () => {
       remaining: 0,
       skipped: 0,
       stopped: 0,
+      awaitingAnswer: 0,
       unconfirmed: 0,
     });
     expect(mockFetch.mock.calls[0][0]).toBe('http://test/corpus/import');
@@ -809,5 +812,31 @@ describe('a managed Corpus, which takes smaller files (#3872)', () => {
 
     expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
     expect(statuses(result.current.items)).toEqual(mockFetch.mock.calls.map(() => 'ingested'));
+  });
+});
+
+describe('the names a finished run reads receipts for (#3992)', () => {
+  test('names a document kept beside a same-named one by the name it landed under', () => {
+    let run = seedRunReducer(EMPTY_SEED_RUN, {
+      type: 'add',
+      entries: [
+        { id: 'seed-0', name: 'notes.md', status: 'queued' },
+        { id: 'seed-1', name: 'plain.md', status: 'queued' },
+      ],
+    });
+    run = seedRunReducer(run, {
+      type: 'settle',
+      id: 'seed-0',
+      status: 'ingested',
+      storedAs: 'notes (2).md',
+    });
+    run = seedRunReducer(run, { type: 'settle', id: 'seed-1', status: 'ingested' });
+    act(() => {
+      useUploadQueueStore.setState({ run });
+    });
+
+    const { result } = renderHook(() => useSeedRun());
+
+    expect(result.current.landedInVaultNames()).toEqual(['notes (2).md', 'plain.md']);
   });
 });

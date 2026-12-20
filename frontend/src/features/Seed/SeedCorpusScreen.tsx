@@ -36,6 +36,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { SeedConflictAnswerAll } from './SeedConflictActions';
 import {
   SEED_BACKGROUND_NOTE,
   SEED_CHOOSE_LABEL,
@@ -372,6 +373,7 @@ const SeedCorpusTopMatter = ({
         </Text>
       ) : null}
       <SeedSummary run={run} />
+      <SeedConflictAnswerAll />
       {run.needsConsent ? <SeedConsentInvitation onOpenConsent={onOpenConsent} /> : null}
       <RetryButton run={run} />
       <SeedVaultReceiptsLink

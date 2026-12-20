@@ -39,6 +39,14 @@
  * the key; a batch that joins a run going keeps that run's answer. The answer
  * is held in the module's runtime, in memory, and never persisted.
  *
+ * **A name already taken (#3992).** A loose file whose name holds a different
+ * document settles as `name_conflict`, waiting on the writer. Its handle stays
+ * held -- through the run draining, a stop, or another batch -- until they
+ * answer, a sign-out, or the app session ends; nothing is sent meanwhile.
+ * {@link UploadQueueState.answerConflicts} puts it back in line with their
+ * answer, through the same paced, one-at-a-time run as any other send: it
+ * joins the run going, or starts one under the last run's id.
+ *
  * **Signing out** empties the queue through the store registry, aborts the
  * request in flight, forgets every run's key answer, and announces nothing:
  * that run belonged to an account that has gone.
@@ -62,6 +70,7 @@ import { create } from 'zustand';
 import { registerStoreReset } from './registry';
 
 import type { JournalClassification } from '@/api';
+import type { SeedConflictAnswer } from '@/features/Seed/importSeedDocument';
 import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
 import { createVaultBackpressure, type VaultBackpressure } from '@/features/Seed/seedBackpressure';
 import {
@@ -71,6 +80,7 @@ import {
 } from '@/features/Seed/seedConnection';
 import {
   EMPTY_SEED_RUN,
+  isAwaitingAnswerSeedStatus,
   isLandedSeedStatus,
   isRetryableSeedStatus,
   isSeedSkipStatus,
@@ -87,6 +97,7 @@ import {
   probeVaultRecovered,
   sendOne,
   toQueuedDocuments,
+  type SeedSettlement,
   type SendableDocument,
   type SendContext,
 } from '@/features/Seed/seedSend';
@@ -176,6 +187,12 @@ export interface UploadQueueState {
   ) => Promise<void>;
   /** Send again the held documents among `ids`; nothing while the queue is going. */
   retry: (_ids: readonly string[]) => Promise<void>;
+  /**
+   * Answer the documents among `ids` -- every one, when none are named -- that
+   * wait on the writer's answer to a taken name (#3992), and send each again
+   * with that answer; resolves once they settle. Joins a run going.
+   */
+  answerConflicts: (_answer: SeedConflictAnswer, _ids?: readonly string[]) => Promise<void>;
   /** Stop one batch: what it has not sent settles as `cancelled`. */
   cancelBatch: (_batchId: string) => void;
   /** Stop the whole queue. The document already with the server finishes. */
@@ -287,7 +304,8 @@ const INITIAL_STATE = {
 function stillRetryable(kept: HeldDocument, run: SeedRunState, id: string): boolean {
   const status = run.items[id]?.status;
   if (status === undefined) return false;
-  if (!isSettledSeedStatus(status)) return true;
+  // A taken name waits on the writer, so its handle waits with it (#3992).
+  if (!isSettledSeedStatus(status) || isAwaitingAnswerSeedStatus(status)) return true;
   return isRetryableSeedStatus(status) && kept.retries < MAX_SEED_RETRIES_PER_DOCUMENT;
 }
 
@@ -396,11 +414,11 @@ async function sendSurvivingAway(
   id: string,
   kept: HeldDocument,
   context: SendContext,
-): Promise<SettledSeedStatus> {
+): Promise<SeedSettlement> {
   const hiddenBefore = rt.timesHidden;
-  const status = await sendOne(id, kept, context);
-  const cutOff = rt.timesHidden !== hiddenBefore && CUT_OFF_STATUSES.has(status);
-  if (!cutOff || rt !== runtime) return status;
+  const settled = await sendOne(id, kept, context);
+  const cutOff = rt.timesHidden !== hiddenBefore && CUT_OFF_STATUSES.has(settled.status);
+  if (!cutOff || rt !== runtime) return settled;
   return sendOne(id, kept, context);
 }
 
@@ -410,6 +428,9 @@ function markProgress(rt: QueueRuntime, status: SettledSeedStatus): void {
   markUploadRunGoing({ sent: rt.sentThisRun.size, landed: rt.landedThisRun });
 }
 
+/** How a document whose handle is gone settles: it was never sent. */
+const NEVER_SENT: SeedSettlement = { status: 'cancelled' };
+
 /** Send one document and answer the id to send next, or null when the run is over. */
 async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<string | null> {
   const kept = rt.held.get(id);
@@ -418,9 +439,9 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
   rt.current = { id, stop };
   rt.sentThisRun.add(id);
   dispatch({ type: 'start', id });
-  const status =
+  const { status, storedAs } =
     kept === undefined
-      ? 'cancelled'
+      ? NEVER_SENT
       : await sendSurvivingAway(rt, id, kept, {
           dispatch,
           signal: stop.signal,
@@ -434,7 +455,12 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
         });
   if (rt !== runtime) return null;
   rt.current = null;
-  const run = seedRunReducer(get().run, { type: 'settle', id, status });
+  const run = seedRunReducer(get().run, {
+    type: 'settle',
+    id,
+    status,
+    ...(storedAs === undefined ? {} : { storedAs }),
+  });
   pruneHeld(rt, run, [id]);
   const next = selectNextQueued(run);
   if (next !== null) {
@@ -537,6 +563,37 @@ async function retryHeld(ids: readonly string[]): Promise<void> {
   await whenSettled(taken);
 }
 
+/** The documents among `ids` -- every one in the run, when none are named -- waiting on an answer. */
+function awaitingAnswer(run: SeedRunState, ids: readonly string[] | undefined): string[] {
+  return (ids ?? run.order).filter((id) => {
+    const status = run.items[id]?.status;
+    return status !== undefined && isAwaitingAnswerSeedStatus(status);
+  });
+}
+
+/**
+ * Give the writer's answer to the held documents among `ids` waiting on one
+ * (#3992), and send each again with it. A run going takes them in line behind
+ * what it already holds; an idle queue starts a run under the last run's id,
+ * which the server's handshake memo and the run's drain both follow.
+ */
+async function answerHeldConflicts(
+  answer: SeedConflictAnswer,
+  ids?: readonly string[],
+): Promise<void> {
+  const rt = runtime;
+  const answered = awaitingAnswer(get().run, ids).filter((id) => {
+    const kept = rt.held.get(id);
+    if (kept === undefined) return false;
+    kept.answer = answer;
+    return true;
+  });
+  if (answered.length === 0) return;
+  set((state) => ({ run: seedRunReducer(state.run, { type: 'answer', ids: answered }) }));
+  startRun(rt.lastRunId ?? mintSeedRunId());
+  await whenSettled(answered);
+}
+
 /** Empty the queue, abort the request in flight, and drop every handle. */
 function resetQueue(): void {
   const previous = runtime;
@@ -569,6 +626,7 @@ export const useUploadQueueStore = create<UploadQueueState>(() => ({
   ...INITIAL_STATE,
   enqueue: enqueueDocuments,
   retry: retryHeld,
+  answerConflicts: answerHeldConflicts,
   cancelBatch: (batchId) => {
     const batch = get().batches.find((candidate) => candidate.id === batchId);
     if (batch !== undefined) cancelIds(batch.ids);

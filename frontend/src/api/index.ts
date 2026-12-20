@@ -2637,6 +2637,14 @@ export interface ImportDocumentSource {
   relativePath: string;
 }
 
+/**
+ * What a loose file asks when its name already holds a different document
+ * (#3869, #3992): `ask` stores nothing and is answered `name_conflict`,
+ * `replace` replaces that document, and `keep_both` keeps this one beside it
+ * under the first free sibling name, answered in `stored_as`.
+ */
+export type ImportOnConflict = 'ask' | 'replace' | 'keep_both';
+
 /** One document handed over: its own name, its bytes, and its tier. */
 export interface ImportDocumentInput {
   /** The document's own name; its extension selects how it is read. */
@@ -2647,6 +2655,12 @@ export interface ImportDocumentInput {
   classification: JournalClassification;
   /** Set for a document from a folder import, so same-named notes stay distinct. */
   source?: ImportDocumentSource;
+  /**
+   * A loose file only: what to do when its name holds a different document
+   * (#3992). Absent means replace, as before; never sent beside `source`, which
+   * the server refuses.
+   */
+  onConflict?: ImportOnConflict;
   /**
    * The bulk run this document belongs to (#3770): one opaque id per run, so the
    * server can let the run's documents share one vault handshake. Decides
@@ -2716,7 +2730,15 @@ export const corpus = {
    * error message or a log line.
    */
   async importDocument(
-    { filename, contentBase64, classification, source, runId, signal }: ImportDocumentInput,
+    {
+      filename,
+      contentBase64,
+      classification,
+      source,
+      onConflict,
+      runId,
+      signal,
+    }: ImportDocumentInput,
     token?: string,
   ): Promise<DocumentImportT> {
     const scope = captureAuthScope();
@@ -2738,6 +2760,7 @@ export const corpus = {
           content_base64: contentBase64,
           classification,
           ...importSourceFields(source),
+          ...(onConflict === undefined ? {} : { on_conflict: onConflict }),
           ...(runId === undefined ? {} : { upload_run: runId }),
         },
         headers,

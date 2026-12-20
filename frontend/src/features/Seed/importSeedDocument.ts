@@ -28,6 +28,7 @@ import {
   DocumentUploadError,
   type CorpusImportStatusT,
   type DocumentImportT,
+  type ImportOnConflict,
   type JournalClassification,
   type VaultUploadStatusT,
 } from '@/api';
@@ -70,7 +71,18 @@ export interface SeedAttempt {
   passRunning: boolean;
   /** Set when the attempt said something about the connection, not the document (#3868). */
   connection?: SeedConnectionTrouble;
+  /**
+   * The sibling name a `keep_both` answer landed under, when it differs from
+   * the one sent (`notes (2).md`, #3992). Absent otherwise.
+   */
+  storedAs?: string;
 }
+
+/**
+ * The writer's answer to a loose file whose name holds a different document
+ * (#3992). Until they give one, a loose file is sent asking.
+ */
+export type SeedConflictAnswer = Exclude<ImportOnConflict, 'ask'>;
 
 /** The 4xx range: the server's own answer that it turned the request away. */
 const HTTP_CLIENT_ERROR_MIN = 400;
@@ -217,7 +229,7 @@ function settledStatus(outcome: DocumentImportT): SettledSeedStatus {
  * unresponsive vault is a wait too (#3852), but its request did reach the
  * server's limiter, so it is counted.
  */
-function attemptForOutcome(outcome: DocumentImportT): SeedAttempt {
+function waitOrAnswer(outcome: DocumentImportT): SeedAttempt {
   const status = settledStatus(outcome);
   const sent = { sent: true, passRunning: outcome.vault_pass_running === true };
   const retryAfterSeconds = outcome.retry_after_seconds ?? null;
@@ -230,10 +242,34 @@ function attemptForOutcome(outcome: DocumentImportT): SeedAttempt {
   return { status, answered: true, retryAfterSeconds: null, ...sent };
 }
 
+/** One 202 as an attempt, with the name a `keep_both` landed under when it said one (#3992). */
+function attemptForOutcome(outcome: DocumentImportT): SeedAttempt {
+  const attempt = waitOrAnswer(outcome);
+  const storedAs = outcome.stored_as;
+  return typeof storedAs === 'string' && storedAs !== '' ? { ...attempt, storedAs } : attempt;
+}
+
+/**
+ * What a document asks of a taken name (#3992): a folder file asks nothing,
+ * because its identity is its path and a re-import updates in place; a loose
+ * file carries the writer's answer, or asks when there is none yet.
+ */
+function conflictField(
+  document: PickedDocument,
+  answer: SeedConflictAnswer | undefined,
+): { onConflict?: ImportOnConflict } {
+  if (document.source) return {};
+  return { onConflict: answer ?? 'ask' };
+}
+
 /**
  * Make one attempt at a document: refuse it on device, or send it once and read
  * the answer. Never retries and never waits; the run decides what a 429 costs.
  * Never throws, for the same reason {@link importSeedDocument} does not.
+ *
+ * `answer` is the writer's choice for a loose file whose name was taken
+ * (#3992); without one a loose file is sent asking, so nothing is replaced
+ * until they choose.
  *
  * `signal` takes back a request already on its way; only signing out uses it
  * (#3772). An aborted request settles as `unconfirmed`, but nobody reads it:
@@ -244,6 +280,7 @@ export async function attemptSeedDocument(
   classification: JournalClassification,
   runId?: string,
   signal?: AbortSignal,
+  answer?: SeedConflictAnswer,
 ): Promise<SeedAttempt> {
   // A document the device already skipped keeps its own reason, and is
   // refused here before the read step could open it (#3798).
@@ -270,6 +307,7 @@ export async function attemptSeedDocument(
       contentBase64: read.contentBase64,
       classification,
       ...(document.source ? { source: document.source } : {}),
+      ...conflictField(document, answer),
       ...(runId === undefined ? {} : { runId }),
       ...(signal === undefined ? {} : { signal }),
     });

@@ -25,6 +25,7 @@ function counts(named: Partial<SeedRunTally>): SeedRunTally {
     remaining: 0,
     skipped: 0,
     stopped: 0,
+    awaitingAnswer: 0,
     unconfirmed: 0,
     ...named,
   };
@@ -449,5 +450,67 @@ describe('a document waiting out a busy vault (#3770)', () => {
     expect(isRetryableSeedStatus('vault_busy')).toBe(true);
     expect(seedRunTally(settled).failed).toBe(1);
     expect(seedRunTally(settled).unconfirmed).toBe(0);
+  });
+});
+
+describe('a name already taken by a different document (#3992)', () => {
+  function conflicted(): SeedRunState {
+    let state = withThreeQueued();
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'name_conflict' });
+    state = seedRunReducer(state, { type: 'settle', id: 'b', status: 'ingested' });
+    return seedRunReducer(state, { type: 'settle', id: 'c', status: 'failed' });
+  }
+
+  test('is settled, never retried, and counted apart as waiting on an answer', () => {
+    const state = conflicted();
+
+    expect(isSettledSeedStatus('name_conflict')).toBe(true);
+    expect(isRetryableSeedStatus('name_conflict')).toBe(false);
+    expect(seedRunTally(state)).toEqual(
+      counts({ total: 3, landed: 1, failed: 1, awaitingAnswer: 1 }),
+    );
+  });
+
+  test('an answer puts only the conflicted documents back in line', () => {
+    const answered = seedRunReducer(conflicted(), { type: 'answer', ids: ['a', 'b', 'c'] });
+
+    expect(answered.items.a?.status).toBe('queued');
+    expect(answered.items.b?.status).toBe('ingested');
+    expect(answered.items.c?.status).toBe('failed');
+    expect(selectNextQueued(answered)?.id).toBe('a');
+  });
+
+  test('an answer for nothing conflicted changes nothing', () => {
+    const state = conflicted();
+
+    expect(seedRunReducer(state, { type: 'answer', ids: ['b', 'missing'] })).toBe(state);
+  });
+
+  test('a retry never sends a conflicted document', () => {
+    const state = conflicted();
+
+    expect(seedRunReducer(state, { type: 'requeue', ids: ['a'] }).items.a?.status).toBe(
+      'name_conflict',
+    );
+  });
+
+  test('records the name a document was kept under, and forgets it on the next outcome', () => {
+    let state = seedRunReducer(conflicted(), { type: 'answer', ids: ['a'] });
+    state = seedRunReducer(state, {
+      type: 'settle',
+      id: 'a',
+      status: 'ingested',
+      storedAs: 'first (2).md',
+    });
+
+    expect(state.items.a).toEqual({
+      id: 'a',
+      name: 'first.md',
+      status: 'ingested',
+      storedAs: 'first (2).md',
+    });
+
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'degraded' });
+    expect(state.items.a).not.toHaveProperty('storedAs');
   });
 });

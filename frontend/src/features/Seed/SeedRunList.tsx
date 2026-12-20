@@ -18,7 +18,9 @@
  *    thousands of "skipped" rows.
  *
  * Accessibility is what it was: each row reads its name and its line, in pick
- * order, under a header that reads where its batch stands.
+ * order, under a header that reads where its batch stands. A row whose name is
+ * taken by a different document adds its two answers, each a button named for
+ * the file (#3992).
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import {
@@ -31,6 +33,7 @@ import {
   type SectionListRenderItemInfo,
 } from 'react-native';
 
+import { SeedRowConflict } from './SeedConflictActions';
 import {
   SEED_HIDE_SKIPPED_LABEL,
   SEED_STOP_BATCH_LABEL,
@@ -81,6 +84,7 @@ const SeedItemRow = React.memo(function SeedItemRow({
       <Text style={styles.rowStatus} testID={`seed-item-status-${item.id}`}>
         {seedStatusLine(item)}
       </Text>
+      <SeedRowConflict item={item} />
       <SeedRowLanding item={item} />
     </View>
   );
