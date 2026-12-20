@@ -36,6 +36,25 @@ export function shortDay(instant: string, timeZone: string): string {
   );
 }
 
+/** One calendar day, in milliseconds: the step between two UTC midnights. */
+const DAY_MS = 86_400_000;
+
+/** A ``YYYY-MM-DD`` day key as the UTC midnight that begins it. */
+function dayStart(dayKey: string): number {
+  return Date.parse(`${dayKey}T00:00:00Z`);
+}
+
+/**
+ * How many calendar days before ``now`` a pass ran, both read in
+ * ``timeZone``: 0 today, 1 yesterday, though fewer than 24 hours may have
+ * passed. Negative when the clock puts the pass ahead of now.
+ */
+export function passDaysAgo(instant: string, now: Date, timeZone: string): number {
+  return Math.round(
+    (dayStart(dayKeyInTZ(now, timeZone)) - dayStart(dayKeyInTZ(instant, timeZone))) / DAY_MS,
+  );
+}
+
 /**
  * Receipts grouped the way they came in, newest group first: every document of
  * one folder import together (its opaque ``batch``), and single files gathered

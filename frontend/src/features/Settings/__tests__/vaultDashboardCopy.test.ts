@@ -22,6 +22,7 @@ import {
   folderLabel,
   folderNote,
   landedInLine,
+  lastPassLine,
   PASS_WAITING_FOR_AI,
   passLine,
   passStageLabel,
@@ -190,6 +191,24 @@ describe('stage and pass words', () => {
     expect(
       passLine({ stage: 'brand_new', state: 'unconfirmed', emitted: 0, failureCode: null }),
     ).not.toMatch(TOKEN_SHAPE);
+  });
+});
+
+describe('the last pass', () => {
+  test('a pass today says only its time', () => {
+    expect(lastPassLine('8:53 AM', 0, '24 Nov')).toBe('Last pass 8:53 AM');
+  });
+
+  test('a pass yesterday says so, so it reads as a day old', () => {
+    expect(lastPassLine('8:53 AM', 1, '23 Nov')).toBe('Last pass yesterday, 8:53 AM');
+  });
+
+  test('an older pass names its day, so a stale pass is visible as stale', () => {
+    expect(lastPassLine('8:53 AM', 4, '20 Nov')).toBe('Last pass 20 Nov, 8:53 AM');
+  });
+
+  test('a pass the device clock puts ahead of now reads as today, not as a day in the future', () => {
+    expect(lastPassLine('8:53 AM', -1, '25 Nov')).toBe('Last pass 8:53 AM');
   });
 });
 

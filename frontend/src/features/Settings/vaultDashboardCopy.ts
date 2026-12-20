@@ -480,9 +480,20 @@ export function resendUnconfirmedLine(count: number): string {
   return `${files} couldn't be confirmed. Sending ${them} again is safe: a file sent twice is kept once.`;
 }
 
-/** The last pass's time, in the device's own clock. */
-export function lastPassLine(time: string): string {
-  return `Last pass ${time}`;
+/**
+ * The last pass, in the device's own clock: its time alone today, "yesterday"
+ * and its time the day before, and its day and time before that, so a stale
+ * pass reads as stale (#3812). A pass the clock puts ahead of now reads as
+ * today rather than as a day to come.
+ *
+ * @param time - The pass's wall-clock time, e.g. "8:53 AM".
+ * @param daysAgo - Calendar days between the pass and today, in the device's zone.
+ * @param day - The pass's own day, e.g. "20 Nov", said when it is older than yesterday.
+ */
+export function lastPassLine(time: string, daysAgo: number, day: string): string {
+  if (daysAgo <= 0) return `Last pass ${time}`;
+  if (daysAgo === 1) return `Last pass yesterday, ${time}`;
+  return `Last pass ${day}, ${time}`;
 }
 
 const RECEIPT_NOT_LANDED: Readonly<Record<string, string>> = {
