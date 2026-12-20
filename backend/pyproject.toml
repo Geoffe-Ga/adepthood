@@ -156,6 +156,12 @@ minversion = "7.0"
 # backend-ci.yml. The measured file set stays {src, scripts}, declared once in
 # [tool.coverage.run] source below rather than restated per invocation.
 addopts = "-q --strict-markers --strict-config"
+# A test still running after 5 minutes dumps every thread's stack (pytest's
+# built-in faulthandler; it does not fail or kill the test). The suite has
+# stalled intermittently near 90% in CI -- PR #4042 and the weekly pip
+# Dependabot runs -- with all xdist workers alive and idle and nothing in the
+# -q log to say which test. This turns the next stall into a named file and line.
+faulthandler_timeout = 300
 testpaths = ["tests"]
 pythonpath = ["."]
 xfail_strict = true
