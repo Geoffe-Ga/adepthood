@@ -1641,9 +1641,10 @@ async def _body_under_hold(
 
     The local care screen re-runs on that body rather than reusing the pre-wait
     verdict. It is pure and local, so re-running it costs nothing and sends
-    nothing, and the verdict decides more than the surface: a flagged entry
-    never reaches the vault. A verdict kept from a calm pre-wait body would
-    answer an edit into crisis with no care and route it to the vault.
+    nothing, and the verdict decides more than the surface: it sets the
+    careful reading and lets care stand in for a reflection that fails. A
+    verdict kept from a calm pre-wait body would answer an edit into crisis
+    with no care beside the reading.
 
     A row that now sanitizes to nothing answers the route's own 422. The
     server-paid unit committed before the wait, so it is refunded first --

@@ -331,7 +331,8 @@ async def select_reflection_llm(
 
     Only called for a caller whose boundary is
     :attr:`~services.reflection_boundary.ReflectionBoundary.VAULT_BOUND`, with a
-    non-intimate entry the router's local care screen did not flag. The order of
+    non-intimate entry, whether or not the router's local care screen flagged
+    it (a flagged entry's care rides beside this reflection). The order of
     the gates is load-bearing:
 
     1. :func:`~domain.privacy_tier.admits_egress` decides the tier: anything
