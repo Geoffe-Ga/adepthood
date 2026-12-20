@@ -132,11 +132,11 @@ describe('VaultDashboardScreen', () => {
     expect(screen.getAllByText('Landed in Writing · Substack').length).toBeGreaterThan(0);
 
     expect(screen.getByTestId('vault-pass-name-classify')).toHaveTextContent('Classified');
-    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212');
+    expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212 sorted');
     expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
-      'Classified ✓ (212)',
+      'Classified ✓ · 212 newly sorted this pass',
     );
-    expect(screen.getByTestId('vault-pass-status-eddies')).toHaveTextContent('Done · 9');
+    expect(screen.getByTestId('vault-pass-status-eddies')).toHaveTextContent('Done · 9 eddies');
     expect(screen.getByTestId('vault-document-0')).toHaveTextContent(
       /Brought in ✓ · Classified ✓ · Eddies partly/u,
     );
@@ -369,7 +369,9 @@ describe('VaultDashboardScreen polling', () => {
     });
     await waitFor(() => expect(mockPipeline).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent('Done · 212'),
+      expect(screen.getByTestId('vault-pass-status-classify')).toHaveTextContent(
+        'Done · 212 sorted',
+      ),
     );
 
     await act(async () => {

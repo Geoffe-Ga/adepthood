@@ -310,12 +310,51 @@ function praxisMarked(count: number): string {
   return count > 0 ? `${grouped(count)} marked` : 'nothing new';
 }
 
-/** "Eddies ✓ (9)", "Threads — running", "Classified — didn't finish: …". */
+/**
+ * What one stage's count counts (#3812), so no two counts read as one share:
+ * classification's is the fragments it sorted that pass, Linked by meaning's
+ * the links it made, the clusterers' the eddies or threads they found. Each
+ * has its singular, its plural, and a short form for the table's status
+ * column. A stage this app has no words for shows its count bare.
+ */
+interface PassUnit {
+  one: string;
+  many: string;
+  shortOne: string;
+  shortMany: string;
+}
+
+const PASS_UNITS: Readonly<Record<string, PassUnit>> = {
+  classify: {
+    one: 'newly sorted this pass',
+    many: 'newly sorted this pass',
+    shortOne: 'sorted',
+    shortMany: 'sorted',
+  },
+  embeddings: { one: 'link', many: 'links', shortOne: 'link', shortMany: 'links' },
+  eddies: { one: 'eddy', many: 'eddies', shortOne: 'eddy', shortMany: 'eddies' },
+  threads: { one: 'thread', many: 'threads', shortOne: 'thread', shortMany: 'threads' },
+};
+
+/** "12,886 links", "1 eddy", or the grouped count alone for a stage with no unit. */
+function countWithUnit(stage: string, count: number, short: boolean): string {
+  const unit = PASS_UNITS[stage];
+  if (unit === undefined) return grouped(count);
+  const [one, many] = short ? [unit.shortOne, unit.shortMany] : [unit.one, unit.many];
+  return `${grouped(count)} ${count === 1 ? one : many}`;
+}
+
+/**
+ * "Eddies ✓ · 9 eddies", "Linked by meaning ✓ · 12,886 links", "Threads —
+ * running", "Classified — didn't finish: …".
+ */
 export function passLine(pass: PassSummary): string {
   const label = PASS_STAGE_LABELS[pass.stage] ?? PASS_STAGE_FALLBACK;
   if (pass.stage === PRAXIS_STAGE) return `${label} ✓ · ${praxisMarked(pass.emitted)}`;
   if (pass.state === 'done') {
-    return pass.emitted > 0 ? `${label} ✓ (${String(pass.emitted)})` : `${label} ✓`;
+    return pass.emitted > 0
+      ? `${label} ✓ · ${countWithUnit(pass.stage, pass.emitted, false)}`
+      : `${label} ✓`;
   }
   if (pass.state === 'unfinished') {
     return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
@@ -353,8 +392,10 @@ const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> =
 const PASS_DONE_LABEL = 'Done';
 
 /**
- * "Done · 13,144", "Running", "Didn't finish": a row's status, short enough for
- * one line. The praxis row says what it marked: "9 marked", "Nothing new".
+ * "Done · 13,144 links", "Running", "Didn't finish": a row's status, short
+ * enough for one line. A finished row has no button, so its count and unit
+ * have the button's column too. The praxis row says what it marked: "9
+ * marked", "Nothing new".
  */
 export function passStatusLabel(
   pass: Pick<PassSummary, 'state' | 'emitted'> & Partial<Pick<PassSummary, 'stage'>>,
@@ -364,7 +405,8 @@ export function passStatusLabel(
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
   if (pass.state !== 'done') return PASS_STATUS_LABELS[pass.state];
-  return pass.emitted > 0 ? `${PASS_DONE_LABEL} · ${grouped(pass.emitted)}` : PASS_DONE_LABEL;
+  if (pass.emitted <= 0) return PASS_DONE_LABEL;
+  return `${PASS_DONE_LABEL} · ${countWithUnit(pass.stage ?? '', pass.emitted, true)}`;
 }
 
 /** What a row's button asks for: the stage again after it failed, or its completion. */

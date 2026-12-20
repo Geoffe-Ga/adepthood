@@ -120,13 +120,38 @@ describe('stage and pass words', () => {
     expect(documentStageMark(outcome)).not.toMatch(TOKEN_SHAPE);
   });
 
-  test('a finished pass carries its tick and what it made', () => {
+  test('a finished pass carries its tick and what it made, named by its unit', () => {
     expect(passLine({ stage: 'eddies', state: 'done', emitted: 9, failureCode: null })).toBe(
-      'Eddies ✓ (9)',
+      'Eddies ✓ · 9 eddies',
     );
     expect(passLine({ stage: 'classify', state: 'done', emitted: 0, failureCode: null })).toBe(
       'Classified ✓',
     );
+  });
+
+  test.each([
+    ['classify', 20, 'Classified ✓ · 20 newly sorted this pass'],
+    ['classify', 1, 'Classified ✓ · 1 newly sorted this pass'],
+    ['embeddings', 12886, 'Linked by meaning ✓ · 12,886 links'],
+    ['embeddings', 1, 'Linked by meaning ✓ · 1 link'],
+    ['eddies', 1, 'Eddies ✓ · 1 eddy'],
+    ['threads', 13144, 'Threads ✓ · 13,144 threads'],
+    ['threads', 1, 'Threads ✓ · 1 thread'],
+  ])('a finished %s pass of %i says what its count counts', (stage, emitted, line) => {
+    expect(passLine({ stage, state: 'done', emitted, failureCode: null })).toBe(line);
+  });
+
+  test('a finished pass of a stage this app has no words for still shows its count, grouped', () => {
+    expect(passLine({ stage: 'mystery', state: 'done', emitted: 4321, failureCode: null })).toBe(
+      'Another pass ✓ · 4,321',
+    );
+  });
+
+  test('no finished pass reads as a share of anything', () => {
+    for (const stage of ['classify', 'embeddings', 'eddies', 'threads']) {
+      const line = passLine({ stage, state: 'done', emitted: 12886, failureCode: null });
+      expect(line).not.toMatch(/%|\bof\b|\(/u);
+    }
   });
 
   test('an unfinished pass says why, in words, for every reason it can carry', () => {

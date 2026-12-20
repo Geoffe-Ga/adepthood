@@ -175,7 +175,7 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     ['Classified', 'Awaiting AI'],
     ['Linked by meaning', "Didn't finish"],
     ['Eddies', 'Unknown'],
-    ['Threads', 'Done · 13,144'],
+    ['Threads', 'Done · 13,144 threads'],
   ]);
   // The stage that wrote nothing is no row at all, and no word on the page.
   await expect(page.getByTestId('vault-pass-temporal')).toHaveCount(0);
@@ -311,7 +311,7 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     expect(stored[stage]).toEqual({ outcome: 'completed', trigger: 'on_demand_stage' });
   }
   expect(stored.threads).toEqual({ outcome: 'completed', trigger: 'bulk_import' });
-  await expect(statusOf(page, 'threads')).toHaveText('Done · 13,144');
+  await expect(statusOf(page, 'threads')).toHaveText('Done · 13,144 threads');
   await expect(actionOf(page, 'threads')).toHaveCount(0);
   await expect(page.getByTestId('vault-pass-waiting-for-ai')).toHaveCount(0);
 

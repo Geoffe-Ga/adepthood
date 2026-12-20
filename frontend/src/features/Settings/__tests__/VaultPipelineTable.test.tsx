@@ -157,7 +157,7 @@ describe('the stage table', () => {
     ]);
 
     expect(rows).toEqual([
-      ['Classified', 'Done · 13,144'],
+      ['Classified', 'Done · 13,144 sorted'],
       ['Linked by meaning', "Didn't finish"],
       ['Eddies', 'Unknown'],
       ['Threads', 'Unknown'],
@@ -493,7 +493,7 @@ describe('pressing a row’s button', () => {
 
     fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
 
-    await waitFor(() => expect(statusOf(screen, 'embeddings')).toBe('Done · 13,144'));
+    await waitFor(() => expect(statusOf(screen, 'embeddings')).toBe('Done · 13,144 links'));
     expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
   });
 
