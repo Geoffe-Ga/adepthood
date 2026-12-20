@@ -1,7 +1,7 @@
 """Journal, Prompts and Map get on/off flags beside the depth rings (#4017).
 
 Revision ID: ddd68fb82743
-Revises: e1dfa6a8feb7
+Revises: ee40ad2b921e
 Create Date: 2026-12-16 12:00:00.000000
 
 The first-login screen and Settings let a user show or hide each of the six
@@ -21,7 +21,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "ddd68fb82743"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "e1dfa6a8feb7"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "ee40ad2b921e"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
