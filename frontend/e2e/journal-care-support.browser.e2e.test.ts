@@ -35,6 +35,24 @@ const RESOURCE_KINDS = ['hotline', 'text_line', 'human', 'professional'];
 const HOTLINE_ROW = '988 Suicide & Crisis Lifeline · Call or text 988';
 const HOTLINE_WHAT = 'Free, confidential support from a trained human counselor';
 
+/**
+ * The Journal page's top within its scroller's content, so a scroll offset
+ * cannot move it. The page scrolls; the care card sits above that scroller.
+ * When the card unmounts the scroller grows, and a scroller sitting near its
+ * bottom clamps its offset -- which, read in viewport terms, cancels the rise
+ * this spec measures (CI read -6 px for a 313 px card, PR #4018).
+ */
+async function journalPageContentTop(page: Page): Promise<number> {
+  return page.getByTestId('journal-page').evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    const top = node.getBoundingClientRect().top;
+    return scroller ? top + scroller.scrollTop : top + window.scrollY;
+  });
+}
+
 /** Run a resonance pass on the open page, past the first-time cost disclosure. */
 async function runPass(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Get resonance' }).click();
@@ -75,10 +93,24 @@ test('the care note closes to one line, reopens in a tap, and Settings keeps the
   await expect(hotline.getByText(HOTLINE_WHAT)).toBeVisible();
 
   // 2. Measure BEFORE the press, so the rise below is a real before/after.
-  const page0 = await page.getByTestId('journal-page').boundingBox();
+  //    Read the page in scroll-content terms: the pass may leave the Journal
+  //    scrolled anywhere, and the press must not be judged by that.
+  //    Scroll the Journal to its bottom first, the case a CI run hit: it pins
+  //    the scroller offset the measure must see through instead of leaving it
+  //    to however far the pass happened to scroll.
+  await page.getByTestId('journal-page').evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  });
+  const pageBox0 = await page.getByTestId('journal-page').boundingBox();
   const card0 = await card.boundingBox();
-  if (page0 === null || card0 === null) throw new Error('the page and card must both be laid out');
-  expect(card0.y).toBeLessThan(page0.y);
+  if (pageBox0 === null || card0 === null)
+    throw new Error('the page and card must both be laid out');
+  const page0 = await journalPageContentTop(page);
+  expect(card0.y).toBeLessThan(page0);
 
   await page.getByRole('button', { name: 'Hide the support note' }).click();
 
@@ -91,11 +123,9 @@ test('the care note closes to one line, reopens in a tap, and Settings keeps the
   // The X unmounted itself; focus was handed to the way back, not dropped.
   await expect(reopen).toBeFocused();
   const reopenBox = await reopen.boundingBox();
-  const page1 = await page.getByTestId('journal-page').boundingBox();
-  if (reopenBox === null || page1 === null) throw new Error('the reopen line must be laid out');
-  expect(page0.y - page1.y).toBeGreaterThanOrEqual(
-    card0.height - reopenBox.height - LAYOUT_SLACK_PX,
-  );
+  if (reopenBox === null) throw new Error('the reopen line must be laid out');
+  const page1 = await journalPageContentTop(page);
+  expect(page0 - page1).toBeGreaterThanOrEqual(card0.height - reopenBox.height - LAYOUT_SLACK_PX);
 
   // 4. The way back is one tap.
   await reopen.click();

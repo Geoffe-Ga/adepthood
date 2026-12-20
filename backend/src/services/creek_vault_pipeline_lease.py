@@ -1,9 +1,10 @@
-"""Content-free durable ownership for a vault pipeline continuation.
+"""Content-free durable ownership of one vault pass row for the length of one step.
 
-A UUID grants one poller/climber the chain, independently of process-local task
-maps. Callers supply the existing stale/heartbeat policy explicitly. This leaf
-knows only account/run targets, enum state, timestamps and opaque tokens; it
-never imports the pipeline orchestrator or accepts provider credentials.
+A UUID grants one step the row, and the rows it queues, until the step
+releases it; no process holds a row between steps. Callers supply the
+existing stale/heartbeat policy explicitly. This leaf knows only account/run
+targets, enum state, timestamps and opaque tokens; it never imports the
+pipeline orchestrator or accepts provider credentials.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -91,13 +92,6 @@ async def refresh_owned_run(session: AsyncSession, run: VaultPipelineRun) -> Non
     ensure_owned_run(run)
 
 
-def track_owned_run(run: VaultPipelineRun) -> None:
-    """Move the already-owned chain's anchor to a newly recorded rung."""
-    owned = _CONTINUATION_LEASE.get()
-    if owned is not None and run.id is not None:
-        _CONTINUATION_LEASE.set(replace(owned, run_id=run.id))
-
-
 async def verify_continuation_lease(session: AsyncSession) -> bool:
     """Release the ownership read before a dial, or stand down on a lost lease."""
     owned = _CONTINUATION_LEASE.get()
@@ -163,82 +157,49 @@ def _lease_available(stale_before: datetime) -> ColumnElement[bool]:
     )
 
 
-def _later_unfinished_anchor(user_id: int, run_id: int) -> ColumnElement[bool]:
-    """A delayed terminal snapshot must not bypass a later active owner or attempt."""
-    return (
-        select(col(VaultPipelineRun.id))
-        .where(
-            col(VaultPipelineRun.user_id) == user_id,
-            col(VaultPipelineRun.id) > run_id,
-            col(VaultPipelineRun.outcome).in_(
-                (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
-            ),
-            or_(
-                col(VaultPipelineRun.outcome) == VaultPipelineOutcome.ATTEMPTED.value,
-                col(VaultPipelineRun.resume_claim_id).is_not(None),
-            ),
-        )
-        .correlate(None)
-        .exists()
-    )
+@dataclass(frozen=True)
+class StepClaim:
+    """One step's lease on one exact row: its token, its clock and its fallback check."""
+
+    claim_id: str
+    now: datetime
+    stale_after: timedelta
+    hold_until: datetime
 
 
-def _continuation_claim_available(
-    user_id: int, run_id: int, claim_id: str, stale_before: datetime
-) -> ColumnElement[bool]:
-    """Only active rows can be reclaimed; terminal history grants no stale token."""
-    return or_(
-        col(VaultPipelineRun.resume_claim_id) == claim_id,
-        and_(
-            col(VaultPipelineRun.outcome).in_(
-                (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
-            ),
-            _lease_available(stale_before),
-        ),
-        and_(
-            col(VaultPipelineRun.resume_claim_id).is_(None),
-            ~_later_unfinished_anchor(user_id, run_id),
-        ),
-    )
+async def claim_run_for_step(session: AsyncSession, target: LeaseTarget, claim: StepClaim) -> bool:
+    """Lease one exact active row for a single step, pushing its check to ``claim.hold_until``.
 
-
-async def claim_continuation_run(
-    session: AsyncSession, target: LeaseTarget, claim_id: str, stale_after: timedelta
-) -> bool:
-    """CAS one exact owned-account row, including a terminal pending continuation."""
-    now = datetime.now(UTC)
+    The request that starts a pass takes its first step under this (#3994):
+    only a row still queued or awaiting its answer, held by nobody or by a
+    holder that stopped beating, is taken. The push is the same safety net the
+    tick's own claim writes: a step that dies before choosing the row's next
+    check leaves it due again then, not never.
+    """
     result = await session.execute(
         update(VaultPipelineRun)
         .where(
             col(VaultPipelineRun.id) == target.run_id,
             col(VaultPipelineRun.user_id) == target.user_id,
-            _continuation_claim_available(
-                target.user_id, target.run_id, claim_id, now - stale_after
+            col(VaultPipelineRun.outcome).in_(
+                (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
             ),
+            _lease_available(claim.now - claim.stale_after),
         )
-        .values(resume_claim_id=claim_id, resume_claimed_at=now)
+        .values(
+            resume_claim_id=claim.claim_id,
+            resume_claimed_at=claim.now,
+            next_check_at=claim.hold_until,
+        )
         .returning(col(VaultPipelineRun.id))
+        # The caller refreshes the row it stepped; evaluating this predicate
+        # against rows already in the session would compare their naive
+        # SQLite stamps with an aware clock.
+        .execution_options(synchronize_session=False)
     )
     claimed = result.scalar_one_or_none() is not None
     await session.commit()
     return claimed
-
-
-async def continuation_lease_present(
-    session: AsyncSession, target: LeaseTarget, claim_id: str | None
-) -> bool:
-    """Validate a token already granted by a startup or handoff CAS."""
-    if claim_id is None:
-        return False
-    run_id = await session.scalar(
-        select(col(VaultPipelineRun.id)).where(
-            col(VaultPipelineRun.id) == target.run_id,
-            col(VaultPipelineRun.user_id) == target.user_id,
-            col(VaultPipelineRun.resume_claim_id) == claim_id,
-        )
-    )
-    await session.commit()
-    return run_id is not None
 
 
 async def claim_one_resumable_run(
@@ -340,9 +301,9 @@ class DueWindow:
     """Which rows one vault pass tick may claim, fixed at one instant (#3879).
 
     A row is due when its ``next_check_at`` has come. It is free when nobody
-    holds it or its holder stopped beating before ``stale_before``: a live
-    in-process continuation heartbeats its claim, so the tick never touches a
-    row such an owner is driving.
+    holds it or its holder stopped beating before ``stale_before``: a step in
+    progress -- another worker's, or the request that started the pass --
+    holds a fresh claim, so the tick never touches a row mid-step.
     """
 
     now: datetime
@@ -409,18 +370,6 @@ async def due_run_exists(session: AsyncSession, window: DueWindow) -> bool:
     exists = result.scalar_one_or_none() is not None
     await session.commit()
     return exists
-
-
-def current_continuation_lease() -> ContinuationLease | None:
-    """Return only the token already granted to the current background chain."""
-    return _CONTINUATION_LEASE.get()
-
-
-def move_owned_anchor(run_id: int) -> None:
-    """Advance the same owned token to an adopted successor."""
-    owned = _CONTINUATION_LEASE.get()
-    if owned is not None:
-        _CONTINUATION_LEASE.set(replace(owned, run_id=run_id))
 
 
 @contextmanager

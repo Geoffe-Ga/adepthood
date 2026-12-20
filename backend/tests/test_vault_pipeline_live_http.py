@@ -46,22 +46,18 @@ from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from observability import configure_logging, remove_app_log_handlers_for_tests
 from routers.auth import get_current_user
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultPipelineTrigger
+from tests.support.tick_vault import settle_on_a_wall_clock
 
 _HOST = "127.0.0.1"
 _API_KEY = "live-boundary-key"  # pragma: allowlist secret
 _PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
 _CLASSIFICATION_SECONDS = 10.2
-# The foreground stage clock the converging journey runs under, and how long its
-# peers hold each accepted classification's 202. The hold spans two whole clocks
-# on purpose (#2933): the budget is armed before the submit is sent and the hold
-# starts only once Creek has created the job, so the clock always expires inside
-# a submit that was already accepted, on every runner, rather than only on a slow
-# one.
-_FOREGROUND_BUDGET_SECONDS = 0.5
-_ACCEPTED_ANSWER_HOLD_SECONDS = _FOREGROUND_BUDGET_SECONDS * 2
+# How long the converging journey's peers hold each accepted classification's
+# 202 once Creek has created the job (#2933): the request that submitted it must
+# wait out the answer rather than lose the job, and classify exactly once.
+_ACCEPTED_ANSWER_HOLD_SECONDS = 1.0
 _JOURNAL_TEXT = "We are caring, sharing, and building momentum together."
 _DOCUMENT_TEXT = "Community, equality, empathy, inclusion, and collaboration are kindling."
 # The loggers ``uvicorn.Config.configure_logging`` sets a level or propagation on.
@@ -438,19 +434,12 @@ def _import_body(filename: str, text: str) -> dict[str, str]:
 async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A second HTTP write missed by Creek's snapshot is classified by one follow-up.
 
     Driven by two document imports: since #3859 a journal save starts no
     pipeline stage, so the import is the write that still climbs the ladder.
     """
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", 0.5)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 0.02)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
-    monkeypatch.setattr(pipeline, "_LOST_JOB_COOLDOWN_INITIAL_SECONDS", 0.001)
     classification_release = asyncio.Event()
     peer = _SlowCreekPeer(classification_release=classification_release)
 
@@ -472,6 +461,9 @@ async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
                 assert current_user == ids[email]
                 return vault
 
+            async def _vault_of(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
+                return vault
+
             app.dependency_overrides[get_creek_vault_client] = _vault_for_user
             try:
                 first = await client.post(
@@ -488,10 +480,9 @@ async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
                 )
                 assert second.status_code == HTTPStatus.ACCEPTED
                 classification_release.set()
-                await pipeline.wait_for_vault_pipeline_tasks()
+                await settle_on_a_wall_clock(concurrent_session_factory, _vault_of)
             finally:
                 app.dependency_overrides.pop(get_creek_vault_client, None)
-                await pipeline.close_vault_pipeline_tasks()
 
     assert len(peer.classification_requests) == 2
     assert peer.maximum_active_classifications == 1
@@ -516,19 +507,15 @@ async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
 async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_none(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both writes answer at once; the import's real ten-second job lands later.
 
-    The import's peer answers its accepted classification only after the
-    foreground clock has expired, so it crosses the #2933 window every run: a
-    clock that cancelled the submit would lose the job and classify twice. The
+    The import's peer holds its accepted classification's answer for a second,
+    so the request waits inside a submit Creek already accepted every run
+    (#2933): a request that gave up on it would lose the job and classify twice.
+    The tick then follows the real ten-second job to its end (#3994). The
     journal save beside it replicates and asks its vault for no pass (#3859).
     """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 1.0)
     journal_peer = _SlowCreekPeer(accepted_answer_hold=_ACCEPTED_ANSWER_HOLD_SECONDS)
     import_peer = _SlowCreekPeer(accepted_answer_hold=_ACCEPTED_ANSWER_HOLD_SECONDS)
 
@@ -557,6 +544,9 @@ async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_no
             ) -> CreekVaultPipelineClient:
                 return clients[current_user]
 
+            async def _vault_of(_session: AsyncSession, user_id: int) -> CreekVaultPipelineClient:
+                return clients[user_id]
+
             app.dependency_overrides[get_creek_vault_client] = _vault_for_user
             try:
                 journal_response, import_response = await _submit_writes_while_jobs_continue(
@@ -564,10 +554,9 @@ async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_no
                     (journal_headers, import_headers),
                     (journal_peer, import_peer),
                 )
-                await pipeline.wait_for_vault_pipeline_tasks()
+                await settle_on_a_wall_clock(concurrent_session_factory, _vault_of)
             finally:
                 app.dependency_overrides.pop(get_creek_vault_client, None)
-                await pipeline.close_vault_pipeline_tasks()
 
     assert journal_response.status_code == HTTPStatus.CREATED
     assert import_response.status_code == HTTPStatus.ACCEPTED

@@ -40,9 +40,9 @@ from services import corpus_sort_run, vault_bulk_import_pass, vault_bulk_import_
 from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
     VaultPipelineTrigger,
-    close_vault_pipeline_tasks,
     pipeline_pass_in_flight,
 )
+from tests.support.tick_vault import tick_while_bulk_runs_wait
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
 
 _PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
@@ -73,12 +73,12 @@ def vault() -> Iterator[_PipelineVaultDouble]:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _settle() -> AsyncIterator[None]:
-    """Never leave a background driver or continuation alive past its test."""
+async def _settle(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """Tick a run's pass while its driver waits, and leave no driver alive past the test."""
+    tick_while_bulk_runs_wait(monkeypatch)
     yield
     await vault_bulk_import_run.close_bulk_import_tasks()
     await corpus_sort_run.close_corpus_sort_tasks()
-    await close_vault_pipeline_tasks()
 
 
 async def _signup(client: AsyncClient, username: str) -> tuple[dict[str, str], int]:

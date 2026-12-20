@@ -60,6 +60,10 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "journalentry.vault_destination",
             "journalentry.vault_landing_destination",
             "journalentry.vault_ref",
+            "stagedupload.batch",
+            "stagedupload.external_id",
+            "stagedupload.job_id",
+            "stagedupload.upload_run",
             "uploadreceipt.batch",
             "uploadreceipt.external_id",
             "uploadreceipt.upload_run",
@@ -340,6 +344,8 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "habit.name",
             # The name a writer gave a file they sent to their vault (#3775).
             "uploadreceipt.filename",
+            # The same name, on an upload a busy vault has not filed yet (#4006).
+            "stagedupload.filename",
             "user.display_name",
             "userpractice.custom_name",
         }

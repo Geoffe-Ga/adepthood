@@ -49,7 +49,6 @@ from models.journal_entry import JournalClassification, JournalEntry
 from models.vault_pipeline_run import VaultPipelineRun
 from routers import journal as journal_router
 from services import journal_finish_classify as finish_classify
-from services.creek_vault_pipeline import close_vault_pipeline_tasks
 from services.creek_vault_telemetry import VaultCallTimedOutError
 from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_write import wait_for_deferred_journal_writes
@@ -165,7 +164,6 @@ async def _patch(
 
 async def _pipeline_rows(session: AsyncSession) -> list[VaultPipelineRun]:
     """Every pipeline attempt this test recorded."""
-    await close_vault_pipeline_tasks()
     result = await session.execute(select(VaultPipelineRun).order_by(col(VaultPipelineRun.id)))
     return list(result.scalars().all())
 

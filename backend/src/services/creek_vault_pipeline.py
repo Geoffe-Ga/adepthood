@@ -35,43 +35,36 @@ successor stages continue.
 
 **Long work has a durable handle.** Contract 0.14 answers LLM classification and
 embedding preparation with a consumer-bound job id. The id is committed before
-polling, status failures retry with capped exponential backoff, and the
-recovery loop -- at startup and every tick after -- hands every
-still-attempted row nobody is driving to the vault pass tick (#3864, #3879),
-which advances it one bounded step at a time from its ``next_check_at``. The
-tick and in-process continuations acquire an atomic, heartbeated run/account
-lease first, so exactly one worker polls or climbs a row at a time. A
-foreground request may admit classification for that owner, but never borrows
-its lease. A dead worker's timestamp expires under the same
-bounded recovery policy and makes the row recoverable. A timeout is
-therefore ambiguity, never proof that Creek failed. New admissions are also
-retried off-request, at most three times; exhausting them records ``ambiguous``
-rather than inventing a failure.
+anything reads it, and no process holds a pass in memory (#3994): every row
+still going carries a ``next_check_at``, and the vault pass tick
+(:mod:`services.vault_pass_tick`), in whichever worker reaches it first,
+advances it one bounded step at a time (#3879). Each step takes an atomic
+run/account lease first and releases it when the step ends, so exactly one
+worker reads or submits a row at a time and none holds it between steps. A
+timeout is therefore ambiguity, never proof that Creek failed. Admissions are
+retried at most three times, each after its back-off has passed as a row due
+later; exhausting them records ``ambiguous`` rather than inventing a failure.
 
-**What one request may cost is bounded twice.** A journal save runs the cheap
-half under a short wall clock; when the clock expires its accepted job continues
-in the background instead of holding the save open. A document import may spend
-a longer foreground budget on the whole ladder. Either clock bounds only the
-originating request: durable status polling and bounded retries outlive it.
+**What a request costs.** The request that asks for a pass takes its first
+step and returns (:mod:`services.vault_pass_start`): it submits the first rung,
+or records that it waits behind a pass already going, and leaves the row due.
+It never waits on a vault job.
 
-Every failure is swallowed. This runs after somebody's entry is already
-committed and after their document is already stored, so nothing here may cost
-them either; :func:`drive_vault_pipeline` never raises.
+This module keeps the decisions -- which rungs a pass may climb, how one
+admission is made and committed, how an answer lands -- and the steps that
+take them are the tick's.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
-from typing import Final, cast
-from uuid import uuid4
+from typing import Final
 
 from sqlalchemy import func, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -82,7 +75,6 @@ from domain.creek_vault import (
     CreekCapability,
     CreekCapabilityUnsupportedError,
     CreekVaultAuthError,
-    CreekVaultClient,
     CreekVaultContractError,
     CreekVaultError,
     CreekVaultPayloadError,
@@ -97,11 +89,15 @@ from domain.creek_vault import (
     VaultSendSuspendedError,
 )
 from domain.dates import ensure_aware
+from domain.vault_model_only import (
+    CreekVaultLinkerModelUnavailableError,
+    linker_found_no_model,
+)
+from domain.vault_pass_waits import CLAIM_STALE_AFTER, UNOWNED_GRACE, attempts_spent
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.account_egress_barrier import account_is_live, hold_account
-from services.creek_vault_pipeline_hold import defer_stages, linker_may_go, vault_clears
 from services.creek_vault_pipeline_join import NOTHING_REACHED as _NOTHING_REACHED
 from services.creek_vault_pipeline_join import StageContext as _StageContext
 from services.creek_vault_pipeline_join import active_classification as _active_classification
@@ -118,13 +114,8 @@ from services.creek_vault_pipeline_join import (
 from services.creek_vault_pipeline_join import pending_follow_up as _pending_follow_up
 from services.creek_vault_pipeline_join import pipeline_pass_in_flight
 from services.creek_vault_pipeline_join import record as _record
-from services.creek_vault_pipeline_lease import ContinuationLease as _ContinuationLease
-from services.creek_vault_pipeline_lease import (
-    ContinuationOwnershipLostError as _ContinuationOwnershipLostError,
-)
 from services.creek_vault_pipeline_lease import ensure_owned_run as _ensure_owned_run
 from services.creek_vault_pipeline_lease import refresh_owned_run as _refresh_owned_run
-from services.creek_vault_pipeline_lease import track_owned_run as _track_owned_run
 from services.creek_vault_pipeline_lease import (
     verify_continuation_lease as _verify_continuation_lease,
 )
@@ -132,9 +123,6 @@ from services.creek_vault_pipeline_results import (
     CLASSIFIER_REFUSED_EVENT as _CLASSIFIER_REFUSED_EVENT,
 )
 from services.creek_vault_pipeline_results import StageCounts as _StageCounts
-from services.creek_vault_pipeline_results import (
-    classification_allows_progress as _classification_allows_progress,
-)
 from services.creek_vault_pipeline_results import classifier_refused as _classifier_refused
 from services.creek_vault_pipeline_results import counts_from_result as _counts_from_result
 from services.creek_vault_pipeline_results import failed_job as _failed_job
@@ -143,41 +131,30 @@ from services.creek_vault_pipeline_results import lands_polled_job as _lands_pol
 from services.creek_vault_pipeline_results import (
     pending_admission_event as _pending_admission_event,
 )
-from services.creek_vault_pipeline_results import pending_job as _pending_job
 from services.creek_vault_pipeline_results import persisted_counts as _persisted_counts
 from services.creek_vault_pipeline_results import (
     poll_needs_reconciliation as _poll_needs_reconciliation,
 )
 from services.creek_vault_pipeline_results import refusal_counts as _refusal_counts
-from services.creek_vault_pipeline_retry_state import JOB_ADMITTING_STAGES as _JOB_ADMITTING_STAGES
 from services.creek_vault_pipeline_retry_state import OutlivedDeadline as _OutlivedDeadline
 from services.creek_vault_pipeline_retry_state import Reconciliation as _Reconciliation
 from services.creek_vault_pipeline_retry_state import RefusedBusy as _RefusedBusy
 from services.creek_vault_pipeline_retry_state import RunResult as _RunResult
+from services.creek_vault_pipeline_retry_state import admits_job as _admits_job
 from services.creek_vault_pipeline_retry_state import after_failed_poll as _after_failed_poll
 from services.creek_vault_pipeline_retry_state import answered_busy as _answered_busy
-from services.creek_vault_pipeline_retry_state import (
-    continue_after_retry as _continue_after_retry,
-)
-from services.creek_vault_pipeline_retry_state import (
-    first_reconciliation as _first_reconciliation,
-)
 from services.creek_vault_pipeline_retry_state import outlived as _outlived
 from services.creek_vault_pipeline_retry_state import (
     unanswered_or_busy as _unanswered_or_busy,
 )
 from services.creek_vault_pipeline_scope import (
     LADDER,
-    LONG_JOB_POLL_CEILING_SECONDS,
     WINDOW_FREE_TRIGGERS,
     VaultPipelineTrigger,
-    due_stages,
     stages_to_run,
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
-from services.creek_vault_pipeline_yield import yield_when_ordering_fails
-from services.creek_vault_relay import has_forwarded_provider_key, keyless_context
 from services.vault_classification_key import (
     classification_submit_key,
     forget_if_rejected,
@@ -191,34 +168,33 @@ __all__ = ["LADDER", "VaultPipelineTrigger", "pipeline_pass_in_flight"]
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Said in one place, because the detached ladder can reach the same verdict at
-#: two points: before it reconciles anything, and before each rung it would dial.
+#: Said in one place, because a tick's step can reach the same verdict at two
+#: points: before it reconciles anything, and before each dial it would make.
 _STOOD_DOWN_FOR_A_GONE_ACCOUNT: Final[str] = (
     "creek vault pipeline stood down: the account no longer exists"
 )
 
 
 class _AccountErasedMidClimbError(Exception):
-    """The account vanished between two dials of its own detached ladder.
+    """The account vanished between two dials of a tick's step for it.
 
-    Raised by the ordering below and caught once, at the top of the detached
-    body. An exception rather than a return code because the dial sites it is
+    Raised by the ordering below and caught once, where the tick takes the
+    step. An exception rather than a return code because the dial sites it is
     raised from are six frames below the only function that can decide to stop,
     and every frame between them is shared with the request path.
     """
 
 
-#: How the *detached* ladder orders each of its own dials against the erasure of
-#: the account it is climbing for. ``None`` -- the value on every request path --
+#: How a tick's step orders each of its own dials against the erasure of the
+#: account it is stepping for. ``None`` -- the value on every request path --
 #: means the caller already holds that account's barrier for its whole region and
 #: must not take it again, because neither half of it is reentrant.
 #:
 #: A context variable rather than a parameter threaded through
-#: :func:`_reconcile_run`, :func:`_reconciliation_step`,
-#: :func:`_reconcile_existing_job`, :func:`_poll_until_terminal`,
-#: :func:`_poll_statuses` and :func:`_retry_once`: every one of those frames is
-#: shared with the request path, so a parameter would have to be spelled, and
-#: defaulted, in all of them to say one thing about the outermost caller.
+#: :func:`_start_queued_run`, :func:`_resubmit_once`, :func:`_poll_job_once` and
+#: the frames below them: every one of those is shared with the request path,
+#: so a parameter would have to be spelled, and defaulted, in all of them to say
+#: one thing about the outermost caller.
 _DETACHED_DIAL: ContextVar[Callable[[], AbstractAsyncContextManager[None]] | None] = ContextVar(
     "creek_vault_pipeline_detached_dial",
     default=None,
@@ -254,26 +230,23 @@ async def _order_one_detached_dial(
 ) -> AsyncIterator[None]:
     """Hold this account's egress barrier across exactly one outbound dial.
 
-    On a session of its own, never the climb's. Status polling runs under
-    :data:`_JOB_RECONCILIATION_BUDGET_SECONDS`, and that clock can expire in the
-    middle of anything inside it: a cancellation landing on the liveness read
-    would otherwise leave the climb's own session mid-transaction and turn a
-    bounded poll into a corrupted one. The read commits before the dial, so the
-    extra session holds no pooled connection across it.
+    On a session of its own, never the step's. A step runs under the tick's
+    step budget, and that clock can expire in the middle of anything inside it:
+    a cancellation landing on the liveness read would otherwise leave the
+    step's own session mid-transaction. The read commits before the dial, so
+    the extra session holds no pooled connection across it.
 
-    Per dial, never across the climb. A ladder is bounded only by
-    :data:`_BACKGROUND_STAGE_BUDGET_SECONDS` per stage and by
-    :data:`_JOB_RECONCILIATION_BUDGET_SECONDS` of status polling, and a
-    background task holding this account's barrier for that long would make the
-    account's *own* next journal write -- and its own deletion -- wait out a
-    ladder nobody asked it about. Per dial is all the ordering needs: an erasure
-    either wins the barrier before a dial, and the liveness read below stands the
-    climb down before it transmits, or after one, and that dial preceded the
-    receipt.
+    Per dial, never across the step. A step may spend up to
+    :data:`_BACKGROUND_STAGE_BUDGET_SECONDS` on one synchronous linker, and a
+    tick holding this account's barrier for that long would make the account's
+    *own* next journal write -- and its own deletion -- wait out a rung nobody
+    asked it about. Per dial is all the ordering needs: an erasure either wins
+    the barrier before a dial, and the liveness read below stands the step down
+    before it transmits, or after one, and that dial preceded the receipt.
 
     The liveness read runs under :func:`_settle_despite_cancellation`, because
-    every dial this orders sits inside a clock -- a stage budget or the polling
-    ceiling -- that may expire while the read is still in flight.
+    every dial this orders sits inside the step's clock, which may expire while
+    the read is still in flight.
     """
     async with factory() as gate_session, hold_account(gate_session, user_id):
         if not await _settle_despite_cancellation(account_is_live(gate_session, user_id)):
@@ -283,7 +256,7 @@ async def _order_one_detached_dial(
 
 
 def _ordered_dial() -> AbstractAsyncContextManager[None]:
-    """Order this dial when a detached ladder asked for it, and otherwise not."""
+    """Order this dial when a tick's step asked for it, and otherwise not."""
     ordering = _DETACHED_DIAL.get()
     return nullcontext() if ordering is None else ordering()
 
@@ -307,109 +280,23 @@ LINK_STAGE_BY_PIPELINE_STAGE: Mapping[VaultPipelineStage, VaultLinkStage] = {
 }
 
 
-# A keyed request admitting an existing queue waits only for submission and the
-# durable handle commit. Polling belongs to the keyless continuation. As with
-# every job admission, the adapter's own deadline still bounds the submit.
+# A job admission waits only for submission and the durable handle commit;
+# reading the job belongs to the tick. As with every job admission, the
+# adapter's own deadline still bounds the submit.
 _ADMISSION_ONLY_BUDGET_SECONDS: Final = 0.0
 
 
-# Status reads are cheap and carry no content, but a hot polling loop over a
-# minutes-long local model pass is still load. The delay grows geometrically and
-# stops at a small ceiling: bounded backoff without turning completion into a
-# minute-granularity event.
-_JOB_POLL_INITIAL_SECONDS = 0.25
-_JOB_POLL_MAX_SECONDS = 5.0
+#: How long an unclaimed row is presumed to be a live request's (#3864); the
+#: recovery loop waits it out. Re-exported from :mod:`domain.vault_pass_waits`,
+#: which decides every wait a pass makes (#3996).
+VAULT_PIPELINE_UNOWNED_GRACE: Final = UNOWNED_GRACE
 
-# A durable job may legitimately outlive either originating HTTP request, but
-# one that reports queued/running forever must not own the user's in-process
-# continuation slot forever. The ceiling is the shared multi-hour one
-# (:data:`~services.creek_vault_pipeline_scope.LONG_JOB_POLL_CEILING_SECONDS`,
-# which says why); the cadence above stays under the keep-awake cap
-# (:data:`~services.creek_vault_pipeline_scope.KEEP_AWAKE_MAX_CHECK_SECONDS`).
-# Reaching it records ambiguity without admitting a duplicate.
-_JOB_RECONCILIATION_BUDGET_SECONDS = LONG_JOB_POLL_CEILING_SECONDS
-
-# A startup worker atomically leases each persisted run before it builds a
-# client or touches Creek. The heartbeat keeps long cold-model jobs owned while
-# their process is alive; the short stale horizon lets a hard-killed process's
-# work be reclaimed without waiting for the stage's fifteen-minute debounce.
-_RESUME_CLAIM_STALE_AFTER = timedelta(minutes=2)
-#: How long an unclaimed row is presumed to be a live request's (#3864). A
-#: foreground climb takes no claim and runs at most a minute, so the recovery
-#: loop, which scans on a timer in every worker, waits out this horizon first.
-VAULT_PIPELINE_UNOWNED_GRACE: Final = _RESUME_CLAIM_STALE_AFTER
-_RESUME_CLAIM_HEARTBEAT_SECONDS = 30.0
-
-# A transient failure gets two independent retries after the originating call.
-# Backoff is exponential but capped, so a sick vault is neither hammered nor
-# allowed to turn a recoverable pass into a request-rate loop.
-_MAX_STAGE_ATTEMPTS = 3
-_RETRY_INITIAL_SECONDS = 1.0
-_RETRY_MAX_SECONDS = 30.0
-
-# A job the vault admitted and later reported ``failed`` with no reason is,
-# among other things, the wire shape of a job lost to a dead worker. Creek
-# rewrites a queued or running record that no live worker owns as ``failed``,
-# ``failure_reason: worker_lost``, ``failure_code: null``. On 2026-11-29 that
-# worker died because a whole-corpus classification ran a 1 GB vault out of
-# memory, and the one-second transient retry above resubmitted the same pass
-# onto the restarted, still-starved vault 53 seconds later: OOM, restart,
-# re-admit, OOM (#3854). So such a resubmit waits out a cooldown measured in
-# minutes rather than seconds, doubling and capped, before the same
-# whole-corpus pass is admitted again. A ``busy`` failure is an answer that
-# names its cause and keeps the short retry.
-_LOST_JOB_COOLDOWN_INITIAL_SECONDS = 5 * 60.0
-_LOST_JOB_COOLDOWN_MAX_SECONDS = 30 * 60.0
+# The clock one synchronous linker submit runs under inside a step. Not a wait
+# between steps -- those are all in :mod:`domain.vault_pass_waits` -- but the
+# bound on one dial that answers inside its request.
 _BACKGROUND_STAGE_BUDGET_SECONDS = 60.0
 
-_TaskKey = tuple[int, VaultPipelineStage]
-_BACKGROUND_TASKS: dict[_TaskKey, asyncio.Task[None]] = {}
-
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]]
-
-# How long a whole deep pass may go on starting new stages, and the least time
-# worth starting one in. Both are the ``corpus_backfill`` idiom: a wall clock
-# read from a monotonic source, and a "don't start what won't finish" floor, so a
-# pass stops with a remainder rather than overrunning. An accepted job and the
-# remainder are continued off-request, from the persisted run.
-#
-# Sixty seconds is a judgement rather than a derivation, and it is a judgement
-# about the *import* route rather than about Creek: that route already accepts a
-# file, already answers 202, and is the one place in this app where a person has
-# asked for something to be done with a document rather than merely saved. It is
-# not enough for a cold vault to finish clustering a large corpus in, and it is
-# not meant to be. The durable job continues after the HTTP response, and its
-# status is reconciled before eddies or threads begin.
-_DEEP_RUN_BUDGET_SECONDS = 60.0
-_LEAST_WORTH_STARTING_SECONDS = 5.0
-
-# The same clock for the write path, and much shorter, because the two occasions
-# are not comparable. A document import is deliberate, rare, and already a file
-# upload; a journal save is the most frequent write in the app and somebody is
-# waiting on it with something they just wrote. Ten seconds bounds waiting for
-# the semantic classification job; it does not bound the job itself, which has a
-# durable id and continues off-request before any linker runs.
-#
-# It is a bound on *elapsed time*, not a gate on starting: each stage runs under
-# whatever is left of it. That distinction is the whole point. httpx's ``read``
-# budget restarts on every socket read, so it is a floor on how long a call may
-# take rather than a ceiling, and a trickling vault stays inside it forever --
-# which is exactly how a journal save comes to take minutes while every timeout
-# in the stack looks respected.
-_JOURNAL_RUN_BUDGET_SECONDS = 10.0
-
-
-def _run_budget(trigger: VaultPipelineTrigger) -> float:
-    """How long a whole pass may take, by the occasion that asked for it.
-
-    Both constants are read here, at call time, rather than frozen into a
-    module-level table: a value captured at import is one neither a redeployment
-    nor a test can move, which is the same reason the adapter reads its own
-    deadline per call instead of capturing it.
-    """
-    if trigger is VaultPipelineTrigger.JOURNAL_WRITE:
-        return _JOURNAL_RUN_BUDGET_SECONDS
-    return _DEEP_RUN_BUDGET_SECONDS
 
 
 def _stamps_by_stage(rows: list[VaultPipelineRun]) -> dict[str, datetime]:
@@ -504,14 +391,6 @@ async def _perform(
     )
 
 
-async def _await_job(
-    client: CreekVaultPipelineClient,
-    job: VaultPipelineJob,
-) -> tuple[VaultPipelineOutcome, _StageCounts]:
-    """Translate the shared status-polling result under the caller's clock."""
-    return _counts_from_result(await _poll_statuses(client, job))
-
-
 def _finish_run(
     session: AsyncSession,
     run: VaultPipelineRun,
@@ -592,11 +471,11 @@ async def _queue_follow_up(
     run: VaultPipelineRun,
     pending: VaultPipelineFollowUp | None,
 ) -> None:
-    """Move a run/intent marker onto one unadmitted successor."""
+    """Move a run/intent marker onto one unadmitted successor, due for the tick now."""
     scope = _follow_up_scope(run, pending)
     if scope is None:
         return
-    _record(
+    successor = _record(
         session,
         _StageContext(
             user_id=run.user_id,
@@ -606,6 +485,7 @@ async def _queue_follow_up(
         ),
         VaultPipelineOutcome.QUEUED,
     )
+    successor.next_check_at = datetime.now(UTC)
     await _consume_follow_up(session, run.user_id)
 
 
@@ -648,11 +528,21 @@ async def _submit(
     stage: VaultPipelineStage,
     budget: float,
 ) -> tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob:
-    """Make one stage's submit, under the stage clock unless it admits a job."""
-    if stage in _JOB_ADMITTING_STAGES:
+    """Make one stage's submit, under the stage clock unless it admits a job.
+
+    A synchronous linker the vault answers ``unavailable`` has no model to link
+    with: that is raised as the definitive refusal it is (#3813), so it is
+    recorded once rather than retried into ``ambiguous``.
+    """
+    if _admits_job(client, stage):
         return await _perform(client, stage)
-    async with asyncio.timeout(budget):
-        return await _perform(client, stage)
+    try:
+        async with asyncio.timeout(budget):
+            return await _perform(client, stage)
+    except CreekVaultUnavailableError as exc:
+        if linker_found_no_model(exc):
+            raise CreekVaultLinkerModelUnavailableError from None
+        raise
 
 
 @dataclass(frozen=True)
@@ -730,112 +620,15 @@ async def _admit_or_reuse(
         return job or await _submit_and_record(session, client, run, _Admission(stage, budget))
 
 
-async def _perform_within_budget(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-    stage: VaultPipelineStage,
-    budget: float,
-) -> tuple[VaultPipelineOutcome, _StageCounts]:
-    """Perform and, when admitted, durably follow one stage under its clock.
-
-    The clock owns polling and every synchronous rung, but never a
-    job-admitting submit (:data:`_JOB_ADMITTING_STAGES`) and never the commit
-    that makes an accepted job recoverable. Creek creates a job before it
-    answers, so such a submit cancelled mid-flight may already have been
-    accepted, and nothing on this side can tell whether it was: the handle is
-    simply gone, the row reads as "did not land", and the continuation pays for
-    the same classification a second time (#2933). Cancelling
-    ``session.commit`` loses the handle the same way (#2674).
-
-    So that submit runs to its own answer, bounded by the adapter's
-    whole-request deadline -- a wall clock of its own -- and inside the
-    caller's egress ordering, which it therefore never outlives. Whatever
-    handle comes back is committed first. Only then is the stage clock
-    consulted: an overrun raises ``TimeoutError`` and the continuation polls the
-    recorded job, and otherwise only the genuinely remaining budget is spent
-    polling it here.
-    """
-    deadline = time.monotonic() + budget
-    result = await _admit_or_reuse(session, client, run, stage, budget)
-    if not isinstance(result, VaultPipelineJob):
-        return result
-
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError
-    async with asyncio.timeout(remaining):
-        return await _await_job(client, result)
-
-
-async def _record_committed_stage(
-    session: AsyncSession, context: _StageContext
-) -> VaultPipelineRun:
-    """Prepare one owned stage with account-before-scheduler lock ordering."""
-    async with _ordered_dial():
-        if context.stage is VaultPipelineStage.CLASSIFY:
-            await _lock_classification_scheduler(session, context.user_id)
-            pending = await _pending_follow_up(session, context.user_id, for_update=True)
-            if pending is not None:
-                context = _StageContext(
-                    user_id=context.user_id,
-                    stage=context.stage,
-                    trigger=_strongest_trigger(context.trigger.value, pending.trigger),
-                    resume_claim_id=context.resume_claim_id,
-                )
-                await _consume_follow_up(session, context.user_id)
-        run = _record(session, context, VaultPipelineOutcome.ATTEMPTED)
-        await session.commit()
-        if run.id is None:
-            raise RuntimeError("persisted vault pipeline run has no id")
-        _track_owned_run(run)
-        return run
-
-
-async def _run_stage(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _StageContext,
-    budget: float,
-) -> _RunResult:
-    """Run one rung, committing its stamp before the wire and its outcome after.
-
-    **The commit before the call is load-bearing twice over, and neither reason
-    is about durability.**
-
-    It releases the pooled database connection. A Session autobegins on its
-    first ``execute`` and holds that transaction -- and therefore a checked-out
-    connection -- across every subsequent ``await``. Dialling a vault with one
-    open would hold a connection from a pool of fifteen for the length of a
-    network climb, and the sixteenth request to *any* database-backed endpoint
-    would block on checkout and fail. It is the same invariant
-    ``_record_vault_outcome`` commits before its own ingest to protect, and this
-    runs immediately after that mitigation.
-
-    It also throttles arrivals. The interval is read from these rows, so a stamp
-    that stays invisible until the pass ends means every request arriving during
-    a pass reads an empty log, finds the stage due, and dials the vault as well.
-    Committing the attempt first is what makes the debounce hold under
-    concurrency rather than only in a quiet test.
-
-    ``budget`` bounds the foreground wait in elapsed time. Accepted long work is
-    not cancelled with it: the job id is already committed, so a continuation
-    polls the same pass instead of guessing whether it landed or submitting a
-    concurrent duplicate. Nor is a job-admitting submit itself, which Creek
-    may have accepted before answering; the adapter's whole-request deadline
-    bounds that one call instead (see :func:`_perform_within_budget`).
-    """
-    run = await _record_committed_stage(session, context)
-    return await _attempt_committed_run(session, client, run, context.stage, budget)
-
-
 #: Failures that are a definitive answer, recorded FAILED on the first attempt
 #: rather than retried. :class:`VaultSendSuspendedError` is listed first because
 #: it subclasses the transient :class:`CreekVaultUnavailableError`: the operator's
 #: vault-send switch refused it before the request was built (#3075), so it
-#: provably never left the process and "ambiguous" would be false.
+#: provably never left the process and "ambiguous" would be false. A linker with
+#: no model to link with (#3813) is the vault's own answer that no retry helps.
 _DEFINITIVE_REFUSALS: tuple[type[Exception], ...] = (
     VaultSendSuspendedError,
+    CreekVaultLinkerModelUnavailableError,
     CreekCapabilityUnsupportedError,
     CreekVaultAuthError,
     CreekVaultContractError,
@@ -869,11 +662,16 @@ async def _attempt_committed_run(
     stage: VaultPipelineStage,
     budget: float,
 ) -> _RunResult:
-    """Make the wire attempt represented by an already committed active row."""
+    """Make the wire attempt represented by an already committed active row.
+
+    A job the vault admitted leaves the row ``attempted`` with its handle
+    committed: nothing here waits on it. The vault pass tick reads it on its
+    own cadence (#3879, #3994).
+    """
     if run.id is None:
         raise RuntimeError("persisted vault pipeline run has no id")
     try:
-        outcome, counts = await _perform_within_budget(session, client, run, stage, budget)
+        answered = await _admit_or_reuse(session, client, run, stage, budget)
     except _DEFINITIVE_REFUSALS as exc:
         _log_refusal(exc, stage)
         await _commit_finished_run(
@@ -888,12 +686,33 @@ async def _attempt_committed_run(
             _pending_admission_event(run, stage),
             extra={"stage": stage.value},
         )
+        job = _admits_job(client, stage)
         return _RunResult(
             run_id=run.id,
             outcome=VaultPipelineOutcome.ATTEMPTED,
-            busy=_answered_busy(exc, stage),
-            timed_out=_outlived(exc, stage),
+            busy=_answered_busy(exc, job=job),
+            timed_out=_outlived(exc, job=job),
         )
+    return await _settle_admission(session, run, stage, answered)
+
+
+async def _settle_admission(
+    session: AsyncSession,
+    run: VaultPipelineRun,
+    stage: VaultPipelineStage,
+    answered: tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob,
+) -> _RunResult:
+    """Record what an admission answered: a job left ``attempted``, or an inline result.
+
+    An inline result the row cannot yet trust stays ``attempted`` for the tick
+    to reconcile; any other is committed as the row's finished outcome.
+    """
+    if run.id is None:
+        raise RuntimeError("persisted vault pipeline run has no id")
+    if isinstance(answered, VaultPipelineJob):
+        _LOGGER.info(_pending_admission_event(run, stage), extra={"stage": stage.value})
+        return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED)
+    outcome, counts = answered
     if _poll_needs_reconciliation(run, outcome, counts):
         return _RunResult(run_id=run.id, outcome=VaultPipelineOutcome.ATTEMPTED)
     await _commit_finished_run(session, run, outcome, counts)
@@ -920,11 +739,12 @@ async def _start_queued_run(
 ) -> _RunResult | None:
     """Atomically own one queued promise before opening its first socket.
 
-    A rolling restart can briefly leave two recovery continuations holding ORM
-    snapshots of the same queued row.  The compare-and-swap makes exactly one
+    Two steps -- a request's and a tick's, say -- can briefly hold ORM
+    snapshots of the same queued row. The compare-and-swap makes exactly one
     of them the admitting worker; the loser returns without touching Creek.
-    ``budget=None`` keeps background polling's ordinary budget; a request can
-    pass an admission-only budget to persist the handle and detach its polling.
+    ``budget=None`` keeps a synchronous rung's ordinary stage clock; a job
+    admission passes the admission-only budget, so only its handle is waited
+    for.
     """
     if run.id is None:
         raise RuntimeError("persisted vault pipeline run has no id")
@@ -982,97 +802,6 @@ async def _poll_job_once(
         return None
 
 
-async def _poll_statuses(
-    client: CreekVaultPipelineClient,
-    job: VaultPipelineJob,
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
-    """Poll status answers; the caller supplies the elapsed-time ceiling."""
-    delay = _JOB_POLL_INITIAL_SECONDS
-    current = job
-    while True:
-        result = await _poll_job_once(client, current)
-        if result is not None:
-            pending = _pending_job(result)
-            if pending is None:
-                return result
-            current = pending
-        await asyncio.sleep(delay)
-        delay = min(delay * 2, _JOB_POLL_MAX_SECONDS)
-
-
-async def _poll_until_terminal(
-    client: CreekVaultPipelineClient,
-    job: VaultPipelineJob,
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob | None:
-    """Poll until terminal or the reconciliation ceiling; ``None`` means ambiguous."""
-    try:
-        async with asyncio.timeout(_JOB_RECONCILIATION_BUDGET_SECONDS):
-            return await _poll_statuses(client, job)
-    except TimeoutError:
-        _LOGGER.warning(
-            "creek vault pipeline job stayed non-terminal through its polling ceiling",
-            extra={"stage": job.stage.value, "job_id": str(job.job_id)},
-        )
-        return None
-
-
-def _retry_delay_seconds(attempt_count: int, *, lost: bool) -> float:
-    """How long to wait before admission ``attempt_count + 1`` of one stage run.
-
-    Exponential and capped in both regimes. A transient refusal waits seconds.
-    A job that came back failed with no reason (``lost``, possibly a dead
-    worker) waits minutes, so a vault that just restarted out of memory is not
-    handed the same pass at once (#3854).
-    """
-    exponent = 2.0 ** (attempt_count - 1)
-    if lost:
-        return min(_LOST_JOB_COOLDOWN_INITIAL_SECONDS * exponent, _LOST_JOB_COOLDOWN_MAX_SECONDS)
-    return min(_RETRY_INITIAL_SECONDS * exponent, _RETRY_MAX_SECONDS)
-
-
-async def _back_off(
-    run: VaultPipelineRun, client: CreekVaultPipelineClient, state: _Reconciliation
-) -> None:
-    """Leave the account available during retry delay, skipping exhausted work.
-
-    Runs only off-request, inside a continuation whose resume claim is kept
-    alive by its own heartbeat, and with no pooled connection held, so a
-    cooldown of minutes costs the account nothing but the wait. Its row stays
-    ``attempted`` throughout, which is what makes every other trigger join it
-    rather than admit a second pass meanwhile.
-
-    A linker that outlived its deadline (#3866) waits the lost-job cooldown,
-    and then for the vault to report no pass going -- the #3850 hold --
-    whichever is later, since the first call may still be running there.
-    """
-    if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
-        return
-    lost = state.lost or state.timed_out
-    await asyncio.sleep(_retry_delay_seconds(run.attempt_count, lost=lost))
-    if state.timed_out:
-        await vault_clears(client, wait=True, dial=_ordered_dial)
-
-
-async def _retry_once(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-    stage: VaultPipelineStage,
-    state: _Reconciliation,
-) -> _RetryResult:
-    """Back off, then recheck and publish one admission under the account fence.
-
-    A stale continuation can reach this point while a foreground request is
-    admitting the same queued row. No retry metadata may change before that
-    request releases its barrier with the handle durably published.
-
-    A resubmit the vault refuses ``busy`` answers :data:`_REFUSED_BUSY` rather
-    than ``None``: it was answered, so it adds no doubt about what landed.
-    """
-    await _back_off(run, client, state)
-    return await _resubmit_once(session, client, run, stage, state)
-
-
 async def _resubmit_once(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -1082,8 +811,8 @@ async def _resubmit_once(
 ) -> _RetryResult:
     """Recheck and publish one admission under the account fence, without waiting first.
 
-    The back-off is the caller's: the in-process continuation sleeps it, and the
-    vault pass tick has already waited it out as the row's ``next_check_at``.
+    The back-off is the caller's: the vault pass tick has already waited it out
+    as the row's ``next_check_at``.
     """
     async with _ordered_dial():
         await _refresh_owned_run(session, run)
@@ -1095,7 +824,7 @@ async def _resubmit_once(
         if job is not None:
             await session.commit()
             return job
-        if run.attempt_count >= _MAX_STAGE_ATTEMPTS:
+        if attempts_spent(stage, run.attempt_count):
             return await _finish_exhausted_run(session, run, state)
         run.attempt_count += 1
         run.job_id = None
@@ -1109,7 +838,7 @@ async def _resubmit_once(
                 _Admission(stage, _BACKGROUND_STAGE_BUDGET_SECONDS, state.ambiguous),
             )
         except (CreekVaultUnavailableError, TimeoutError) as exc:
-            return _unanswered_or_busy(exc, stage)
+            return _unanswered_or_busy(exc, job=_admits_job(client, stage))
 
 
 async def _land_result(
@@ -1165,27 +894,6 @@ async def _finish_exhausted_run(
     return VaultPipelineOutcome.FAILED
 
 
-async def _reconcile_existing_job(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-    job: VaultPipelineJob,
-    state: _Reconciliation,
-) -> VaultPipelineOutcome | _Reconciliation:
-    """Poll off-pool, then land, retire, or bound one persisted job.
-
-    Callers normally arrive immediately after a commit, but reconciliation is a
-    loop and every terminal result opens a new transaction.  Releasing again at
-    the polling chokepoint makes that caller ordering non-load-bearing: no path
-    can carry a pooled connection through Creek's potentially long status wait.
-    """
-    await session.commit()
-    polled = await _poll_until_terminal(client, job)
-    if polled is None:
-        return await _finish_exhausted_run(session, run, replace(state, ambiguous=True))
-    return await _settle_polled_job(session, run, polled, state)
-
-
 async def _settle_polled_job(
     session: AsyncSession,
     run: VaultPipelineRun,
@@ -1193,119 +901,11 @@ async def _settle_polled_job(
     state: _Reconciliation,
 ) -> VaultPipelineOutcome | _Reconciliation:
     """Land a job's terminal answer, or retire its handle for the bounded retry."""
-    spent = run.attempt_count >= _MAX_STAGE_ATTEMPTS
+    spent = attempts_spent(VaultPipelineStage(run.stage), run.attempt_count)
     if _lands_polled_job(polled, attempts_spent=spent, ambiguous=state.ambiguous):
         return await _land_result(session, run, polled)
     await _clear_job(session, run)
     return _after_failed_poll(polled, state)
-
-
-async def _reconciliation_step(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-    stage: VaultPipelineStage,
-    state: _Reconciliation,
-) -> VaultPipelineOutcome | _Reconciliation:
-    """Advance one poll-or-admit transition of a logical stage run."""
-    if state.job is not None:
-        settled = await _reconcile_existing_job(session, client, run, state.job, state)
-        if isinstance(settled, VaultPipelineOutcome):
-            return settled
-        state = settled
-    retried = await _retry_once(session, client, run, stage, state)
-    if isinstance(retried, VaultPipelineOutcome):
-        return retried
-    return _continue_after_retry(retried, state)
-
-
-async def _owned_after_lost_admission(
-    session: AsyncSession, run: VaultPipelineRun
-) -> VaultPipelineRun | VaultPipelineOutcome | None:
-    """A real lease owner follows the request that won its queued admission CAS."""
-    if pipeline_lease.current_continuation_lease() is None:
-        return None
-    await _refresh_owned_run(session, run)
-    await session.commit()
-    if run.outcome != VaultPipelineOutcome.ATTEMPTED.value:
-        return VaultPipelineOutcome(run.outcome)
-    return run
-
-
-async def _prepare_reconciliation(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-    stage: VaultPipelineStage,
-) -> VaultPipelineRun | VaultPipelineOutcome | None:
-    """Claim queued work, or return the terminal/ownership result it produced."""
-    if run.outcome != VaultPipelineOutcome.QUEUED.value:
-        return run
-    started = await _start_queued_run(session, client, run, stage)
-    if started is None:
-        return await _owned_after_lost_admission(session, run)
-    if started.outcome is not VaultPipelineOutcome.ATTEMPTED:
-        return started.outcome
-    return run
-
-
-async def _reconcile_run(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run_id: int,
-    stage: VaultPipelineStage,
-    *,
-    left_in_flight: _RunResult | None = None,
-) -> VaultPipelineOutcome | None:
-    """Poll or retry one in-flight row until counts land or retries exhaust.
-
-    ``left_in_flight`` is how the attempt being followed ended: refused busy --
-    answered, so the run is not ambiguous the way a lost answer makes it -- or
-    a linker that timed out, whose resubmit waits for the vault (#3866).
-    """
-    run = await session.get(VaultPipelineRun, run_id)
-    if run is None:
-        return VaultPipelineOutcome.AMBIGUOUS
-    _ensure_owned_run(run)
-    prepared = await _prepare_reconciliation(session, client, run, stage)
-    if prepared is None:
-        return None
-    if isinstance(prepared, VaultPipelineOutcome):
-        return prepared
-    await session.commit()
-    job = _job_from_run(run, stage)
-    state: VaultPipelineOutcome | _Reconciliation = _first_reconciliation(job, left_in_flight)
-    while isinstance(state, _Reconciliation):
-        state = await _reconciliation_step(session, client, run, stage, state)
-    return state
-
-
-async def _scope_after_classification(
-    session: AsyncSession,
-    *,
-    user_id: int,
-    run_id: int,
-    fallback: VaultPipelineTrigger,
-) -> tuple[VaultPipelineTrigger, tuple[VaultPipelineStage, ...]]:
-    """Read the persisted trigger and due successors after classification lands.
-
-    Re-reading the trigger makes startup recovery independent of request-owned
-    state. Re-reading stage stamps at the same boundary also prevents a
-    successor another worker just completed from being run twice.
-    """
-    trigger_result = await session.execute(
-        select(col(VaultPipelineRun.trigger)).where(col(VaultPipelineRun.id) == run_id)
-    )
-    raw_trigger = trigger_result.scalar_one_or_none()
-    trigger = fallback if raw_trigger is None else VaultPipelineTrigger(raw_trigger)
-    stamps = _stamps_by_stage(await _latest_attempt_per_stage(session, user_id))
-    await session.commit()
-    successors = tuple(
-        stage
-        for stage in due_stages(trigger, stamps, datetime.now(UTC))
-        if stage is not VaultPipelineStage.CLASSIFY
-    )
-    return trigger, successors
 
 
 def _session_factory_for(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
@@ -1313,200 +913,6 @@ def _session_factory_for(session: AsyncSession) -> async_sessionmaker[AsyncSessi
     if session.bind is None:
         raise RuntimeError("vault pipeline session is not bound")
     return async_sessionmaker(session.bind, class_=AsyncSession, expire_on_commit=False)
-
-
-@dataclass(frozen=True)
-class _Continuation:
-    """Everything an off-request continuation needs to finish its ladder."""
-
-    factory: async_sessionmaker[AsyncSession]
-    client: CreekVaultPipelineClient
-    user_id: int
-    trigger: VaultPipelineTrigger
-    pending: _RunResult
-    stage: VaultPipelineStage
-    remaining: tuple[VaultPipelineStage, ...]
-    resume_claim_id: str | None = None
-
-
-@dataclass(frozen=True)
-class _ClimbContext:
-    """The request-owned bounds and identity for one foreground climb."""
-
-    user_id: int
-    trigger: VaultPipelineTrigger
-    stages: tuple[VaultPipelineStage, ...]
-    deadline: float
-
-
-async def _continuation_scope(
-    session: AsyncSession,
-    continuation: _Continuation,
-) -> tuple[VaultPipelineTrigger, tuple[VaultPipelineStage, ...]]:
-    """Resolve the persisted trigger and successors after classification."""
-    if continuation.stage is not VaultPipelineStage.CLASSIFY:
-        return continuation.trigger, continuation.remaining
-    return await _scope_after_classification(
-        session,
-        user_id=continuation.user_id,
-        run_id=continuation.pending.run_id,
-        fallback=continuation.trigger,
-    )
-
-
-def _continuation_from_active_run(
-    run: VaultPipelineRun,
-    *,
-    factory: async_sessionmaker[AsyncSession],
-    client: CreekVaultPipelineClient,
-    user_id: int,
-) -> _Continuation | None:
-    """Validate one active row and rebuild its content-free continuation."""
-    if run.id is None or run.trigger is None:
-        return None
-    trigger = VaultPipelineTrigger(run.trigger)
-    permitted = _STAGES_BY_TRIGGER[trigger]
-    return _Continuation(
-        factory=factory,
-        client=client,
-        user_id=user_id,
-        trigger=trigger,
-        pending=_RunResult(run_id=run.id, outcome=VaultPipelineOutcome(run.outcome)),
-        stage=VaultPipelineStage.CLASSIFY,
-        remaining=tuple(stage for stage in LADDER[1:] if stage in permitted),
-        # Reading another worker's row is not an ownership grant.
-        resume_claim_id=None,
-    )
-
-
-async def _follow_up_for_owner(session: AsyncSession, continuation: _Continuation) -> _Continuation:
-    """Adopt one successor under the same owned token, or stop at a foreign owner."""
-    owned = pipeline_lease.current_continuation_lease()
-    if owned is None:
-        return continuation
-    await _verify_continuation_lease(session)
-    claimed = await _claim_continuation_run(
-        session, continuation.pending.run_id, continuation.user_id, owned.claim_id
-    )
-    if not claimed:
-        raise _ContinuationOwnershipLostError
-    pipeline_lease.move_owned_anchor(continuation.pending.run_id)
-    return replace(continuation, resume_claim_id=owned.claim_id)
-
-
-async def _follow_up_continuation(
-    session: AsyncSession,
-    *,
-    factory: async_sessionmaker[AsyncSession],
-    client: CreekVaultPipelineClient,
-    user_id: int,
-) -> _Continuation | None:
-    """Build the durable classification queued by the just-finished snapshot."""
-    run = await _active_classification(session, user_id)
-    await session.commit()
-    if run is None:
-        return None
-    continuation = _continuation_from_active_run(
-        run,
-        factory=factory,
-        client=client,
-        user_id=user_id,
-    )
-    if continuation is None:
-        return None
-    return await _follow_up_for_owner(session, continuation)
-
-
-async def _continue_stage(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _StageContext,
-) -> bool:
-    """Run and reconcile one background rung; report whether to keep climbing."""
-    started = await _run_stage(
-        session,
-        client,
-        context,
-        _BACKGROUND_STAGE_BUDGET_SECONDS,
-    )
-    outcome = started.outcome
-    if outcome is VaultPipelineOutcome.ATTEMPTED:
-        reconciled = await _reconcile_run(
-            session, client, started.run_id, context.stage, left_in_flight=started
-        )
-        if reconciled is None:
-            return False
-        outcome = reconciled
-    return _classification_allows_progress(context.stage, outcome)
-
-
-async def _continue_ladder(continuation: _Continuation) -> None:
-    """Finish an in-flight rung and every permitted successor off-request."""
-    owned = await _own_continuation(continuation)
-    if owned is None:
-        return
-    claim_id = owned.resume_claim_id
-    if claim_id is None:
-        raise RuntimeError("owned vault continuation has no claim")
-    with pipeline_lease.owning_continuation(
-        _ContinuationLease(owned.user_id, owned.pending.run_id, claim_id)
-    ):
-        await _continue_owned_ladder(owned, claim_id)
-
-
-async def _continue_owned_ladder(continuation: _Continuation, claim_id: str) -> None:
-    """Heartbeat and release exactly the token this chain acquired."""
-    heartbeat = asyncio.create_task(_heartbeat_resume_claim(continuation.factory, claim_id))
-    try:
-        await yield_when_ordering_fails(
-            _continue_ladder_body(continuation), user_id=continuation.user_id
-        )
-    finally:
-        heartbeat.cancel()
-        await asyncio.gather(heartbeat, return_exceptions=True)
-        await _release_resume_claim(continuation.factory, claim_id)
-
-
-async def _reconcile_pending(
-    session: AsyncSession, continuation: _Continuation
-) -> VaultPipelineOutcome | None:
-    """Skip re-admission of a terminal answer already settled in the request."""
-    await _verify_continuation_lease(session)
-    if continuation.pending.outcome not in {
-        VaultPipelineOutcome.QUEUED,
-        VaultPipelineOutcome.ATTEMPTED,
-    }:
-        return continuation.pending.outcome
-    return await _reconcile_run(
-        session,
-        continuation.client,
-        continuation.pending.run_id,
-        continuation.stage,
-        left_in_flight=continuation.pending,
-    )
-
-
-async def _reconcile_classification_chain(
-    session: AsyncSession,
-    continuation: _Continuation,
-) -> tuple[_Continuation, VaultPipelineOutcome] | None:
-    """Reconcile serial snapshots, without readmitting counts already settled in the request."""
-    current = continuation
-    while True:
-        outcome = await _reconcile_pending(session, current)
-        if outcome is None:
-            return None
-        if current.stage is not VaultPipelineStage.CLASSIFY:
-            return current, outcome
-        follow_up = await _follow_up_continuation(
-            session,
-            factory=current.factory,
-            client=current.client,
-            user_id=current.user_id,
-        )
-        if follow_up is None:
-            return current, outcome
-        current = follow_up
 
 
 async def _stands_down(session: AsyncSession, user_id: int) -> bool:
@@ -1523,206 +929,6 @@ async def _stands_down(session: AsyncSession, user_id: int) -> bool:
     return True
 
 
-async def _adopt_concurrent_classification(
-    session: AsyncSession,
-    current: _Continuation,
-    trigger: VaultPipelineTrigger,
-) -> _Continuation | None:
-    """Follow a classification admitted mid-climb before sending the next linker.
-
-    It holds the vault's content lock for its whole pass, so a linker sent
-    beside it is answered ``busy``. Joining it with this chain's scope makes
-    whoever terminalizes it queue one successor at least this deep; adopting
-    it under this chain's lease lets the climb poll it to its end and resume
-    from that successor. A live owner elsewhere keeps it, and this chain
-    stands down -- its joined scope is already that owner's to climb.
-    """
-    active = await _active_classification(session, current.user_id)
-    await session.commit()
-    if active is None:
-        return None
-    await _join_active_classification(session, current.user_id, trigger)
-    return await _follow_up_continuation(
-        session, factory=current.factory, client=current.client, user_id=current.user_id
-    )
-
-
-async def _climb_linkers_detached(
-    session: AsyncSession,
-    current: _Continuation,
-    trigger: VaultPipelineTrigger,
-    remaining: tuple[VaultPipelineStage, ...],
-) -> _Continuation | None:
-    """Climb the linker rungs; hand back a classification to follow first, if one appears."""
-    for index, next_stage in enumerate(remaining):
-        adopted = await _adopt_concurrent_classification(session, current, trigger)
-        if adopted is not None:
-            return adopted
-        context = _StageContext(
-            current.user_id, next_stage, trigger, resume_claim_id=current.resume_claim_id
-        )
-        if not await linker_may_go(session, current.client, context, wait=True, dial=_ordered_dial):
-            await defer_stages(session, context, remaining[index:], dial=_ordered_dial)
-            return None
-        if not await _continue_stage(session, current.client, context):
-            return None
-    return None
-
-
-async def _climb_detached_once(
-    session: AsyncSession, continuation: _Continuation
-) -> _Continuation | None:
-    """Settle one classification chain and climb its linkers; the next chain, if any."""
-    settled = await _reconcile_classification_chain(session, continuation)
-    if settled is None:
-        return None
-    current, outcome = settled
-    if not _classification_allows_progress(current.stage, outcome):
-        return None
-    trigger, remaining = await _continuation_scope(session, current)
-    return await _climb_linkers_detached(session, current, trigger, remaining)
-
-
-async def _climb_detached(session: AsyncSession, continuation: _Continuation) -> None:
-    """Reconcile one rung and climb successors, each dial ordered on the way.
-
-    A classification admitted while the linkers climb is adopted and followed
-    to its end, and the climb resumes from the chain it leaves.
-    """
-    current: _Continuation | None = continuation
-    while current is not None:
-        current = await _climb_detached_once(session, current)
-
-
-async def _climb_or_stand_down(session: AsyncSession, continuation: _Continuation) -> None:
-    """Climb, reading a vanished account's wreckage as a stand-down, not a fault.
-
-    Two shapes of the same event. The ordering below raises
-    :class:`_AccountErasedMidClimbError` when it catches the erasure *before* a
-    dial, which is the whole point of it. But an erasure that lands between a
-    dial and the row the result is written to leaves the row gone instead, and
-    the persist fails on its own -- so a database error is still a database
-    error here unless the account it was for has been erased underneath it, in
-    which case the missing rows are the sweep doing its job and the only correct
-    response is to stop climbing.
-    """
-    try:
-        await _climb_detached(session, continuation)
-    except _ContinuationOwnershipLostError:
-        await session.rollback()
-        _LOGGER.info("creek vault pipeline stood down: another continuation owns the pass")
-    except _AccountErasedMidClimbError:
-        _LOGGER.info(_STOOD_DOWN_FOR_A_GONE_ACCOUNT)
-    except SQLAlchemyError:
-        await session.rollback()
-        if await account_is_live(session, continuation.user_id):
-            raise
-        _LOGGER.info(_STOOD_DOWN_FOR_A_GONE_ACCOUNT)
-
-
-async def _continue_ladder_body(continuation: _Continuation) -> None:
-    """Reconcile one rung and climb successors, independent of lease plumbing.
-
-    This is the one egress path in the application that no request-scoped guard
-    can reach: it runs on a detached task, opens its own session, and dials Creek
-    after the request that scheduled it has already answered. So it orders
-    itself, on that session -- once here, to refuse a ladder whose account is
-    already gone, and then around every dial the climb makes
-    (:func:`_order_one_detached_dial`) -- because otherwise a deletion receipt
-    could be followed by this account's corpus being classified and linked in a
-    vault it no longer owns.
-
-    The ordering is installed for the whole climb but *held* only for one dial at
-    a time, so a background ladder never becomes the reason this account's own
-    writing waits. No deadlock is possible against a request holding the same
-    barrier: nothing in a request path awaits this task. The only callers of
-    :func:`wait_for_vault_pipeline_tasks` are tests, and each waits after its own
-    request has completed and released.
-    """
-    async with continuation.factory() as session:
-        if await _stands_down(session, continuation.user_id):
-            return
-        token = _DETACHED_DIAL.set(
-            partial(_order_one_detached_dial, continuation.factory, continuation.user_id)
-        )
-        try:
-            await _climb_or_stand_down(session, continuation)
-        finally:
-            _DETACHED_DIAL.reset(token)
-
-
-def _forget_background_task(key: _TaskKey, task: asyncio.Task[None]) -> None:
-    """Drop a finished task and observe its exception without leaking content."""
-    if _BACKGROUND_TASKS.get(key) is task:
-        _BACKGROUND_TASKS.pop(key, None)
-    if task.cancelled():
-        return
-    if task.exception() is not None:
-        _LOGGER.warning(
-            "creek vault pipeline background continuation failed",
-            extra={"stage": key[1].value},
-        )
-
-
-def _schedule_continuation(continuation: _Continuation) -> bool:
-    """Schedule at most one continuation per user and active stage in-process."""
-    key = (continuation.user_id, continuation.stage)
-    active = _BACKGROUND_TASKS.get(key)
-    if active is not None and not active.done():
-        return False
-    # Off the request's context: the request's relayed key ends with the reply
-    # (#3437). Background classification reads the account's stored copy per
-    # submit instead (R1-1), so no key is ever held by the task itself.
-    task = asyncio.create_task(_continue_ladder(continuation), context=keyless_context())
-    _BACKGROUND_TASKS[key] = task
-    task.add_done_callback(
-        lambda completed: _forget_background_task(key, completed), context=keyless_context()
-    )
-    return True
-
-
-async def _release_resume_claim(factory: async_sessionmaker[AsyncSession], claim_id: str) -> None:
-    """Release only rows owned by this continuation's actual token."""
-    await pipeline_lease.release_resume_claim(factory, claim_id)
-
-
-async def _heartbeat_resume_claim(factory: async_sessionmaker[AsyncSession], claim_id: str) -> None:
-    """Keep policy resolution at the orchestrator's existing caller seam."""
-    await pipeline_lease.heartbeat_resume_claim(factory, claim_id, _RESUME_CLAIM_HEARTBEAT_SECONDS)
-
-
-async def _claim_continuation_run(
-    session: AsyncSession, run_id: int, user_id: int, claim_id: str
-) -> bool:
-    """Apply the same caller-visible stale policy to one exact run/account pair."""
-    return await pipeline_lease.claim_continuation_run(
-        session, pipeline_lease.LeaseTarget(user_id, run_id), claim_id, _RESUME_CLAIM_STALE_AFTER
-    )
-
-
-async def _continuation_lease_present(session: AsyncSession, continuation: _Continuation) -> bool:
-    """Validate an owned token without deriving authority from the stored row."""
-    return await pipeline_lease.continuation_lease_present(
-        session,
-        pipeline_lease.LeaseTarget(continuation.user_id, continuation.pending.run_id),
-        continuation.resume_claim_id,
-    )
-
-
-async def _own_continuation(continuation: _Continuation) -> _Continuation | None:
-    """Choose one actual poller/climber across workers, never borrowing a row's token."""
-    async with continuation.factory() as session:
-        if continuation.resume_claim_id is not None:
-            return (
-                continuation if await _continuation_lease_present(session, continuation) else None
-            )
-        claim_id = str(uuid4())
-        claimed = await _claim_continuation_run(
-            session, continuation.pending.run_id, continuation.user_id, claim_id
-        )
-    return replace(continuation, resume_claim_id=claim_id) if claimed else None
-
-
 async def _materialize_orphaned_follow_ups(session: AsyncSession) -> None:
     """Turn crash-surviving intent rows without an active run into queues."""
     result = await session.execute(select(col(VaultPipelineFollowUp.user_id)))
@@ -1733,7 +939,7 @@ async def _materialize_orphaned_follow_ups(session: AsyncSession) -> None:
         pending = await _pending_follow_up(session, user_id, for_update=True)
         active = await _active_classification(session, user_id)
         if pending is not None and active is None:
-            _record(
+            queued = _record(
                 session,
                 _StageContext(
                     user_id=user_id,
@@ -1742,6 +948,7 @@ async def _materialize_orphaned_follow_ups(session: AsyncSession) -> None:
                 ),
                 VaultPipelineOutcome.QUEUED,
             )
+            queued.next_check_at = datetime.now(UTC)
             await _consume_follow_up(session, user_id)
         await session.commit()
 
@@ -1778,285 +985,9 @@ async def resume_vault_pipeline_runs(
         await _materialize_orphaned_follow_ups(session)
         # Read after the queues above exist, so a scan without grace takes them.
         window = pipeline_lease.ResumeWindow.at(
-            datetime.now(UTC) if now is None else now, _RESUME_CLAIM_STALE_AFTER, unowned_grace
+            datetime.now(UTC) if now is None else now, CLAIM_STALE_AFTER, unowned_grace
         )
         await pipeline_lease.hand_orphans_to_tick(session, window)
-
-
-async def close_vault_pipeline_tasks() -> None:
-    """Cancel in-process continuations; their attempted rows remain restartable."""
-    tasks = tuple(_BACKGROUND_TASKS.values())
-    for task in tasks:
-        task.cancel()
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
-    _BACKGROUND_TASKS.clear()
-
-
-async def wait_for_account_pipeline(user_id: int) -> None:
-    """Wait until no continuation for ``user_id`` is running in this process.
-
-    A climb hands each rung to the next inside one task, and a terminalized
-    classification can queue a successor the same task then adopts, so the
-    loop re-reads the table until it holds nothing live for the account.
-    Faults are the continuation's own to log; nothing is raised here.
-    """
-    while tasks := tuple(
-        task
-        for (owner, _stage), task in _BACKGROUND_TASKS.items()
-        if owner == user_id and not task.done()
-    ):
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-
-async def wait_for_vault_pipeline_tasks() -> None:
-    """Wait for current continuations; used by deterministic lifecycle checks."""
-    tasks = tuple(_BACKGROUND_TASKS.values())
-    if tasks:
-        await asyncio.gather(*tasks)
-
-
-@dataclass(frozen=True)
-class _ClimbProgress:
-    """The stage list and cursor after each foreground rung."""
-
-    trigger: VaultPipelineTrigger
-    stages: tuple[VaultPipelineStage, ...]
-    index: int = 0
-
-
-def _request_can_admit(continuation: _Continuation) -> bool:
-    """Only an unstarted classification can use the current request's candidate key."""
-    return (
-        has_forwarded_provider_key()
-        and continuation.stage is VaultPipelineStage.CLASSIFY
-        and continuation.pending.outcome is VaultPipelineOutcome.QUEUED
-    )
-
-
-async def _handoff_queued_classification(
-    session: AsyncSession, continuation: _Continuation | None
-) -> None:
-    """Admit a queued pass while this request can relay its key; detach only counts/handles.
-
-    The existing scheduler lock and queued-to-attempted compare-and-swap still
-    choose one submitter. An already admitted pass is never submitted again.
-    No key enters the continuation: it starts in the keyless context, and a
-    later classification submit -- a retry, a queued successor, work resumed
-    after process death -- relays only the account's stored key, read from its
-    encrypted row at the moment of sending (R1-1), or none.
-    """
-    if continuation is None:
-        return
-    if _request_can_admit(continuation):
-        run = await session.get(VaultPipelineRun, continuation.pending.run_id)
-        if run is None:
-            return
-        started = await _start_queued_run(
-            session,
-            continuation.client,
-            run,
-            continuation.stage,
-            budget=_ADMISSION_ONLY_BUDGET_SECONDS,
-        )
-        if started is None:
-            return
-        continuation = replace(continuation, pending=started)
-    _schedule_continuation(continuation)
-
-
-async def _handoff_foreground_run(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _ClimbContext,
-    progress: _ClimbProgress,
-    result: _RunResult,
-) -> bool:
-    """Schedule uncertain or queued classification work off-request."""
-    stage = progress.stages[progress.index]
-    factory = _session_factory_for(session)
-    if result.outcome is VaultPipelineOutcome.ATTEMPTED:
-        _schedule_continuation(
-            _Continuation(
-                factory=factory,
-                client=client,
-                user_id=context.user_id,
-                trigger=progress.trigger,
-                pending=result,
-                stage=stage,
-                remaining=progress.stages[progress.index + 1 :],
-            )
-        )
-        return True
-    if stage is not VaultPipelineStage.CLASSIFY:
-        return False
-    follow_up = await _follow_up_continuation(
-        session,
-        factory=factory,
-        client=client,
-        user_id=context.user_id,
-    )
-    if follow_up is None:
-        return False
-    await _handoff_queued_classification(session, follow_up)
-    return True
-
-
-async def _advance_climb_progress(
-    session: AsyncSession,
-    context: _ClimbContext,
-    progress: _ClimbProgress,
-    stage: VaultPipelineStage,
-    result: _RunResult,
-) -> _ClimbProgress | None:
-    """Advance one terminal foreground result through its permitted ladder."""
-    if not _classification_allows_progress(stage, result.outcome):
-        return None
-    if stage is not VaultPipelineStage.CLASSIFY:
-        return _ClimbProgress(progress.trigger, progress.stages, progress.index + 1)
-    trigger, successors = await _scope_after_classification(
-        session,
-        user_id=context.user_id,
-        run_id=result.run_id,
-        fallback=progress.trigger,
-    )
-    return _ClimbProgress(
-        trigger,
-        (*progress.stages[: progress.index + 1], *successors),
-        progress.index + 1,
-    )
-
-
-async def _join_concurrent_classification(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-) -> bool:
-    """Fold this request's linkers into a classification admitted mid-climb, if one is.
-
-    The request never polls it. It records this scope on it -- whoever
-    terminalizes it queues a successor at least this deep -- and starts that
-    successor here only when the join itself left it queued.
-    """
-    active = await _active_classification(session, user_id)
-    await session.commit()
-    if active is None:
-        return False
-    joined = await _join_active_classification(session, user_id, trigger)
-    if joined.queued is not None:
-        await _handoff_queued_classification(
-            session,
-            _continuation_from_active_run(
-                joined.queued,
-                factory=_session_factory_for(session),
-                client=client,
-                user_id=user_id,
-            ),
-        )
-    return True
-
-
-async def _foreground_linker_may_go(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _ClimbContext,
-    progress: _ClimbProgress,
-) -> bool:
-    """Whether a request may send this linker now; otherwise its rungs are joined or held back."""
-    if await _join_concurrent_classification(session, client, context.user_id, progress.trigger):
-        return False
-    stage_context = _StageContext(
-        context.user_id, progress.stages[progress.index], progress.trigger
-    )
-    if await linker_may_go(session, client, stage_context, wait=False, dial=_ordered_dial):
-        return True
-    await defer_stages(
-        session, stage_context, progress.stages[progress.index :], dial=_ordered_dial
-    )
-    return False
-
-
-async def _foreground_rung_may_start(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _ClimbContext,
-    progress: _ClimbProgress,
-) -> bool:
-    """Whether the request should start this rung: time left for it, and nothing it waits on.
-
-    A stage is not begun with less than :data:`_LEAST_WORTH_STARTING_SECONDS`
-    left, except a keyed classification admission; a linker is also not begun
-    beside another pass, or -- for eddies and threads -- before embeddings.
-    """
-    stage = progress.stages[progress.index]
-    remaining_budget = context.deadline - time.monotonic()
-    keyed_admission = stage is VaultPipelineStage.CLASSIFY and has_forwarded_provider_key()
-    if remaining_budget < _LEAST_WORTH_STARTING_SECONDS and not keyed_admission:
-        return False
-    if stage is VaultPipelineStage.CLASSIFY:
-        return True
-    return await _foreground_linker_may_go(session, client, context, progress)
-
-
-async def _climb_once(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _ClimbContext,
-    progress: _ClimbProgress,
-) -> _ClimbProgress | None:
-    """Run one foreground rung, scheduling durable continuation when needed."""
-    stage = progress.stages[progress.index]
-    if not await _foreground_rung_may_start(session, client, context, progress):
-        return None
-    result = await _run_stage(
-        session,
-        client,
-        _StageContext(context.user_id, stage, progress.trigger),
-        max(context.deadline - time.monotonic(), _ADMISSION_ONLY_BUDGET_SECONDS),
-    )
-    if await _handoff_foreground_run(
-        session,
-        client,
-        context,
-        progress,
-        result,
-    ):
-        return None
-    return await _advance_climb_progress(session, context, progress, stage, result)
-
-
-async def _climb(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    context: _ClimbContext,
-) -> None:
-    """Climb the ladder in order, within one wall clock.
-
-    **A failed classification stops the pass; a failed linker stage does not.**
-    Classification is the one genuine prerequisite -- the thread stage reads the
-    labels it writes -- while the four linker stages are independent of each
-    other and of each other's failures.
-
-    Stopping at any failure looks more conservative and is in fact a trap. The
-    cheap rungs carry a fifteen-minute interval and the clustering rungs six
-    hours, so a linker stage that fails on essentially every pass is due again
-    long before the stages behind it are: a ladder that halted there would retry
-    it first, fail again, and halt again, on every pass, and the clustering
-    stages would never run once. The wall clock is what makes continuing safe --
-    the cost of trying the next rung is bounded whether or not it also fails.
-
-    ``deadline`` is a monotonic instant. Each stage runs under whatever is left
-    of it, so the pass is bounded in elapsed time rather than merely gated at its
-    start, and a stage is not begun at all with less than
-    :data:`_LEAST_WORTH_STARTING_SECONDS` remaining. A due classification with
-    the writer's request key is the exception: admit it before that key ends,
-    within the adapter's bounded deadline, persist its handle and let keyless
-    continuation do the polling. Every other rung keeps the foreground floor.
-    """
-    progress: _ClimbProgress | None = _ClimbProgress(context.trigger, context.stages)
-    while progress is not None and progress.index < len(progress.stages):
-        progress = await _climb_once(session, client, context, progress)
 
 
 async def _evaluate_pipeline_stages(
@@ -2080,7 +1011,7 @@ async def _evaluate_pipeline_stages(
 
 @dataclass(frozen=True)
 class _PipelinePlan:
-    """Either due foreground stages or one durable queue this caller can start."""
+    """Either the due stages this occasion earned, or one durable queue this caller can start."""
 
     stages: tuple[VaultPipelineStage, ...] = ()
     queued: VaultPipelineRun | None = None
@@ -2158,9 +1089,8 @@ async def _bulk_pipeline_plan(
 ) -> _PipelinePlan:
     """Durably queue one window-free pass, or fold it into the classification going.
 
-    Never climbed in the caller: a bulk pass is the whole ladder over a whole
-    upload, which is minutes on a cold vault, so it goes straight to the durable
-    queue and the keyless continuation that owns, heartbeats and resumes it.
+    A bulk pass is the whole ladder over a whole upload, which is minutes on a
+    cold vault, so it goes straight to the durable queue the tick carries.
 
     An admitted classification already going cannot see what this upload
     landed, so the join records a ``bulk_import`` follow-up on it and its
@@ -2215,104 +1145,3 @@ async def _recover_scheduler_conflict(
         return None
     else:
         return joined.queued
-
-
-async def _schedule_queued_follow_up(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    run: VaultPipelineRun,
-) -> None:
-    """Admit recovered work while keyed, or degrade to keyless recovery safely."""
-    continuation = _continuation_from_active_run(
-        run,
-        factory=_session_factory_for(session),
-        client=client,
-        user_id=run.user_id,
-    )
-    if continuation is None:
-        return
-    try:
-        await _handoff_queued_classification(session, continuation)
-    except SQLAlchemyError:
-        # Copy the content-free continuation before rollback expires the ORM
-        # row. A second DB fault must not turn a committed journal save into500.
-        await session.rollback()
-        _schedule_continuation(continuation)
-
-
-async def _execute_pipeline_plan(
-    session: AsyncSession,
-    client: CreekVaultPipelineClient,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-    plan: _PipelinePlan,
-) -> None:
-    """Start either the durable queue or the foreground stages in ``plan``."""
-    if plan.queued is not None:
-        await _handoff_queued_classification(
-            session,
-            _continuation_from_active_run(
-                plan.queued,
-                factory=_session_factory_for(session),
-                client=client,
-                user_id=user_id,
-            ),
-        )
-        return
-    if not plan.stages:
-        return
-    await _climb(
-        session,
-        client,
-        _ClimbContext(
-            user_id=user_id,
-            trigger=trigger,
-            stages=plan.stages,
-            deadline=time.monotonic() + _run_budget(trigger),
-        ),
-    )
-
-
-async def drive_vault_pipeline(
-    session: AsyncSession,
-    client: CreekVaultClient,
-    *,
-    user_id: int,
-    trigger: VaultPipelineTrigger,
-) -> None:
-    """Drive as much of the ontologization ladder as this occasion has earned.
-
-    Best-effort and silent in both directions. It runs after the caller's write
-    has already been committed, so it may never raise; and it changes nothing a
-    user can see — no screen, no prompt, no status code, no message — because it
-    is maintenance on the corpus somebody already chose to keep in a vault
-    rather than a new depth being offered to them.
-
-    The capability gate is read **first**, and that ordering is the whole cost
-    story for everyone without a vault. It is a pure read of the handshake both
-    trigger sites have already performed, so an account with no vault, or with
-    one that does not advertise the pipeline, spends no network call, no database
-    read and no row here — and the local-fallback client answers it without
-    knowing this module exists.
-    """
-    if not client.supports(CreekCapability.PIPELINE):
-        return
-    # ``PIPELINE`` is the wire-level discriminator: every production adapter
-    # advertising it implements the narrower polling protocol.
-    pipeline_client = cast("CreekVaultPipelineClient", client)
-    try:
-        plan = await _plan_for(session, user_id, trigger)
-        await _execute_pipeline_plan(
-            session,
-            pipeline_client,
-            user_id,
-            trigger,
-            plan,
-        )
-    except SQLAlchemyError:
-        # This is also the deliberate loser path when two stale schedulers race
-        # real inserts: the partial active-run index accepts one, this boundary
-        # rolls the other session back, and only the winner reaches Creek.
-        queued = await _recover_scheduler_conflict(session, user_id, trigger)
-        if queued is not None:
-            await _schedule_queued_follow_up(session, pipeline_client, queued)

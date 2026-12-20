@@ -89,6 +89,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Final, Protocol, runtime_checkable
+from uuid import UUID
 
 from domain.creek_vault import (
     CreekCapability,
@@ -104,6 +105,7 @@ from domain.creek_vault import (
     UploadIfExists,
     VaultErrorCode,
     VaultSendSuspendedError,
+    VaultStagedUpload,
     VaultTierCeiling,
     VaultUploadRequest,
     VaultUploadResult,
@@ -224,6 +226,8 @@ _DEGRADED_EVENT = "creek vault upload degraded"
 _UPLOADED_EVENT = "creek vault upload stored"
 # A question for the writer rather than a failure (#3869), so its own INFO event.
 _NAME_CONFLICT_EVENT = "creek vault upload name conflict"
+# Pending rather than stored (#4006): the busy vault kept it to file later.
+_STAGED_EVENT = "creek vault upload staged"
 
 
 @dataclass(frozen=True)
@@ -311,8 +315,11 @@ class VaultUploadOutcome:
     :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE`: how long to wait before
     sending the same document again.
 
-    ``stored_as`` is set only on an accepted ``keep_both`` upload that landed
-    under a sibling name (#3869): the filename it was stored under.
+    ``stored_as`` is set only on an accepted (or staged) ``keep_both`` upload
+    that went under a sibling name (#3869): the filename it was sent under.
+
+    ``job_id`` is set only on :attr:`VaultUploadStatus.STAGED` (#4006): the job
+    whose end decides how the document settles.
     """
 
     status: VaultUploadStatus
@@ -320,6 +327,7 @@ class VaultUploadOutcome:
     tags: tuple[str, ...]
     retry_after_seconds: int | None = None
     stored_as: str | None = None
+    job_id: UUID | None = None
 
 
 # The four interned non-accepted outcomes are value-identical every time, so they are
@@ -352,7 +360,14 @@ _PROBE_KEEPING_STATUSES: Final = frozenset(
         VaultUploadStatus.VAULT_BUSY,
         VaultUploadStatus.VAULT_UNRESPONSIVE,
         VaultUploadStatus.NAME_CONFLICT,
+        VaultUploadStatus.STAGED,
     }
+)
+
+#: The statuses a ``keep_both`` sibling name is reported for: the document went
+#: under it, landed or staged to land (#4006).
+_SENT_UNDER_SIBLING_STATUSES: Final = frozenset(
+    {VaultUploadStatus.ACCEPTED, VaultUploadStatus.STAGED}
 )
 
 
@@ -641,6 +656,11 @@ async def _try_upload(
     except CreekVaultError as error:
         _log_degraded(request, _degrade_fields(error))
         return _failed_outcome_for(error)
+    if isinstance(result, VaultStagedUpload):
+        _LOGGER.info(_STAGED_EVENT, extra=_log_extra(request, {}))
+        return VaultUploadOutcome(
+            status=VaultUploadStatus.STAGED, vault_ref=None, tags=(), job_id=result.job_id
+        )
     if not result.stored:
         _log_degraded(request, {"reason": UploadDegradeReason.NOT_STORED.value})
         return _DEGRADED_OUTCOME
@@ -778,6 +798,10 @@ async def store_upload(
        :attr:`VaultUploadStatus.NAME_CONFLICT`, with nothing stored.
     5. On a durable upload the call returns :attr:`VaultUploadStatus.ACCEPTED`
        with the fragment ref and whatever tags the vault's own pipeline assigned.
+       A busy vault serving Creek 0.59 that kept the document to file later
+       answers :attr:`VaultUploadStatus.STAGED` with its ``job_id`` (#4006):
+       pending, never accepted, until :mod:`services.staged_uploads` reads the
+       job's end.
 
     Never raises :class:`~domain.creek_vault.CreekVaultError`: for every vault
     failure the router answers the user from the status alone.
@@ -862,7 +886,7 @@ async def _keep_both(
         outcome = await _store(client, attempt, document)
         if outcome.status is VaultUploadStatus.NAME_CONFLICT:
             continue
-        if outcome.status is VaultUploadStatus.ACCEPTED and filename != document.filename:
+        if outcome.status in _SENT_UNDER_SIBLING_STATUSES and filename != document.filename:
             return replace(outcome, stored_as=filename)
         return outcome
     return _NAME_CONFLICT_OUTCOME

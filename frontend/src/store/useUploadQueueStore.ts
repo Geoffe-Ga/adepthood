@@ -43,6 +43,16 @@
  * request in flight, forgets every run's key answer, and announces nothing:
  * that run belonged to an account that has gone.
  *
+ * **A page that goes and comes back (#3811).** On a phone browser, switching
+ * apps suspends the page with the queue mid-run, and no unload is ever heard.
+ * The page tells the queue when it went ({@link noteUploadPageHidden}) and when
+ * it came back ({@link noteUploadPageShown}); a request that was out while the
+ * page went and came back without an answer is sent once more under the run's
+ * own id, rather than settled as lost, and `resumedAfterAway` lets the
+ * indicator say, until the next document settles, that it paused. While a run
+ * goes, the tab also keeps a mark of how far it got (`uploadRunMarker`), so a
+ * page the browser discarded can be told about on its next open.
+ *
  * PRIVACY: the state holds ids, names and statuses only. The picked handles a
  * send or a retry needs are held in the module's runtime, never in the state,
  * a log, or storage, and go when the queue is reset.
@@ -70,6 +80,7 @@ import {
   selectNextQueued,
   type SeedRunAction,
   type SeedRunState,
+  type SettledSeedStatus,
 } from '@/features/Seed/seedRun';
 import { mintSeedRunId } from '@/features/Seed/seedRunId';
 import {
@@ -77,8 +88,10 @@ import {
   sendOne,
   toQueuedDocuments,
   type SendableDocument,
+  type SendContext,
 } from '@/features/Seed/seedSend';
 import { createSeedUploadPacer, type SeedUploadPacer } from '@/features/Seed/seedUploadPacing';
+import { clearUploadRunMarker, markUploadRunGoing } from '@/features/Seed/uploadRunMarker';
 
 /**
  * How many times one document may be sent again by "Try again". Twice: enough
@@ -86,6 +99,16 @@ import { createSeedUploadPacer, type SeedUploadPacer } from '@/features/Seed/see
  * turning away stops being offered rather than invited back for ever.
  */
 export const MAX_SEED_RETRIES_PER_DOCUMENT = 2;
+
+/**
+ * The answers a request cut off by an app switch settles on (#3811): it left
+ * and its answer was lost, or came back as a refusal of a request the
+ * suspension broke. Either is sent once more when the page went meanwhile.
+ */
+const CUT_OFF_STATUSES: ReadonlySet<SettledSeedStatus> = new Set<SettledSeedStatus>([
+  'unconfirmed',
+  'failed',
+]);
 
 /** One pick or reviewed folder, as it entered the queue. */
 export interface SeedBatch {
@@ -133,6 +156,11 @@ export interface UploadQueueState {
   runId: string | null;
   /** The last queue run's end, for a reader that was not listening. */
   lastDrain: UploadQueueDrain | null;
+  /**
+   * The page came back to the front mid-run after going (#3811); true until the
+   * next document settles, so the indicator says it once.
+   */
+  resumedAfterAway: boolean;
   /**
    * Queue documents as a new batch at `tier`; resolves when all of them settle.
    * `useKey` is the owner's answer about their key, for a batch that starts a
@@ -187,6 +215,12 @@ interface QueueRuntime {
   drainsOfLastRun: number;
   /** Each run's answer about the owner's key (#3815), by run id; memory only. */
   keyConsent: Map<string, boolean>;
+  /** How many times the page has gone while a run was sending (#3811). */
+  timesHidden: number;
+  /** Whether the page is away now, gone mid-run and not yet back (#3811). */
+  away: boolean;
+  /** How many of this run's documents have landed, for the tab's mark (#3811). */
+  landedThisRun: number;
 }
 
 function freshRuntime(): QueueRuntime {
@@ -205,6 +239,9 @@ function freshRuntime(): QueueRuntime {
     lastRunId: null,
     drainsOfLastRun: 0,
     keyConsent: new Map(),
+    timesHidden: 0,
+    away: false,
+    landedThisRun: 0,
   };
 }
 
@@ -243,6 +280,7 @@ const INITIAL_STATE = {
   heldIds: new Set<string>() as ReadonlySet<string>,
   runId: null as string | null,
   lastDrain: null as UploadQueueDrain | null,
+  resumedAfterAway: false,
 };
 
 /** Whether a retry may still use a document's handle, given how it stands. */
@@ -334,8 +372,42 @@ function finishRun(rt: QueueRuntime, run: SeedRunState, runId: string): void {
   };
   rt.pumping = false;
   rt.sentThisRun = new Set();
-  set({ run, heldIds: new Set(rt.held.keys()), isSending: false, runId: null, lastDrain: drain });
+  rt.landedThisRun = 0;
+  rt.away = false;
+  clearUploadRunMarker();
+  set({
+    run,
+    heldIds: new Set(rt.held.keys()),
+    isSending: false,
+    runId: null,
+    lastDrain: drain,
+    resumedAfterAway: false,
+  });
   for (const listener of drainListeners) listener(drain);
+}
+
+/**
+ * Send one document, and once more if the page went while its request was out
+ * and the request came back lost (#3811): the suspension cut it off, not the
+ * server. Once only, under the same run id; a second loss settles as ever.
+ */
+async function sendSurvivingAway(
+  rt: QueueRuntime,
+  id: string,
+  kept: HeldDocument,
+  context: SendContext,
+): Promise<SettledSeedStatus> {
+  const hiddenBefore = rt.timesHidden;
+  const status = await sendOne(id, kept, context);
+  const cutOff = rt.timesHidden !== hiddenBefore && CUT_OFF_STATUSES.has(status);
+  if (!cutOff || rt !== runtime) return status;
+  return sendOne(id, kept, context);
+}
+
+/** Record a settled document in the tab's mark of how far the run got (#3811). */
+function markProgress(rt: QueueRuntime, status: SettledSeedStatus): void {
+  if (isLandedSeedStatus(status)) rt.landedThisRun += 1;
+  markUploadRunGoing({ sent: rt.sentThisRun.size, landed: rt.landedThisRun });
 }
 
 /** Send one document and answer the id to send next, or null when the run is over. */
@@ -349,7 +421,7 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
   const status =
     kept === undefined
       ? 'cancelled'
-      : await sendOne(id, kept, {
+      : await sendSurvivingAway(rt, id, kept, {
           dispatch,
           signal: stop.signal,
           requestSignal: rt.session.signal,
@@ -366,7 +438,8 @@ async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<st
   pruneHeld(rt, run, [id]);
   const next = selectNextQueued(run);
   if (next !== null) {
-    set({ run, heldIds: new Set(rt.held.keys()) });
+    markProgress(rt, status);
+    set({ run, heldIds: new Set(rt.held.keys()), resumedAfterAway: false });
     return next.id;
   }
   finishRun(rt, run, runId);
@@ -389,6 +462,8 @@ function startRun(runId: string, useKey?: boolean): void {
   // widened, says nothing about the vault an hour later (#3853).
   rt.backpressure.reset();
   rt.connection.reset();
+  rt.landedThisRun = 0;
+  markUploadRunGoing({ sent: 0, landed: 0 });
   set({ isSending: true, runId });
   void (async () => {
     // Awaited inside the loop deliberately: this is the one-at-a-time guarantee.
@@ -470,7 +545,24 @@ function resetQueue(): void {
   previous.current?.stop.abort();
   previous.held.clear();
   previous.keyConsent.clear();
+  clearUploadRunMarker();
   set({ ...INITIAL_STATE });
+}
+
+/** The page went (#3811): a request out now may come back cut off. Nothing while idle. */
+export function noteUploadPageHidden(): void {
+  const rt = runtime;
+  if (!rt.pumping) return;
+  rt.timesHidden += 1;
+  rt.away = true;
+}
+
+/** The page came back to the front (#3811): say once that the run paused, if it went mid-run. */
+export function noteUploadPageShown(): void {
+  const rt = runtime;
+  if (!rt.away) return;
+  rt.away = false;
+  if (rt.pumping) set({ resumedAfterAway: true });
 }
 
 export const useUploadQueueStore = create<UploadQueueState>(() => ({

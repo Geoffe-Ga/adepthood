@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Final
+from uuid import UUID
 
 from domain.corpus_import import CorpusImportStatus
 from domain.creek_vault import CreekVaultClient, VaultUploadStatus
@@ -74,6 +75,9 @@ class VaultImportResult:
 
     ``stored_as`` is the sibling filename a ``keep_both`` upload landed under
     when it differs from the one sent (#3869), and ``None`` otherwise.
+
+    ``job_id`` is the job a ``staged`` upload (#4006) settles through, kept on
+    a pending row and never answered to the device.
     """
 
     status: VaultUploadStatus
@@ -81,6 +85,7 @@ class VaultImportResult:
     tags: tuple[str, ...]
     retry_after_seconds: int | None = None
     stored_as: str | None = None
+    job_id: UUID | None = None
 
     @property
     def stored(self) -> bool:
@@ -151,6 +156,7 @@ async def _to_vault(client: CreekVaultClient, document: UploadedDocument) -> Vau
         tags=outcome.tags,
         retry_after_seconds=outcome.retry_after_seconds,
         stored_as=outcome.stored_as,
+        job_id=outcome.job_id,
     )
 
 

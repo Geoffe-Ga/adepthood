@@ -6,7 +6,9 @@ remedies: ``request_key_rejected`` (contract 0.26) is final -- the same key is
 refused again -- while ``busy`` (0.29, Creek-Vault#2090) is transient lock
 contention that a resubmit with backoff clears. ``inference_unavailable``
 (Creek-Vault#2152) is final too: no model could run the pass, and no resubmit
-gives the vault one. Each is served only to a poll declaring at least the minor
+gives the vault one. ``interrupted`` (0.56, #3995) is transient: the vault
+restarted under the job, and the same pass is resubmitted after the lost-job
+cooldown. Each is served only to a poll declaring at least the minor
 it was published at, so the job poll declares the newest one a vault lists.
 
 Its own module rather than more of :mod:`domain.creek_vault`, which imports
@@ -39,16 +41,24 @@ BUSY_FAILURE_CODE_SINCE_MINOR: Final = "0.29"
 #: ``tests/test_creek_contract_0_29_busy.py`` does for ``busy``.
 INFERENCE_UNAVAILABLE_SINCE_MINOR: Final = "0.41"
 
+#: The Creek minor that published ``interrupted`` (#3995): a job a restarted
+#: vault found claimed by a worker that no longer exists. Below it the same job
+#: reads ``failed`` with no reason, which earns the same cooldown.
+INTERRUPTED_SINCE_MINOR: Final = "0.56"
+
 #: The minor Creek published each code at -- total over :class:`VaultJobFailureCode`.
 JOB_FAILURE_CODE_SINCE_MINOR_BY_CODE: Final[Mapping[VaultJobFailureCode, str]] = {
     VaultJobFailureCode.REQUEST_KEY_REJECTED: JOB_FAILURE_CODE_SINCE_MINOR,
     VaultJobFailureCode.BUSY: BUSY_FAILURE_CODE_SINCE_MINOR,
     VaultJobFailureCode.INFERENCE_UNAVAILABLE: INFERENCE_UNAVAILABLE_SINCE_MINOR,
+    VaultJobFailureCode.INTERRUPTED: INTERRUPTED_SINCE_MINOR,
 }
 
 #: Published reasons a later attempt may clear on its own. A failed job naming
 #: one joins the bounded retry, exactly as an unnamed failure does.
-TRANSIENT_JOB_FAILURE_CODES: Final = frozenset({VaultJobFailureCode.BUSY})
+TRANSIENT_JOB_FAILURE_CODES: Final = frozenset(
+    {VaultJobFailureCode.BUSY, VaultJobFailureCode.INTERRUPTED}
+)
 
 
 def failure_code_is_final(code: VaultJobFailureCode | None) -> bool:
@@ -57,7 +67,7 @@ def failure_code_is_final(code: VaultJobFailureCode | None) -> bool:
     Only a reason that would meet every resubmit unchanged is final -- a refused
     writer key is refused again, and a vault with no model still has none.
     ``None`` (no reason, or one this build cannot
-    name) and a transient reason such as ``busy`` say time may change the
+    name) and a transient reason such as ``busy`` or ``interrupted`` say time may change the
     answer, so the pass is retried with backoff.
     """
     return code is not None and code not in TRANSIENT_JOB_FAILURE_CODES

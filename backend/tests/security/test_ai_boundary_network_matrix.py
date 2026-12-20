@@ -89,7 +89,6 @@ from services import botmason, creek_vault_url_resolution, journal_encryption
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
 from services.botmason import ImagePayload, LLMResponse
-from services.creek_vault_pipeline import wait_for_vault_pipeline_tasks
 from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE
 from services.user_vault_config import store_vault_config
@@ -437,12 +436,7 @@ async def network_edge(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Network
     # their own real asyncio sleep and cannot spin on this fixture's database.
     monkeypatch.setattr(botmason, "_RETRY_BASE_DELAY", 0.0)
     monkeypatch.setenv("LLM_MODEL", OPENAI_MODEL)
-    try:
-        yield edge
-    finally:
-        # The network patch and StaticPool schema must outlive the bounded
-        # continuation this real request admitted.
-        await wait_for_vault_pipeline_tasks()
+    yield edge
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,7 +611,6 @@ async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> 
     response = await client.patch(
         f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
     )
-    await wait_for_vault_pipeline_tasks()
     # The Finish's scoped pass goes out just after the Finish answers (#4038).
     await wait_for_deferred_journal_writes()
     return response

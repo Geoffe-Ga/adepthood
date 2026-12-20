@@ -681,11 +681,32 @@ export function setLlmApiKeyReset(reset: (() => void) | null) {
  * no-op when no provider has registered a reset.
  */
 export function resetLlmApiKey(): void {
+  forgetVaultKeyVendors();
+  llmApiKeyReset?.();
+}
+
+/**
+ * Forget the vault's last vendor answer, and any read still in flight, so the
+ * next save asks the vault it now has (#3484). Called on session teardown and
+ * whenever the account's vault binding changes -- a disconnect, a replacement,
+ * a managed activation -- because the old vault's answer says nothing about
+ * where the key should go now: after a disconnect it would keep sending a key
+ * nobody writes with.
+ */
+function forgetVaultKeyVendors(): void {
   vaultKeyVendors = null;
   vaultKeyVendorsAt = 0;
   vaultKeyRead = null;
   vaultKeyEpoch += 1;
-  llmApiKeyReset?.();
+}
+
+/**
+ * Send a request that changes the account's vault binding, forgetting the
+ * vendor answer once it settles -- also when its answer was lost, because the
+ * server may have changed the binding all the same.
+ */
+function changingVaultBinding<T>(send: Promise<T>): Promise<T> {
+  return send.finally(forgetVaultKeyVendors);
 }
 
 /**
@@ -3237,12 +3258,11 @@ export const voiceDrafts = {
 
 /** Read the deployment's allowance policy and this account's wallet state. */
 export const botmasonUsage = {
-  async get(token?: string): Promise<BotmasonUsageT> {
-    const usage = await request<BotmasonUsageT>('/user/usage', {
+  get(token?: string): Promise<BotmasonUsageT> {
+    return request<BotmasonUsageT>('/user/usage', {
       token,
       schema: botmasonUsageSchema as unknown as z.ZodType<BotmasonUsageT>,
     });
-    return usage;
   },
 };
 
@@ -5239,13 +5259,15 @@ export const vault = {
    * told about rather than one the client quietly sends a second time.
    */
   connect(payload: VaultConnectionPayload, token?: string): Promise<VaultConnection> {
-    return request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
-      method: 'PUT',
-      body: payload,
-      token,
-      schema: vaultConnectionSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
+        method: 'PUT',
+        body: payload,
+        token,
+        schema: vaultConnectionSchema,
+        retry: false,
+      }),
+    );
   },
   /**
    * Ask this account's own vault, once, whether it answers right now (#3406).
@@ -5345,7 +5367,9 @@ export const vault = {
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */
   disconnect(token?: string): Promise<void> {
-    return request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token });
+    return changingVaultBinding(
+      request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token }),
+    );
   },
   /**
    * Every agent this account approved for its vault and has not stopped,
@@ -5462,34 +5486,43 @@ export type VaultActivation = VaultActivationT;
 
 const activationSchema = vaultActivationResponseSchema as unknown as z.ZodType<VaultActivation>;
 
-/** Explicit, resumable provider-managed Creek allocation operations. */
+/**
+ * Explicit, resumable provider-managed Creek allocation operations. Each step
+ * may bind a managed vault, so each forgets the vendor answer (#3484).
+ */
 export const vaultActivation = {
   status(token?: string): Promise<VaultActivation> {
     return request<VaultActivation>('/vault/activation', { token, schema: activationSchema });
   },
   activate(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   retry(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/retry', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/retry', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   recover(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/recover', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/recover', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
 };
 

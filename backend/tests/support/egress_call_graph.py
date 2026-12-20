@@ -90,11 +90,11 @@ REFUSES_WHEN_UNAVAILABLE: Final = "refuse"
 #: Context managers that take the barrier on the caller's behalf, mapped to the
 #: function that actually takes it.
 #:
-#: One entry, and it is not a convenience. The detached ontologization ladder
-#: installs its ordering through a :class:`~contextvars.ContextVar` so that each
-#: dial is ordered separately -- a background ladder holding one account's
-#: barrier for a whole multi-stage climb would make that account's own next
-#: journal write, and its own deletion, wait out a ladder nobody asked for. The
+#: One entry, and it is not a convenience. The vault pass tick installs its
+#: ordering through a :class:`~contextvars.ContextVar` so that each dial is
+#: ordered separately -- a tick holding one account's barrier for a whole step
+#: would make that account's own next journal write, and its own deletion, wait
+#: out a step nobody in that request asked for. The
 #: indirection is therefore load-bearing, and it is also exactly the shape that
 #: lets a registry lie: ``_ordered_dial`` could stop taking the barrier and this
 #: mapping would go on claiming it does. So the mapping is *asserted* -- see
@@ -415,8 +415,8 @@ def _holds_account(item: ast.withitem, *, detached: bool = False) -> bool:
     condition is the whole of :func:`unbarriered_egress_paths`'s honesty.
     ``_ordered_dial()`` returns a :func:`~contextlib.nullcontext` whenever the
     ``_DETACHED_DIAL`` context variable is unset -- which is every request path,
-    since :func:`services.creek_vault_pipeline._continue_ladder_body` is the only
-    thing that sets it. Crediting it on a request path let a handler reach the
+    since :func:`services.vault_pass_tick._advance_one` is the only thing that
+    sets it. Crediting it on a request path let a handler reach the
     vault pipeline with no ``hold_account`` anywhere and be certified as
     barriered by a context manager that does nothing.
 

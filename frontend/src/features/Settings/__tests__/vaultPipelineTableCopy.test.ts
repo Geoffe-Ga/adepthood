@@ -36,8 +36,10 @@ const STATES: readonly PassState[] = [
   'running',
   'unfinished',
   'waitingForAi',
+  'cannotYet',
   'unconfirmed',
   'deferred',
+  'waitingOnLinks',
   'unrun',
 ];
 
@@ -70,7 +72,9 @@ describe('a row’s status', () => {
       'Running',
       "Didn't finish",
       'Awaiting AI',
+      "Can't yet",
       'Unknown',
+      'Waiting',
       'Waiting',
       'Not run yet',
     ]);
@@ -159,22 +163,89 @@ describe('a stage no model could run', () => {
     emitted: 0,
   });
 
-  test.each(['classify', 'embeddings', 'eddies', 'threads'])(
-    'reads as waiting for AI on the %s row, with a Retry and no promise',
-    (stage) => {
-      const [row] = passSummary([{ ...noModel, stage }], []);
+  test('reads as waiting for AI on the classification row, with a Retry and no promise', () => {
+    const [row] = passSummary([noModel], []);
 
-      expect(row).toEqual({
-        stage,
-        state: 'waitingForAi',
-        emitted: 0,
-        failureCode: 'inference_unavailable',
-      });
-      expect(passStatusLabel({ state: 'waitingForAi', emitted: 0 })).toBe('Awaiting AI');
-      expect(passAction('waitingForAi')).toBe('retry');
-      expect(passLine({ ...pass('waitingForAi'), stage })).not.toMatch(/try again/iu);
+    expect(row).toEqual({
+      stage: 'classify',
+      state: 'waitingForAi',
+      emitted: 0,
+      failureCode: 'inference_unavailable',
+    });
+    expect(passStatusLabel({ state: 'waitingForAi', emitted: 0 })).toBe('Awaiting AI');
+    expect(passAction('waitingForAi')).toBe('retry');
+    expect(passLine({ ...pass('waitingForAi'), stage: 'classify' })).not.toMatch(/try again/iu);
+  });
+
+  // A linking stage spends no key of the owner's (#3813): no press or key can
+  // give the vault the model it lacks, so the row says so and offers nothing.
+  test.each([
+    ['embeddings', "Linked by meaning — your Corpus can't do this yet"],
+    ['eddies', "Eddies — your Corpus can't do this yet"],
+    ['threads', "Threads — your Corpus can't do this yet"],
+  ])('reads as something the Corpus cannot do yet on the %s row, with no button', (stage, line) => {
+    const cannotYet: PassSummary = {
+      stage,
+      state: 'cannotYet',
+      emitted: 0,
+      failureCode: 'inference_unavailable',
+    };
+
+    expect(passSummary([{ ...noModel, stage }], [])).toEqual([cannotYet]);
+    expect(passStatusLabel(cannotYet)).toBe("Can't yet");
+    expect(passAction('cannotYet')).toBeNull();
+    expect(passLine(cannotYet)).toBe(line);
+    expect(passLine(cannotYet)).not.toMatch(/try again|key/iu);
+  });
+
+  test.each(['deferred', 'unconfirmed', 'failed'] as const)(
+    'holds eddies and threads %s behind it as waiting on Linked by meaning, with no button',
+    (outcome) => {
+      const rows = passTableRows(
+        passSummary(
+          [
+            stageRun({ stage: 'threads', outcome, emitted: 0 }),
+            stageRun({ stage: 'eddies', outcome, emitted: 0 }),
+            { ...noModel, stage: 'embeddings' },
+            stageRun({ stage: 'classify', outcome: 'completed', emitted: 4 }),
+          ],
+          [],
+        ),
+      );
+
+      expect(rows.map((row) => [row.stage, row.state])).toEqual([
+        ['classify', 'done'],
+        ['embeddings', 'cannotYet'],
+        ['eddies', 'waitingOnLinks'],
+        ['threads', 'waitingOnLinks'],
+      ]);
+      expect(rows.slice(2).map(passLine)).toEqual([
+        'Eddies — waiting on Linked by meaning',
+        'Threads — waiting on Linked by meaning',
+      ]);
+      expect(passAction('waitingOnLinks')).toBeNull();
     },
   );
+
+  test('leaves a stage behind it that already finished as it is, and holds one that never ran', () => {
+    const rows = passTableRows(
+      passSummary(
+        [
+          stageRun({ stage: 'eddies', outcome: 'completed', emitted: 9 }),
+          { ...noModel, stage: 'embeddings' },
+          stageRun({ stage: 'classify', outcome: 'completed', emitted: 4 }),
+        ],
+        [],
+      ),
+    );
+
+    expect(rows.map((row) => [row.stage, row.state])).toEqual([
+      ['classify', 'done'],
+      ['embeddings', 'cannotYet'],
+      ['eddies', 'done'],
+      ['threads', 'waitingOnLinks'],
+    ]);
+  });
 
   test('is not confused with a failure that carries another reason, or none', () => {
     const states = passSummary(

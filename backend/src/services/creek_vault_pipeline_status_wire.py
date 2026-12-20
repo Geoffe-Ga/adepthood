@@ -133,9 +133,10 @@ RETIRED_JOB_METHODS: Final = frozenset({"rules", "temporal"})
 RETIRED_DOCUMENT_STAGE: Final = "linked:temporal"
 
 #: Every job failure code a vault may publish. ``inference_unavailable``
-#: (Creek-Vault#2152) is accepted ahead of the minor that serves it, so the
-#: day a vault says it the answer is not off-schema.
-JOB_FAILURE_CODES: Final = ("request_key_rejected", "busy", "inference_unavailable")
+#: (Creek-Vault#2152) and ``interrupted`` (0.56, #3995) are accepted ahead of
+#: the minor this status read declares, so the day a vault says one the answer
+#: is not off-schema.
+JOB_FAILURE_CODES: Final = ("request_key_rejected", "busy", "inference_unavailable", "interrupted")
 
 # The published bounds (``PipelineStatusResponse.schema.json``).
 _FOLDER_PATH_MAX_LENGTH: Final = 128

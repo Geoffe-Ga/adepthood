@@ -112,6 +112,7 @@ def test_every_code_names_the_minor_creek_published_it_at() -> None:
         VaultJobFailureCode.REQUEST_KEY_REJECTED: "0.26",
         VaultJobFailureCode.BUSY: "0.29",
         VaultJobFailureCode.INFERENCE_UNAVAILABLE: INFERENCE_UNAVAILABLE_SINCE_MINOR,
+        VaultJobFailureCode.INTERRUPTED: "0.56",
     }
     assert set(JOB_FAILURE_CODE_SINCE_MINOR_BY_CODE) == set(VaultJobFailureCode)
     assert JOB_FAILURE_CODE_SINCE_MINOR == "0.26"
@@ -125,6 +126,7 @@ _FINALITY: Final[dict[VaultJobFailureCode | None, bool]] = {
     VaultJobFailureCode.REQUEST_KEY_REJECTED: True,
     VaultJobFailureCode.BUSY: False,
     VaultJobFailureCode.INFERENCE_UNAVAILABLE: True,
+    VaultJobFailureCode.INTERRUPTED: False,
 }
 
 
@@ -134,7 +136,7 @@ def test_only_a_reason_no_resubmit_clears_is_a_final_failure(
 ) -> None:
     """A refused key is refused again and a vault with no model still has none.
 
-    A busy vault or an unnamed failure may clear.
+    A busy vault, an interrupted job or an unnamed failure may clear.
     """
     assert failure_code_is_final(code) is final
 
@@ -142,7 +144,10 @@ def test_only_a_reason_no_resubmit_clears_is_a_final_failure(
 def test_the_finality_table_decides_every_code() -> None:
     """No member reaches the ladder without someone deciding whether it retries."""
     assert set(_FINALITY) == {None, *VaultJobFailureCode}
-    assert frozenset({VaultJobFailureCode.BUSY}) == TRANSIENT_JOB_FAILURE_CODES
+    assert (
+        frozenset({VaultJobFailureCode.BUSY, VaultJobFailureCode.INTERRUPTED})
+        == TRANSIENT_JOB_FAILURE_CODES
+    )
 
 
 # -- the wire --------------------------------------------------------------------

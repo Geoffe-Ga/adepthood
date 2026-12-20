@@ -36,6 +36,7 @@ from domain.creek_vault import (
     UploadIfExists,
     VaultTierCeiling,
     VaultUploadRequest,
+    VaultUploadResult,
 )
 from domain.vault_upload_conflict import (
     UPLOAD_IF_EXISTS_SINCE_MINOR,
@@ -126,6 +127,7 @@ async def test_a_refusing_upload_matches_the_published_schema_and_declares_0_57(
 
     result = await client.upload(_request("A", UploadIfExists.REFUSE))
 
+    assert isinstance(result, VaultUploadResult)
     assert result.stored
     (upload,) = creek.uploads()
     body = json.loads(upload.content)

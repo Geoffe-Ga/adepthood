@@ -13,8 +13,8 @@ AI key for this upload, the press carries it, and the press itself -- while it
 holds the header -- hands the pass on (steps 1 and 2 below): the classification
 job is admitted with the key and only its job id is recorded, on the pipeline's
 own row. The key is never retained (R1-1 is skipped for this consent), never on
-this module's row and never in a log, and the background driver that follows
-only polls, exactly as it polls a keyless pass. Creek admits a key on
+this module's row and never in a log, and the vault pass tick that carries the
+pass after it is keyless, exactly as for a keyless pass. Creek admits a key on
 classification only today; the linkers (``embeddings``, ``eddies``,
 ``threads``) join this admission once Creek advertises keyed links
 (Geoffe-Ga/Creek-Vault#2154), and until then climb keyless behind it.
@@ -26,14 +26,14 @@ classification only today; the linkers (``embeddings``, ``eddies``,
    ``stopped`` run when the vault cannot be reached (#3679) or advertises no
    batch pipeline;
 2. hands one ``bulk_import`` pass to the durable pipeline
-   (:func:`services.creek_vault_pipeline.drive_vault_pipeline`): classification
+   (:func:`services.vault_pass_start.drive_vault_pipeline`): classification
    (Creek writes Praxis pages in that same pass), then embeddings, eddies
    and threads, every stage due whatever its window, each recorded in
-   ``vaultpipelinerun``. The pipeline owns, heartbeats and resumes that pass;
+   ``vaultpipelinerun``. The vault pass tick carries that pass from its rows;
    this run records that it was handed on (``dispatched_at``) so a resumed run
    never hands it on twice;
-3. waits until the pass has ended on whichever worker drives it, read from
-   the pipeline's own rows rather than this process's continuations
+3. waits until the pass has ended on whichever worker advances it, read from
+   the pipeline's own rows alone
    (:mod:`services.vault_bulk_import_pass`, #3867), and records whether every
    stage of it completed (``pass_settled``), judged from the rows above the
    floor it recorded when it handed the pass on;
@@ -88,11 +88,7 @@ from services import corpus_sort_run
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.corpus_consent import load_consent
 from services.corpus_ingest import INGEST_SOURCE
-from services.creek_vault_pipeline import (
-    VaultPipelineTrigger,
-    drive_vault_pipeline,
-    wait_for_account_pipeline,
-)
+from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import forwarding_provider_key, keyless_context
 from services.vault_bulk_import_pass import (
@@ -103,6 +99,7 @@ from services.vault_bulk_import_pass import (
     read_clock,
     wait_for_pass_end,
 )
+from services.vault_pass_start import drive_vault_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -544,9 +541,9 @@ async def _hand_on(session: AsyncSession, drive: _Drive, client: CreekVaultClien
     """Handshake, then hand one bulk pass to the durable pipeline; its floor, or why not.
 
     Inside the account barrier, as every dial to this account's vault is: the
-    handshake is a dial, and the pass is admitted to the queue under it. The
-    climb itself is the pipeline's keyless continuation, which orders each of
-    its own dials. The floor is read just before the pass is admitted and
+    handshake is a dial, and the pass's first rung is submitted under it. The
+    climb after it is the vault pass tick's, which orders each of its own
+    dials. The floor is read just before the pass is admitted and
     recorded with ``dispatched_at``, so a driver that resumes the run judges
     the same rows.
     """
@@ -604,11 +601,10 @@ async def _wait(session: AsyncSession, drive: _Drive) -> bool:
 async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient) -> _Ending:
     """Hand the pass on unless a previous driver already did, wait for it to end, then sweep.
 
-    The wait reads the pipeline's rows, so it holds whoever drives the pass --
-    this process, another worker, or recovery (#3867). This process's own
-    continuation is awaited first, which spares the reads when it is the one.
-    A pass that outlives its bound (#3914) completes the run unsettled and
-    unswept: the vault may still be busy with it.
+    The wait reads the pipeline's rows alone, so it holds whichever worker's
+    tick advances the pass (#3867, #3994). A pass that outlives its bound
+    (#3914) completes the run unsettled and unswept: the vault may still be
+    busy with it.
     """
     floor = drive.floor
     if floor is None:
@@ -616,7 +612,6 @@ async def _carry(session: AsyncSession, drive: _Drive, client: CreekVaultClient)
         if isinstance(handed_on, _Ending):
             return handed_on
         floor = handed_on
-    await wait_for_account_pipeline(drive.user_id)
     if not await _wait(session, drive):
         return _Ending(BulkImportRunState.COMPLETED, settled=False)
     settled = await _judge(session, drive.user_id, floor)

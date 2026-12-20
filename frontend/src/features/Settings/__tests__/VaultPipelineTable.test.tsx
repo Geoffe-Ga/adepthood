@@ -224,7 +224,6 @@ describe('a stage no model could run', () => {
     const screen = await renderScreen();
 
     expect(statusOf(screen, 'classify')).toBe('Awaiting AI');
-    expect(statusOf(screen, 'embeddings')).toBe('Awaiting AI');
     expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
       'Classified — Waiting for AI: add your own AI key in Settings, or allow it when you upload.',
     );
@@ -234,16 +233,39 @@ describe('a stage no model could run', () => {
     expect(screen.getByTestId('vault-pass-action-classify')).toHaveTextContent('Retry');
   });
 
+  // #3813: a linking stage spends no key, so no press can give the vault the
+  // model it lacks; the clustering stages behind it say what they wait on.
+  test('says plainly that the Corpus cannot link by meaning yet, and offers no button for it', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'embeddings')).toBe("Can't yet");
+    expect(screen.getByTestId('vault-pass-status-embeddings').props.accessibilityLabel).toBe(
+      "Linked by meaning — your Corpus can't do this yet",
+    );
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+    for (const stage of ['eddies', 'threads']) {
+      expect(statusOf(screen, stage)).toBe('Waiting');
+      expect(screen.queryByTestId(`vault-pass-action-${stage}`)).toBeNull();
+    }
+    expect(screen.getByTestId('vault-pass-status-eddies').props.accessibilityLabel).toBe(
+      'Eddies — waiting on Linked by meaning',
+    );
+    expect(screen.getByTestId('vault-pass-status-threads').props.accessibilityLabel).toBe(
+      'Threads — waiting on Linked by meaning',
+    );
+  });
+
   test('never says the Corpus will try again', async () => {
     mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
     const screen = await renderScreen();
 
     const table = screen.getByTestId('vault-dashboard-creek');
     expect(within(table).queryByText(/try again/iu)).toBeNull();
-    for (const stage of ['classify', 'embeddings']) {
+    for (const stage of ['classify', 'embeddings', 'eddies', 'threads']) {
       expect(
         String(screen.getByTestId(`vault-pass-status-${stage}`).props.accessibilityLabel),
-      ).not.toMatch(/try again/iu);
+      ).not.toMatch(/try again|may have finished/iu);
     }
   });
 

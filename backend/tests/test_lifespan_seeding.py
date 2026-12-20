@@ -248,6 +248,7 @@ async def test_pipeline_recovery_that_cannot_connect_is_logged_and_the_loop_goes
         patch("main.resume_corpus_sort_runs", new=later_step),
         patch("main.resume_bulk_import_runs", new=AsyncMock()),
         patch("main.finish_quiet_upload_runs", new=AsyncMock()),
+        patch("main.settle_staged_uploads", new=AsyncMock()),
         patch("main.resend_owed_journal_entries", new=AsyncMock()),
         patch("main.ingest_vault_access_logs", new=AsyncMock()),
         patch("main.advance_operator_grants", new=AsyncMock()),
@@ -323,6 +324,39 @@ async def test_the_recovery_loop_finishes_upload_runs_whose_client_went_quiet() 
         patch("main.resume_corpus_sort_runs", new=AsyncMock()),
         patch("main.resume_bulk_import_runs", new=AsyncMock()),
         patch("main.finish_quiet_upload_runs", new=_recorded),
+        patch("main.resend_owed_journal_entries", new=AsyncMock()),
+        patch("main.ingest_vault_access_logs", new=AsyncMock()),
+        patch("main.advance_operator_grants", new=AsyncMock()),
+        patch("main.asyncio.sleep", new=_stop_after_one_pass),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _recover_provisioning_until_shutdown()
+
+    assert seen == [(main_module.async_session_factory, main_module.resolve_creek_vault_client)]
+
+
+@pytest.mark.asyncio
+async def test_the_recovery_loop_follows_staged_uploads_to_their_jobs_end() -> None:
+    """#4006: a staged upload's job is polled on the tick, beside the upload-run sweep."""
+    seen: list[tuple[object, object]] = []
+
+    async def _recorded(factory: object, resolve: object) -> None:
+        seen.append((factory, resolve))
+
+    async def _stop_after_one_pass(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    with (
+        patch("main.resume_vault_activations", new=AsyncMock()),
+        patch("main.reconcile_vault_teardowns", new=AsyncMock()),
+        patch("main.resume_voice_draft_retractions", new=AsyncMock()),
+        patch("main.resume_journal_vault_landings", new=AsyncMock()),
+        patch("main.resume_detached_withdrawal_notes", new=AsyncMock()),
+        patch("main.resume_vault_pipeline_runs", new=AsyncMock()),
+        patch("main.resume_corpus_sort_runs", new=AsyncMock()),
+        patch("main.resume_bulk_import_runs", new=AsyncMock()),
+        patch("main.finish_quiet_upload_runs", new=AsyncMock()),
+        patch("main.settle_staged_uploads", new=_recorded),
         patch("main.resend_owed_journal_entries", new=AsyncMock()),
         patch("main.ingest_vault_access_logs", new=AsyncMock()),
         patch("main.advance_operator_grants", new=AsyncMock()),

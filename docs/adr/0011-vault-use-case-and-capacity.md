@@ -160,11 +160,6 @@ These are not decided by this record. Each is still open where it is filed.
   key gets no classification: frequency classification and corpus backfill
   "degrade to unclassified with no cloud call" (`DEPLOYMENT.md:949`).
   Decision 3 says the floor reflects without a vault; how it does so is open.
-- **Advancing a pass from durable state on a tick**
-  ([#3879](https://github.com/Geoffe-Ga/adepthood/issues/3879),
-  `needs-spec`; depends on Creek-Vault#2203 and
-  [Creek-Vault#2204](https://github.com/Geoffe-Ga/Creek-Vault/issues/2204),
-  itself `needs-spec`).
 - **Uploading a 10,000-file folder**
   ([#3884](https://github.com/Geoffe-Ga/adepthood/issues/3884), `needs-spec`:
   pack a folder into archive parts).
@@ -196,7 +191,7 @@ These are not decided by this record. Each is still open where it is filed.
 
 - Seed runs of thousands of files are the designed case, and an import of a
   whole digital life is handed off rather than watched. A pass outlives any
-  web process, which #3879 has still to specify.
+  web process: see "Amendment 2026-12-11" below.
 - The 50,000-fragment envelope is the figure capacity work is judged
   against, on both sides of the seam.
 - No worker-tier redesign is made for scale; the work is to fix what about a
@@ -214,3 +209,38 @@ These are not decided by this record. Each is still open where it is filed.
   amendment records that the word is historical.
 - Nothing here is a public claim. Each claim waits for B24
   ([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
+
+## Amendment 2026-12-11: a pass outlives a web process
+
+When this record was accepted, advancing a pass from durable state on a tick
+([#3879](https://github.com/Geoffe-Ga/adepthood/issues/3879)) was listed as
+open. It has since shipped, so it is no longer open, and this note records
+how a pass outlives the web process that started it.
+
+- **A pass is rows, not a coroutine.** Each rung of a pass is a
+  `vaultpipelinerun` row. What the pass does next, and when, is written on
+  that row as `next_check_at`. A request that starts a pass sends its first
+  rung and returns
+  ([#3994](https://github.com/Geoffe-Ga/adepthood/issues/3994)); it never
+  waits in-process for the vault.
+- **Every worker ticks.** Each web worker runs a tick every few seconds. The
+  tick claims rows that are due under a short lease, takes one bounded step
+  on each, and writes the next `next_check_at`. A deploy, crash or
+  scale-down drops at most the step in flight. That step's lease goes stale
+  and any surviving or later worker picks up the row where it stood.
+- **One table decides every wait.** How long a pass waits between steps is
+  decided in one place, `backend/src/domain/vault_pass_waits.py`
+  ([#3996](https://github.com/Geoffe-Ga/adepthood/issues/3996)). It maps
+  each (ladder stage, condition) pair to a delay schedule and a bound. The
+  conditions are:
+  - a job still going;
+  - the vault reporting another pass holding its lock;
+  - a transient refusal;
+  - a lost job;
+  - a vault that did not answer;
+  - a client that could not be resolved.
+
+  A job is checked at most a keep-awake interval apart, far inside Fly's idle
+  stop, so a long pass keeps its vault awake without a request open.
+
+Nothing in the Decision above changes.

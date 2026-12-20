@@ -185,9 +185,11 @@ def test_the_wire_vocabulary_is_creeks_published_one() -> None:
     )
     # The two retired methods stay readable, and are a subset of what is published.
     assert set(wire.JOB_METHODS) >= wire.RETIRED_JOB_METHODS == {"rules", "temporal"}
-    # ``inference_unavailable`` (Creek-Vault#2152) is read ahead of the snapshot that publishes it.
+    # ``inference_unavailable`` (Creek-Vault#2152) and ``interrupted`` (0.56, #3995) are
+    # read ahead of the snapshot this suite pins.
     assert set(wire.JOB_FAILURE_CODES) == set(defs["JobFailureCode"]["enum"]) | {
-        "inference_unavailable"
+        "inference_unavailable",
+        "interrupted",
     }
     assert set(wire.JOB_FAILURE_CODES) == {code.value for code in VaultJobFailureCode}
     assert defs["PipelineFolderStatus"]["properties"]["path"]["pattern"] == wire.FOLDER_PATH_PATTERN

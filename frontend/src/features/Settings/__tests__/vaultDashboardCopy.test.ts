@@ -141,6 +141,11 @@ describe('stage and pass words', () => {
       passLine({ stage: 'threads', state: 'unfinished', emitted: 0, failureCode: 'busy' }),
     ).toMatch(/^Threads — didn't finish: /u);
     expect(
+      passLine({ stage: 'eddies', state: 'unfinished', emitted: 0, failureCode: 'interrupted' }),
+    ).toBe(
+      "Eddies — didn't finish: your Corpus restarted partway through; its next pass picks up where it stopped.",
+    );
+    expect(
       passLine({ stage: 'threads', state: 'unfinished', emitted: 0, failureCode: 'mystery_code' }),
     ).not.toMatch(TOKEN_SHAPE);
   });

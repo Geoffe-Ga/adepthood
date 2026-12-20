@@ -31,9 +31,8 @@ from schemas.corpus import CONSENT_RATE_LIMIT
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
-    close_vault_pipeline_tasks,
-    wait_for_vault_pipeline_tasks,
 )
+from tests.support.tick_vault import held_by_bobs_worker, settle_served_vault
 from tests.test_corpus_import_complete import _signup
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
 
@@ -79,7 +78,6 @@ def vault() -> Iterator[_PipelineVaultDouble]:
 async def _settle() -> AsyncIterator[None]:
     """Never leave a continuation alive past its test, nor an override behind."""
     yield
-    await close_vault_pipeline_tasks()
     app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
@@ -118,7 +116,7 @@ async def test_a_press_queues_one_on_demand_pass_over_the_whole_ladder(
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert resp.json() == {"state": "started"}
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     rows = await _rows(db_session, user_id)
     assert [row.stage for row in rows] == _WHOLE_LADDER
     assert {row.trigger for row in rows} == {VaultPipelineTrigger.ON_DEMAND.value}
@@ -150,13 +148,13 @@ async def test_another_accounts_pass_going_blocks_nobody_else(
     """The in-flight read is the caller's own: Bob's going pass is not Alice's."""
     alice, alice_id = await _signup(async_client, "try-now-alice")
     _bob, bob_id = await _signup(async_client, "try-now-bob")
-    db_session.add(_active(bob_id))
+    db_session.add(held_by_bobs_worker(_active(bob_id)))
     await db_session.commit()
 
     resp = await async_client.post(_RUN_PATH, headers=alice)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert [row.trigger for row in await _rows(db_session, alice_id)] == [
         VaultPipelineTrigger.ON_DEMAND.value
     ] * len(_WHOLE_LADDER)
@@ -211,11 +209,11 @@ async def test_presses_are_rate_limited_per_account(async_client: AsyncClient) -
     for _ in range(_PRESSES_PER_MINUTE):
         resp = await async_client.post(_RUN_PATH, headers=headers)
         assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-        await wait_for_vault_pipeline_tasks()
+        await settle_served_vault()
 
     refused = await async_client.post(_RUN_PATH, headers=headers)
     others = await async_client.post(_RUN_PATH, headers=other)
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert refused.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert others.status_code == HTTPStatus.ACCEPTED

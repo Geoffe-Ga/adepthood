@@ -58,8 +58,9 @@ from services import corpus_sort_run, vault_bulk_import_run
 from services import creek_vault_pipeline_scope as scope
 from services.corpus_consent import set_consent
 from services.creek_vault_client import LocalFallbackCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, close_vault_pipeline_tasks
+from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_telemetry import VaultTelemetryOutcome
+from tests.support.tick_vault import settle_served_vault, tick_while_bulk_runs_wait
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
 
 _PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
@@ -112,12 +113,12 @@ def vault() -> Iterator[_PipelineVaultDouble]:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _settle() -> AsyncIterator[None]:
-    """Never leave a background driver or continuation alive past its test."""
+async def _settle(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """Tick a run's pass while its driver waits, and leave no driver alive past the test."""
+    tick_while_bulk_runs_wait(monkeypatch)
     yield
     await vault_bulk_import_run.close_bulk_import_tasks()
     await corpus_sort_run.close_corpus_sort_tasks()
-    await close_vault_pipeline_tasks()
 
 
 def _serve(double: _PipelineVaultDouble | LocalFallbackCreekVaultClient) -> None:
@@ -219,11 +220,14 @@ async def test_a_document_sent_in_an_upload_run_reaches_no_pipeline_stage(
 async def test_a_document_sent_on_its_own_keeps_its_inline_pass(
     async_client: AsyncClient, vault: _PipelineVaultDouble
 ) -> None:
-    """A single import outside any run is unchanged: it still drives the ladder."""
+    """A single import outside any run starts its pass, which the tick then climbs."""
     headers, _ = await _signup(async_client, "bulk-single")
 
     await _import(async_client, headers, upload_run=None)
+    in_request = list(vault.link_stages)
+    await settle_served_vault()
 
+    assert in_request == []
     assert vault.classification_calls == 1
     assert vault.link_stages == _EVERY_LINK_STAGE
 
@@ -265,7 +269,9 @@ async def test_complete_reaches_every_stage_even_inside_the_clustering_window(
     """A pass that just closed every window does not stand the bulk run down."""
     headers, _ = await _signup(async_client, "bulk-window")
     await _import(async_client, headers, upload_run=None)
+    await settle_served_vault()
     assert vault.classification_calls == 1
+    assert vault.link_stages == _EVERY_LINK_STAGE
 
     await _complete(async_client, headers)
     run = await _settled(async_client, headers)

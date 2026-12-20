@@ -5,7 +5,8 @@ fail than pass on keywords and rules"). Two things live here, apart from the
 vocabulary in :mod:`domain.creek_vault` they qualify:
 
 * the refusal raised when a vault answers a classification pass with any
-  classifier but the model;
+  classifier but the model, and the one raised when a synchronous linker
+  answers that it has no model to link with (#3813);
 * the stage values older builds stored that are no longer rungs of the ladder;
   and
 * the minor from which a pass's praxis count is the model's own (#3814), and
@@ -21,7 +22,16 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, replace
 from typing import Final, Protocol
 
-from domain.creek_vault import CreekVaultPayloadError, HandshakeResult, VaultClassificationPass
+from domain.creek_vault import (
+    CreekVaultError,
+    CreekVaultPayloadError,
+    CreekVaultRateLimitedError,
+    CreekVaultUnavailableError,
+    HandshakeResult,
+    VaultClassificationPass,
+    VaultErrorCode,
+    VaultSendSuspendedError,
+)
 from domain.vault_pipeline_status import (
     VaultDocumentStage,
     VaultDocumentStatus,
@@ -46,6 +56,40 @@ class CreekVaultClassifierRefusedError(CreekVaultPayloadError):
     pipeline can record *why*. The message is static, like the rest of the
     hierarchy: it never quotes the method the vault named.
     """
+
+
+class CreekVaultLinkerModelUnavailableError(CreekVaultError):
+    """A synchronous linker answered that the vault has no model to link with (#3813).
+
+    A vault whose embedding model cannot load (a managed image installs none,
+    Creek-Vault#2065) refuses ``eddies`` and ``threads`` with ``503
+    inference_unavailable`` from contract 0.41, and with ``503 unavailable`` to a
+    caller declaring less -- which every link call does. Creek's retry policy
+    for ``unavailable`` is that a human must act: no retry in the same pass can
+    install a model. So it is a definitive answer, recorded ``failed`` with
+    :attr:`VaultJobFailureCode.INFERENCE_UNAVAILABLE` after one attempt, rather
+    than retried into ``ambiguous``. The message is static, like the rest of the
+    hierarchy.
+    """
+
+    def __init__(self) -> None:
+        """Carry the static message every vault error carries."""
+        super().__init__("creek vault linker has no model")
+
+
+def linker_found_no_model(exc: BaseException) -> bool:
+    """Whether a synchronous linker's refusal is the vault's own coded ``unavailable``.
+
+    Only Creek's coded answer: a bare ``503`` from in front of the vault names
+    nothing and stays transient, as does ``temporarily_unavailable`` (busy). A
+    job-admitting stage never asks this -- Creek also answers its admission
+    ``unavailable`` while its job slot is taken.
+    """
+    return (
+        isinstance(exc, CreekVaultUnavailableError)
+        and not isinstance(exc, (CreekVaultRateLimitedError, VaultSendSuspendedError))
+        and exc.code is VaultErrorCode.UNAVAILABLE
+    )
 
 
 #: Stage values older builds stored in ``vaultpipelinerun.stage`` that are no

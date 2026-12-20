@@ -869,6 +869,8 @@ class TestHttpClientUpload:
         sent_ids = [_decoded_body(upload)["external_id"] for upload in handler.uploads]
         assert len(sent_ids) == 2
         assert sent_ids[0] == sent_ids[1]
+        assert isinstance(first, VaultUploadResult)
+        assert isinstance(second, VaultUploadResult)
         assert first.action is VaultIngestAction.CREATED
         assert second.action is VaultIngestAction.UNCHANGED
         assert second.vault_ref == first.vault_ref
@@ -1239,7 +1241,9 @@ class TestManagedUploadBodyLimit:
                 await client.upload(request)
             assert routes.uploads == []
         else:
-            assert (await client.upload(request)).stored
+            stored = await client.upload(request)
+            assert isinstance(stored, VaultUploadResult)
+            assert stored.stored
             assert len(routes.uploads[0].content) == limit + offset
 
     @pytest.mark.parametrize("managed", [True, False])
@@ -1265,7 +1269,9 @@ class TestManagedUploadBodyLimit:
                 await client.upload(request)
             assert routes.uploads == []
         else:
-            assert (await client.upload(request)).stored
+            stored = await client.upload(request)
+            assert isinstance(stored, VaultUploadResult)
+            assert stored.stored
             assert len(routes.uploads[0].content) > 1024 * 1024
 
 

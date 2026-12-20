@@ -58,6 +58,7 @@ from .restore_marker import RestoreMarker
 from .revoked_token import RevokedToken
 from .stage_content import StageContent
 from .stage_progress import StageProgress
+from .staged_upload import StagedUpload
 from .upload_receipt import UploadReceipt
 from .user import User
 from .user_depth_preferences import UserDepthPreferences
@@ -145,6 +146,7 @@ __all__ = [
     "RevokedToken",
     "StageContent",
     "StageProgress",
+    "StagedUpload",
     "UnlockKind",
     "UnlockSource",
     "UploadReceipt",

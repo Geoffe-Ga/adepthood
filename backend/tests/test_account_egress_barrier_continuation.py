@@ -1,30 +1,30 @@
 """Order the *detached* ontologization ladder against this account's erasure.
 
 The boundary this file pins is the one a request-scoped guard cannot see.
-:func:`services.creek_vault_pipeline._schedule_continuation` fires an
-``asyncio.create_task`` whose body opens its **own** session and dials Creek
-after the request that scheduled it has already returned. A handler-scoped
-``async with`` and a route-level dependency have both exited by then, so a test
-shaped around either passes while the account's corpus is still being handed
-outward under a deletion receipt.
+Every step of a pass after the request's first is the vault pass tick's
+(:mod:`services.vault_pass_tick`, #3994): it opens its **own** session and
+dials Creek after the request that started the pass has already returned. A
+handler-scoped ``async with`` and a route-level dependency have both exited by
+then, so a test shaped around either passes while the account's corpus is
+still being handed outward under a deletion receipt.
 
-So this test waits on :func:`services.creek_vault_pipeline.
-wait_for_vault_pipeline_tasks` *after* the deletion response and asserts that
-no vault dial is recorded past it.
+So this test lets the ticks run *across* the deletion response and asserts
+that no vault dial is recorded past it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncGenerator
+import logging
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import cast
 from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
@@ -49,12 +49,10 @@ from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.user import User
-from models.vault_pipeline_run import VaultPipelineOutcome
-from services import creek_vault_pipeline as pipeline
+from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from services import vault_pass_tick
 from services.creek_vault_pipeline import VaultPipelineTrigger
-from services.creek_vault_pipeline import _Continuation as Continuation
-from services.creek_vault_pipeline import _continue_ladder_body as continue_ladder_body
-from services.creek_vault_pipeline import _RunResult as RunResult
+from tests.support.tick_vault import settle_served_vault
 from tests.test_account_egress_barrier import (
     DELETION_RESPONSE,
     delete_account_recording_order,
@@ -62,32 +60,18 @@ from tests.test_account_egress_barrier import (
 )
 from tests.test_journal_vault_write import SequencedVaultClient
 
-#: The foreground rung is deliberately starved so the ladder hands its
-#: classification job to a background continuation instead of finishing inline.
-#: That handoff is the object under test, so it is forced rather than waited out
-#: at the production clock's ten seconds.
-_STARVED_FOREGROUND_BUDGET_SECONDS = 2.0
-#: Longer than the starved budget, so the foreground's single status poll is
-#: still waiting to be repeated when its clock runs out.
-_POLL_LONGER_THAN_THE_BUDGET_SECONDS = 5.0
-#: Production refuses to begin a rung with less than five seconds left, which
-#: would refuse the starved budget above outright.
-_WORTH_STARTING_UNDER_A_STARVED_BUDGET_SECONDS = 0.01
-
-#: The window the deletion is given to overtake a paused continuation. See
+#: The window the deletion is given to overtake a paused tick. See
 #: ``tests.test_account_egress_barrier`` for why it is a probe and not a join.
 _OVERTAKE_PROBE_SECONDS = 1.0
 _SETTLE_TIMEOUT_SECONDS = 20.0
 
-#: The poll that the *continuation* makes, as opposed to the foreground rung's
-#: single starved one. Counted rather than flagged so the pause lands on the
-#: detached dial specifically.
-_CONTINUATION_POLL_ORDINAL = 2
-
-#: Markers for the three dials this ladder makes, named once.
+#: Markers for the dials this ladder makes, named once.
 CLASSIFY_SUBMISSION = "classify-corpus"
-FOREGROUND_POLL = "pipeline-job-foreground"
-CONTINUATION_POLL = "pipeline-job-continuation"
+JOB_READ = "pipeline-job-read"
+TICK_POLL = "pipeline-job-tick"
+
+#: What a step logs when it stands down for an account that is gone.
+_STOOD_DOWN = "creek vault pipeline stood down: the account no longer exists"
 
 _EMPTY_PASS = VaultClassificationPass(
     total=0,
@@ -157,21 +141,20 @@ class PausedContinuationVaultClient(SequencedVaultClient):
     async def pipeline_job(
         self, job: VaultPipelineJob, /
     ) -> VaultClassificationPass | VaultPipelineJob:
-        """Stay running for the foreground rung; pause, then land, for the ladder.
+        """Pause the tick's first read, then land.
 
-        The continuation's poll is recorded **after** its pause, exactly as
+        The tick's read is recorded **after** its pause, exactly as
         ``PausedFirstIngest`` records ``ingest-sent`` after its own: what the
         assertion is about is the instant content crosses the seam, not the
-        instant the coroutine was entered.
+        instant the coroutine was entered. No request reads a job (#3994), so
+        every read here is a tick's.
         """
+        del job
         self.job_polls += 1
-        if self.job_polls < _CONTINUATION_POLL_ORDINAL:
-            self.order.append(FOREGROUND_POLL)
-            return job
         if not self.continuation_dialled.is_set():
             self.continuation_dialled.set()
             await self.release.wait()
-        self.order.append(CONTINUATION_POLL)
+        self.order.append(TICK_POLL)
         return _EMPTY_PASS
 
     async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
@@ -196,49 +179,17 @@ class PausedContinuationVaultClient(SequencedVaultClient):
         return _empty_link(stage)
 
 
-@pytest.fixture(autouse=True)
-def _starve_the_foreground_rung(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Force the handoff this file exists to test, instead of waiting for it."""
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", _STARVED_FOREGROUND_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _POLL_LONGER_THAN_THE_BUDGET_SECONDS)
-    monkeypatch.setattr(
-        pipeline,
-        "_LEAST_WORTH_STARTING_SECONDS",
-        _WORTH_STARTING_UNDER_A_STARVED_BUDGET_SECONDS,
-    )
-
-
-@pytest_asyncio.fixture(autouse=True)
-async def _isolate_background_pipeline_tasks() -> AsyncGenerator[None, None]:
-    """Give this test an empty in-process continuation registry, before and after.
-
-    The registry is process-global by design and pytest reuses the process
-    across independent databases, so a task still unwinding from another file
-    would otherwise suppress this test's own continuation.
-    """
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
-
-
 @pytest.mark.asyncio
 async def test_no_pipeline_rung_is_climbed_after_the_deletion_response(
     concurrent_async_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The detached ladder does not dial Creek for an account already erased.
+    """The tick does not dial Creek for an account already erased.
 
     Occasioned by a document import: since #3859 a journal save climbs no
-    ladder, and the import is the write that still does. Its foreground clock
-    is held to the journal's old ten seconds so the rung hands off as before.
+    ladder, and the import is the write that still does. The request submits
+    the classification and returns (#3994); the tick follows its job.
     """
-    monkeypatch.setattr(
-        pipeline,
-        "_DEEP_RUN_BUDGET_SECONDS",
-        pipeline._JOURNAL_RUN_BUDGET_SECONDS,  # noqa: SLF001
-    )
     fake = PausedContinuationVaultClient()
     monkeypatch.setitem(app.dependency_overrides, get_creek_vault_client, lambda: fake)
     headers, email = await signup(concurrent_async_client, "continuation_race")
@@ -253,11 +204,11 @@ async def test_no_pipeline_rung_is_climbed_after_the_deletion_response(
         headers=headers,
     )
     assert written.status_code == HTTPStatus.ACCEPTED
-    await asyncio.wait_for(fake.continuation_dialled.wait(), timeout=_SETTLE_TIMEOUT_SECONDS)
-    assert fake.order == [CLASSIFY_SUBMISSION, FOREGROUND_POLL], (
-        "the foreground rung did not hand exactly one classification job to a "
-        f"detached continuation: {fake.order}"
+    assert fake.order == [CLASSIFY_SUBMISSION], (
+        f"the request did not leave exactly one classification job to the tick: {fake.order}"
     )
+    ticking = asyncio.create_task(settle_served_vault())
+    await asyncio.wait_for(fake.continuation_dialled.wait(), timeout=_SETTLE_TIMEOUT_SECONDS)
 
     deleting = asyncio.create_task(
         delete_account_recording_order(concurrent_async_client, headers, email, fake.order)
@@ -266,12 +217,10 @@ async def test_no_pipeline_rung_is_climbed_after_the_deletion_response(
     fake.release.set()
     deleted = await asyncio.wait_for(deleting, timeout=_SETTLE_TIMEOUT_SECONDS)
     try:
-        # Raw rather than exception-tolerant: a continuation that climbs an
-        # erased account does not merely dial late, it also crashes writing the
-        # run row it can no longer find, and both are this defect.
-        await asyncio.wait_for(
-            pipeline.wait_for_vault_pipeline_tasks(), timeout=_SETTLE_TIMEOUT_SECONDS
-        )
+        # Raw rather than exception-tolerant: a tick that climbs an erased
+        # account does not merely dial late, it also crashes writing the run row
+        # it can no longer find, and both are this defect.
+        await asyncio.wait_for(ticking, timeout=_SETTLE_TIMEOUT_SECONDS)
     finally:
         # In ``finally`` so the ordering verdict is what the test reports even
         # when the drain itself blew up: the dial list is the primary fact, and
@@ -322,16 +271,41 @@ class _CountingPipelineClient(SequencedVaultClient):
 
     async def pipeline_job(self, job: VaultPipelineJob, /) -> VaultPipelineJob:
         """Record a status read and answer that the job is still running."""
-        self.dials.append(FOREGROUND_POLL)
+        self.dials.append(JOB_READ)
         return job
 
 
+async def _signed_up_with_a_due_row(
+    client: AsyncClient, factory: async_sessionmaker[AsyncSession], now: datetime
+) -> int:
+    """Sign one account up and leave one classification job of theirs due for a tick."""
+    await signup(client, "ladder_fault")
+    user_id = await _sole_user_id(factory)
+    async with factory() as session:
+        session.add(
+            VaultPipelineRun(
+                user_id=user_id,
+                stage=VaultPipelineStage.CLASSIFY.value,
+                trigger=VaultPipelineTrigger.DOCUMENT_IMPORT.value,
+                outcome=VaultPipelineOutcome.ATTEMPTED.value,
+                attempt_count=1,
+                fragments_seen=0,
+                fragments_touched=0,
+                fragments_lost=0,
+                job_id=str(uuid4()),
+                next_check_at=now,
+            )
+        )
+        await session.commit()
+    return user_id
+
+
 @pytest.mark.asyncio
-async def test_a_continuation_for_a_gone_account_never_starts_climbing(
+async def test_a_tick_for_a_gone_account_never_starts_climbing(
+    concurrent_async_client: AsyncClient,
     concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ladder's admission read stops the climb, not just the first dial.
+    """The tick's admission read stops the step, not just the first dial.
 
     Asserting "no dial happened" would pass with this read deleted: the per-dial
     ordering behind it raises ``_AccountErasedMidClimbError`` at the first rung
@@ -339,40 +313,32 @@ async def test_a_continuation_for_a_gone_account_never_starts_climbing(
     is precisely why the admission read was unasserted -- a sibling mechanism
     covers its most visible consequence.
 
-    What it is actually for is that a ladder for an account that no longer exists
-    does no work at all: no run rows read or written, no barrier taken once per
-    rung, no stage budget spent on a corpus nobody owns. So this asserts the
-    climb is never *entered*, which is the only claim that distinguishes an
-    admission gate from a late refusal.
+    What it is actually for is that a step for an account that no longer exists
+    does no work at all: no vault resolved, no run rows advanced, no barrier
+    taken per dial. So this asserts the vault is never even *resolved*, which is
+    the only claim that distinguishes an admission gate from a late refusal.
     """
-    client = _CountingPipelineClient()
-    climbed: list[int] = []
+    now = datetime.now(UTC)
+    gone = await _signed_up_with_a_due_row(concurrent_async_client, concurrent_session_factory, now)
+    async with concurrent_session_factory() as session:
+        await session.execute(update(User).where(col(User.id) == gone).values(deleted_at=now))
+        await session.commit()
+    vault = _CountingPipelineClient()
+    resolved: list[int] = []
 
-    async def _record_climb(_session: AsyncSession, continuation: object) -> None:
-        """Stand in for the climb, recording that it was entered at all."""
-        del continuation
-        climbed.append(1)
+    async def _resolve(_session: AsyncSession, user_id: int) -> CreekVaultPipelineClient:
+        """Stand in for the vault resolver, recording that it was reached at all."""
+        resolved.append(user_id)
+        return cast("CreekVaultPipelineClient", vault)
 
-    monkeypatch.setattr(pipeline, "_climb_or_stand_down", _record_climb)
-    erased_user_id = 987654321
-    continuation = Continuation(
-        factory=concurrent_session_factory,
-        client=cast("CreekVaultPipelineClient", client),
-        user_id=erased_user_id,
-        trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        pending=RunResult(run_id=1, outcome=VaultPipelineOutcome.ATTEMPTED),
-        stage=VaultPipelineStage.CLASSIFY,
-        remaining=(),
+    await vault_pass_tick.tick_vault_passes(concurrent_session_factory, _resolve, now=now)
+
+    assert resolved == [], (
+        "a step for an account that does not exist was admitted and resolved "
+        "its vault; the stand-down read is not being consulted"
     )
-
-    await continue_ladder_body(continuation)
-
-    assert climbed == [], (
-        "a ladder for an account that does not exist was admitted and began "
-        "climbing; the stand-down read is not being consulted"
-    )
-    assert client.dials == [], (
-        f"a ladder for an account that does not exist still dialled Creek: {client.dials}"
+    assert vault.dials == [], (
+        f"a step for an account that does not exist still dialled Creek: {vault.dials}"
     )
 
 
@@ -381,37 +347,39 @@ async def test_a_live_accounts_database_fault_is_still_a_fault(
     concurrent_async_client: AsyncClient,
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The stand-down reads liveness; it does not swallow every database error.
 
-    ``_climb_or_stand_down`` turns a database failure into a stand-down only
-    when the account behind it has been erased -- the missing rows are then the
-    erasure sweep doing its job. For an account that is still there, the same
-    failure is a real fault and must propagate. Deleting that liveness read
-    leaves both cases silent, and silence is how a broken ladder looks exactly
-    like a finished one.
+    The tick's step turns a database failure into a stand-down only when the
+    account behind it has been erased -- the missing rows are then the erasure
+    sweep doing its job. For an account that is still there, the same failure is
+    a real fault: it leaves the step and is reported as a failed step. Deleting
+    that liveness read leaves both cases silent, and silence is how a broken
+    pass looks exactly like a finished one.
     """
-    headers, _email = await signup(concurrent_async_client, "ladder_fault")
-    live_user_id = await _sole_user_id(concurrent_session_factory)
-    del headers
+    now = datetime.now(UTC)
+    await _signed_up_with_a_due_row(concurrent_async_client, concurrent_session_factory, now)
+    vault = _CountingPipelineClient()
+
+    async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
+        """Serve the live account's vault."""
+        return cast("CreekVaultPipelineClient", vault)
 
     async def _explode(*_args: object, **_kwargs: object) -> None:
-        """Fail the way a dropped connection fails, mid-climb."""
-        raise SQLAlchemyError("the connection went away mid-climb")
+        """Fail the way a dropped connection fails, mid-step."""
+        raise SQLAlchemyError("the connection went away mid-step")
 
-    monkeypatch.setattr(pipeline, "_climb_detached", _explode)
-    continuation = Continuation(
-        factory=concurrent_session_factory,
-        client=cast("CreekVaultPipelineClient", _CountingPipelineClient()),
-        user_id=live_user_id,
-        trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-        pending=RunResult(run_id=1, outcome=VaultPipelineOutcome.ATTEMPTED),
-        stage=VaultPipelineStage.CLASSIFY,
-        remaining=(),
+    monkeypatch.setattr(vault_pass_tick, "advance_claimed_run", _explode)
+    caplog.set_level(logging.INFO)
+
+    await vault_pass_tick.tick_vault_passes(concurrent_session_factory, _resolve, now=now)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert vault_pass_tick.STEP_FAILED_EVENT in messages, (
+        f"a live account's database fault was swallowed by the stand-down: {messages}"
     )
-
-    with pytest.raises(SQLAlchemyError):
-        await continue_ladder_body(continuation)
+    assert _STOOD_DOWN not in messages
 
 
 async def _sole_user_id(factory: async_sessionmaker[AsyncSession]) -> int:

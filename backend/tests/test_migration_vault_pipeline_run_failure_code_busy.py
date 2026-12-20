@@ -140,7 +140,7 @@ def test_upgrade_accepts_a_failed_row_naming_every_code_published_by_then(
     """Every code published up to 0.29 persists at this revision.
 
     A later code needs its own migration, and the newest one's round trip
-    (``test_migration_vault_pipeline_ai_or_nothing.py``) is where every member
+    (``test_migration_vault_pipeline_run_failure_code_interrupted.py``) is where every member
     the model knows is held to the deployed CHECK.
     """
     command.upgrade(migration_config, _REVISION)
