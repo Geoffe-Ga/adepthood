@@ -90,6 +90,7 @@ from services import frequency_classification as frequency_classification_servic
 from services import marginalia as marginalia_service
 from services.botmason import ImagePayload, LLMResponse
 from services.creek_vault_pipeline import wait_for_vault_pipeline_tasks
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE
 from services.user_vault_config import store_vault_config
 from tests.provider_transport import OPENAI_KEY, OPENAI_MODEL
@@ -617,6 +618,8 @@ async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> 
         f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
     )
     await wait_for_vault_pipeline_tasks()
+    # The Finish's scoped pass goes out just after the Finish answers (#4038).
+    await wait_for_deferred_journal_writes()
     return response
 
 

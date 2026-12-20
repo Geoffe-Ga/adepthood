@@ -23,7 +23,8 @@ alone. Pinned here, through the routes:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager
 from http import HTTPStatus
 from typing import Final, cast
 
@@ -47,6 +48,7 @@ from main import app
 from models.journal_entry import JournalClassification, JournalEntry
 from models.vault_pipeline_run import VaultPipelineRun
 from routers import journal as journal_router
+from services import journal_finish_classify as finish_classify
 from services.creek_vault_pipeline import close_vault_pipeline_tasks
 from services.creek_vault_telemetry import VaultCallTimedOutError
 from services.journal_finish_classify import classify_finished_entry
@@ -204,6 +206,7 @@ async def test_finish_classifies_only_the_finished_entry(
         entry_id,
         {"message": _MORE, "title": "Done", "status": "finished"},
     )
+    await wait_for_deferred_journal_writes()
 
     assert vault.scoped_passes == [(entry_id,)]
     assert vault.corpus_passes == 0
@@ -222,6 +225,7 @@ async def test_a_status_only_finish_classifies_an_entry_the_vault_holds(
     entry_id = await _create(async_client, headers)
 
     await _patch(async_client, headers, entry_id, {"status": "finished"})
+    await wait_for_deferred_journal_writes()
 
     assert len(vault.ingest_calls) == 1
     assert vault.scoped_passes == [(entry_id,)]
@@ -283,6 +287,7 @@ async def test_a_failed_scoped_pass_still_finishes_the_entry(
     resp = await async_client.patch(
         f"{_JOURNAL}{entry_id}", json={"message": _MORE, "status": "finished"}, headers=headers
     )
+    await wait_for_deferred_journal_writes()
 
     assert resp.status_code == HTTPStatus.OK
     assert resp.json()["status"] == "finished"
@@ -357,5 +362,174 @@ async def test_the_seam_itself_never_dials_for_an_intimate_entry() -> None:
     )
 
     await classify_finished_entry(cast("AsyncSession", None), vault, entry)
+
+    assert vault.scoped_passes == []
+
+
+class _QueuedVault(_ScopedVault):
+    """A 0.40 vault whose scoped pass waits behind the consumer's own running job.
+
+    Creek answers a scoped ``POST /v1/classifications`` only once the same
+    consumer's active pipeline job has ended, or after ``OWN_JOB_WAIT_SECONDS``
+    (#4038). A bulk upload's ladder is such a job, so after an import every
+    Finish's scoped pass waits here until the test lets it go.
+    """
+
+    def __init__(self) -> None:
+        """Hold every scoped pass until :attr:`job_ended` is set."""
+        super().__init__()
+        self.job_ended = asyncio.Event()
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Wait for the running job to end, then record the pass."""
+        await self.job_ended.wait()
+        return await super().classify_journal_entries(entry_ids)
+
+
+#: Far below the five seconds a Finish used to wait on a queued scoped pass.
+_FINISH_ANSWER_SECONDS: Final = 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_finish_answers_before_its_scoped_pass_is_accepted(
+    async_client: AsyncClient,
+) -> None:
+    """A vault busy with the consumer's own job no longer holds the Finish open (#4038)."""
+    vault = _QueuedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "queued_finisher")
+    entry_id = await _create(async_client, headers)
+
+    resp = await asyncio.wait_for(
+        async_client.patch(
+            f"{_JOURNAL}{entry_id}",
+            json={"message": _MORE, "title": "Done", "status": "finished"},
+            headers=headers,
+        ),
+        _FINISH_ANSWER_SECONDS,
+    )
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert resp.json()["status"] == "finished"
+    assert vault.scoped_passes == []
+    vault.job_ended.set()
+    await wait_for_deferred_journal_writes()
+    assert vault.scoped_passes == [(entry_id,)]
+    assert vault.corpus_passes == 0
+
+
+class _BarrierGate:
+    """Holds the off-request pass before it takes the account barrier.
+
+    The pass is otherwise scheduled before the test's next request and wins
+    the barrier, so a delete would queue behind it rather than land first.
+    """
+
+    def __init__(self) -> None:
+        """Start closed: no pass reaches the barrier until :meth:`open`."""
+        self._opened = asyncio.Event()
+
+    def open(self) -> None:
+        """Let every waiting pass on to the barrier."""
+        self._opened.set()
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Wrap the pass's ``hold_account`` so it waits for the gate first."""
+        real = finish_classify.hold_account
+        gate = self
+
+        @asynccontextmanager
+        async def gated(session: AsyncSession, user_id: int) -> AsyncIterator[None]:
+            await gate._opened.wait()
+            async with real(session, user_id):
+                yield
+
+        monkeypatch.setattr(finish_classify, "hold_account", gated)
+
+
+#: Far below FINISH_CLASSIFY_SECONDS, so no pass can be skipped by timing out.
+_RE_READ_SECONDS: Final = 2.0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("delete", None),
+        ("patch", {"classification": "intimate"}),
+    ],
+    ids=["deleted", "moved-to-intimate"],
+)
+@pytest.mark.asyncio
+async def test_an_entry_changed_before_its_pass_is_not_classified(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    change: tuple[str, dict[str, str] | None],
+) -> None:
+    """The off-request pass re-reads the entry: one deleted or made Intimate meanwhile is skipped.
+
+    The change commits while the pass waits before the barrier, so only the
+    re-read can stop it; the vault answers at once, so no timeout can.
+    """
+    gate = _BarrierGate()
+    gate.install(monkeypatch)
+    vault = _ScopedVault()
+    _serve(vault)
+    verb, body = change
+    headers = await _signup(async_client, f"changed_before_pass_{verb}")
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    if verb == "delete":
+        resp = await async_client.delete(f"{_JOURNAL}{entry_id}", headers=headers)
+        assert resp.status_code in {HTTPStatus.OK, HTTPStatus.NO_CONTENT}, resp.text
+    else:
+        assert body is not None
+        await _patch(async_client, headers, entry_id, body)
+    gate.open()
+    await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
+
+    assert vault.scoped_passes == []
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_entry_is_classified_once_the_barrier_frees(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control for the test above: with nothing changed, the same gated pass submits."""
+    gate = _BarrierGate()
+    gate.install(monkeypatch)
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "unchanged_before_pass")
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    gate.open()
+    await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
+
+    assert vault.scoped_passes == [(entry_id,)]
+
+
+#: A deadline the test can outlast quickly.
+_SHORT_DEADLINE_SECONDS: Final = 0.1
+
+
+@pytest.mark.asyncio
+async def test_a_pass_that_never_reaches_the_barrier_ends_at_its_deadline(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relayed key cannot outlive the Finish for long: the whole pass is bounded (#4038)."""
+    monkeypatch.setattr(finish_classify, "FINISH_PASS_DEADLINE_SECONDS", _SHORT_DEADLINE_SECONDS)
+    gate = _BarrierGate()
+    gate.install(monkeypatch)
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "deadline_before_pass")
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
 
     assert vault.scoped_passes == []

@@ -52,6 +52,7 @@ from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
 from services.creek_vault_relay import PROVIDER_HEADER, PROVIDER_KEY_HEADER, forwarding_provider_key
 from services.encryption_inventory import EncryptedColumn, raw_table
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.user_vault_config import clear_vault_config
 from services.vault_classification_key import retire_on_enrolment
 from tests.support.tick_vault import recover_on_ticks
@@ -644,6 +645,7 @@ async def test_a_keyed_journal_finish_on_a_managed_vault_keeps_the_key(
                 json={"message": "a synthetic line, done", "status": "finished"},
                 headers=keyed,
             )
+            await wait_for_deferred_journal_writes()
         finally:
             app.dependency_overrides.pop(get_creek_vault_client, None)
 

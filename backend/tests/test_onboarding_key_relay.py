@@ -59,6 +59,7 @@ from services.creek_vault_relay import (
     forwarding_provider_key,
     has_forwarded_provider_key,
 )
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from tests.provider_transport import ANTHROPIC_KEY
 
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
@@ -723,6 +724,7 @@ async def test_a_finish_relays_the_key_to_its_scoped_classification(
         headers={**headers, _BYOK_HEADER: ANTHROPIC_KEY},
     )
     await wait_for_vault_pipeline_tasks()
+    await wait_for_deferred_journal_writes()
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert any(path.startswith(_JOURNAL_ENTRIES) for path in managed_vault.paths())

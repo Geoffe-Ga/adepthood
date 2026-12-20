@@ -20,16 +20,32 @@ vault that refuses, sheds or does not answer within
 succeeds. Nothing here records a ``VaultPipelineRun``: a pass over one entry is
 not an attempt at the corpus-wide stage, and must not hold the debounce of the
 pass that is.
+
+**The pass is asked for after the Finish has answered (#4038).** Creek holds a
+scoped ``POST /v1/classifications`` until the same consumer's active pipeline
+job ends (its ``OWN_JOB_WAIT_SECONDS``, ten seconds), and every account's vault
+sees adepthood as one consumer. After a bulk upload queues its ladder, every
+Finish therefore waited out the whole :data:`FINISH_CLASSIFY_SECONDS` for an
+answer nobody reads. So :func:`classify_finished_entry` now only checks the
+entry and starts :func:`_classify_off_request`, which takes the account barrier
+itself, re-reads the entry (one deleted or moved to Intimate meanwhile is left
+alone) and submits under the same bound. The task runs in a copy of the
+request's context, so a key the Finish relayed reaches this one pass and is
+retained exactly as before; it is spent on nothing else and ends with the task,
+which :data:`FINISH_PASS_DEADLINE_SECONDS` bounds end to end.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Final
+from contextvars import copy_context
+from typing import Final, Protocol
 
+from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import col, select
 
 from domain.creek_vault import (
     CreekCapabilityUnsupportedError,
@@ -42,6 +58,7 @@ from domain.creek_vault import (
 )
 from domain.vault_classification_scope import CreekVaultScopedClassifyClient
 from models.journal_entry import JournalEntry
+from services.account_egress_barrier import account_is_live, hold_account
 from services.vault_classification_key import classification_submit_key, relaying
 
 logger = logging.getLogger(__name__)
@@ -51,22 +68,38 @@ logger = logging.getLogger(__name__)
 #: bounds only a struggling one, the same five seconds a save gives replication.
 FINISH_CLASSIFY_SECONDS: Final = 5.0
 
+#: The longest a Finish's off-request pass may live, the wait for the account
+#: barrier included (#4038). A key the Finish relayed rides in that task's
+#: context, so this bounds how long past the response the key can exist: past
+#: it the pass is abandoned, logged, and the entry stays finished unclassified.
+FINISH_PASS_DEADLINE_SECONDS: Final = 30.0
+
 _SUBMITTED_EVENT: Final = "journal_finish_classify_submitted"
 _UNSCOPED_VAULT_EVENT: Final = "journal_finish_classify_unsupported"
 _FAILED_EVENT: Final = "journal_finish_classify_failed"
+_SCHEDULED_EVENT: Final = "journal_finish_classify_scheduled"
+_FAULT_EVENT: Final = "journal_finish_classify_fault"
+
+#: The scoped passes still running off-request, so shutdown and tests can await them.
+_PENDING: set[asyncio.Task[None]] = set()
+
+
+class _ScopingVaultClient(CreekVaultClient, CreekVaultScopedClassifyClient, Protocol):
+    """A vault client that can also scope a pass: what the off-request pass is handed."""
 
 
 async def classify_finished_entry(
     session: AsyncSession, vault_client: CreekVaultClient, entry: JournalEntry
 ) -> None:
-    """Ask the vault to classify ``entry``'s own fragments, once, and never raise.
+    """Start the scoped pass over ``entry``'s own fragments, once, and never raise.
 
-    Nothing is sent for an unsaved entry, an Intimate one (it never reached the
-    vault), or a client that cannot scope: one without
-    :meth:`~domain.creek_vault.CreekVaultScopedClassifyClient.classify_journal_entries`,
-    or whose vault refuses it as unsupported. The caller holds the account
-    barrier; this commits before anything dials, so no pooled connection is held
-    across the handshake or the pass.
+    Nothing is started for an unsaved entry, an Intimate one (it never reached
+    the vault), a client that cannot scope (one without
+    :meth:`~domain.creek_vault.CreekVaultScopedClassifyClient.classify_journal_entries`),
+    or a session with no engine to open the pass's own session from. This
+    commits, so the caller's pooled connection is not held while the pass
+    waits for the barrier, and returns at once: the submit runs in
+    :func:`_classify_off_request` (#4038).
 
     The writer's key is handled as at the pipeline's own classification
     admission (:func:`services.vault_classification_key.classification_submit_key`):
@@ -78,11 +111,107 @@ async def classify_finished_entry(
         return
     if not isinstance(vault_client, CreekVaultScopedClassifyClient):
         return
+    if session.bind is None:
+        return
     entry_id, user_id = entry.id, entry.user_id
+    factory = async_sessionmaker(session.bind, class_=AsyncSession, expire_on_commit=False)
+    await session.commit()
+    logger.info(_SCHEDULED_EVENT, extra={"entry_id": entry_id})
+    # A copy of the request's own context, not ``keyless_context``: a key the
+    # Finish relayed is meant for exactly this pass, which only moved off the
+    # request. The task spends it once and ends.
+    task = asyncio.create_task(
+        _classify_off_request(factory, vault_client, user_id=user_id, entry_id=entry_id),
+        context=copy_context(),
+    )
+    _PENDING.add(task)
+    task.add_done_callback(_PENDING.discard)
+
+
+async def _classify_off_request(
+    factory: async_sessionmaker[AsyncSession],
+    vault_client: _ScopingVaultClient,
+    *,
+    user_id: int,
+    entry_id: int,
+) -> None:
+    """Submit one Finished entry's scoped pass under the account barrier.
+
+    The barrier orders the submit against the account's erasure, as it did
+    when the Finish request held it. :data:`FINISH_PASS_DEADLINE_SECONDS`
+    bounds the whole task, the barrier wait included, so a relayed key never
+    outlives the response by more than that. The entry is re-read inside it: one that
+    was deleted, or moved to Intimate, after the Finish answered is not
+    classified. A refused barrier or a database fault is logged by entry id;
+    the entry stays saved and finished either way.
+    """
+    try:
+        async with (
+            asyncio.timeout(FINISH_PASS_DEADLINE_SECONDS),
+            factory() as session,
+            hold_account(session, user_id),
+        ):
+            await _classify_if_still_due(session, vault_client, user_id=user_id, entry_id=entry_id)
+    except TimeoutError:
+        logger.warning(_FAILED_EVENT, extra={"entry_id": entry_id, "error": "TimeoutError"})
+    except (SQLAlchemyError, HTTPException, OSError):
+        logger.warning(_FAULT_EVENT, extra={"entry_id": entry_id})
+
+
+async def _classify_if_still_due(
+    session: AsyncSession,
+    vault_client: _ScopingVaultClient,
+    *,
+    user_id: int,
+    entry_id: int,
+) -> None:
+    """Under the caller's barrier: re-check the account and the entry, then submit.
+
+    Commits after the reads, so no pooled connection is held while the key's
+    handshake and the submit dial.
+    """
+    if not await account_is_live(session, user_id):
+        return
+    if not await _still_classifiable(session, user_id=user_id, entry_id=entry_id):
+        return
     await session.commit()
     stored = await _submit_key(session, vault_client, user_id)
     with relaying(stored):
         await _submit(vault_client, entry_id)
+
+
+async def _still_classifiable(session: AsyncSession, *, user_id: int, entry_id: int) -> bool:
+    """Whether the account's entry still exists, undeleted and above Intimate."""
+    result = await session.execute(
+        select(JournalEntry.classification).where(
+            col(JournalEntry.id) == entry_id,
+            col(JournalEntry.user_id) == user_id,
+            col(JournalEntry.deleted_at).is_(None),
+        )
+    )
+    classification = result.scalars().first()
+    return (
+        classification is not None
+        and tier_ceiling_for(classification) is not VaultTierCeiling.INTIMATE
+    )
+
+
+async def wait_for_finish_classifications() -> None:
+    """Wait for every off-request scoped pass this process started (tests, shutdown)."""
+    while _PENDING:
+        await asyncio.gather(*tuple(_PENDING), return_exceptions=True)
+
+
+async def close_finish_classifications() -> None:
+    """Cancel off-request scoped passes at shutdown; each entry stays finished.
+
+    A pass cancelled before the vault answered leaves the entry unclassified,
+    as a vault that timed out always has; a later whole-corpus pass covers it.
+    """
+    tasks = tuple(_PENDING)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _submit_key(
