@@ -20,7 +20,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, create_engine, inspect, text
 
-_BASE_REVISION = "e1dfa6a8feb7"  # pragma: allowlist secret
+_BASE_REVISION = "ee40ad2b921e"  # pragma: allowlist secret
 _REVISION = "ddd68fb82743"  # pragma: allowlist secret
 _TABLE = "userdepthpreferences"
 _SELECT_ROW = text("SELECT * FROM userdepthpreferences WHERE id = :id")
