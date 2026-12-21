@@ -44,6 +44,7 @@ jest.mock('../useMettaReturn', () => ({
       // A contraction is never seen and the offer was set aside: neither gates
       // a Return chosen on purpose.
       offerVisible: false,
+      offerDeclinable: false,
       start: mockStart,
       leave: mockLeave,
       ...mockReturn,

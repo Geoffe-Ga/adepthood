@@ -268,6 +268,8 @@ function returnHook(overrides: Partial<UseMettaReturnResult> = {}): UseMettaRetu
     arc: null,
     satToday: false,
     offerVisible: true,
+    // A loaded read: only a visible offer has a decline to persist.
+    offerDeclinable: overrides.offerVisible ?? true,
     triageVisible: false,
     triageDeferred: false,
     triagePending: false,

@@ -63,6 +63,7 @@ function metta(current: ReturnArc | null): UseMettaReturnResult {
     arc: current,
     satToday: false,
     offerVisible: false,
+    offerDeclinable: false,
     triageVisible: false,
     triageDeferred: false,
     triagePending: false,
