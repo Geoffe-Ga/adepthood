@@ -351,11 +351,18 @@ export const EMPTY_SEED_RUN: SeedRunState = {
  *
  *  - `add`    — append a pick's documents, each with its starting status, and,
  *               with `group`, count them under that batch as well (#3882).
- *  - `start`  — mark a `queued` document in flight.
+ *  - `start`  — mark a `queued` document in flight; with `ids`, every
+ *               document of one bundle at once (#3993).
  *  - `settle` — record a document's terminal outcome.
+ *  - `settle_many` — record each document of one bundle at its own outcome,
+ *               in one step (#3993).
+ *  - `defer`  — put documents still in flight back in line: a bundle's member
+ *               the vault did not reach, or one that goes again on its own
+ *               (#3993). Nothing of it was kept, and it is not a failure.
  *  - `wait`   — hold a queued or in-flight document for a moment (#3556), for
  *               the pace or, with `cause: 'vault'`, for a busy vault (#3770),
- *               or with `cause: 'catching_up'`, for a slow one (#3852).
+ *               or with `cause: 'catching_up'`, for a slow one (#3852); with
+ *               `ids`, every document of one bundle at once (#3993).
  *  - `cancel` — stop the run: everything still queued or waiting settles as never
  *               sent; with `ids`, only those documents (one batch, #3772).
  *  - `requeue` — queue settled documents again, only those a retry may send.
@@ -365,13 +372,21 @@ export const EMPTY_SEED_RUN: SeedRunState = {
  */
 export type SeedRunAction =
   | { type: 'add'; entries: readonly SeedEntry[]; group?: string }
-  | { type: 'start'; id: string }
-  | { type: 'wait'; id: string; cause?: SeedWaitCause }
+  | { type: 'start'; id: string; ids?: readonly string[] }
+  | { type: 'wait'; id: string; cause?: SeedWaitCause; ids?: readonly string[] }
   | { type: 'requeue'; ids: readonly string[] }
   | { type: 'answer'; ids: readonly string[] }
   | { type: 'settle'; id: string; status: SettledSeedStatus; storedAs?: string }
+  | { type: 'settle_many'; outcomes: readonly SeedOutcome[] }
+  | { type: 'defer'; ids: readonly string[] }
   | { type: 'cancel'; ids?: readonly string[] }
   | { type: 'clear' };
+
+/** One document's settled outcome, as a bundle's answer names it (#3993). */
+export interface SeedOutcome {
+  id: string;
+  status: SettledSeedStatus;
+}
 
 /** The statuses of a document the run still holds: not yet settled. */
 const UNSETTLED_STATUSES: readonly SeedItemStatus[] = [
@@ -515,22 +530,34 @@ function applyAdd(
   return commit(state, draft, order);
 }
 
-/** `start`: only a `queued` or held document may go in flight. */
-function applyStart(state: SeedRunState, id: string): SeedRunState {
-  const item = state.items[id];
-  if (!item || (item.status !== 'queued' && !isHeld(item.status))) return state;
-  return withStatus(state, item, 'uploading');
+/** Whether a document may go in flight: it is `queued`, or held between attempts. */
+function canStart(item: SeedItem | undefined): item is SeedItem {
+  return item !== undefined && (item.status === 'queued' || isHeld(item.status));
+}
+
+/** `start`: only a `queued` or held document may go in flight; each of `ids` when named. */
+function applyStart(state: SeedRunState, ids: readonly string[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (canStart(item)) setStatus(draft, item, 'uploading');
+  }
+  return commit(state, draft);
 }
 
 /** `wait`: a document not yet settled is held for a moment, for the pace or the vault. */
 function applyWait(
   state: SeedRunState,
-  id: string,
+  ids: readonly string[],
   cause: SeedWaitCause | undefined,
 ): SeedRunState {
-  const item = state.items[id];
-  if (!item || isSettled(item.status)) return state;
-  return withStatus(state, item, HELD_STATUS_BY_CAUSE[cause ?? 'pace']);
+  const draft = draftOf(state);
+  const held = HELD_STATUS_BY_CAUSE[cause ?? 'pace'];
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (item && !isSettled(item.status)) setStatus(draft, item, held);
+  }
+  return commit(state, draft);
 }
 
 /** `requeue`: settled documents a retry may send go back in line; nothing else moves. */
@@ -578,6 +605,28 @@ function applySettle(
   return withStatus(state, settled, status);
 }
 
+/** `settle_many`: each named document the run holds settles at its own outcome (#3993). */
+function applySettleMany(state: SeedRunState, outcomes: readonly SeedOutcome[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const { id, status } of outcomes) {
+    const item = draft.items[id];
+    if (item) setStatus(draft, { id: item.id, name: item.name, status: item.status }, status);
+  }
+  return commit(state, draft);
+}
+
+/** `defer`: documents still in flight or held go back in line; settled ones stay (#3993). */
+function applyDefer(state: SeedRunState, ids: readonly string[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (item && (item.status === 'uploading' || isHeld(item.status))) {
+      setStatus(draft, item, 'queued');
+    }
+  }
+  return commit(state, draft);
+}
+
 /**
  * `cancel`: settle every document still queued or waiting as one that never
  * went. A waiting document has nothing in flight: it is between attempts, and
@@ -599,28 +648,32 @@ function applyCancel(state: SeedRunState, ids: readonly string[]): SeedRunState 
   return commit(state, draft);
 }
 
+/** Each action's transition, keyed by its type. */
+type SeedRunHandlers = {
+  [K in SeedRunAction['type']]: (
+    _state: SeedRunState,
+    _action: Extract<SeedRunAction, { type: K }>,
+  ) => SeedRunState;
+};
+
+const HANDLERS: SeedRunHandlers = {
+  add: (state, action) => applyAdd(state, action.entries, action.group),
+  start: (state, action) => applyStart(state, action.ids ?? [action.id]),
+  wait: (state, action) => applyWait(state, action.ids ?? [action.id], action.cause),
+  requeue: (state, action) => applyRequeue(state, action.ids),
+  answer: (state, action) => applyAnswer(state, action.ids),
+  settle: (state, action) => applySettle(state, action.id, action.status, action.storedAs),
+  settle_many: (state, action) => applySettleMany(state, action.outcomes),
+  defer: (state, action) => applyDefer(state, action.ids),
+  cancel: (state, action) => applyCancel(state, action.ids ?? state.order),
+  clear: () => EMPTY_SEED_RUN,
+};
+
 /** Advance a run by one action. */
 export function seedRunReducer(state: SeedRunState, action: SeedRunAction): SeedRunState {
-  switch (action.type) {
-    case 'add':
-      return applyAdd(state, action.entries, action.group);
-    case 'start':
-      return applyStart(state, action.id);
-    case 'wait':
-      return applyWait(state, action.id, action.cause);
-    case 'requeue':
-      return applyRequeue(state, action.ids);
-    case 'answer':
-      return applyAnswer(state, action.ids);
-    case 'settle':
-      return applySettle(state, action.id, action.status, action.storedAs);
-    case 'cancel':
-      return applyCancel(state, action.ids ?? state.order);
-    case 'clear':
-      return EMPTY_SEED_RUN;
-    default:
-      return state;
-  }
+  const handle = HANDLERS[action.type] as
+    ((_state: SeedRunState, _action: SeedRunAction) => SeedRunState) | undefined;
+  return handle === undefined ? state : handle(state, action);
 }
 
 /** Whether any document is in flight or about to be — the sequential gate. */

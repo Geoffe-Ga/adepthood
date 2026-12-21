@@ -38,9 +38,11 @@
  * for the length of its own request. Nothing about them enters the run state.
  */
 import {
+  attemptSeedBundle,
   attemptSeedDocument,
   decidedOnDevice,
   type SeedAttempt,
+  type SeedBundleRequest,
   type SeedConflictAnswer,
 } from './importSeedDocument';
 import type { PickedDocument } from './pickSeedDocuments';
@@ -85,6 +87,11 @@ export interface QueuedDocument {
  */
 export type SendableDocument = Pick<QueuedDocument, 'document' | 'tier'> & {
   answer?: SeedConflictAnswer;
+  /**
+   * The document already read by a bundle that went no further (#3993), so
+   * its lone send does not read it again. Held only until that send.
+   */
+  contentBase64?: string;
 };
 
 /**
@@ -231,6 +238,9 @@ function spacing(context: SendContext): NextWait {
   return vaultMs > paceMs ? { ms: vaultMs, cause: 'catching_up' } : { ms: paceMs, cause: 'pace' };
 }
 
+/** One request's worth of sending: a lone document, or a bundle (#3993). */
+type MakeAttempt = () => Promise<SeedAttempt>;
+
 /**
  * Wait for the vault and the pace to allow a send, then make one attempt and
  * read what its answer says about the vault. Null when the send stopped during
@@ -239,7 +249,7 @@ function spacing(context: SendContext): NextWait {
  */
 async function pacedAttempt(
   id: string,
-  queued: SendableDocument,
+  makeAttempt: MakeAttempt,
   context: SendContext,
 ): Promise<SeedAttempt | null> {
   if (!(await connectionReady(id, context))) return null;
@@ -250,13 +260,7 @@ async function pacedAttempt(
   if (wait.ms > 0 && !(await holdFor(id, wait.ms, context, wait.cause))) return null;
   context.dispatch({ type: 'start', id });
   const sentAt = Date.now();
-  const attempt = await attemptSeedDocument(
-    queued.document,
-    queued.tier,
-    context.runId,
-    context.requestSignal,
-    queued.answer,
-  );
+  const attempt = await makeAttempt();
   if (attempt.answered) context.pacer.record();
   context.connection.observe(attempt);
   // An answer that never came says nothing about the vault, however fast it
@@ -308,6 +312,34 @@ function nextWait(attempt: SeedAttempt, taken: WaitsTaken): NextWait | null {
 }
 
 /**
+ * Make attempts until one settles, waiting out a 429, a busy vault or an
+ * unresponsive one a bounded number of times each, and answer the attempt it
+ * settled on; null when a wait was cut short by the send stopping, so nothing
+ * further was sent.
+ */
+async function attemptUntilSettled(
+  id: string,
+  makeAttempt: MakeAttempt,
+  context: SendContext,
+): Promise<SeedAttempt | null> {
+  const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0, vaultUnresponsive: 0 };
+  let attempt = await pacedAttempt(id, makeAttempt, context);
+  while (attempt !== null) {
+    if (attempt.connection === 'offline' || attempt.connection === 'session') {
+      // Nothing was kept: the same document goes again once its connection
+      // lets it, which the next attempt waits for, and no budget is spent.
+      attempt = await pacedAttempt(id, makeAttempt, context);
+      continue;
+    }
+    const wait = nextWait(attempt, taken);
+    if (wait === null) return attempt;
+    if (!(await holdFor(id, wait.ms, context, wait.cause))) return null;
+    attempt = await pacedAttempt(id, makeAttempt, context);
+  }
+  return null;
+}
+
+/**
  * Send one document, waiting out a 429, a busy vault or an unresponsive one a
  * bounded number of times each, and answer the status it settles on. A wait cut short by the send
  * stopping settles as `cancelled`: the refused attempt kept nothing, and no
@@ -318,19 +350,59 @@ export async function sendOne(
   queued: SendableDocument,
   context: SendContext,
 ): Promise<SeedSettlement> {
-  const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0, vaultUnresponsive: 0 };
-  let attempt = await pacedAttempt(id, queued, context);
-  while (attempt !== null) {
-    if (attempt.connection === 'offline' || attempt.connection === 'session') {
-      // Nothing was kept: the same document goes again once its connection
-      // lets it, which the next attempt waits for, and no budget is spent.
-      attempt = await pacedAttempt(id, queued, context);
-      continue;
-    }
-    const wait = nextWait(attempt, taken);
-    if (wait === null) return settlementOf(attempt);
-    if (!(await holdFor(id, wait.ms, context, wait.cause))) return settledAs('cancelled');
-    attempt = await pacedAttempt(id, queued, context);
-  }
-  return settledAs('cancelled');
+  const attempt = await attemptUntilSettled(
+    id,
+    () =>
+      attemptSeedDocument(
+        queued.document,
+        queued.tier,
+        context.runId,
+        context.requestSignal,
+        queued.answer,
+        queued.contentBase64,
+      ),
+    context,
+  );
+  return attempt === null ? settledAs('cancelled') : settlementOf(attempt);
+}
+
+/**
+ * A context whose run actions about the bundle's lead document reach every
+ * document of the bundle at once (#3993): each row shows the bundle's own
+ * waits and its flight, in one update rather than one per row.
+ */
+function fannedOut(ids: readonly string[], context: SendContext): SendContext {
+  return {
+    ...context,
+    dispatch: (action) => {
+      if (action.type === 'start' || action.type === 'wait') {
+        context.dispatch({ ...action, ids });
+        return;
+      }
+      context.dispatch(action);
+    },
+  };
+}
+
+/**
+ * Send one packed bundle of a folder's documents (#3993) under exactly the
+ * waits, pace and backpressure one document goes under, and answer the
+ * attempt it settled on; null when the send stopped during a wait. `ids` are
+ * the bundle's documents in member order; every one of them shows the
+ * bundle's waits. What the answer means for each member is the queue's to
+ * read.
+ */
+export async function sendBundle(
+  ids: readonly string[],
+  bundle: SeedBundleRequest,
+  tier: JournalClassification,
+  context: SendContext,
+): Promise<SeedAttempt | null> {
+  const lead = ids[0];
+  if (lead === undefined) return null;
+  return attemptUntilSettled(
+    lead,
+    () => attemptSeedBundle(bundle, tier, context.runId, context.requestSignal),
+    fannedOut(ids, context),
+  );
 }

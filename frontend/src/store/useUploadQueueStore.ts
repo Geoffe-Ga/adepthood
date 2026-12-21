@@ -47,6 +47,19 @@
  * answer, through the same paced, one-at-a-time run as any other send: it
  * joins the run going, or starts one under the last run's id.
  *
+ * **A folder's small documents go over in bundles (#3993).** On a device that
+ * can write a ZIP, the next document to send, when it is an ordinary small
+ * document of a folder import, is packed with the queued documents of its own
+ * batch behind it, in order, into one bundle (`bundleSeedFolder`) and sent as
+ * one request under the same pace and waits. Each document keeps its own row:
+ * every row shows the bundle's waits and flight, and settles at its own
+ * member's outcome. A member the vault did not reach (`deferred`) goes back in
+ * line for a later bundle. A vault that cannot take bundles is answered
+ * `capability_unsupported`, and the run then sends one file per request for
+ * everything not yet landed; a bundle the server refuses outright sends its
+ * members alone. Files are read one bundle at a time, and the drain counts
+ * documents, never requests.
+ *
  * **Signing out** empties the queue through the store registry, aborts the
  * request in flight, forgets every run's key answer, and announces nothing:
  * that run belonged to an account that has gone.
@@ -70,8 +83,19 @@ import { create } from 'zustand';
 import { registerStoreReset } from './registry';
 
 import type { JournalClassification } from '@/api';
-import type { SeedConflictAnswer } from '@/features/Seed/importSeedDocument';
+import {
+  canBundleSeedDocuments,
+  FIRST_SEED_BUNDLE_MEMBERS,
+  isSeedBundleCandidate,
+  MAX_SEED_BUNDLE_MEMBERS,
+  MIN_SEED_BUNDLE_MEMBERS,
+  packSeedBundle,
+  planSeedBundle,
+  type SeedBundleItem,
+} from '@/features/Seed/bundleSeedFolder';
+import type { SeedAttempt, SeedConflictAnswer } from '@/features/Seed/importSeedDocument';
 import type { PickedDocument } from '@/features/Seed/pickSeedDocuments';
+import { encodeSeedBase64 } from '@/features/Seed/readSeedDocument';
 import { createVaultBackpressure, type VaultBackpressure } from '@/features/Seed/seedBackpressure';
 import {
   createConnectionWatch,
@@ -88,6 +112,7 @@ import {
   seedRunReducer,
   seedRunTally,
   selectNextQueued,
+  type SeedOutcome,
   type SeedRunAction,
   type SeedRunState,
   type SettledSeedStatus,
@@ -95,13 +120,18 @@ import {
 import { mintSeedRunId } from '@/features/Seed/seedRunId';
 import {
   probeVaultRecovered,
+  sendBundle,
   sendOne,
   toQueuedDocuments,
   type SeedSettlement,
   type SendableDocument,
   type SendContext,
 } from '@/features/Seed/seedSend';
-import { createSeedUploadPacer, type SeedUploadPacer } from '@/features/Seed/seedUploadPacing';
+import {
+  createSeedUploadPacer,
+  MAX_SEED_VAULT_BUSY_WAITS,
+  type SeedUploadPacer,
+} from '@/features/Seed/seedUploadPacing';
 import { clearUploadRunMarker, markUploadRunGoing } from '@/features/Seed/uploadRunMarker';
 
 /**
@@ -119,6 +149,26 @@ export const MAX_SEED_RETRIES_PER_DOCUMENT = 2;
 const CUT_OFF_STATUSES: ReadonlySet<SettledSeedStatus> = new Set<SettledSeedStatus>([
   'unconfirmed',
   'failed',
+]);
+
+/**
+ * How many bundles in a row may come back with every member deferred before
+ * the run stops sending those members (#3993). A vault that files nothing at
+ * all, bundle after bundle, is a busy vault: its members then settle as
+ * `vault_busy`, which "Try again" sends again. The same bound a busy vault's
+ * waits have, since it is the same condition.
+ */
+export const MAX_SEED_STALLED_BUNDLES = MAX_SEED_VAULT_BUSY_WAITS;
+
+/**
+ * A bundle's answers that send its members alone instead (#3993): the server
+ * refused the bundle itself, not any one document, so each goes on its own to
+ * earn its own answer. Nothing of a refused bundle was kept.
+ */
+const SENT_ALONE_AFTER: ReadonlySet<SettledSeedStatus> = new Set<SettledSeedStatus>([
+  'failed',
+  'too_large',
+  'managed_too_large',
 ]);
 
 /** One pick or reviewed folder, as it entered the queue. */
@@ -222,8 +272,16 @@ interface QueueRuntime {
   connection: SeedConnectionWatch;
   /** Reaches the requests themselves; aborted only by a reset. */
   session: AbortController;
-  /** The document being sent, and the controller that stops its waits. */
-  current: { id: string; stop: AbortController } | null;
+  /** The documents being sent (one, or a bundle's), and the controller that stops their waits. */
+  current: { ids: ReadonlySet<string>; stop: AbortController } | null;
+  /** This run's vault answered a bundle `capability_unsupported` (#3993): one file per request. */
+  bundlesRefused: boolean;
+  /** This run's vault has answered a bundle member by member (#3993): full-sized bundles. */
+  bundlesTaken: boolean;
+  /** This run's documents that go alone, whatever they are (#3993). */
+  alone: Set<string>;
+  /** Bundles in a row this run whose every member was deferred (#3993). */
+  stalledBundles: number;
   /** The documents this queue run has sent, for its drain. */
   sentThisRun: Set<string>;
   /** The id of the latest queue run, which a retry of it is sent under. */
@@ -252,6 +310,10 @@ function freshRuntime(): QueueRuntime {
     connection: createConnectionWatch(),
     session: new AbortController(),
     current: null,
+    bundlesRefused: false,
+    bundlesTaken: false,
+    alone: new Set(),
+    stalledBundles: 0,
     sentThisRun: new Set(),
     lastRunId: null,
     drainsOfLastRun: 0,
@@ -422,49 +484,273 @@ async function sendSurvivingAway(
   return sendOne(id, kept, context);
 }
 
-/** Record a settled document in the tab's mark of how far the run got (#3811). */
-function markProgress(rt: QueueRuntime, status: SettledSeedStatus): void {
-  if (isLandedSeedStatus(status)) rt.landedThisRun += 1;
+/** Record settled documents in the tab's mark of how far the run got (#3811). */
+function markProgress(rt: QueueRuntime, landed: number): void {
+  rt.landedThisRun += landed;
   markUploadRunGoing({ sent: rt.sentThisRun.size, landed: rt.landedThisRun });
+}
+
+/** How many of `outcomes` landed. */
+function landedAmong(outcomes: readonly SeedOutcome[]): number {
+  return outcomes.filter(({ status }) => isLandedSeedStatus(status)).length;
 }
 
 /** How a document whose handle is gone settles: it was never sent. */
 const NEVER_SENT: SeedSettlement = { status: 'cancelled' };
 
-/** Send one document and answer the id to send next, or null when the run is over. */
-async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<string | null> {
+/** The context one send needs from the queue, stopped by `stop`. */
+function contextFor(rt: QueueRuntime, stop: AbortController, runId: string): SendContext {
+  return {
+    dispatch: dispatchFor(rt),
+    signal: stop.signal,
+    requestSignal: rt.session.signal,
+    pacer: rt.pacer,
+    backpressure: rt.backpressure,
+    probe: () => probeVaultRecovered(),
+    connection: rt.connection,
+    probeRelay: () => probeRelayAnswers(),
+    runId,
+  };
+}
+
+/** What one send came to: the run after it, the documents it touched, and how many landed. */
+interface SendResult {
+  run: SeedRunState;
+  ids: readonly string[];
+  landed: number;
+}
+
+/** Send one document alone; null when the queue was reset meanwhile. */
+async function sendAlone(rt: QueueRuntime, id: string, runId: string): Promise<SendResult | null> {
   const kept = rt.held.get(id);
-  const dispatch = dispatchFor(rt);
   const stop = new AbortController();
-  rt.current = { id, stop };
+  rt.current = { ids: new Set([id]), stop };
   rt.sentThisRun.add(id);
-  dispatch({ type: 'start', id });
+  dispatchFor(rt)({ type: 'start', id });
   const { status, storedAs } =
     kept === undefined
       ? NEVER_SENT
-      : await sendSurvivingAway(rt, id, kept, {
-          dispatch,
-          signal: stop.signal,
-          requestSignal: rt.session.signal,
-          pacer: rt.pacer,
-          backpressure: rt.backpressure,
-          probe: () => probeVaultRecovered(),
-          connection: rt.connection,
-          probeRelay: () => probeRelayAnswers(),
-          runId,
-        });
+      : await sendSurvivingAway(rt, id, kept, contextFor(rt, stop, runId));
+  // Bytes a bundle read for it are held only until this, its one lone send (#3993).
+  if (kept !== undefined) delete kept.contentBase64;
   if (rt !== runtime) return null;
-  rt.current = null;
   const run = seedRunReducer(get().run, {
     type: 'settle',
     id,
     status,
     ...(storedAs === undefined ? {} : { storedAs }),
   });
-  pruneHeld(rt, run, [id]);
+  return { run, ids: [id], landed: isLandedSeedStatus(status) ? 1 : 0 };
+}
+
+/** A held document a bundle may carry, with the handle that sends it. */
+interface BundledDocument extends SeedBundleItem {
+  kept: HeldDocument;
+}
+
+/**
+ * The queued documents that may share a bundle with `id`, in run order from it:
+ * its own batch's, each an ordinary small folder document not marked to go
+ * alone. Lazy, so planning reads only as far as one bundle takes.
+ */
+function* bundleCompanions(
+  rt: QueueRuntime,
+  run: SeedRunState,
+  id: string,
+): Generator<BundledDocument> {
+  const group = run.groupOf[id];
+  for (let index = run.order.indexOf(id); index < run.order.length; index += 1) {
+    const other = run.order[index] ?? '';
+    const kept = rt.held.get(other);
+    if (kept === undefined || run.items[other]?.status !== 'queued') continue;
+    if (run.groupOf[other] !== group || rt.alone.has(other)) continue;
+    if (isSeedBundleCandidate(kept.document)) yield { id: other, document: kept.document, kept };
+  }
+}
+
+/**
+ * The bundle `id` leads, or null when it goes alone: the device cannot write a
+ * ZIP, this run's vault refused bundles, `id` cannot share one, or nothing
+ * queued behind it can, since a bundle of one gains nothing.
+ */
+function bundleLedBy(rt: QueueRuntime, run: SeedRunState, id: string): BundledDocument[] | null {
+  if (rt.bundlesRefused || rt.alone.has(id) || !canBundleSeedDocuments()) return null;
+  const lead = rt.held.get(id);
+  if (lead === undefined || !isSeedBundleCandidate(lead.document)) return null;
+  const plan = planSeedBundle(
+    bundleCompanions(rt, run, id),
+    rt.bundlesTaken ? MAX_SEED_BUNDLE_MEMBERS : FIRST_SEED_BUNDLE_MEMBERS,
+  );
+  return plan.length >= MIN_SEED_BUNDLE_MEMBERS ? plan : null;
+}
+
+/**
+ * Send one packed bundle, and once more if the page went while it was out and
+ * it came back lost (#3811), exactly as one document is.
+ */
+async function sendBundleSurvivingAway(
+  rt: QueueRuntime,
+  members: readonly BundledDocument[],
+  contentBase64: string,
+  context: SendContext,
+): Promise<SeedAttempt | null> {
+  const first = members[0];
+  if (first === undefined) return null;
+  const ids = members.map((member) => member.id);
+  const bundle = {
+    contentBase64,
+    namespace: first.document.source?.namespace ?? '',
+    members: members.map((member) => member.document.source?.relativePath ?? member.document.name),
+  };
+  const hiddenBefore = rt.timesHidden;
+  const attempt = await sendBundle(ids, bundle, first.kept.tier, context);
+  const cutOff =
+    rt.timesHidden !== hiddenBefore &&
+    attempt !== null &&
+    attempt.members === undefined &&
+    CUT_OFF_STATUSES.has(attempt.status);
+  if (!cutOff || rt !== runtime) return attempt;
+  return sendBundle(ids, bundle, first.kept.tier, context);
+}
+
+/** What a bundle's answer means for its members: who settled, and who goes again. */
+interface BundleReading {
+  outcomes: SeedOutcome[];
+  again: string[];
+  /** Whether those going again go alone, sent from the bytes the bundle already read. */
+  alone?: boolean;
+}
+
+/** Read each member's own row (#3993): settled, or deferred back in line. */
+function readMemberRows(
+  rt: QueueRuntime,
+  ids: readonly string[],
+  members: NonNullable<SeedAttempt['members']>,
+): BundleReading {
+  rt.bundlesTaken = true;
+  const reading: BundleReading = { outcomes: [], again: [] };
+  ids.forEach((id, index) => {
+    const outcome = members[index] ?? 'unconfirmed';
+    if (outcome === 'deferred') reading.again.push(id);
+    else reading.outcomes.push({ id, status: outcome });
+  });
+  rt.stalledBundles = reading.outcomes.length === 0 ? rt.stalledBundles + 1 : 0;
+  if (rt.stalledBundles < MAX_SEED_STALLED_BUNDLES) return reading;
+  // Bundle after bundle filed nothing: the vault is busy, and its members settle so.
+  return {
+    outcomes: [
+      ...reading.outcomes,
+      ...reading.again.map((id) => ({ id, status: 'vault_busy' as const })),
+    ],
+    again: [],
+  };
+}
+
+/**
+ * What a bundle's answer means for its members. Every member answered: each
+ * settles at its own row, a deferred one going again. A vault that cannot take
+ * bundles: this run sends one file per request from now on. A bundle refused
+ * outright: its members go alone. Anything else answers for all of them.
+ */
+function readBundleAnswer(
+  rt: QueueRuntime,
+  ids: readonly string[],
+  attempt: SeedAttempt | null,
+): BundleReading {
+  if (attempt === null)
+    return { outcomes: ids.map((id) => ({ id, status: 'cancelled' })), again: [] };
+  if (attempt.members !== undefined) return readMemberRows(rt, ids, attempt.members);
+  if (attempt.status === 'capability_unsupported') {
+    rt.bundlesRefused = true;
+    return { outcomes: [], again: [...ids], alone: true };
+  }
+  if (SENT_ALONE_AFTER.has(attempt.status)) {
+    for (const id of ids) rt.alone.add(id);
+    return { outcomes: [], again: [...ids], alone: true };
+  }
+  return { outcomes: ids.map((id) => ({ id, status: attempt.status })), again: [] };
+}
+
+/**
+ * Settle `outcomes` and put `again` back in line, in one update. Documents a
+ * stop reached meanwhile are not put back: the person stopped them.
+ */
+function applyBundleReading(
+  rt: QueueRuntime,
+  reading: BundleReading,
+  stopped: boolean,
+): SeedRunState {
+  const cancelled = stopped
+    ? reading.again.map((id) => ({ id, status: 'cancelled' as const }))
+    : [];
+  const run = seedRunReducer(get().run, {
+    type: 'settle_many',
+    outcomes: [...reading.outcomes, ...cancelled],
+  });
+  const next = stopped ? run : seedRunReducer(run, { type: 'defer', ids: reading.again });
+  if (rt === runtime) set({ run: next });
+  return next;
+}
+
+/**
+ * Pack and send one bundle (#3993); null when the queue was reset meanwhile.
+ * The group's files are read now, and only now. What could not be read
+ * settles on the device; what a ZIP had no room for goes back in line, and a
+ * document too large for any bundle is marked to go alone.
+ */
+async function sendBundled(
+  rt: QueueRuntime,
+  group: readonly BundledDocument[],
+  runId: string,
+): Promise<SendResult | null> {
+  const ids = group.map((member) => member.id);
+  const stop = new AbortController();
+  rt.current = { ids: new Set(ids), stop };
+  for (const id of ids) rt.sentThisRun.add(id);
+  dispatchFor(rt)({ type: 'start', id: ids[0] ?? '', ids });
+  const packed = await packSeedBundle(group);
+  if (rt !== runtime) return null;
+  for (const { id } of packed.alone) rt.alone.add(id);
+  const onDevice = packed.settled.map(({ item, status }) => ({ id: item.id, status }));
+  const back = [...packed.later, ...packed.alone].map((member) => member.id);
+  applyBundleReading(rt, { outcomes: onDevice, again: back }, stop.signal.aborted);
+  const memberIds = packed.members.map((member) => member.id);
+  rt.current = { ids: new Set(memberIds), stop };
+  const attempt =
+    memberIds.length === 0
+      ? null
+      : await sendBundleSurvivingAway(
+          rt,
+          packed.members,
+          packed.contentBase64,
+          contextFor(rt, stop, runId),
+        );
+  if (rt !== runtime) return null;
+  const reading =
+    memberIds.length === 0 ? { outcomes: [], again: [] } : readBundleAnswer(rt, memberIds, attempt);
+  if (reading.alone === true) {
+    // Each goes alone from the bytes already in hand, never read a second time.
+    packed.members.forEach((member, index) => {
+      const bytes = packed.contents[index];
+      if (bytes !== undefined) member.kept.contentBase64 = encodeSeedBase64(bytes);
+    });
+  }
+  const run = applyBundleReading(rt, reading, stop.signal.aborted);
+  return { run, ids, landed: landedAmong([...onDevice, ...reading.outcomes]) };
+}
+
+/** Send the next document, or the bundle it leads, and answer the id to send next; null when over. */
+async function sendNext(rt: QueueRuntime, id: string, runId: string): Promise<string | null> {
+  const group = bundleLedBy(rt, get().run, id);
+  const result =
+    group === null ? await sendAlone(rt, id, runId) : await sendBundled(rt, group, runId);
+  if (result === null || rt !== runtime) return null;
+  rt.current = null;
+  const { run } = result;
+  pruneHeld(rt, run, result.ids);
   const next = selectNextQueued(run);
   if (next !== null) {
-    markProgress(rt, status);
+    markProgress(rt, result.landed);
     set({ run, heldIds: new Set(rt.held.keys()), resumedAfterAway: false });
     return next.id;
   }
@@ -488,6 +774,11 @@ function startRun(runId: string, useKey?: boolean): void {
   // widened, says nothing about the vault an hour later (#3853).
   rt.backpressure.reset();
   rt.connection.reset();
+  // Each run asks its vault about bundles afresh: it may have been upgraded (#3993).
+  rt.bundlesRefused = false;
+  rt.bundlesTaken = false;
+  rt.alone.clear();
+  rt.stalledBundles = 0;
   rt.landedThisRun = 0;
   markUploadRunGoing({ sent: 0, landed: 0 });
   set({ isSending: true, runId });
@@ -507,10 +798,10 @@ function cancelIds(ids: readonly string[]): void {
   pruneHeld(
     rt,
     run,
-    ids.filter((id) => id !== current?.id),
+    ids.filter((id) => current?.ids.has(id) !== true),
   );
   set({ run, heldIds: new Set(rt.held.keys()) });
-  if (current !== null && ids.includes(current.id)) current.stop.abort();
+  if (current !== null && ids.some((id) => current.ids.has(id))) current.stop.abort();
 }
 
 /** Queue documents as a new batch and resolve once each of them has settled. */

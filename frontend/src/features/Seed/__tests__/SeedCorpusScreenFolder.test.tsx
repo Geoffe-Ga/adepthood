@@ -35,15 +35,40 @@ jest.mock('@/features/Settings/useVaultPipeline', () => ({
 }));
 
 const mockImportFetch = jest.fn() as jest.Mock;
-global.fetch = ((url: string, init?: RequestInit) =>
-  String(url).endsWith('/vault/connection')
-    ? Promise.resolve({
-        ok: true,
-        status: 200,
-        json: () =>
-          Promise.resolve({ connected: true, vault_url: 'https://v.example', mcp_address: null }),
-      })
-    : mockImportFetch(url, init)) as unknown as typeof fetch;
+/**
+ * The bundle route (#3993), kept apart from the lone imports these tests count.
+ * By default it answers as a vault that cannot take bundles does, so the folder
+ * goes one file per request -- the path these tests pin; the bundle path itself
+ * is pinned by useUploadQueueBundle and useSeedFolderBundle tests.
+ */
+const mockBundleFetch = jest.fn() as jest.Mock;
+global.fetch = ((url: string, init?: RequestInit) => {
+  if (String(url).endsWith('/vault/connection')) {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({ connected: true, vault_url: 'https://v.example', mcp_address: null }),
+    });
+  }
+  return String(url).endsWith('/corpus/import/bundle')
+    ? mockBundleFetch(url, init)
+    : mockImportFetch(url, init);
+}) as unknown as typeof fetch;
+
+function bundlesUnsupported() {
+  return Promise.resolve({
+    ok: true,
+    status: 202,
+    json: () =>
+      Promise.resolve({
+        destination: 'vault',
+        vault_status: 'capability_unsupported',
+        message: 'not yet',
+        members: [],
+      }),
+  });
+}
 
 /** A folder file: metadata the manifest reads, and a reader the upload step calls. */
 interface FakeFile {
@@ -153,6 +178,8 @@ beforeEach(() => {
   inputsBuilt = 0;
   mockImportFetch.mockReset();
   mockImportFetch.mockImplementation(() => vaultAccepted());
+  mockBundleFetch.mockReset();
+  mockBundleFetch.mockImplementation(() => bundlesUnsupported());
   for (const handle of VAULT) handle.arrayBuffer.mockClear();
 });
 
@@ -251,6 +278,51 @@ describe('choosing a folder on the seeding screen', () => {
 
     expect(screen.queryByTestId('seed-folder-review')).toBeNull();
     expect(mockImportFetch).not.toHaveBeenCalled();
+  });
+
+  test('packs the notes into one bundle where the vault takes them, each with its own row (#3993)', async () => {
+    mockBundleFetch.mockImplementation((_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { members: string[] };
+      return Promise.resolve({
+        ok: true,
+        status: 202,
+        json: () =>
+          Promise.resolve({
+            destination: 'vault',
+            vault_status: 'accepted',
+            message: 'answered',
+            members: body.members.map((path) => ({
+              relative_path: path,
+              stored: true,
+              vault_status: 'accepted',
+              vault_ref: null,
+            })),
+          }),
+      });
+    });
+    const screen = render(<SeedCorpusScreen />);
+    await openReview(screen);
+
+    await act(async () => {
+      fireEvent.press(screen.getByText(SEED_FOLDER_START_LABEL));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('seed-summary').props.children).toBe(
+        '2 landed · 0 failed · 0 remaining · 3 skipped',
+      ),
+    );
+    expect(mockImportFetch).not.toHaveBeenCalled();
+    expect(mockBundleFetch).toHaveBeenCalledTimes(1);
+    const bundle = JSON.parse(String(mockBundleFetch.mock.calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(bundle.members).toEqual(['Home/Index.md', 'Work/Index.md']);
+    expect(bundle.source_namespace).toBe('My Vault');
+    expect(bundle.classification).toBe('personal');
+    expect(screen.getAllByText(SEED_STATUS_LINES.ingested)).toHaveLength(2);
+    expect(VAULT[3]?.arrayBuffer).not.toHaveBeenCalled();
   });
 
   test('sends each selected note under its own path, at the chosen tier', async () => {

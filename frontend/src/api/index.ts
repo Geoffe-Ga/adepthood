@@ -71,6 +71,7 @@ import {
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
+  uploadBundleSchema,
   voiceDraftListSchema,
   voiceReadinessSchema,
   wheelBalanceSchema,
@@ -161,6 +162,7 @@ import {
   type AgentActivityT,
   type VaultActivationT,
   type DocumentImportT,
+  type UploadBundleT,
   type WheelBalanceT,
   adminCapabilitiesSchema,
   feedbackIssueDraftSchema,
@@ -323,9 +325,12 @@ export type { TranscribePageT } from './schemas';
 
 /** Document-import outcome, re-exported for callers of `corpus.importDocument`. */
 export type {
+  VaultBundleMemberStatusT,
   CorpusImportStatusT,
   DocumentImportT,
   ImportDestinationT,
+  UploadBundleMemberT,
+  UploadBundleT,
   VaultUploadStatusT,
 } from './schemas';
 
@@ -2675,6 +2680,27 @@ export interface ImportDocumentInput {
   signal?: AbortSignal;
 }
 
+/**
+ * One bundle of a folder's small documents (#3993): a ZIP holding exactly the
+ * declared members, every one of them from the same folder import, at one tier,
+ * in one upload run. Never carries a conflict choice: a folder document's
+ * identity is its path, so a re-import updates in place.
+ */
+export interface ImportBundleInput {
+  /** The ZIP's bytes, base64-encoded -- never logged, never persisted. */
+  contentBase64: string;
+  /** The privacy tier the uploader chose for every member. */
+  classification: JournalClassification;
+  /** The folder import's stable name, shared by every member. */
+  namespace: string;
+  /** The ZIP's entries in order, each spelled as its lone upload's relative path. */
+  members: readonly string[];
+  /** The upload run the bundle belongs to; a bundle is always part of one. */
+  runId: string;
+  /** Aborts the request mid-flight; signing out only (#3772). */
+  signal?: AbortSignal;
+}
+
 /** The request's optional folder pair, sent together or not at all. */
 function importSourceFields(
   source: ImportDocumentSource | undefined,
@@ -2768,6 +2794,40 @@ export const corpus = {
         timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
         ...(signal === undefined ? {} : { signal }),
         schema: documentImportSchema as unknown as z.ZodType<DocumentImportT>,
+      });
+    } catch (err: unknown) {
+      throw toDocumentUploadError(err);
+    }
+  },
+
+  /**
+   * Hand one ZIP of a folder's small documents to this account's vault, member
+   * by member (``POST /corpus/import/bundle``, #3884, #3993).
+   *
+   * Answered like {@link corpus.importDocument}: a 202 whose bundle-level
+   * status and per-member rows the caller renders, or a thrown
+   * {@link DocumentUploadError} when the request produced no outcome. A bundle
+   * is always part of an upload run, so it drives no pass and never carries
+   * the key. PRIVACY: the bytes and paths never enter an error message or log.
+   */
+  async importBundle(
+    { contentBase64, classification, namespace, members, runId, signal }: ImportBundleInput,
+    token?: string,
+  ): Promise<UploadBundleT> {
+    try {
+      return await request<UploadBundleT>('/corpus/import/bundle', {
+        method: 'POST',
+        body: {
+          content_base64: contentBase64,
+          classification,
+          source_namespace: namespace,
+          upload_run: runId,
+          members: [...members],
+        },
+        token,
+        timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
+        ...(signal === undefined ? {} : { signal }),
+        schema: uploadBundleSchema as unknown as z.ZodType<UploadBundleT>,
       });
     } catch (err: unknown) {
       throw toDocumentUploadError(err);
