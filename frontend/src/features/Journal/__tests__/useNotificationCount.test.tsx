@@ -125,6 +125,9 @@ beforeEach(() => {
     enable_practices: true,
     enable_course: true,
     enable_sangha: true,
+    enable_journal: true,
+    enable_prompts: true,
+    enable_map: true,
   });
   mockReturn.mockReturnValue(IDLE_RETURN);
   mockInvitations.mockReturnValue({ invitations: [] });

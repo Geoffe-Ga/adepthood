@@ -129,8 +129,9 @@ async def care_only_response(
     """Care surface with no reflection, for the paths that reach care instead of one.
 
     Used when an elevated entry's LLM pass fails, when a connected vault
-    answers with its care escalation, and when a vault-bound entry is flagged
-    locally and so asks no model at all. Every time, the marginalia charge has
+    answers with its care escalation, and when a flagged vault-bound entry's
+    vault cannot answer. A flagged entry whose reflection succeeds is not
+    answered here: its care rides beside the notes. Every time, the marginalia charge has
     already been settled — by a compensating credit when BotMason paid, or
     with no wallet work for BYOK — so the fresh read below reports unchanged
     balances. We surface the human + professional pointers regardless, because

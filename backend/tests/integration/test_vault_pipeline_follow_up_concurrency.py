@@ -7,13 +7,14 @@ from typing import cast
 
 import pytest
 from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from domain.creek_vault import (
     CreekCapability,
     CreekCapabilityUnsupportedError,
     CreekVaultClient,
+    CreekVaultPipelineClient,
     VaultClassificationPass,
     VaultLinkPass,
     VaultLinkStage,
@@ -28,7 +29,9 @@ from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline as pipeline
 from services import creek_vault_pipeline_join as join
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_pipeline import _commit_finished_run as commit_finished_run
 from services.creek_vault_pipeline import _StageCounts as StageCounts
 from services.creek_vault_pipeline_join import (
@@ -36,6 +39,8 @@ from services.creek_vault_pipeline_join import (
     pending_follow_up,
     persist_follow_up_intent,
 )
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import recover_on_ticks
 
 pytestmark = pytest.mark.integration
 
@@ -51,6 +56,9 @@ class _SynchronousPipeline:
     def supports(self, capability: CreekCapability, /) -> bool:
         """Advertise only the capability exercised by the scheduler."""
         return capability is CreekCapability.PIPELINE
+
+    async def handshake(self) -> None:
+        """Answer the tick's per-step handshake; this double's capabilities never change."""
 
     async def classify_corpus(self) -> VaultClassificationPass:
         """Record one synchronous, successful classification pass."""
@@ -259,7 +267,12 @@ async def test_terminal_row_lock_cannot_erase_a_joining_write(
             trigger=VaultPipelineTrigger.JOURNAL_WRITE,
         )
     await terminalizer
-    await pipeline.wait_for_vault_pipeline_tasks()
+
+    async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
+        return cast("CreekVaultPipelineClient", client)
+
+    await recover_on_ticks(
+        async_sessionmaker(pg_engine, class_=AsyncSession, expire_on_commit=False), _resolve
+    )
 
     await _assert_result_and_cleanup(pg_engine, client, user_id)
-    await pipeline.close_vault_pipeline_tasks()

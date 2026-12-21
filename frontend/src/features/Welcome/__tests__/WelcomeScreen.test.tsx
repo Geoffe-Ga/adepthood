@@ -30,6 +30,15 @@ const setup = () => {
   return { onComplete, ...utils };
 };
 
+/**
+ * From the last editorial panel, through the screen chooser (#4017), to the
+ * closing step's Begin -- the one control that now finishes the welcome.
+ */
+const finishFromLastPanel = (getByTestId: ReturnType<typeof render>['getByTestId']): void => {
+  fireEvent.press(getByTestId('welcome-choose-screens'));
+  fireEvent.press(getByTestId('welcome-screens-continue'));
+};
+
 describe('WelcomeScreen', () => {
   it('hides the decorative pager dots from every screen reader, the web included (#3009)', () => {
     const { getByTestId, queryByTestId } = setup();
@@ -65,10 +74,11 @@ describe('WelcomeScreen', () => {
     expect(getByTestId('welcome-skip')).toBeTruthy();
   });
 
-  it('shows Begin on the final panel and Next before it', () => {
+  it('shows the screen chooser on the final panel and Next before it', () => {
     const { getByTestId, queryByTestId } = setup();
-    // First render is the first panel: Next visible, Begin not yet.
+    // First render is the first panel: Next visible, neither the chooser nor Begin yet.
     expect(getByTestId('welcome-next')).toBeTruthy();
+    expect(queryByTestId('welcome-choose-screens')).toBeNull();
     expect(queryByTestId('welcome-begin')).toBeNull();
   });
 
@@ -79,13 +89,16 @@ describe('WelcomeScreen', () => {
     fireEvent(getByTestId('welcome-pager'), 'momentumScrollEnd', {
       nativeEvent: { contentOffset: { x: lastIndex * 400 }, layoutMeasurement: { width: 400 } },
     });
+    finishFromLastPanel(getByTestId);
     fireEvent.press(getByTestId('welcome-begin'));
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
-  it('Skip completes (sets flag)', () => {
+  it('Skip completes (sets flag) from the closing step', () => {
     const { getByTestId, onComplete } = setup();
     fireEvent.press(getByTestId('welcome-skip'));
+    expect(onComplete).not.toHaveBeenCalled();
+    fireEvent.press(getByTestId('welcome-begin'));
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -95,6 +108,7 @@ describe('WelcomeScreen', () => {
     fireEvent(getByTestId('welcome-pager'), 'momentumScrollEnd', {
       nativeEvent: { contentOffset: { x: lastIndex * 400 }, layoutMeasurement: { width: 400 } },
     });
+    finishFromLastPanel(getByTestId);
     const begin = getByTestId('welcome-begin');
     fireEvent.press(begin);
     fireEvent.press(begin);
@@ -103,9 +117,10 @@ describe('WelcomeScreen', () => {
 
   it('persists once when Skip is double-tapped rapidly', () => {
     const { getByTestId, onComplete } = setup();
-    const skip = getByTestId('welcome-skip');
-    fireEvent.press(skip);
-    fireEvent.press(skip);
+    fireEvent.press(getByTestId('welcome-skip'));
+    const begin = getByTestId('welcome-begin');
+    fireEvent.press(begin);
+    fireEvent.press(begin);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -121,7 +136,7 @@ describe('WelcomeScreen', () => {
         layoutMeasurement: { width: 400 },
       },
     });
-    expect(getByTestId('welcome-begin')).toBeTruthy();
+    expect(getByTestId('welcome-choose-screens')).toBeTruthy();
   });
 });
 
@@ -185,6 +200,7 @@ describe('WelcomeScreen — onboarding privacy note (issue #897)', () => {
   it('Skip still fires onComplete after privacy note added', () => {
     const { getByTestId, onComplete } = setup();
     fireEvent.press(getByTestId('welcome-skip'));
+    fireEvent.press(getByTestId('welcome-begin'));
 
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
@@ -193,6 +209,7 @@ describe('WelcomeScreen — onboarding privacy note (issue #897)', () => {
     const { getByTestId, onComplete } = setup();
     const lastIndex = WELCOME_PANELS.length - 1;
     scrollToPanelIndex(getByTestId, lastIndex);
+    finishFromLastPanel(getByTestId);
     fireEvent.press(getByTestId('welcome-begin'));
 
     expect(onComplete).toHaveBeenCalledTimes(1);
@@ -204,7 +221,7 @@ describe('WelcomeScreen — final panel names the Journal as the daily home', ()
   const finalBody = WELCOME_PANELS[WELCOME_PANELS.length - 1]?.body ?? '';
 
   it('names the Journal as the daily home', () => {
-    expect(finalBody).toMatch(/land on your Journal/);
+    expect(finalBody).toMatch(/your Journal, your daily home/);
     expect(finalBody).toMatch(/daily home/);
   });
 

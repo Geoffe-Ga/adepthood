@@ -71,6 +71,7 @@ from models.prompt_dismissal import PromptDismissal
 from models.prompt_response import PromptResponse
 from models.resource_completion import ResourceCompletion
 from models.stage_progress import StageProgress
+from models.staged_upload import StagedUpload
 from models.upload_receipt import UploadReceipt
 from models.user import User
 from models.user_depth_preferences import UserDepthPreferences
@@ -521,6 +522,14 @@ MANIFEST: Mapping[str, ExportRule] = {
         "names an account, and the rows age out on their own.",
     ),
     "stagecontent": Omitted("Shared curriculum chapters, identical for every account."),
+    "stagedupload": _include(
+        "staged_uploads",
+        StagedUpload,
+        "Each document the account sent while its vault was busy that the vault "
+        "kept to file later and has not finished yet: the name it gave the file "
+        "and the batch it came in. Once the vault answers it becomes an upload "
+        "receipt.",
+    ),
     "stageprogress": _include(
         "stage_progress",
         StageProgress,

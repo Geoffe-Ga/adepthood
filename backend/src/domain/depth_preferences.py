@@ -10,6 +10,7 @@ asks the same question — "is this ring enabled?" — of the same value.
 from __future__ import annotations
 
 import enum
+from collections.abc import Mapping
 from typing import Final
 
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +30,27 @@ class DepthRing(enum.StrEnum):
 
 
 ALL_RINGS: Final[frozenset[DepthRing]] = frozenset(DepthRing)
+
+#: The six primary screens a user can show or hide (#4017), by column name.
+#: Sangha is a ring but not a screen -- its only door lives in Settings -- so it
+#: is absent here and never satisfies :func:`keeps_a_screen`.
+SCREEN_FIELDS: Final[tuple[str, ...]] = (
+    "enable_journal",
+    "enable_prompts",
+    "enable_habits",
+    "enable_practices",
+    "enable_course",
+    "enable_map",
+)
+
+
+def keeps_a_screen(preferences: UserDepthPreferences, changes: Mapping[str, bool]) -> bool:
+    """Whether applying ``changes`` to ``preferences`` leaves at least one screen on.
+
+    Read before anything is written, so a refused update leaves the stored row
+    exactly as it was. A user with every screen off would have nowhere to land.
+    """
+    return any(changes.get(field, getattr(preferences, field)) for field in SCREEN_FIELDS)
 
 
 def enabled_rings(preferences: UserDepthPreferences | None) -> frozenset[DepthRing]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -21,11 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultPipelineStage
+from domain.vault_pass_waits import TICK
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultPipelineTrigger
-from services.creek_vault_pipeline_scope import FIRST_CHECK_SECONDS
 from services.vault_pass_tick import tick_vault_passes
 from tests.support.tick_vault import (
     CLASSIFICATION_JOB,
@@ -39,7 +39,7 @@ from tests.support.tick_vault import (
 pytestmark = pytest.mark.integration
 
 _PASSWORD_HASH = "not-a-real-hash"  # pragma: allowlist secret
-_FIRST_CHECK = timedelta(seconds=FIRST_CHECK_SECONDS)
+_FIRST_CHECK = TICK
 
 
 @pytest_asyncio.fixture

@@ -77,6 +77,23 @@ async function settled(): Promise<Run> {
   throw new Error('the admitted classification never completed');
 }
 
+/**
+ * The ledger once the Finish's scoped pass has reached the vault (#4038).
+ *
+ * Finish answers before it asks for the pass, so the submit lands just after
+ * the response. Waits for the first classification submit since `before`.
+ */
+async function afterScopedSubmit(before: Ledger): Promise<Ledger> {
+  const deadline = Date.now() + SETTLE_MS;
+  while (Date.now() < deadline) {
+    const current = await ledger();
+    const sent = current.received.slice(before.received.length);
+    if (sent.some((call) => call.path === CLASSIFY)) return current;
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+  throw new Error('the finished entry was never submitted for classification');
+}
+
 function digest(key: string): string {
   return createHash('sha256').update(key, 'utf8').digest('hex');
 }
@@ -95,6 +112,7 @@ async function signIn(): Promise<void> {
  * writer's explicit Finish classifies, and only that entry: one keyed
  * `POST /v1/classifications` naming its id in `journal_external_ids`, declared
  * at contract 0.40 to a vault that lists it. No whole-corpus pass is queued.
+ * The submit goes out just after the Finish has answered (#4038).
  */
 describe('a managed vault classifies a journal entry only when it is finished', () => {
   it('sends nothing for a save or an autosave, and one keyed scoped pass on Finish', async () => {
@@ -128,7 +146,7 @@ describe('a managed vault classifies a journal entry only when it is finished', 
         status: 'finished',
       });
       expect(finished.status).toBe('finished');
-      const after = await ledger();
+      const after = await afterScopedSubmit(before);
       const submits = after.received
         .slice(before.received.length)
         .filter((call) => call.path === CLASSIFY);

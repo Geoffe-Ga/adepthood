@@ -384,7 +384,12 @@ test('a person with habits corrects their pass, then holds, moves and starts the
   expect(dayKeyIn(movedRead.program_started_at, PINNED_ZONE)).toBe(edit);
   // The locked habit re-cascaded from the new day at its slot; the unlocked one stayed (#3762).
   const shiftedByMove = recalculatedFrom(rowsBeforeMove, moved);
-  expect(shiftedByMove[HABIT_NAME]).toBe(rowsBeforeMove[0]!.start_date.slice(0, ISO_DATE_LENGTH));
+  // Look the running habit up by name: the list's order follows the reorder
+  // commit's slots, so its first row is not guaranteed to be this habit (CI
+  // read a waiting habit's day there on PR #4018).
+  const runningBeforeMove = rowsBeforeMove.find((row) => row.name === HABIT_NAME);
+  if (runningBeforeMove === undefined) throw new Error('the running habit must be listed');
+  expect(shiftedByMove[HABIT_NAME]).toBe(runningBeforeMove.start_date.slice(0, ISO_DATE_LENGTH));
   await expect.poll(() => habitStarts(page, token)).toEqual(shiftedByMove);
   // Only the waiting habits were written, each once, after the POST.
   expect(movedCount(rowsBeforeMove, shiftedByMove)).toBeGreaterThan(0);

@@ -89,10 +89,18 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
     "Your Corpus was too slow to answer, so we couldn't tell whether this one arrived. " +
     "Send it again once it's settled — the same file updates in place.",
   // The vault declined to replace a different document with this name (#3869),
-  // so nothing was stored and the first is untouched.
+  // so nothing was stored and the first is untouched. The server's own words
+  // (`UPLOAD_MESSAGES[NAME_CONFLICT]`, held to them by a drift test), above the
+  // row's two answers (#3992).
   name_conflict:
-    'A different document with this name is already in your Corpus, so nothing was changed. ' +
-    'It is still with you.',
+    'A different document with this name is already in your Corpus. Nothing was changed. ' +
+    'Choose whether to replace it or keep both.',
+  // A busy vault kept it to file once it is free (#4006). Pending, not landed,
+  // so it does not say "in your Corpus"; and it asks for no resend, because the
+  // vault already holds it and files it in order.
+  staged:
+    'Your Corpus was busy, so it kept this one to file as soon as it is free. ' +
+    "There's nothing more to do — it shows in your list once it lands.",
   in_corpus: 'Kept with the rest of your writing. It will show up in reflections from here on.',
   // The ordinary first answer rather than an error state: the corpus is off
   // until somebody turns it on. It names the setting rather than the endpoint,
@@ -289,7 +297,56 @@ export function seedSummaryLine(tally: SeedRunTally): string | null {
     `${tally.skipped} ${SKIPPED_LABEL}`,
   ];
   if (tally.stopped > 0) counts.push(`${tally.stopped} stopped`);
+  if (tally.awaitingAnswer > 0) counts.push(`${tally.awaitingAnswer} waiting on your answer`);
   return counts.join(COUNT_SEPARATOR);
+}
+
+// ---------------------------------------------------------------------------
+// A name already taken by a different document (#3992)
+// ---------------------------------------------------------------------------
+//
+// A loose file carries a name and bytes and nothing else, so the device cannot
+// tell an edited re-send from a different file that shares a name. The server
+// says the bytes differ; the writer says which case it is. "Keep both" comes
+// first because it loses nothing, and nothing is replaced until they choose.
+
+/** The answer that keeps the new document beside the one already there. */
+export const SEED_KEEP_BOTH_LABEL = 'Keep both';
+
+/** The answer that replaces the document already there with this one. */
+export const SEED_REPLACE_LABEL = 'Replace it';
+
+/** "Keep both", as a screen reader says it: naming the file it answers for. */
+export function seedKeepBothAccessibilityLabel(name: string): string {
+  return `Keep both: add ${name} beside the document of that name already in your Corpus`;
+}
+
+/** "Replace it", as a screen reader says it: naming the file it answers for. */
+export function seedReplaceAccessibilityLabel(name: string): string {
+  return `Replace it: ${name} replaces the document of that name already in your Corpus`;
+}
+
+/** Where a kept-both document landed, from the server's `stored_as`. */
+export function seedKeptAsLine(storedAs: string): string {
+  return `Kept as ${storedAs}`;
+}
+
+/** Said above the one answer for every conflict, when there is more than one. */
+export function seedConflictsLine(count: number): string {
+  return (
+    `${count} documents share a name with a different document already in your Corpus. ` +
+    'Nothing was changed. Answer each one, or all of them at once.'
+  );
+}
+
+/** "Keep both" for every conflict in the run, counting them. */
+export function seedKeepAllLabel(count: number): string {
+  return `Keep both for all ${count}`;
+}
+
+/** "Replace it" for every conflict in the run, counting them. */
+export function seedReplaceAllLabel(count: number): string {
+  return `Replace all ${count}`;
 }
 
 /**
@@ -436,6 +493,37 @@ export const SEED_BACKGROUND_NOTE =
 export const SEED_LEAVE_BROWSER_WARNING =
   'Documents are still going over. Closing this tab stops them, and everything still waiting ' +
   'is never sent.';
+
+// ---------------------------------------------------------------------------
+// A phone browser, where leaving the tab pauses the queue (#3811)
+// ---------------------------------------------------------------------------
+//
+// A phone browser shows no prompt before a tab goes, and switching apps
+// suspends the page outright, so the warning above never appears there. These
+// lines say instead, before and while it runs, what keeps an upload going --
+// and, afterwards, what became of one the browser cut short.
+
+/**
+ * Before a run and while it runs, on a touch-first browser: the upload only
+ * goes while this tab is open and in front.
+ */
+export const SEED_KEEP_TAB_OPEN_LINE =
+  'Keep this tab open until it finishes. Switching apps pauses it.';
+
+/** Said once, in the indicator, when the page comes back to the front mid-run. */
+export const SEED_RESUMED_AFTER_AWAY_LINE = 'Paused while you were away. Continuing…';
+
+/**
+ * On the next open of the seeding screen after the browser discarded a page
+ * mid-run: the picked files went with it, so the rest has to be chosen again.
+ * What landed stays landed, and the server still finishes it (#3810).
+ */
+export function seedStoppedRunLine(landed: number): string {
+  if (landed === 0) {
+    return 'Your last upload stopped before anything landed. Choose those documents again to send them.';
+  }
+  return `Your last upload stopped partway, after ${landed} landed. Choose the rest again to send them.`;
+}
 
 /** Stops the whole queue; what is with the server already finishes. */
 export const SEED_STOP_ALL_LABEL = 'Stop sending the rest';

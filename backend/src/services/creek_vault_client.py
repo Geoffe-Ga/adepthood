@@ -101,6 +101,7 @@ from http import HTTPStatus
 from types import TracebackType
 from typing import Final, NoReturn
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -133,6 +134,7 @@ from domain.creek_vault import (
     VaultPipelineStage,
     VaultReflection,
     VaultSendSuspendedError,
+    VaultStagedUpload,
     VaultTierCeiling,
     VaultUploadRequest,
     VaultUploadResult,
@@ -158,8 +160,10 @@ from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
 from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
     INFERENCE_UNAVAILABLE_SINCE_MINOR,
+    INTERRUPTED_SINCE_MINOR,
 )
 from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
+from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
@@ -170,6 +174,11 @@ from domain.vault_upload_bundle import (
     upload_bundle_offered,
 )
 from domain.vault_upload_conflict import UPLOAD_IF_EXISTS_SINCE_MINOR
+from domain.vault_upload_staged import (
+    UPLOAD_STAGED_SINCE_MINOR,
+    VaultUploadJob,
+    serves_staged_uploads,
+)
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -190,6 +199,7 @@ from services.creek_vault_journal_revision import (
     withdraw_url,
 )
 from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_minor
+from services.creek_vault_lock_wait import call_budget
 from services.creek_vault_on_behalf_of import on_behalf_of_headers
 from services.creek_vault_payload import (
     _CALL_FAILED,
@@ -209,7 +219,6 @@ from services.creek_vault_payload import (
     _parse_http_ingest_result,
     _parse_http_journal_withdraw_result,
     _parse_http_letter_result,
-    _parse_http_upload_result,
     _parse_http_voice_draft_delete_result,
     _parse_http_voice_draft_result,
     _parse_link_pass,
@@ -246,6 +255,7 @@ from services.creek_vault_upload_if_exists import (
     with_if_exists,
 )
 from services.creek_vault_upload_limits import guard_managed_upload_body
+from services.creek_vault_upload_staged_wire import read_upload_job, upload_answer_from
 from services.creek_vault_url import (
     VaultUrlDefect,
     VaultUrlFinding,
@@ -906,7 +916,9 @@ _COLD_EMBEDDING_DEADLINE_SECONDS = 45.0
 # Which stages get that longer budget. A table rather than a condition, so a
 # stage added to the linker vocabulary has to be given a budget rather than
 # inheriting one by falling through an ``else``. ``embeddings`` is absent
-# because it answers with a durable job handle rather than inside the request.
+# because it answers with a durable job handle rather than inside the request;
+# its admission still waits on the content lock, which every pipeline call
+# hears out (#3860), as the clustering stages do to a 0.55 vault (#3995).
 _LINK_STAGE_DEADLINE_SECONDS: Mapping[VaultLinkStage, float] = {
     VaultLinkStage.EDDIES: _COLD_EMBEDDING_DEADLINE_SECONDS,
     VaultLinkStage.THREADS: _COLD_EMBEDDING_DEADLINE_SECONDS,
@@ -936,12 +948,16 @@ class _CallDepartures:
             request-scoped key (reflections, letters, the classification pass).
             ``False`` by default, so a capability added later never carries a
             key unless it says so.
+        waits_on_content_lock: Whether the route is one of Creek's content-lock
+            participants, whose busy answer arrives after the standing ``read``
+            phase (:mod:`services.creek_vault_lock_wait`, #3860).
     """
 
     contract_minor: str = CONTRACT_MINOR
     contract_versioned: bool = True
     deadline: float | None = None
     forwards_provider_key: bool = False
+    waits_on_content_lock: bool = False
 
 
 #: The departures of a call that departs from nothing, and of the one call that
@@ -950,9 +966,16 @@ class _CallDepartures:
 _STANDING_CALL = _CallDepartures()
 _UNVERSIONED_CALL = _CallDepartures(contract_versioned=False)
 _READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
+# A call onto a content-lock participant (#3860): the journal write and
+# withdrawal, the Voice Draft write and delete, and every pipeline admission.
+_LOCK_PARTICIPANT_CALL = _CallDepartures(waits_on_content_lock=True)
+
 # A journal write or withdrawal that carries a revision declares the minor that
-# published it (#3917); one that carries none keeps the standing call.
-_REVISIONED_CALL = _CallDepartures(contract_minor=JOURNAL_REVISIONS_SINCE_MINOR)
+# published it (#3917); one that carries none keeps the pin. Both wait on the
+# content lock.
+_REVISIONED_CALL = _CallDepartures(
+    contract_minor=JOURNAL_REVISIONS_SINCE_MINOR, waits_on_content_lock=True
+)
 
 # The owner export (#3579): 0.27 and a longer deadline, both explained in
 # :mod:`services.creek_vault_export_wire`.
@@ -972,8 +995,12 @@ _ACCESS_LOG_CALLS: Final = {
 
 
 def _revisioned(revision: int | None) -> _CallDepartures:
-    """A journal call's departures: 0.52 when it carries a revision, else the standing call."""
-    return _STANDING_CALL if revision is None else _REVISIONED_CALL
+    """A journal call's departures: 0.52 when it carries a revision, else the pin.
+
+    Both wait on the content lock (#3860); the minor is the only thing a
+    revision changes.
+    """
+    return _LOCK_PARTICIPANT_CALL if revision is None else _REVISIONED_CALL
 
 
 # The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
@@ -998,6 +1025,7 @@ _INFERENCE_CODE_POLL = _CallDepartures(contract_minor=INFERENCE_UNAVAILABLE_SINC
 # The poll's departures by the minor that earns them, newest first: the first
 # one a vault's handshake lists is the one declared to it.
 _JOB_POLLS_NEWEST_FIRST: Final = (
+    (INTERRUPTED_SINCE_MINOR, _CallDepartures(contract_minor=INTERRUPTED_SINCE_MINOR)),
     (INFERENCE_UNAVAILABLE_SINCE_MINOR, _INFERENCE_CODE_POLL),
     (BUSY_FAILURE_CODE_SINCE_MINOR, _BUSY_CODE_POLL),
     (JOB_FAILURE_CODE_SINCE_MINOR, _FAILURE_CODE_POLL),
@@ -1083,6 +1111,26 @@ _UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
 _IF_EXISTS_UPLOAD_CALL = _CallDepartures(
     contract_minor=UPLOAD_IF_EXISTS_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
 )
+
+# A single-file upload to a vault that stages a busy upload declares 0.59
+# (#4006), with or without ``if_exists``, on the same budget: 0.59 serves every
+# field 0.57 does, and a busy vault then answers ``202 staged`` rather than
+# making the call wait out its lock.
+_STAGED_UPLOAD_CALL = _CallDepartures(
+    contract_minor=UPLOAD_STAGED_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
+)
+
+# The poll of a staged upload's job, declared at 0.59 so its upload codes are
+# served (#4006). A status read, so the standing deadline.
+_UPLOAD_JOB_POLL = _CallDepartures(contract_minor=UPLOAD_STAGED_SINCE_MINOR)
+
+
+def _upload_departures(handshake: HandshakeResult, request: VaultUploadRequest) -> _CallDepartures:
+    """The minor a single-file upload declares: 0.59, else 0.57 with ``if_exists``, else the pin."""
+    if serves_staged_uploads(handshake):
+        return _STAGED_UPLOAD_CALL
+    return _UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL
+
 
 # The departures one bundle upload runs under (#3884): 0.58, on this call
 # alone, and the upload's own budget. A bundle is held to the upload's managed
@@ -1840,8 +1888,10 @@ class HttpCreekVaultClient:
         An upload is a write the vault runs to completion (:data:`_UPLOAD_CALL`).
         Its own server deadline deliberately sheds neither. ``None`` is not "no
         deadline" but "the standing one", read at call time exactly as before,
-        so journal ingest and the wheel read are byte-identical to what they
-        were.
+        so the wheel read is byte-identical to what it was. A content-lock
+        participant (:attr:`_CallDepartures.waits_on_content_lock`, #3860)
+        moves its ``read`` phase to that same standing deadline, still read at
+        call time, so Creek's lock-wait busy answer is heard.
 
         **An override must move both clocks or it moves neither.** The pooled
         client carries :data:`_VAULT_HTTP_TIMEOUT`, whose ``read`` phase is ten
@@ -1876,7 +1926,12 @@ class HttpCreekVaultClient:
             )
         )
         client = self._active_client()
-        deadline = departures.deadline
+        # Read at call time, like the standing deadline it may resolve to.
+        deadline = call_budget(
+            departures.deadline,
+            waits_on_content_lock=departures.waits_on_content_lock,
+            standing=_VAULT_TOTAL_DEADLINE_SECONDS,
+        )
         if deadline is None:
             async with asyncio.timeout(_VAULT_TOTAL_DEADLINE_SECONDS):
                 return await client.request(method, url, headers=headers, json=json_body)
@@ -2185,14 +2240,14 @@ class HttpCreekVaultClient:
                 f"{self._url}{_UPLOADS_PATH}",
                 body,
                 ceiling=ceiling,
-                departures=_UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL,
+                departures=_upload_departures(self._last_handshake, request),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_UPLOAD_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
             raise VaultCallDroppedError(_UPLOAD_FAILED_MESSAGE) from None
 
-    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
+    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult | VaultStagedUpload:
         """Hand ``request`` to the vault, requiring the UPLOAD capability.
 
         A thin wrapper over :meth:`_upload` so the attempt is counted exactly
@@ -2210,7 +2265,7 @@ class HttpCreekVaultClient:
         with _CountingOutcome(CreekCapability.UPLOAD):
             return await self._upload(request)
 
-    async def _upload(self, request: VaultUploadRequest) -> VaultUploadResult:
+    async def _upload(self, request: VaultUploadRequest) -> VaultUploadResult | VaultStagedUpload:
         """Perform the document upload and report how it ended.
 
         The same four-way shape :meth:`_ingest` has, for the same reasons. Gated
@@ -2241,14 +2296,20 @@ class HttpCreekVaultClient:
             payload = response.json()
         except ValueError:
             raise CreekVaultUnavailableError(_UPLOAD_FAILED_MESSAGE) from None
-        result = _parse_http_upload_result(payload)
-        record_vault_outcome(
-            VaultTelemetryOutcome.SUCCESS
-            if result.stored
-            else VaultTelemetryOutcome.SCHEMA_FAILURE,
-            CreekCapability.UPLOAD,
-        )
-        return result
+        return upload_answer_from(payload, request)
+
+    async def upload_job(self, job_id: UUID, /) -> VaultUploadJob:
+        """Read a staged upload's job (0.59, #4006); see the staged wire module.
+
+        Gated on the last answered handshake, so a vault that does not stage is
+        never polled.
+        """
+        send = partial(self._authorized_request, departures=_UPLOAD_JOB_POLL)
+        served = serves_staged_uploads(self._last_answered)
+        with _CountingOutcome(CreekCapability.UPLOAD):
+            return await read_upload_job(
+                send, self._url, job_id, served=served, read_failure=_read_failure
+            )
 
     async def upload_bundle(self, request: VaultUploadBundleRequest, /) -> VaultUploadBundleResult:
         """File one bundle member by member (0.58, #3884); see the bundle wire module.
@@ -2294,6 +2355,7 @@ class HttpCreekVaultClient:
                 self._voice_draft_url(external_id),
                 body,
                 ceiling=ceiling,
+                departures=_LOCK_PARTICIPANT_CALL,
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_VOICE_DRAFT_FAILED_MESSAGE) from None
@@ -2571,6 +2633,11 @@ class HttpCreekVaultClient:
         rather than a fault: the work it performed lands in Creek's cache
         regardless, so the next pass resumes from it.
 
+        Every pipeline route waits on the vault's content lock, so every pass
+        departs as a lock participant (#3860): a ``None`` deadline widens the
+        ``read`` phase to the standing whole-request one rather than racing
+        Creek's lock wait, and a stage's longer budget is kept.
+
         ``forwards_provider_key`` is the classification pass's alone: it is the
         one pipeline route that calls a model, so the only one that may carry a
         writer's key (#3437). ``contract_minor`` departs from the pin only for
@@ -2586,6 +2653,7 @@ class HttpCreekVaultClient:
                     contract_minor=contract_minor,
                     deadline=deadline,
                     forwards_provider_key=forwards_provider_key,
+                    waits_on_content_lock=True,
                 ),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
@@ -2716,11 +2784,15 @@ class HttpCreekVaultClient:
         about why a caller wants it: the two clustering stages fill a local
         vector cache on their first pass and are given
         :data:`_COLD_EMBEDDING_DEADLINE_SECONDS` for it, while the explicit
-        ``embeddings`` member answers with a durable job handle.
+        ``embeddings`` member answers with a durable job handle -- as the
+        clustering stages do too, under the standing deadline, to a vault
+        listing 0.55 (#3995).
         """
         self._pipeline_gate()
+        inline = (_LINK_STAGE_DEADLINE_SECONDS.get(stage), CONTRACT_MINOR)
+        deadline, minor = link_departures(self._last_handshake, stage, inline)
         response = await self._post_pipeline(
-            _LINKS_PATH, _link_request_body(stage), _LINK_STAGE_DEADLINE_SECONDS.get(stage)
+            _LINKS_PATH, _link_request_body(stage), deadline, contract_minor=minor
         )
         if not response.is_success:
             raise _read_failure(CreekCapability.PIPELINE, response) from None
@@ -2731,6 +2803,10 @@ class HttpCreekVaultClient:
         result = _link_pipeline_result(payload, stage)
         record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
         return result
+
+    def admits_link_jobs(self) -> bool:
+        """Whether the handshake :meth:`_link_corpus` declares against admits link jobs (#3995)."""
+        return self._last_handshake.serves_minor(LINK_JOBS_SINCE_MINOR)
 
     async def pipeline_job(
         self, job: VaultPipelineJob, /

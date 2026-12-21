@@ -427,7 +427,7 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
 
 /**
  * What the vault did with one uploaded document — the wire strings of the
- * backend's ``VaultUploadStatus``. All six are distinct outcomes with distinct
+ * backend's ``VaultUploadStatus``. Each is a distinct outcome with a distinct
  * remedies, so the enum is pinned rather than left as a bare string: a sixth
  * value the client has no honest sentence for must surface as
  * ``ApiValidationError`` rather than render as a blank row.
@@ -446,8 +446,12 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  *
  * ``name_conflict`` (#3869) answers an upload sent with ``on_conflict: "ask"``
  * whose name already holds a different document: nothing was stored, and the
- * writer chooses whether to replace it or keep both. This client does not ask
- * yet (#3992), so it is accepted here only to keep the vocabulary whole.
+ * writer chooses whether to replace it or keep both. Seed asks for every loose
+ * file and offers the two answers on the row (#3992).
+ *
+ * ``staged`` (#4006) is pending, never success: a busy vault kept the document
+ * to file once its pass lets go. Nothing is resent; the server follows the
+ * vault's job and the receipt appears once the document lands.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
@@ -458,6 +462,7 @@ export const vaultUploadStatusSchema = z.enum([
   'unsupported_source',
   'vault_unresponsive',
   'name_conflict',
+  'staged',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 
@@ -519,6 +524,48 @@ export const documentImportSchema = z.object({
   message: z.string(),
 });
 export type DocumentImportT = z.infer<typeof documentImportSchema>;
+
+/**
+ * One bundle member's fate -- the backend's ``VaultBundleMemberStatus`` (#3884,
+ * #3993): a lone upload's status, or ``deferred`` when the vault's time budget
+ * for the bundle ran out before it reached the member, so nothing of it was
+ * written and it goes again.
+ */
+export const vaultBundleMemberStatusSchema = z.enum([
+  'accepted',
+  'capability_unsupported',
+  'degraded',
+  'unsupported_source',
+  'deferred',
+]);
+export type VaultBundleMemberStatusT = z.infer<typeof vaultBundleMemberStatusSchema>;
+
+/** What became of one member, in the order it was declared. */
+export const uploadBundleMemberSchema = z.object({
+  relative_path: z.string(),
+  stored: z.boolean(),
+  /** Null when the bundle's own ``vault_status`` answers for every member. */
+  vault_status: vaultBundleMemberStatusSchema.nullable().optional(),
+  vault_ref: z.string().nullable().optional(),
+});
+export type UploadBundleMemberT = z.infer<typeof uploadBundleMemberSchema>;
+
+/**
+ * One bundle's answer (``POST /corpus/import/bundle``, #3884): the bundle-level
+ * fields of a lone import's answer, then one row per declared member. A
+ * ``vault_status`` other than ``accepted`` answers for the whole bundle --
+ * ``capability_unsupported`` asks the device to send one file per request.
+ */
+export const uploadBundleSchema = z.object({
+  destination: importDestinationSchema,
+  vault_status: vaultUploadStatusSchema.nullable().optional(),
+  corpus_status: corpusImportStatusSchema.nullable().optional(),
+  retry_after_seconds: z.number().int().positive().nullable().optional(),
+  vault_pass_running: z.boolean().optional(),
+  message: z.string(),
+  members: z.array(uploadBundleMemberSchema),
+});
+export type UploadBundleT = z.infer<typeof uploadBundleSchema>;
 
 // ---------------------------------------------------------------------------
 // Per-item schemas for paginated endpoints (replacing loosePageSchema casts).
@@ -1559,8 +1606,9 @@ export type LetterRelatedT = z.infer<typeof letterRelatedSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * The four optional-depth toggles (mirrors the backend ``DepthPreferences``).
- * Each ring is on by default; a user opts *out* of a depth by flipping its
+ * The optional-depth toggles (mirrors the backend ``DepthPreferences``): the
+ * four rings plus, since #4017, the Journal, Prompts and Map screen flags.
+ * Each is on by default; a user opts *out* of a depth by flipping its
  * flag false. Validated at the boundary so a mis-shaped payload (e.g. a
  * stringly-typed "yes") raises ``ApiValidationError`` instead of quietly
  * corrupting a boolean toggle. Unknown keys are stripped (plain object, not
@@ -1571,6 +1619,9 @@ export const depthPreferencesSchema = z.object({
   enable_practices: z.boolean(),
   enable_course: z.boolean(),
   enable_sangha: z.boolean(),
+  enable_journal: z.boolean(),
+  enable_prompts: z.boolean(),
+  enable_map: z.boolean(),
 });
 
 export type DepthPreferencesT = z.infer<typeof depthPreferencesSchema>;

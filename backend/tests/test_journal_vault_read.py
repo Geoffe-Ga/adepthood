@@ -75,6 +75,7 @@ _VAULT_NOTE = "The vault reads: this is written in your own corpus."
 # The acute-distress trigger phrase used in test_resonance_endpoints.py's
 # distress test, reused here so the care surface fires the same way.
 _DISTRESS_BODY = "I keep thinking I want to kill myself and end my life tonight."
+_DISTRESS_QUOTE = "I keep thinking"
 
 _VAULT_URL = "https://vault.example.test"
 _API_KEY = "creek-vault-journal-read-key"  # pragma: allowlist secret
@@ -357,26 +358,69 @@ async def test_vault_notes_are_anchored_against_the_body_not_trusted(
 
 
 @pytest.mark.asyncio
-async def test_distress_entry_gets_care_alone_and_reaches_no_model(
-    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+async def test_distress_entry_gets_care_beside_its_vault_reflection(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A vault-bound, distress-flagged entry gets care and no reflection from anyone.
+    """A vault-bound, distress-flagged entry gets care *and* its vault's reflection.
 
-    Not the vault -- on distress adepthood does not ask it -- and no longer the
-    app provider in its place either (#3061): the care surface stands alone and
-    the committed charge is refunded.
+    Care accompanies a reflection, never replaces one (NORTH-STAR §10, #953): the
+    locally flagged entry is still read by the writer's own vault -- the place
+    it already lives -- and never by the app provider in its place (#3061).
     """
-    fake_vault = ReflectingVaultClient(reflect_result=_vault_reflection())
+    fake_vault = ReflectingVaultClient(
+        reflect_result=_vault_reflection(
+            VaultReflectionNote(kind="theme", quote=_DISTRESS_QUOTE, note=_VAULT_NOTE)
+        )
+    )
     cloud_calls = _fake_cloud_llm(
-        monkeypatch, {"kind": "theme", "quote": "kill myself", "note": _CLOUD_NOTE}
+        monkeypatch, {"kind": "theme", "quote": _DISTRESS_QUOTE, "note": _CLOUD_NOTE}
     )
     _bind_to_vault(fake_vault)
     headers = await _signup(async_client, "vault_read_distress")
     entry_id = await _create_entry(async_client, headers, body=_DISTRESS_BODY)
-    # Entry creation already exercises the vault write path (a handshake for
-    # any non-intimate entry), so the resonance-only delta is measured against
-    # this baseline rather than an absolute zero.
-    handshakes_after_create = fake_vault.handshake_calls
+
+    resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    body = resp.json()
+    assert body["care"] is not None
+    assert body["care"]["title"] == build_care_payload().title
+    assert [note["note"] for note in body["marginalia"]] == [_VAULT_NOTE]
+    assert fake_vault.reflect_calls == [(_DISTRESS_BODY, VaultTierCeiling.PERSONAL)]
+    assert body["remaining_messages"] == get_monthly_cap() - 1
+    assert cloud_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("available", "capabilities"),
+    [
+        (False, DEFAULT_REFLECT_CAPABILITIES),
+        (True, frozenset({CreekCapability.JOURNAL, CreekCapability.CLASSIFY})),
+    ],
+    ids=["handshake_unavailable", "reflect_unsupported"],
+)
+async def test_distress_entry_whose_vault_cannot_answer_still_gets_care(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    available: bool,
+    capabilities: frozenset[CreekCapability],
+) -> None:
+    """A flagged entry is never answered with a 503: care stands in, and the pass is refunded.
+
+    An ordinary entry's unreachable vault is a retryable 503, but care must
+    never depend on the reflection succeeding, so a flagged writer still sees
+    the support surface -- and still no app provider is asked.
+    """
+    fake_vault = ReflectingVaultClient(available=available, capabilities=capabilities)
+    cloud_calls = _fake_cloud_llm(
+        monkeypatch, {"kind": "theme", "quote": _DISTRESS_QUOTE, "note": _CLOUD_NOTE}
+    )
+    _bind_to_vault(fake_vault)
+    email = f"vault_read_distress_down_{available}_{len(capabilities)}"
+    headers = await _signup(async_client, email)
+    entry_id = await _create_entry(async_client, headers, body=_DISTRESS_BODY)
 
     resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
 
@@ -384,10 +428,8 @@ async def test_distress_entry_gets_care_alone_and_reaches_no_model(
     body = resp.json()
     assert body["care"] is not None
     assert body["marginalia"] == []
-    assert fake_vault.reflect_calls == []
-    assert fake_vault.handshake_calls == handshakes_after_create
     assert cloud_calls == []
-    await _assert_refunded(db_session, "vault_read_distress@example.com")
+    await _assert_refunded(db_session, f"{email}@example.com".lower())
 
 
 @pytest.mark.asyncio

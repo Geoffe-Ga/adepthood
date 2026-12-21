@@ -197,7 +197,7 @@ describe('an answer that never came', () => {
     const settled = sendOne('seed-0', { document, tier: 'personal' }, context);
     await jest.advanceTimersByTimeAsync(0);
 
-    await expect(settled).resolves.toBe('unconfirmed');
+    await expect(settled).resolves.toEqual({ status: 'unconfirmed' });
     expect(observe).not.toHaveBeenCalled();
   });
 });

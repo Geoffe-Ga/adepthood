@@ -67,6 +67,7 @@ const STORAGE_CATEGORIES = [
   'writing_habit_link',
   'corpus_sweep_offer',
   'access_log_head',
+  'upload_run_marker',
   'unknown',
 ] as const;
 

@@ -228,9 +228,13 @@ export function documentStageMark(outcome: DocumentOutcome): string {
  * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
  * a stage the server held back rather than send: another pass held the Corpus,
  * or the step it reads from had not finished. ``unrun`` is a stage of the
- * ladder no pass is recorded for yet. ``waitingForAi`` is a stage that failed
- * because no model could run it: nothing stands in for the model, so the stage
- * waits until there is one.
+ * ladder no pass is recorded for yet. ``waitingForAi`` is a classification
+ * that failed because no model could run it: nothing stands in for the model,
+ * and the owner's own key is one that can. ``cannotYet`` is a linking stage
+ * that failed for the same reason (#3813): no key is ever spent on linking, so
+ * nothing the owner presses can run it, and the row says so plainly.
+ * ``waitingOnLinks`` is eddies or threads held behind such a stage: they read
+ * what it makes, so they wait on it rather than on the owner.
  */
 export type PassState =
   | 'done'
@@ -238,8 +242,10 @@ export type PassState =
   | 'running'
   | 'unfinished'
   | 'waitingForAi'
+  | 'cannotYet'
   | 'unconfirmed'
   | 'deferred'
+  | 'waitingOnLinks'
   | 'unrun';
 
 /** One stage's newest pass, worded by :func:`passLine`. */
@@ -270,6 +276,7 @@ const PASS_STAGE_FALLBACK = 'Another pass';
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
   request_key_rejected: 'your own provider key was refused',
   busy: 'your Corpus was busy, so it will try again',
+  interrupted: 'your Corpus restarted partway through; its next pass picks up where it stopped',
 };
 const FAILURE_REASON_FALLBACK = 'your Corpus will try again on its next pass';
 
@@ -291,8 +298,10 @@ const PASS_LINE_TAILS: Readonly<Record<Exclude<PassState, 'done' | 'unfinished'>
   running: 'running',
   partly: 'partly done; some writing is still to be sorted',
   waitingForAi: PASS_WAITING_FOR_AI,
+  cannotYet: "your Corpus can't do this yet",
   unconfirmed: "may have finished; your Corpus didn't say",
   deferred: 'waiting on the steps before it to finish',
+  waitingOnLinks: `waiting on ${PASS_STAGE_LABELS.embeddings ?? PASS_STAGE_FALLBACK}`,
   unrun: "hasn't run yet",
 };
 
@@ -301,12 +310,51 @@ function praxisMarked(count: number): string {
   return count > 0 ? `${grouped(count)} marked` : 'nothing new';
 }
 
-/** "Eddies ✓ (9)", "Threads — running", "Classified — didn't finish: …". */
+/**
+ * What one stage's count counts (#3812), so no two counts read as one share:
+ * classification's is the fragments it sorted that pass, Linked by meaning's
+ * the links it made, the clusterers' the eddies or threads they found. Each
+ * has its singular, its plural, and a short form for the table's status
+ * column. A stage this app has no words for shows its count bare.
+ */
+interface PassUnit {
+  one: string;
+  many: string;
+  shortOne: string;
+  shortMany: string;
+}
+
+const PASS_UNITS: Readonly<Record<string, PassUnit>> = {
+  classify: {
+    one: 'newly sorted this pass',
+    many: 'newly sorted this pass',
+    shortOne: 'sorted',
+    shortMany: 'sorted',
+  },
+  embeddings: { one: 'link', many: 'links', shortOne: 'link', shortMany: 'links' },
+  eddies: { one: 'eddy', many: 'eddies', shortOne: 'eddy', shortMany: 'eddies' },
+  threads: { one: 'thread', many: 'threads', shortOne: 'thread', shortMany: 'threads' },
+};
+
+/** "12,886 links", "1 eddy", or the grouped count alone for a stage with no unit. */
+function countWithUnit(stage: string, count: number, short: boolean): string {
+  const unit = PASS_UNITS[stage];
+  if (unit === undefined) return grouped(count);
+  const [one, many] = short ? [unit.shortOne, unit.shortMany] : [unit.one, unit.many];
+  return `${grouped(count)} ${count === 1 ? one : many}`;
+}
+
+/**
+ * "Eddies ✓ · 9 eddies", "Linked by meaning ✓ · 12,886 links", "Threads —
+ * running", "Classified — didn't finish: …".
+ */
 export function passLine(pass: PassSummary): string {
   const label = PASS_STAGE_LABELS[pass.stage] ?? PASS_STAGE_FALLBACK;
   if (pass.stage === PRAXIS_STAGE) return `${label} ✓ · ${praxisMarked(pass.emitted)}`;
   if (pass.state === 'done') {
-    return pass.emitted > 0 ? `${label} ✓ (${String(pass.emitted)})` : `${label} ✓`;
+    return pass.emitted > 0
+      ? `${label} ✓ · ${countWithUnit(pass.stage, pass.emitted, false)}`
+      : `${label} ✓`;
   }
   if (pass.state === 'unfinished') {
     return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
@@ -335,15 +383,19 @@ const PASS_STATUS_LABELS: Readonly<Record<Exclude<PassState, 'done'>, string>> =
   unfinished: "Didn't finish",
   // "Waiting for AI" is one character too wide for the column at 360px.
   waitingForAi: 'Awaiting AI',
+  cannotYet: "Can't yet",
   unconfirmed: 'Unknown',
   deferred: 'Waiting',
+  waitingOnLinks: 'Waiting',
   unrun: 'Not run yet',
 };
 const PASS_DONE_LABEL = 'Done';
 
 /**
- * "Done · 13,144", "Running", "Didn't finish": a row's status, short enough for
- * one line. The praxis row says what it marked: "9 marked", "Nothing new".
+ * "Done · 13,144 links", "Running", "Didn't finish": a row's status, short
+ * enough for one line. A finished row has no button, so its count and unit
+ * have the button's column too. The praxis row says what it marked: "9
+ * marked", "Nothing new".
  */
 export function passStatusLabel(
   pass: Pick<PassSummary, 'state' | 'emitted'> & Partial<Pick<PassSummary, 'stage'>>,
@@ -353,7 +405,8 @@ export function passStatusLabel(
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
   if (pass.state !== 'done') return PASS_STATUS_LABELS[pass.state];
-  return pass.emitted > 0 ? `${PASS_DONE_LABEL} · ${grouped(pass.emitted)}` : PASS_DONE_LABEL;
+  if (pass.emitted <= 0) return PASS_DONE_LABEL;
+  return `${PASS_DONE_LABEL} · ${countWithUnit(pass.stage ?? '', pass.emitted, true)}`;
 }
 
 /** What a row's button asks for: the stage again after it failed, or its completion. */
@@ -469,9 +522,20 @@ export function resendUnconfirmedLine(count: number): string {
   return `${files} couldn't be confirmed. Sending ${them} again is safe: a file sent twice is kept once.`;
 }
 
-/** The last pass's time, in the device's own clock. */
-export function lastPassLine(time: string): string {
-  return `Last pass ${time}`;
+/**
+ * The last pass, in the device's own clock: its time alone today, "yesterday"
+ * and its time the day before, and its day and time before that, so a stale
+ * pass reads as stale (#3812). A pass the clock puts ahead of now reads as
+ * today rather than as a day to come.
+ *
+ * @param time - The pass's wall-clock time, e.g. "8:53 AM".
+ * @param daysAgo - Calendar days between the pass and today, in the device's zone.
+ * @param day - The pass's own day, e.g. "20 Nov", said when it is older than yesterday.
+ */
+export function lastPassLine(time: string, daysAgo: number, day: string): string {
+  if (daysAgo <= 0) return `Last pass ${time}`;
+  if (daysAgo === 1) return `Last pass yesterday, ${time}`;
+  return `Last pass ${day}, ${time}`;
 }
 
 const RECEIPT_NOT_LANDED: Readonly<Record<string, string>> = {

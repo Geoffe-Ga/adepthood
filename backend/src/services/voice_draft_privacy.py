@@ -202,10 +202,14 @@ class VoiceDraftPrivacySerializer:
         #
         # What that does **not** say, and must not be read as saying: a caller
         # that enters this context manager with its own transaction still open
-        # is holding a pooled request connection while it waits here. Most
-        # request-side sites commit immediately before taking the barrier for
-        # exactly that reason; the ones that do not are waiting on the pool's
-        # own terms, and no property of this engine changes that.
+        # is holding a pooled request connection while it waits here, and on
+        # an authenticated request that is the common case: the auth
+        # dependency's read opens the transaction (#2914, measured in
+        # tests/integration/test_account_egress_barrier_pool.py). That costs
+        # the holder nothing -- each commit inside its critical section gives
+        # its connection back and takes one again, so it never needs a second
+        # -- but waiters on one account pin a connection each, and once they
+        # fill the pool a request for any other account waits on the pool.
         lock_engine = create_async_engine(engine.url, poolclass=NullPool)
         try:
             connection = await _locked_connection(lock_engine, parameters)

@@ -6,7 +6,10 @@ import {
   SEED_CONSENT_LINK_LABEL,
   SEED_CONSENT_PROMPT,
   SEED_BACKGROUND_NOTE,
+  SEED_KEEP_TAB_OPEN_LINE,
   SEED_LEAVE_BROWSER_WARNING,
+  SEED_RESUMED_AFTER_AWAY_LINE,
+  seedStoppedRunLine,
   SEED_STOP_ALL_LABEL,
   SEED_STOP_BATCH_LABEL,
   seedBatchHeaderLine,
@@ -29,6 +32,14 @@ import {
   seedUnconfirmedLine,
   seedShowSkippedLabel,
   seedSkippedFoldLine,
+  SEED_KEEP_BOTH_LABEL,
+  SEED_REPLACE_LABEL,
+  seedConflictsLine,
+  seedKeepAllLabel,
+  seedKeepBothAccessibilityLabel,
+  seedKeptAsLine,
+  seedReplaceAccessibilityLabel,
+  seedReplaceAllLabel,
 } from '../seedCopy';
 import type { SeedItemStatus, SeedRunTally } from '../seedRun';
 
@@ -47,7 +58,7 @@ function tally(
   remaining: number,
   failed: number,
   unconfirmed = 0,
-  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped'>> = {},
+  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped' | 'awaitingAnswer'>> = {},
 ): SeedRunTally {
   return {
     total,
@@ -57,6 +68,7 @@ function tally(
     unconfirmed,
     skipped: extra.skipped ?? 0,
     stopped: extra.stopped ?? 0,
+    awaitingAnswer: extra.awaitingAnswer ?? 0,
   };
 }
 
@@ -87,6 +99,7 @@ const EVERY_STATUS: readonly SeedItemStatus[] = [
   'name_collision',
   'subscriber_data',
   'unsupported_source',
+  'staged',
   'too_large',
   'managed_too_large',
   'unreadable',
@@ -307,6 +320,12 @@ describe('the run summary (#3771)', () => {
     );
   });
 
+  test('says how many wait on an answer only when some do (#3992)', () => {
+    expect(seedSummaryLine(tally(3, 1, 0, 0, 0, { awaitingAnswer: 2 }))).toBe(
+      '1 landed · 0 failed · 0 remaining · 0 skipped · 2 waiting on your answer',
+    );
+  });
+
   test('adds what was stopped only when something was', () => {
     expect(seedSummaryLine(tally(5, 1, 0, 0, 0, { stopped: 4 }))).toBe(
       '1 landed · 0 failed · 0 remaining · 0 skipped · 4 stopped',
@@ -384,6 +403,14 @@ describe('a skipped file says why, and that nothing was sent (#3771)', () => {
     expect(SEED_STATUS_LINES.unsupported_format).toMatch(
       /^Skipped · your Corpus doesn't read this type/u,
     );
+  });
+
+  test('a staged document says the vault kept it and asks for nothing (#4006)', () => {
+    const line = SEED_STATUS_LINES.staged;
+
+    expect(line).toContain('kept');
+    expect(line.toLowerCase()).not.toContain('again');
+    expect(line).not.toBe(SEED_STATUS_LINES.ingested);
   });
 
   test('a type the vault turned away says nothing was stored and offers no resend', () => {
@@ -591,6 +618,7 @@ describe('waiting for a busy vault (#3770)', () => {
       failed: 0,
       skipped: 0,
       stopped: 0,
+      awaitingAnswer: 0,
       unconfirmed: 0,
     };
 
@@ -650,6 +678,7 @@ describe('the two size lines', () => {
         remaining: 0,
         skipped: 1,
         stopped: 0,
+        awaitingAnswer: 0,
         unconfirmed: 0,
       }),
     ).toBe('0 landed · 0 failed · 0 remaining · 1 skipped');
@@ -677,5 +706,69 @@ describe('the line a batch’s skipped files fold into (#3882)', () => {
   test('offers one file as itself and many by their count', () => {
     expect(seedShowSkippedLabel(1)).toBe('Show the skipped file');
     expect(seedShowSkippedLabel(12)).toBe('Show the 12 skipped files');
+  });
+});
+
+describe('a phone browser, where leaving the tab pauses the queue (#3811)', () => {
+  test('says plainly that the tab has to stay open and in front', () => {
+    expect(SEED_KEEP_TAB_OPEN_LINE).toBe(
+      'Keep this tab open until it finishes. Switching apps pauses it.',
+    );
+  });
+
+  test('says on return that it paused and is carrying on', () => {
+    expect(SEED_RESUMED_AFTER_AWAY_LINE).toBe('Paused while you were away. Continuing…');
+  });
+
+  test('after a discarded page: that it stopped partway, how many landed, and what to do', () => {
+    expect(seedStoppedRunLine(11)).toBe(
+      'Your last upload stopped partway, after 11 landed. Choose the rest again to send them.',
+    );
+    expect(seedStoppedRunLine(1)).toContain('after 1 landed');
+  });
+
+  test('a run that stopped before anything landed says so, without a zero', () => {
+    expect(seedStoppedRunLine(0)).toBe(
+      'Your last upload stopped before anything landed. Choose those documents again to send them.',
+    );
+  });
+
+  test.each([
+    SEED_KEEP_TAB_OPEN_LINE,
+    SEED_RESUMED_AFTER_AWAY_LINE,
+    seedStoppedRunLine(0),
+    seedStoppedRunLine(4),
+  ])('neither ranks nor shames, nor names the plumbing: %s', (line) => {
+    expect(ranksOrShames(line)).toBe(false);
+    expect(line).not.toMatch(/corpus|vault|wake lock|suspend/iu);
+  });
+});
+
+describe('a name already taken by a different document (#3992)', () => {
+  test('the two answers, keep both first because it loses nothing', () => {
+    expect(SEED_KEEP_BOTH_LABEL).toBe('Keep both');
+    expect(SEED_REPLACE_LABEL).toBe('Replace it');
+  });
+
+  test('each answer names the file to a screen reader', () => {
+    expect(seedKeepBothAccessibilityLabel('notes.md')).toBe(
+      'Keep both: add notes.md beside the document of that name already in your Corpus',
+    );
+    expect(seedReplaceAccessibilityLabel('notes.md')).toBe(
+      'Replace it: notes.md replaces the document of that name already in your Corpus',
+    );
+  });
+
+  test('says where a kept-both document landed', () => {
+    expect(seedKeptAsLine('notes (2).md')).toBe('Kept as notes (2).md');
+  });
+
+  test('offers one answer for every conflict, counting them', () => {
+    expect(seedConflictsLine(3)).toBe(
+      '3 documents share a name with a different document already in your Corpus. ' +
+        'Nothing was changed. Answer each one, or all of them at once.',
+    );
+    expect(seedKeepAllLabel(3)).toBe('Keep both for all 3');
+    expect(seedReplaceAllLabel(3)).toBe('Replace all 3');
   });
 });

@@ -11,7 +11,9 @@ a window-free scope with nothing to climb after it. Classification goes
 through the same queue a whole pass does; a linker is queued on its own row
 (:func:`services.creek_vault_pipeline_single.queue_linker_alone`). Either way the row
 is committed before the request answers, so the dashboard's next read shows
-the stage going, and the keyless continuation finishes it off-request.
+the stage going. The request takes the rung's first step -- a
+classification is submitted with the owner's key, when they gave one -- and
+the vault pass tick finishes it.
 
 **Idempotent for the row pressed.** A stage already queued or awaiting its
 answer answers ``already_running`` and queues nothing: pressing a row twice
@@ -42,14 +44,11 @@ from sqlmodel import col, select
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage, VaultProviderKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.account_egress_barrier import ensure_account_live, hold_account
-from services.creek_vault_pipeline import (
-    VaultPipelineTrigger,
-    drive_vault_pipeline,
-    pipeline_pass_in_flight,
-)
-from services.creek_vault_pipeline_hold import vault_clears
+from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
+from services.creek_vault_pipeline_hold import vault_reports_a_pass_going
 from services.creek_vault_pipeline_single import linker_prerequisites_met, queue_linker_alone
 from services.creek_vault_relay import forwarding_provider_key
+from services.vault_pass_start import drive_vault_pipeline
 from services.vault_pipeline_run_now import RunNowRefusal, vault_cannot_take_a_pass
 
 
@@ -93,7 +92,7 @@ async def _start_linker(
     """Queue one linker alone, or say what it is waiting on."""
     if not await linker_prerequisites_met(session, user_id, stage):
         return RunNowRefusal.WAITING_ON_EARLIER
-    if not await vault_clears(client, wait=False, dial=nullcontext):
+    if await vault_reports_a_pass_going(client, nullcontext):
         return RunNowRefusal.ALREADY_RUNNING
     try:
         await queue_linker_alone(session, client, user_id=user_id, stage=stage)

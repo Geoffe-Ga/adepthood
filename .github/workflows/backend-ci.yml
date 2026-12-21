@@ -78,6 +78,11 @@ jobs:
   # this gate on every existing trigger; the runtime lanes below are narrower.
   backend-quality:
     runs-on: ubuntu-latest
+    # A whole green run takes 30-53 min. A stalled test now ends itself after
+    # 5 min (faulthandler_timeout in backend/pyproject.toml); this ceiling is
+    # the backstop for a stall outside any test, which would otherwise hold
+    # the runner for GitHub's 6-hour default.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -171,6 +176,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.compat != 'false') }}
     runs-on: ubuntu-latest
+    # A green leg takes 14-22 min; see backend-quality's ceiling for why.
+    timeout-minutes: 45
     strategy:
       # This job is the transitive-dependency canary: a red leg must not cancel
       # the other before it reports (#2923). Guarded by test_backend_compat_matrix.py.

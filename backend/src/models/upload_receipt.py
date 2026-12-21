@@ -56,12 +56,15 @@ _UPLOAD_RUN_WIDTH = 64
 #: A name conflict (#3869) kept nothing either, and waits on the writer's
 #: choice; its receipt would also sit under the identity of the different
 #: document that still holds the name. A receipt per wait would list one file
-#: several times, and the resend that lands is the one worth keeping.
+#: several times, and the resend that lands is the one worth keeping. A staged
+#: upload (#4006) is pending: its receipt is written when its job succeeds
+#: (:mod:`services.staged_uploads`), never before.
 UNSETTLED_VAULT_STATUSES: Final = frozenset(
     {
         VaultUploadStatus.VAULT_BUSY,
         VaultUploadStatus.VAULT_UNRESPONSIVE,
         VaultUploadStatus.NAME_CONFLICT,
+        VaultUploadStatus.STAGED,
     }
 )
 

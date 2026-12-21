@@ -46,7 +46,11 @@ const BROWSER_JOURNEY = 'course-passage.browser.e2e.test.ts';
 const HABITS_VIEWPORT_JOURNEY = 'habits-viewport.browser.e2e.test.ts';
 /** The one browser journey that boots its own, demo-configured frontend (#2491). */
 const DEMO_TILE_JOURNEY = 'habits-demo-tile.browser.e2e.test.ts';
-const SHARED_BROWSER_SUPPORT = 'journalHabitsBrowserSupport.ts';
+/**
+ * Support modules a browser spec may delegate its signup to: the guard follows
+ * each import so the real "Create account" click is still proven to exist.
+ */
+const SHARED_BROWSER_SUPPORT = ['journalHabitsBrowserSupport', 'welcomeBrowserSupport'];
 /**
  * Sorted, because `e2eFiles` is a bare `readdirSync` filter and directory order
  * is not guaranteed: an unsorted two-element comparison is an order-dependent
@@ -185,10 +189,13 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-relaunch.browser.e2e.test.ts',
   'restart-program.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
+  'seed-folder-bundles.browser.e2e.test.ts',
   'seed-folder-import.browser.e2e.test.ts',
+  'seed-interrupted-run-finished.browser.e2e.test.ts',
   'seed-json-export.browser.e2e.test.ts',
   'seed-large-export.browser.e2e.test.ts',
   'seed-leave-mid-run.browser.e2e.test.ts',
+  'seed-same-name-different-file.browser.e2e.test.ts',
   'seed-settle-after-drain.browser.e2e.test.ts',
   'seed-skip-subscriber-data.browser.e2e.test.ts',
   'seed-skip-unsupported.browser.e2e.test.ts',
@@ -206,6 +213,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
   'vault-dashboard.browser.e2e.test.ts',
   'vault-deployment-owner.browser.e2e.test.ts',
+  'welcome-choose-screens.browser.e2e.test.ts',
   'welcome.browser.e2e.test.ts',
   'writing-timer-habit-link.browser.e2e.test.ts',
   'writing-timer-presets-fit.browser.e2e.test.ts',
@@ -500,12 +508,12 @@ describe('the real-browser journey is wired as a separate mandatory lane', () =>
     expect(config).toContain("testMatch: '**/*.browser.e2e.test.ts'");
     for (const name of EXPECTED_BROWSER_JOURNEYS) {
       const spec = read(join(E2E_DIR, name), `The browser journey spec ${name} is missing.`);
-      const signupDriver = spec.includes(`'./journalHabitsBrowserSupport'`)
-        ? `${spec}\n${read(
-            join(E2E_DIR, SHARED_BROWSER_SUPPORT),
-            'The shared browser signup driver is missing.',
-          )}`
-        : spec;
+      const signupDriver = [
+        spec,
+        ...SHARED_BROWSER_SUPPORT.filter((module) => spec.includes(`'./${module}'`)).map((module) =>
+          read(join(E2E_DIR, `${module}.ts`), `The shared browser support ${module} is missing.`),
+        ),
+      ].join('\n');
 
       expect(spec).toContain("from '@playwright/test'");
       expect(signupDriver).toContain("getByRole('button', { name: 'Create account' })");

@@ -311,6 +311,52 @@ def _prior_letters_parts(prior_drafts: Sequence[str] | None) -> tuple[str, str]:
     )
 
 
+# How a reflection reads an entry the local distress screen flagged
+# (``domain.safety``). The care surface -- human and professional support --
+# already rides beside the reflection, so this does not repeat its resources or
+# its crisis copy: it keeps the notes themselves safe and still worth reading.
+# A flagged entry is still read, never refused: a person writing through the
+# worst of it deserves their own words handed back more, not less (NORTH-STAR
+# §10: care accompanies a reflection, it never replaces one). Every sentence is
+# a reviewable rule; tests pin its substance, so edit it deliberately.
+CARE_READING_INSTRUCTION = (
+    "This entry may carry acute distress, and the writer is already being shown "
+    "ways to reach people who can help right now. Read it with extra care, and "
+    "still give a real reflection: notes that stay with what they actually wrote. "
+    "Name the pain plainly and without alarm; do not minimize it, argue with it, "
+    "diagnose it, or hurry them past it. Never repeat or add any specifics of "
+    "method, means, or plans, and never frame harm as a solution, a release, or a "
+    "transformation. Hand back what in their own words is reaching, holding on, "
+    "or still caring -- a stage or season may be named as a capacity they are "
+    "living through, never as something they must push through alone. One note "
+    "may gently say that the people and support shown beside these notes are "
+    "there for exactly this moment; say it once, warmly, as an invitation, and "
+    "never as a condition of being heard."
+)
+
+
+class CarefulReading:
+    """A :class:`ResonanceLLM` that reads a care-flagged entry with extra care.
+
+    A decorator over any source: it appends :data:`CARE_READING_INSTRUCTION` to
+    the system half of every prompt it forwards -- the first ask and the re-ask
+    alike -- and otherwise passes the call through untouched. Wrapping the model
+    rather than threading a flag through :func:`generate_marginalia` keeps the
+    prompt builders ignorant of care, and means a source that builds its own
+    prompt (a vault ignores the one it is handed) is unaffected by construction.
+    """
+
+    def __init__(self, inner: ResonanceLLM) -> None:
+        """Wrap ``inner``, the source that will actually answer."""
+        self._inner = inner
+
+    async def complete(self, prompt: str) -> str:
+        """Forward ``prompt`` with the careful-reading rule in its system half."""
+        instructions, material = split_resonance_prompt(prompt)
+        careful = f"{instructions}\n\n{CARE_READING_INSTRUCTION}".lstrip()
+        return await self._inner.complete(resonance_prompt(careful, material))
+
+
 def build_prompt(
     body: str,
     prior_entries: Sequence[str] | None = None,

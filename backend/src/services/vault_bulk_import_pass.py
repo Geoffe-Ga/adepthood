@@ -1,23 +1,22 @@
 """Whether a bulk upload's vault pass has ended, and whether it settled, read durably (#3867).
 
-The bulk-import driver used to wait on this process's continuation map. When
-the pass belonged to another worker, was resumed by recovery, or was joined to
-a classification already going, that map was empty: the wait returned at
-once, the sort started into a busy vault, and the run read ``completed`` --
-which the app said as "settled" while the dashboard showed a stage that had
-not finished.
+The bulk-import driver once waited on a process's in-memory map of the pass's
+continuation. When the pass belonged to another worker, was resumed by
+recovery, or was joined to a classification already going, that map was
+empty: the wait returned at once, the sort started into a busy vault, and the
+run read ``completed`` -- which the app said as "settled" while the dashboard
+showed a stage that had not finished. No process holds a pass in memory any
+more (#3994).
 
 So both questions are answered from ``vaultpipelinerun``, which every worker
 reads alike:
 
 **Has the pass ended?** Nothing for the account is queued or awaiting its
 answer (:func:`~services.creek_vault_pipeline_join.pipeline_pass_in_flight`),
-and no chain still holds a live claim. The claim matters between rungs: a
-continuation that has landed its classification and not yet written its
-embeddings row holds every row it drives under one claim, which it heartbeats
-until the climb is over and then releases. A claim that stopped beating is a
-worker that died; recovery takes back what it left in flight, and a climb
-that died between rungs has simply ended.
+and no step still holds a live claim. A step that lands a rung queues the
+next one before it releases its claim, so a pass between rungs is always a
+row in flight. A claim that stopped beating is a worker that died; the tick
+takes back what it left in flight.
 
 **Did it settle?** The pass's own rows are the ``bulk_import`` rows above its
 *floor*: the newest row the account had when the pass was handed on, or, when
@@ -52,7 +51,6 @@ from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineOutcome, VaultPi
 from services.creek_vault_pipeline import VAULT_PIPELINE_UNOWNED_GRACE, pipeline_pass_in_flight
 from services.creek_vault_pipeline_scope import (
     LADDER,
-    LONG_JOB_POLL_CEILING_SECONDS,
     VaultPipelineTrigger,
 )
 
@@ -62,14 +60,14 @@ from services.creek_vault_pipeline_scope import (
 PASS_POLL_SECONDS: Final[float] = 15.0
 
 #: The longest a run waits for its pass to end, counted from its hand-on (#3914).
-#: Every rung is itself bounded by the pipeline's long-job ceiling, past which
-#: it is recorded ``ambiguous``, and a linker may first wait out a foreign pass
-#: for as long again: so a pass that keeps its own bounds ends within one
-#: ceiling per ladder stage plus one. A pass still going past that has lost
-#: track of itself, and holding the account's queue for it helps nobody.
-MAX_PASS_WAIT: Final[timedelta] = timedelta(seconds=LONG_JOB_POLL_CEILING_SECONDS) * (
-    len(LADDER) + 1
-)
+#: Thirty hours: a pass over a whole upload is four rungs, each of which the
+#: tick follows for up to six hours before recording it ``ambiguous``, and a
+#: linker may first wait out a pass the vault reports going for as long again.
+#: A pass still going past that has lost track of itself, and holding the
+#: account's queue for it helps nobody. Stated on its own rather than derived
+#: from any of those ceilings, so tuning how long a job is read for does not
+#: silently move how long a run waits.
+MAX_PASS_WAIT: Final[timedelta] = timedelta(hours=30)
 
 #: The outcomes that mean a rung is still to be answered.
 _IN_FLIGHT: Final[tuple[str, ...]] = (

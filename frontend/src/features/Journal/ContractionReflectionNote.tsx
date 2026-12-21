@@ -229,6 +229,9 @@ function DismissAction({ onPress }: { onPress: () => void }): React.JSX.Element 
  * still offers the door; a refused start reports itself through the notice.
  *
  * Only a live offer is declined server-side; otherwise "Not now" stays local.
+ * A "Not now" tapped before the card's own read lands is held on that read and
+ * sent once it lands, if the offer it shows is still live (#4049) -- the tap
+ * removes this card, so the decline cannot wait here.
  */
 function ReturnOfferReflection({
   contraction,
@@ -236,8 +239,8 @@ function ReturnOfferReflection({
   onNotice,
   onDismiss,
 }: ReturnOfferReflectionProps): React.JSX.Element {
-  const { offerVisible, arc, weeks, start, dismissOffer } = useMettaReturn();
-  const answer = useAcceptance(start, offerVisible ? dismissOffer : null, onDismiss, onNotice);
+  const { offerDeclinable, arc, weeks, start, dismissOffer } = useMettaReturn();
+  const answer = useAcceptance(start, offerDeclinable ? dismissOffer : null, onDismiss, onNotice);
 
   if (arc !== null || answer.started) {
     return <UnderwayReflection notice={notice} onDismiss={onDismiss} />;

@@ -71,6 +71,7 @@ import {
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
+  uploadBundleSchema,
   voiceDraftListSchema,
   voiceReadinessSchema,
   wheelBalanceSchema,
@@ -161,6 +162,7 @@ import {
   type AgentActivityT,
   type VaultActivationT,
   type DocumentImportT,
+  type UploadBundleT,
   type WheelBalanceT,
   adminCapabilitiesSchema,
   feedbackIssueDraftSchema,
@@ -323,9 +325,12 @@ export type { TranscribePageT } from './schemas';
 
 /** Document-import outcome, re-exported for callers of `corpus.importDocument`. */
 export type {
+  VaultBundleMemberStatusT,
   CorpusImportStatusT,
   DocumentImportT,
   ImportDestinationT,
+  UploadBundleMemberT,
+  UploadBundleT,
   VaultUploadStatusT,
 } from './schemas';
 
@@ -681,11 +686,32 @@ export function setLlmApiKeyReset(reset: (() => void) | null) {
  * no-op when no provider has registered a reset.
  */
 export function resetLlmApiKey(): void {
+  forgetVaultKeyVendors();
+  llmApiKeyReset?.();
+}
+
+/**
+ * Forget the vault's last vendor answer, and any read still in flight, so the
+ * next save asks the vault it now has (#3484). Called on session teardown and
+ * whenever the account's vault binding changes -- a disconnect, a replacement,
+ * a managed activation -- because the old vault's answer says nothing about
+ * where the key should go now: after a disconnect it would keep sending a key
+ * nobody writes with.
+ */
+function forgetVaultKeyVendors(): void {
   vaultKeyVendors = null;
   vaultKeyVendorsAt = 0;
   vaultKeyRead = null;
   vaultKeyEpoch += 1;
-  llmApiKeyReset?.();
+}
+
+/**
+ * Send a request that changes the account's vault binding, forgetting the
+ * vendor answer once it settles -- also when its answer was lost, because the
+ * server may have changed the binding all the same.
+ */
+function changingVaultBinding<T>(send: Promise<T>): Promise<T> {
+  return send.finally(forgetVaultKeyVendors);
 }
 
 /**
@@ -2616,6 +2642,14 @@ export interface ImportDocumentSource {
   relativePath: string;
 }
 
+/**
+ * What a loose file asks when its name already holds a different document
+ * (#3869, #3992): `ask` stores nothing and is answered `name_conflict`,
+ * `replace` replaces that document, and `keep_both` keeps this one beside it
+ * under the first free sibling name, answered in `stored_as`.
+ */
+export type ImportOnConflict = 'ask' | 'replace' | 'keep_both';
+
 /** One document handed over: its own name, its bytes, and its tier. */
 export interface ImportDocumentInput {
   /** The document's own name; its extension selects how it is read. */
@@ -2627,6 +2661,12 @@ export interface ImportDocumentInput {
   /** Set for a document from a folder import, so same-named notes stay distinct. */
   source?: ImportDocumentSource;
   /**
+   * A loose file only: what to do when its name holds a different document
+   * (#3992). Absent means replace, as before; never sent beside `source`, which
+   * the server refuses.
+   */
+  onConflict?: ImportOnConflict;
+  /**
    * The bulk run this document belongs to (#3770): one opaque id per run, so the
    * server can let the run's documents share one vault handshake. Decides
    * nothing about the document.
@@ -2637,6 +2677,27 @@ export interface ImportDocumentInput {
    * queue outlives the screen, so the account that started it ending is the one
    * thing that must take back a request already on its way.
    */
+  signal?: AbortSignal;
+}
+
+/**
+ * One bundle of a folder's small documents (#3993): a ZIP holding exactly the
+ * declared members, every one of them from the same folder import, at one tier,
+ * in one upload run. Never carries a conflict choice: a folder document's
+ * identity is its path, so a re-import updates in place.
+ */
+export interface ImportBundleInput {
+  /** The ZIP's bytes, base64-encoded -- never logged, never persisted. */
+  contentBase64: string;
+  /** The privacy tier the uploader chose for every member. */
+  classification: JournalClassification;
+  /** The folder import's stable name, shared by every member. */
+  namespace: string;
+  /** The ZIP's entries in order, each spelled as its lone upload's relative path. */
+  members: readonly string[];
+  /** The upload run the bundle belongs to; a bundle is always part of one. */
+  runId: string;
+  /** Aborts the request mid-flight; signing out only (#3772). */
   signal?: AbortSignal;
 }
 
@@ -2695,7 +2756,15 @@ export const corpus = {
    * error message or a log line.
    */
   async importDocument(
-    { filename, contentBase64, classification, source, runId, signal }: ImportDocumentInput,
+    {
+      filename,
+      contentBase64,
+      classification,
+      source,
+      onConflict,
+      runId,
+      signal,
+    }: ImportDocumentInput,
     token?: string,
   ): Promise<DocumentImportT> {
     const scope = captureAuthScope();
@@ -2717,6 +2786,7 @@ export const corpus = {
           content_base64: contentBase64,
           classification,
           ...importSourceFields(source),
+          ...(onConflict === undefined ? {} : { on_conflict: onConflict }),
           ...(runId === undefined ? {} : { upload_run: runId }),
         },
         headers,
@@ -2724,6 +2794,40 @@ export const corpus = {
         timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
         ...(signal === undefined ? {} : { signal }),
         schema: documentImportSchema as unknown as z.ZodType<DocumentImportT>,
+      });
+    } catch (err: unknown) {
+      throw toDocumentUploadError(err);
+    }
+  },
+
+  /**
+   * Hand one ZIP of a folder's small documents to this account's vault, member
+   * by member (``POST /corpus/import/bundle``, #3884, #3993).
+   *
+   * Answered like {@link corpus.importDocument}: a 202 whose bundle-level
+   * status and per-member rows the caller renders, or a thrown
+   * {@link DocumentUploadError} when the request produced no outcome. A bundle
+   * is always part of an upload run, so it drives no pass and never carries
+   * the key. PRIVACY: the bytes and paths never enter an error message or log.
+   */
+  async importBundle(
+    { contentBase64, classification, namespace, members, runId, signal }: ImportBundleInput,
+    token?: string,
+  ): Promise<UploadBundleT> {
+    try {
+      return await request<UploadBundleT>('/corpus/import/bundle', {
+        method: 'POST',
+        body: {
+          content_base64: contentBase64,
+          classification,
+          source_namespace: namespace,
+          upload_run: runId,
+          members: [...members],
+        },
+        token,
+        timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
+        ...(signal === undefined ? {} : { signal }),
+        schema: uploadBundleSchema as unknown as z.ZodType<UploadBundleT>,
       });
     } catch (err: unknown) {
       throw toDocumentUploadError(err);
@@ -3237,12 +3341,11 @@ export const voiceDrafts = {
 
 /** Read the deployment's allowance policy and this account's wallet state. */
 export const botmasonUsage = {
-  async get(token?: string): Promise<BotmasonUsageT> {
-    const usage = await request<BotmasonUsageT>('/user/usage', {
+  get(token?: string): Promise<BotmasonUsageT> {
+    return request<BotmasonUsageT>('/user/usage', {
       token,
       schema: botmasonUsageSchema as unknown as z.ZodType<BotmasonUsageT>,
     });
-    return usage;
   },
 };
 
@@ -5239,13 +5342,15 @@ export const vault = {
    * told about rather than one the client quietly sends a second time.
    */
   connect(payload: VaultConnectionPayload, token?: string): Promise<VaultConnection> {
-    return request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
-      method: 'PUT',
-      body: payload,
-      token,
-      schema: vaultConnectionSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
+        method: 'PUT',
+        body: payload,
+        token,
+        schema: vaultConnectionSchema,
+        retry: false,
+      }),
+    );
   },
   /**
    * Ask this account's own vault, once, whether it answers right now (#3406).
@@ -5345,7 +5450,9 @@ export const vault = {
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */
   disconnect(token?: string): Promise<void> {
-    return request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token });
+    return changingVaultBinding(
+      request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token }),
+    );
   },
   /**
    * Every agent this account approved for its vault and has not stopped,
@@ -5462,34 +5569,43 @@ export type VaultActivation = VaultActivationT;
 
 const activationSchema = vaultActivationResponseSchema as unknown as z.ZodType<VaultActivation>;
 
-/** Explicit, resumable provider-managed Creek allocation operations. */
+/**
+ * Explicit, resumable provider-managed Creek allocation operations. Each step
+ * may bind a managed vault, so each forgets the vendor answer (#3484).
+ */
 export const vaultActivation = {
   status(token?: string): Promise<VaultActivation> {
     return request<VaultActivation>('/vault/activation', { token, schema: activationSchema });
   },
   activate(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   retry(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/retry', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/retry', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   recover(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/recover', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/recover', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
 };
 

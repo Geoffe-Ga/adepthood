@@ -50,8 +50,6 @@ from schemas.corpus import CONSENT_RATE_LIMIT
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
-    close_vault_pipeline_tasks,
-    wait_for_vault_pipeline_tasks,
 )
 from services.creek_vault_pipeline_scope import (
     STAGES_BY_TRIGGER,
@@ -60,7 +58,7 @@ from services.creek_vault_pipeline_scope import (
     due_stages,
     strongest_trigger,
 )
-from tests.support.tick_vault import recover_on_ticks
+from tests.support.tick_vault import held_by_bobs_worker, recover_on_ticks, settle_served_vault
 from tests.test_corpus_import_complete import _signup
 from tests.test_seed_run_vs_whole_corpus_pass import _receipt
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
@@ -145,7 +143,6 @@ def vault() -> Iterator[_PipelineVaultDouble]:
 async def _settle() -> AsyncIterator[None]:
     """Never leave a continuation alive past its test, nor an override behind."""
     yield
-    await close_vault_pipeline_tasks()
     app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
@@ -175,6 +172,10 @@ def _run(
         fragments_touched=0,
         fragments_lost=0,
     )
+
+
+async def _never_stepped(*_args: object) -> None:
+    """The request ended between committing its row and stepping it."""
 
 
 async def _seed(session: AsyncSession, *runs: VaultPipelineRun) -> None:
@@ -215,7 +216,7 @@ async def test_pressing_classify_runs_classification_and_nothing_after_it(
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert resp.json() == {"stage": "classify", "state": "started"}
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("classify", "completed")]
     assert len(await _rows(db_session, user_id)) == 1
     assert vault.classification_calls == 1
@@ -234,7 +235,7 @@ async def test_pressing_a_linker_runs_that_linker_alone(
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert resp.json() == {"stage": "embeddings", "state": "started"}
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
     assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
     assert vault.classification_calls == 0
@@ -250,9 +251,7 @@ async def test_a_pressed_linker_reads_as_queued_before_it_is_sent(
     """The row is committed before the 202, so the dashboard's next read shows it going."""
     headers, user_id = await _signup(async_client, "stage-now-queued")
     await _seed(db_session, _run(user_id, VaultPipelineStage.CLASSIFY))
-    monkeypatch.setattr(
-        "services.creek_vault_pipeline_single._schedule_continuation", lambda _continuation: True
-    )
+    monkeypatch.setattr("services.creek_vault_pipeline_single.take_first_step", _never_stepped)
 
     resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
@@ -277,7 +276,7 @@ async def test_pressing_a_cluster_stage_after_embeddings_runs_it_alone(
     resp = await async_client.post(_path(VaultPipelineStage.EDDIES), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("eddies", "completed")]
     assert vault.link_stages == [VaultLinkStage.EDDIES]
 
@@ -433,7 +432,6 @@ async def test_a_queued_linker_leaves_a_joined_writes_classification_intent_alon
     resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-    await wait_for_vault_pipeline_tasks()
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
     intents = await db_session.execute(
         select(col(VaultPipelineFollowUp.trigger)).where(
@@ -442,6 +440,7 @@ async def test_a_queued_linker_leaves_a_joined_writes_classification_intent_alon
     )
     assert intents.scalars().all() == [VaultPipelineTrigger.DOCUMENT_IMPORT.value]
     assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
+    assert vault.classification_calls == 0
 
 
 @pytest.mark.asyncio
@@ -455,10 +454,7 @@ async def test_a_queued_stage_resumed_after_a_restart_runs_alone_too(
     headers, user_id = await _signup(async_client, "stage-now-restart")
     await _seed(db_session, _run(user_id, VaultPipelineStage.CLASSIFY))
     with monkeypatch.context() as died:
-        died.setattr(
-            "services.creek_vault_pipeline_single._schedule_continuation",
-            lambda _continuation: True,
-        )
+        died.setattr("services.creek_vault_pipeline_single.take_first_step", _never_stepped)
         resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=headers)
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "queued")]
@@ -486,14 +482,16 @@ async def test_another_accounts_stage_going_blocks_nobody_else(
     await _seed(
         db_session,
         _run(alice_id, VaultPipelineStage.CLASSIFY),
-        _run(bob_id, VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.ATTEMPTED),
+        held_by_bobs_worker(
+            _run(bob_id, VaultPipelineStage.EMBEDDINGS, VaultPipelineOutcome.ATTEMPTED)
+        ),
     )
 
     resp = await async_client.post(_path(VaultPipelineStage.EMBEDDINGS), headers=alice)
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert resp.json()["state"] == "started"
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert _stage_scope_rows(await _rows(db_session, alice_id)) == [("embeddings", "completed")]
     assert [(row.stage, row.outcome) for row in await _rows(db_session, bob_id)] == [
         ("embeddings", "attempted")
@@ -598,11 +596,11 @@ async def test_stage_presses_are_rate_limited_per_account(async_client: AsyncCli
     for _ in range(_PRESSES_PER_MINUTE):
         resp = await async_client.post(path, headers=headers)
         assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
-        await wait_for_vault_pipeline_tasks()
+        await settle_served_vault()
 
     refused = await async_client.post(path, headers=headers)
     others = await async_client.post(path, headers=other)
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
     assert refused.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert others.status_code == HTTPStatus.ACCEPTED

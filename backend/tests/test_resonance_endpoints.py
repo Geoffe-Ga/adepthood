@@ -15,7 +15,12 @@ from sqlmodel import col
 
 from domain.care import CARE_MESSAGE, CARE_TITLE
 from domain.frequencies import Frequency
-from domain.resonance import NO_NOTES_MESSAGES, DropReason, NoNotesReason
+from domain.resonance import (
+    CARE_READING_INSTRUCTION,
+    NO_NOTES_MESSAGES,
+    DropReason,
+    NoNotesReason,
+)
 from models.completion_suggestion import CompletionSuggestion
 from models.corpus_fragment import CorpusSource
 from models.corpus_invitation_state import CorpusInvitationState
@@ -518,6 +523,65 @@ async def test_distress_entry_returns_care_alongside_reflection(
     _assert_care_routes_to_human_and_professional(body["care"])
     # Care accompanies the reflection — it is additive, not a replacement.
     assert len(body["marginalia"]) == 1
+
+
+def _recording_llm(monkeypatch: pytest.MonkeyPatch, *notes: dict[str, str]) -> list[str]:
+    """Patch the LLM seam like :func:`_fake_llm`, returning the system prompts it saw."""
+    payload = json.dumps({"notes": list(notes)})
+    system_prompts: list[str] = []
+
+    async def _complete(
+        prompt: str, history: object, *, system_prompt: str, api_key: object
+    ) -> LLMResponse:
+        del prompt, history, api_key
+        system_prompts.append(system_prompt)
+        return LLMResponse(
+            text=payload,
+            provider="stub",
+            model=STUB_MODEL_NAME,
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+
+    monkeypatch.setattr(marginalia_service, "generate_response", _complete)
+    return system_prompts
+
+
+@pytest.mark.asyncio
+async def test_distress_entry_is_read_with_the_care_reading_instruction(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flagged entry's reflection is asked for with the careful-reading instruction."""
+    system_prompts = _recording_llm(
+        monkeypatch, {"kind": "theme", "quote": "I keep thinking", "note": "You kept writing."}
+    )
+    headers = await _signup(async_client, "flagged_careful")
+    entry_id = await _create_entry(async_client, headers, body=_DISTRESS_BODY)
+
+    resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["care"] is not None
+    assert system_prompts
+    assert all(CARE_READING_INSTRUCTION in prompt for prompt in system_prompts)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_entry_is_read_without_the_care_reading_instruction(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unflagged entry's prompt is unchanged: no careful-reading instruction."""
+    system_prompts = _recording_llm(
+        monkeypatch, {"kind": "theme", "quote": "I walked by the river", "note": "Water."}
+    )
+    headers = await _signup(async_client, "calm_prompt")
+    entry_id = await _create_entry(async_client, headers)
+
+    resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert system_prompts
+    assert all(CARE_READING_INSTRUCTION not in prompt for prompt in system_prompts)
 
 
 @pytest.mark.asyncio

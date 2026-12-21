@@ -158,6 +158,39 @@ it('rejects a held first A read after A to B to A without an intermediate render
   expect(mockSave).not.toHaveBeenCalledWith({ userId: 1, episode: 'obsolete-A' }, true);
 });
 
+it('holds a decline tapped before the first read lands and sends it once (#4049)', async () => {
+  const first = deferred<MettaReturnState>();
+  mockState.mockReturnValueOnce(first.promise);
+  const { result } = renderHook(() => useMettaReturn());
+  await waitFor(() => expect(mockState).toHaveBeenCalledTimes(1));
+  expect(result.current.offerDeclinable).toBe(true);
+  await act(async () => {
+    await result.current.dismissOffer();
+    await result.current.dismissOffer();
+  });
+  expect(mockDismiss).not.toHaveBeenCalled();
+  await act(async () => first.resolve(state()));
+  await waitFor(() => expect(mockDismiss).toHaveBeenCalledTimes(1));
+  expect(mockDismiss).toHaveBeenCalledWith(
+    { expected_offer_episode: 'opaque-episode-A' },
+    'account-1',
+  );
+  expect(result.current.offerVisible).toBe(false);
+  expect(result.current.offerDeclinable).toBe(false);
+});
+
+it('publishes an already-declined first read untouched when a decline was held', async () => {
+  const first = deferred<MettaReturnState>();
+  mockState.mockReturnValueOnce(first.promise);
+  const { result } = renderHook(() => useMettaReturn());
+  await waitFor(() => expect(mockState).toHaveBeenCalledTimes(1));
+  await act(async () => result.current.dismissOffer());
+  await act(async () => first.resolve({ ...state(), arc: ARC }));
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  expect(result.current.arc).toEqual(ARC);
+  expect(mockDismiss).not.toHaveBeenCalled();
+});
+
 it('waits for a matching committed credential after the namespace changes', async () => {
   mockOwner = 2;
   const { result, rerender } = renderHook(() => useMettaReturn());

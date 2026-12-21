@@ -833,6 +833,9 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.auth.request_password_reset": ("3 per 1 hour",),
     "routers.auth.signup": ("3 per 1 minute",),
     "routers.botmason.add_balance": ("5 per 1 minute",),
+    # Each vendor read dials the caller's vault handshake, so it is budgeted per
+    # account, above the upload pace that asks it once per document (#3484).
+    "routers.botmason.get_vault_key_vendors": ("30 per 1 minute",),
     "routers.corpus.import_corpus_document": ("20 per 1 minute",),
     # A folder's bundle shares the lone upload's budget, keyed per account (#3884).
     "routers.corpus.import_corpus_bundle": ("20 per 1 minute",),

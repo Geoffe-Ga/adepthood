@@ -31,6 +31,7 @@ import { BottomFade } from '@/components/layout/BottomFade';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import type { RootStackParamList } from '@/navigation/RootStack';
+import { useScreenEnabled } from '@/navigation/useScreenFlags';
 import { MS_PER_DAY } from '@/utils/dateUtils';
 
 const SEARCH_MIN_LENGTH = 3;
@@ -305,19 +306,23 @@ function ShelfTopMatter({
   resultCount,
 }: TopMatterProps): React.JSX.Element {
   const door = notificationsDoor(useNotificationCount());
+  // The Prompts door closes with the Prompts screen (#4017).
+  const promptsShown = useScreenEnabled('enable_prompts');
   return (
     <View>
       {notices}
       <JournalShowcase />
       <StatTileRow />
       <View style={styles.actionRow}>
-        <Button
-          label={door.label}
-          variant="tertiary"
-          onPress={nav.openNotifications}
-          accessibilityLabel={door.accessibilityLabel}
-          testID="journal-notifications-open"
-        />
+        {promptsShown ? (
+          <Button
+            label={door.label}
+            variant="tertiary"
+            onPress={nav.openNotifications}
+            accessibilityLabel={door.accessibilityLabel}
+            testID="journal-notifications-open"
+          />
+        ) : null}
         <Button label="New entry" onPress={nav.newEntry} testID="journal-new-entry" />
       </View>
       <View style={styles.searchRow}>

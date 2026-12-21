@@ -34,8 +34,14 @@
  * arrived, and it can go again: the same file updates in place.
  *
  * `name_conflict` is the vault declining to replace a different document that
- * holds the same name (#3869): nothing was stored. Only an upload that asked
- * not to replace is answered so, and this run does not ask yet (#3992).
+ * holds the same name (#3869): nothing was stored. Every loose file is sent
+ * asking (#3992), so this is a question for the writer rather than a failure:
+ * the row waits on "Keep both" or "Replace it", and the `answer` action sends
+ * it again with their choice. Never retried, and counted on its own.
+ *
+ * `staged` is a busy vault keeping the document to file once it is free
+ * (#4006). Nobody can say it landed yet, so it counts as unconfirmed; and it is
+ * never sent again, because the vault already holds it and files it in order.
  */
 export type VaultSeedStatus =
   | 'ingested'
@@ -45,7 +51,8 @@ export type VaultSeedStatus =
   | 'vault_busy'
   | 'unsupported_source'
   | 'vault_unresponsive'
-  | 'name_conflict';
+  | 'name_conflict'
+  | 'staged';
 
 /**
  * The outcomes answered when no vault took the document.
@@ -183,6 +190,11 @@ export interface SeedItem {
   id: string;
   name: string;
   status: SeedItemStatus;
+  /**
+   * The sibling name a "Keep both" answer landed under (`notes (2).md`, #3992),
+   * set only while the outcome that named it stands.
+   */
+  storedAs?: string;
 }
 
 /**
@@ -217,9 +229,9 @@ export interface SeedEntry {
 /**
  * How many of each kind of outcome a run currently holds (#3771).
  *
- * `landed + failed + remaining + skipped + stopped === total`; `unconfirmed`
- * is the part of `failed` nobody could confirm either way, never a bucket of
- * its own.
+ * `landed + failed + remaining + skipped + stopped + awaitingAnswer === total`;
+ * `unconfirmed` is the part of `failed` nobody could confirm either way, never
+ * a bucket of its own.
  */
 export interface SeedRunTally {
   total: number;
@@ -233,6 +245,11 @@ export interface SeedRunTally {
   skipped: number;
   /** Never sent because the person stopped the run before its turn. */
   stopped: number;
+  /**
+   * Waiting on the writer: a name already taken by a different document, kept
+   * apart from failed and skipped because nothing went wrong (#3992).
+   */
+  awaitingAnswer: number;
   /** Of `failed`, those that may have been kept: nobody could confirm (#3239). */
   unconfirmed: number;
 }
@@ -255,6 +272,7 @@ const UNCONFIRMED_STATUSES: readonly SeedItemStatus[] = [
   'degraded',
   'unconfirmed',
   'vault_unresponsive',
+  'staged',
 ];
 
 /**
@@ -333,24 +351,42 @@ export const EMPTY_SEED_RUN: SeedRunState = {
  *
  *  - `add`    — append a pick's documents, each with its starting status, and,
  *               with `group`, count them under that batch as well (#3882).
- *  - `start`  — mark a `queued` document in flight.
+ *  - `start`  — mark a `queued` document in flight; with `ids`, every
+ *               document of one bundle at once (#3993).
  *  - `settle` — record a document's terminal outcome.
+ *  - `settle_many` — record each document of one bundle at its own outcome,
+ *               in one step (#3993).
+ *  - `defer`  — put documents still in flight back in line: a bundle's member
+ *               the vault did not reach, or one that goes again on its own
+ *               (#3993). Nothing of it was kept, and it is not a failure.
  *  - `wait`   — hold a queued or in-flight document for a moment (#3556), for
  *               the pace or, with `cause: 'vault'`, for a busy vault (#3770),
- *               or with `cause: 'catching_up'`, for a slow one (#3852).
+ *               or with `cause: 'catching_up'`, for a slow one (#3852); with
+ *               `ids`, every document of one bundle at once (#3993).
  *  - `cancel` — stop the run: everything still queued or waiting settles as never
  *               sent; with `ids`, only those documents (one batch, #3772).
  *  - `requeue` — queue settled documents again, only those a retry may send.
+ *  - `answer` — queue again the documents waiting on an answer to a taken
+ *               name (#3992), once the writer has given one.
  *  - `clear`  — empty the run (the person starting over).
  */
 export type SeedRunAction =
   | { type: 'add'; entries: readonly SeedEntry[]; group?: string }
-  | { type: 'start'; id: string }
-  | { type: 'wait'; id: string; cause?: SeedWaitCause }
+  | { type: 'start'; id: string; ids?: readonly string[] }
+  | { type: 'wait'; id: string; cause?: SeedWaitCause; ids?: readonly string[] }
   | { type: 'requeue'; ids: readonly string[] }
-  | { type: 'settle'; id: string; status: SettledSeedStatus }
+  | { type: 'answer'; ids: readonly string[] }
+  | { type: 'settle'; id: string; status: SettledSeedStatus; storedAs?: string }
+  | { type: 'settle_many'; outcomes: readonly SeedOutcome[] }
+  | { type: 'defer'; ids: readonly string[] }
   | { type: 'cancel'; ids?: readonly string[] }
   | { type: 'clear' };
+
+/** One document's settled outcome, as a bundle's answer names it (#3993). */
+export interface SeedOutcome {
+  id: string;
+  status: SettledSeedStatus;
+}
 
 /** The statuses of a document the run still holds: not yet settled. */
 const UNSETTLED_STATUSES: readonly SeedItemStatus[] = [
@@ -494,18 +530,34 @@ function applyAdd(
   return commit(state, draft, order);
 }
 
-/** `start`: only a `queued` or held document may go in flight. */
-function applyStart(state: SeedRunState, id: string): SeedRunState {
-  const item = state.items[id];
-  if (!item || (item.status !== 'queued' && !isHeld(item.status))) return state;
-  return withStatus(state, item, 'uploading');
+/** Whether a document may go in flight: it is `queued`, or held between attempts. */
+function canStart(item: SeedItem | undefined): item is SeedItem {
+  return item !== undefined && (item.status === 'queued' || isHeld(item.status));
+}
+
+/** `start`: only a `queued` or held document may go in flight; each of `ids` when named. */
+function applyStart(state: SeedRunState, ids: readonly string[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (canStart(item)) setStatus(draft, item, 'uploading');
+  }
+  return commit(state, draft);
 }
 
 /** `wait`: a document not yet settled is held for a moment, for the pace or the vault. */
-function applyWait(state: SeedRunState, id: string, cause: SeedWaitCause): SeedRunState {
-  const item = state.items[id];
-  if (!item || isSettled(item.status)) return state;
-  return withStatus(state, item, HELD_STATUS_BY_CAUSE[cause]);
+function applyWait(
+  state: SeedRunState,
+  ids: readonly string[],
+  cause: SeedWaitCause | undefined,
+): SeedRunState {
+  const draft = draftOf(state);
+  const held = HELD_STATUS_BY_CAUSE[cause ?? 'pace'];
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (item && !isSettled(item.status)) setStatus(draft, item, held);
+  }
+  return commit(state, draft);
 }
 
 /** `requeue`: settled documents a retry may send go back in line; nothing else moves. */
@@ -518,11 +570,61 @@ function applyRequeue(state: SeedRunState, ids: readonly string[]): SeedRunState
   return commit(state, draft);
 }
 
-/** `settle`: record the terminal outcome of a document the run still holds. */
-function applySettle(state: SeedRunState, id: string, status: SettledSeedStatus): SeedRunState {
+/** The status a document waits on the writer at (#3992). */
+const AWAITING_ANSWER: SeedItemStatus = 'name_conflict';
+
+/** Whether a document waits on the writer's answer to a taken name (#3992). */
+export function isAwaitingAnswerSeedStatus(status: SeedItemStatus): boolean {
+  return status === AWAITING_ANSWER;
+}
+
+/** `answer`: documents waiting on the writer go back in line; nothing else moves. */
+function applyAnswer(state: SeedRunState, ids: readonly string[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (item && isAwaitingAnswerSeedStatus(item.status)) setStatus(draft, item, 'queued');
+  }
+  return commit(state, draft);
+}
+
+/**
+ * `settle`: record the terminal outcome of a document the run still holds, and
+ * the name it was kept under when the outcome named one; an earlier name goes.
+ */
+function applySettle(
+  state: SeedRunState,
+  id: string,
+  status: SettledSeedStatus,
+  storedAs: string | undefined,
+): SeedRunState {
   const item = state.items[id];
   if (!item) return state;
-  return withStatus(state, item, status);
+  const settled: SeedItem = { id: item.id, name: item.name, status: item.status };
+  if (storedAs !== undefined) settled.storedAs = storedAs;
+  return withStatus(state, settled, status);
+}
+
+/** `settle_many`: each named document the run holds settles at its own outcome (#3993). */
+function applySettleMany(state: SeedRunState, outcomes: readonly SeedOutcome[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const { id, status } of outcomes) {
+    const item = draft.items[id];
+    if (item) setStatus(draft, { id: item.id, name: item.name, status: item.status }, status);
+  }
+  return commit(state, draft);
+}
+
+/** `defer`: documents still in flight or held go back in line; settled ones stay (#3993). */
+function applyDefer(state: SeedRunState, ids: readonly string[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const id of ids) {
+    const item = draft.items[id];
+    if (item && (item.status === 'uploading' || isHeld(item.status))) {
+      setStatus(draft, item, 'queued');
+    }
+  }
+  return commit(state, draft);
 }
 
 /**
@@ -546,26 +648,32 @@ function applyCancel(state: SeedRunState, ids: readonly string[]): SeedRunState 
   return commit(state, draft);
 }
 
+/** Each action's transition, keyed by its type. */
+type SeedRunHandlers = {
+  [K in SeedRunAction['type']]: (
+    _state: SeedRunState,
+    _action: Extract<SeedRunAction, { type: K }>,
+  ) => SeedRunState;
+};
+
+const HANDLERS: SeedRunHandlers = {
+  add: (state, action) => applyAdd(state, action.entries, action.group),
+  start: (state, action) => applyStart(state, action.ids ?? [action.id]),
+  wait: (state, action) => applyWait(state, action.ids ?? [action.id], action.cause),
+  requeue: (state, action) => applyRequeue(state, action.ids),
+  answer: (state, action) => applyAnswer(state, action.ids),
+  settle: (state, action) => applySettle(state, action.id, action.status, action.storedAs),
+  settle_many: (state, action) => applySettleMany(state, action.outcomes),
+  defer: (state, action) => applyDefer(state, action.ids),
+  cancel: (state, action) => applyCancel(state, action.ids ?? state.order),
+  clear: () => EMPTY_SEED_RUN,
+};
+
 /** Advance a run by one action. */
 export function seedRunReducer(state: SeedRunState, action: SeedRunAction): SeedRunState {
-  switch (action.type) {
-    case 'add':
-      return applyAdd(state, action.entries, action.group);
-    case 'start':
-      return applyStart(state, action.id);
-    case 'wait':
-      return applyWait(state, action.id, action.cause ?? 'pace');
-    case 'requeue':
-      return applyRequeue(state, action.ids);
-    case 'settle':
-      return applySettle(state, action.id, action.status);
-    case 'cancel':
-      return applyCancel(state, action.ids ?? state.order);
-    case 'clear':
-      return EMPTY_SEED_RUN;
-    default:
-      return state;
-  }
+  const handle = HANDLERS[action.type] as
+    ((_state: SeedRunState, _action: SeedRunAction) => SeedRunState) | undefined;
+  return handle === undefined ? state : handle(state, action);
 }
 
 /** Whether any document is in flight or about to be — the sequential gate. */
@@ -591,7 +699,7 @@ export function selectNextQueued(state: SeedRunState): SeedItem | null {
 }
 
 /** The bucket one status is counted in; `unconfirmed` is counted again apart. */
-type TallyBucket = 'landed' | 'failed' | 'remaining' | 'skipped' | 'stopped';
+type TallyBucket = 'landed' | 'failed' | 'remaining' | 'skipped' | 'stopped' | 'awaitingAnswer';
 
 /**
  * Which of the five counts a status belongs to. A cancelled document is
@@ -602,12 +710,22 @@ function bucketOf(status: SeedItemStatus): TallyBucket {
   if (LANDED_STATUSES.includes(status)) return 'landed';
   if (SKIPPED_STATUSES.includes(status)) return 'skipped';
   if (status === 'cancelled') return 'stopped';
+  if (isAwaitingAnswerSeedStatus(status)) return 'awaitingAnswer';
   return isSettled(status) ? 'failed' : 'remaining';
 }
 
 /** A tally of nothing. */
 function emptyTally(): SeedRunTally {
-  return { total: 0, landed: 0, failed: 0, remaining: 0, skipped: 0, stopped: 0, unconfirmed: 0 };
+  return {
+    total: 0,
+    landed: 0,
+    failed: 0,
+    remaining: 0,
+    skipped: 0,
+    stopped: 0,
+    awaitingAnswer: 0,
+    unconfirmed: 0,
+  };
 }
 
 /**

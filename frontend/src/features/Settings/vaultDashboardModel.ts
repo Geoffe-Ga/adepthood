@@ -36,6 +36,25 @@ export function shortDay(instant: string, timeZone: string): string {
   );
 }
 
+/** One calendar day, in milliseconds: the step between two UTC midnights. */
+const DAY_MS = 86_400_000;
+
+/** A ``YYYY-MM-DD`` day key as the UTC midnight that begins it. */
+function dayStart(dayKey: string): number {
+  return Date.parse(`${dayKey}T00:00:00Z`);
+}
+
+/**
+ * How many calendar days before ``now`` a pass ran, both read in
+ * ``timeZone``: 0 today, 1 yesterday, though fewer than 24 hours may have
+ * passed. Negative when the clock puts the pass ahead of now.
+ */
+export function passDaysAgo(instant: string, now: Date, timeZone: string): number {
+  return Math.round(
+    (dayStart(dayKeyInTZ(now, timeZone)) - dayStart(dayKeyInTZ(instant, timeZone))) / DAY_MS,
+  );
+}
+
 /**
  * Receipts grouped the way they came in, newest group first: every document of
  * one folder import together (its opaque ``batch``), and single files gathered
@@ -83,6 +102,19 @@ const RETIRED_STAGES: ReadonlySet<string> = new Set(['temporal']);
 const RETIRED_JOB_METHODS: ReadonlySet<string> = new Set(['rules', 'temporal']);
 /** The published reason a pass failed because no model could run it. */
 const NO_MODEL_CODE = 'inference_unavailable';
+/**
+ * The stages that link by meaning. None spends the owner's key (#3813), so one
+ * no model could run is something the Corpus cannot do yet, not a wait for AI.
+ */
+const LINKING_STAGES: ReadonlySet<string> = new Set(['embeddings', 'eddies', 'threads']);
+/** The clustering stages, which read what Linked by meaning makes. */
+const EMBEDDING_READERS: ReadonlySet<string> = new Set(['eddies', 'threads']);
+/** A clustering row's states that stand as they are whatever Linked by meaning says. */
+const HELD_ON_THEIR_OWN: ReadonlySet<PassState> = new Set<PassState>([
+  'done',
+  'running',
+  'cannotYet',
+]);
 
 const RUN_STATES: Readonly<Record<string, PassState>> = {
   completed: 'done',
@@ -112,8 +144,25 @@ function jobStage(job: VaultJob): string {
 
 /** Where a recorded pass stands: a failure for want of a model is its own state. */
 function runState(run: StageRun): PassState {
-  if (run.outcome === 'failed' && run.failure_code === NO_MODEL_CODE) return 'waitingForAi';
+  if (run.outcome === 'failed' && run.failure_code === NO_MODEL_CODE) {
+    return LINKING_STAGES.has(run.stage) ? 'cannotYet' : 'waitingForAi';
+  }
   return RUN_STATES[run.outcome] ?? 'unconfirmed';
+}
+
+/**
+ * The rows with eddies and threads held behind a Linked by meaning the Corpus
+ * cannot do yet (#3813): short of done, they wait on it, not on the owner, and
+ * say so rather than "may have finished" or "didn't finish".
+ */
+function heldBehindLinks(rows: PassSummary[]): PassSummary[] {
+  const links = rows.find((row) => row.stage === 'embeddings');
+  if (links?.state !== 'cannotYet') return rows;
+  return rows.map((row) =>
+    EMBEDDING_READERS.has(row.stage) && !HELD_ON_THEIR_OWN.has(row.state)
+      ? { ...row, state: 'waitingOnLinks' }
+      : row,
+  );
 }
 
 function stageRank(stage: string): number {
@@ -194,7 +243,7 @@ export function passTableRows(
     const row = recorded.get(stage) ?? { stage, state: 'unrun', emitted: 0, failureCode: null };
     return stage === 'classify' && praxis !== null ? [row, praxis] : [row];
   });
-  return [...ladder, ...passes.filter((pass) => !isLadderStage(pass.stage))];
+  return heldBehindLinks([...ladder, ...passes.filter((pass) => !isLadderStage(pass.stage))]);
 }
 
 /**
@@ -227,7 +276,7 @@ export function stageTotalsNeedFixing(totals: StageTotals | null | undefined): b
  */
 export function canTryToFix(answer: VaultPipeline): boolean {
   if (answer.vault_status === 'not_connected' || isPipelineBusy(answer)) return false;
-  const passes = passSummary(answer.stage_runs, answer.vault?.jobs ?? []);
+  const passes = passTableRows(passSummary(answer.stage_runs, answer.vault?.jobs ?? []));
   return passesNeedFixing(passes) || stageTotalsNeedFixing(answer.vault?.stage_totals);
 }
 

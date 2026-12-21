@@ -383,14 +383,13 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _encrypted(SinkId.VAULT_CLASSIFICATION_KEY, NO_TIERS),
     # An operator's note to the writer on a request to read their vault (#3887).
     _encrypted(SinkId.VAULT_OPERATOR_GRANT_NOTE, NO_TIERS),
-    # The durable pipeline-run rows the detached doors replay -- including a bulk
-    # upload's pass, which the recovery loop resumes into the same ladder (#3773).
+    # The durable pipeline-run rows the vault pass tick advances -- including a
+    # bulk upload's pass, which the recovery loop resumes into the same rows (#3773).
     # Content-free rows.
     _inside(
         SinkId.VAULT_PIPELINE_RUNS,
         SinkKind.QUEUE,
         NO_TIERS,
-        SourceRef(Inventory.DETACHED_EGRESS, "the detached ontologization ladder"),
         SourceRef(Inventory.DETACHED_EGRESS, "the vault pass tick over durable pipeline runs"),
         SourceRef(Inventory.DETACHED_EGRESS, "the recovery-loop resume of bulk upload passes"),
     ),

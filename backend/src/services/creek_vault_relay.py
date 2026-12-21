@@ -87,6 +87,12 @@ def keyless_context() -> Context:
     instead, read per submit from its encrypted row by the pipeline (R1-1, ADR
     0009 amendment 2026-11-01); nothing reaches it through this context.
 
+    One task is the deliberate exception: a journal Finish's own scoped pass
+    (:func:`services.journal_finish_classify.classify_finished_entry`, #4038)
+    runs in a copy of the request's context, because the key it relays was
+    sent for exactly that pass, which only moved off the request. It is
+    bounded end to end by ``FINISH_PASS_DEADLINE_SECONDS``.
+
     Returns:
         The caller's context, copied, with the forwarded key cleared.
     """

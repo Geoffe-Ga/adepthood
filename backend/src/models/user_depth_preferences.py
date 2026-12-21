@@ -21,9 +21,10 @@ class UserDepthPreferences(SQLModel, table=True):
     One row per user records which of the self-chosen depths — habit
     scaffolding, the practice ramp, the course reading, and the Digital
     Sangha — the user has enabled. Nothing is gated; these toggles simply
-    let the user quiet rings they have not chosen. Every flag defaults to
-    ``True`` so a new account starts fully opted-in and can decline depths
-    later.
+    let the user quiet rings they have not chosen. Since #4017 the row also
+    records whether the Journal, Prompts and Map screens are shown, so each of
+    the six primary screens can be turned off. Every flag defaults to ``True``
+    so a new account starts fully opted-in and can decline depths later.
     """
 
     id: int | None = Field(default=None, primary_key=True)
@@ -47,5 +48,20 @@ class UserDepthPreferences(SQLModel, table=True):
         sa_column=Column(Boolean(), nullable=False, server_default=_ENABLED_SERVER_DEFAULT),
     )
     """Whether the Digital Sangha ring is offered to this user."""
+    enable_journal: bool = Field(
+        default=True,
+        sa_column=Column(Boolean(), nullable=False, server_default=_ENABLED_SERVER_DEFAULT),
+    )
+    """Whether the Journal screen is shown to this user (#4017)."""
+    enable_prompts: bool = Field(
+        default=True,
+        sa_column=Column(Boolean(), nullable=False, server_default=_ENABLED_SERVER_DEFAULT),
+    )
+    """Whether the Prompts screen is shown to this user (#4017)."""
+    enable_map: bool = Field(
+        default=True,
+        sa_column=Column(Boolean(), nullable=False, server_default=_ENABLED_SERVER_DEFAULT),
+    )
+    """Whether the Map screen is shown to this user (#4017)."""
     user_id: int = Field(foreign_key="user.id", unique=True, ondelete="CASCADE")
     user: "User" = Relationship(back_populates="depth_preferences")

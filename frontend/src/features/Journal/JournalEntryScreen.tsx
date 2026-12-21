@@ -133,6 +133,7 @@ import DepthGate from '@/features/Depth/DepthGate';
 import { useEntrance } from '@/hooks/useEntrance';
 import { useIdle } from '@/hooks/useIdle';
 import { useRestoreFocusOnClose } from '@/hooks/useRestoreFocusOnClose';
+import { navigateToLanding } from '@/navigation/navigateToTab';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { useCapturedTranscriptStore } from '@/store/useCapturedTranscriptStore';
 import { selectGoalUnitById, useHabitStore } from '@/store/useHabitStore';
@@ -4504,7 +4505,9 @@ function CloseEntryLink({
   const onPress = useCallback(async () => {
     if (closing) return;
     setClosing(true);
-    const toJournal = () => navigation.navigate('Tabs', { screen: 'Journal' });
+    // Home is the Journal shelf -- or, with the Journal turned off, the first
+    // screen still shown (#4017), so Close never points at a removed route.
+    const toJournal = () => navigateToLanding(navigation);
     // While words are held the flush is never durable, so Close cannot report the
     // page saved; the guard asks instead of closing silently or sticking.
     const durable = await flush();

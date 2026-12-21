@@ -72,6 +72,9 @@ const SMALL_PHONE_WIDTH = 360;
  * The 13k-vault dashboard the request was written against, as an older server
  * answered it: with a "temporal" row, which this app no longer shows.
  */
+/** Far enough back to be neither today nor yesterday in any zone. */
+const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+
 const THIRTEEN_K_RUNS = [
   stageRun({ stage: 'threads', outcome: 'ambiguous', emitted: 0 }),
   stageRun({ stage: 'eddies', outcome: 'ambiguous', emitted: 0 }),
@@ -154,12 +157,33 @@ describe('the stage table', () => {
     ]);
 
     expect(rows).toEqual([
-      ['Classified', 'Done · 13,144'],
+      ['Classified', 'Done · 13,144 sorted'],
       ['Linked by meaning', "Didn't finish"],
       ['Eddies', 'Unknown'],
       ['Threads', 'Unknown'],
     ]);
     expect(screen.getByTestId('vault-pass-last')).toHaveTextContent(/^Last pass /u);
+  });
+
+  test('says only the time of a pass that ran today', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({ stage_runs: [stageRun({ ran_at: new Date().toISOString() })] }),
+    );
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-last')).toHaveTextContent(
+      /^Last pass \d{1,2}:\d{2}\s[AP]M$/u,
+    );
+  });
+
+  test('names the day of an older pass, so a stale pass reads as stale', async () => {
+    const daysAgo = new Date(Date.now() - THREE_DAYS_MS).toISOString();
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: [stageRun({ ran_at: daysAgo })] }));
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-last')).toHaveTextContent(
+      /^Last pass \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2}\s[AP]M$/u,
+    );
   });
 
   test('keeps the whole sentence as each status’s spoken name', async () => {
@@ -224,7 +248,6 @@ describe('a stage no model could run', () => {
     const screen = await renderScreen();
 
     expect(statusOf(screen, 'classify')).toBe('Awaiting AI');
-    expect(statusOf(screen, 'embeddings')).toBe('Awaiting AI');
     expect(screen.getByTestId('vault-pass-status-classify').props.accessibilityLabel).toBe(
       'Classified — Waiting for AI: add your own AI key in Settings, or allow it when you upload.',
     );
@@ -234,16 +257,39 @@ describe('a stage no model could run', () => {
     expect(screen.getByTestId('vault-pass-action-classify')).toHaveTextContent('Retry');
   });
 
+  // #3813: a linking stage spends no key, so no press can give the vault the
+  // model it lacks; the clustering stages behind it say what they wait on.
+  test('says plainly that the Corpus cannot link by meaning yet, and offers no button for it', async () => {
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
+    const screen = await renderScreen();
+
+    expect(statusOf(screen, 'embeddings')).toBe("Can't yet");
+    expect(screen.getByTestId('vault-pass-status-embeddings').props.accessibilityLabel).toBe(
+      "Linked by meaning — your Corpus can't do this yet",
+    );
+    expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
+    for (const stage of ['eddies', 'threads']) {
+      expect(statusOf(screen, stage)).toBe('Waiting');
+      expect(screen.queryByTestId(`vault-pass-action-${stage}`)).toBeNull();
+    }
+    expect(screen.getByTestId('vault-pass-status-eddies').props.accessibilityLabel).toBe(
+      'Eddies — waiting on Linked by meaning',
+    );
+    expect(screen.getByTestId('vault-pass-status-threads').props.accessibilityLabel).toBe(
+      'Threads — waiting on Linked by meaning',
+    );
+  });
+
   test('never says the Corpus will try again', async () => {
     mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: WAITING_RUNS }));
     const screen = await renderScreen();
 
     const table = screen.getByTestId('vault-dashboard-creek');
     expect(within(table).queryByText(/try again/iu)).toBeNull();
-    for (const stage of ['classify', 'embeddings']) {
+    for (const stage of ['classify', 'embeddings', 'eddies', 'threads']) {
       expect(
         String(screen.getByTestId(`vault-pass-status-${stage}`).props.accessibilityLabel),
-      ).not.toMatch(/try again/iu);
+      ).not.toMatch(/try again|may have finished/iu);
     }
   });
 
@@ -447,7 +493,7 @@ describe('pressing a row’s button', () => {
 
     fireEvent.press(screen.getByTestId('vault-pass-action-embeddings'));
 
-    await waitFor(() => expect(statusOf(screen, 'embeddings')).toBe('Done · 13,144'));
+    await waitFor(() => expect(statusOf(screen, 'embeddings')).toBe('Done · 13,144 links'));
     expect(screen.queryByTestId('vault-pass-action-embeddings')).toBeNull();
   });
 

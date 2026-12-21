@@ -129,7 +129,6 @@ from services.creek_vault_client import (
 )
 from services.creek_vault_pipeline import (
     VAULT_PIPELINE_UNOWNED_GRACE,
-    close_vault_pipeline_tasks,
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
@@ -144,6 +143,7 @@ from services.managed_vault_rollout import (
 )
 from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
+from services.staged_uploads import settle_staged_uploads
 from services.upload_run_sweep import finish_quiet_upload_runs
 from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
@@ -239,6 +239,12 @@ async def _recover_provisioning_until_shutdown() -> None:
         await _recover_step(
             finish_quiet_upload_runs(async_session_factory, resolve_creek_vault_client),
             "upload run sweep could not read its durable state",
+        )
+        # An upload a busy vault staged (#4006) is followed to its job's end
+        # here, and its receipt written once it lands.
+        await _recover_step(
+            settle_staged_uploads(async_session_factory, resolve_creek_vault_client),
+            "staged upload settlement could not read its durable state",
         )
         # A journal entry whose vault copy is missing or holds older text --
         # a send or an edit's re-send that did not land -- is re-sent here, a
@@ -1277,11 +1283,9 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await loop
 
-    # A cancelled continuation keeps its durable ``attempted`` row and job id;
-    # the next lifespan's recovery loop resumes it. Stop those coroutines before
-    # closing the shared HTTP pool they use.
-    await close_vault_pipeline_tasks()
-    # Sort drivers too: cancelled rather than failed, so their rows stay
+    # A vault pass holds nothing in this process: a step cancelled with the tick
+    # above keeps its durable row, and the next tick in any worker carries on
+    # from it (#3994). Sort drivers are cancelled rather than failed, so their rows stay
     # running and the next lifespan's recovery loop resumes them.
     await close_corpus_sort_tasks()
     await close_bulk_import_tasks()

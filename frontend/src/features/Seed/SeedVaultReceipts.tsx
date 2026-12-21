@@ -36,7 +36,9 @@ const VAULT_LANDED = 'ingested';
 export const SeedRowLanding = ({ item }: { item: SeedItem }): React.JSX.Element | null => {
   const { answer } = useVaultPipeline();
   if (item.status !== VAULT_LANDED || answer === null) return null;
-  const folder = landedFolderFor(answer.recent_uploads, item.name);
+  // A document kept beside a same-named one has its receipt under the name it
+  // landed as (#3992), not the one it was picked under.
+  const folder = landedFolderFor(answer.recent_uploads, item.storedAs ?? item.name);
   if (folder === null) return null;
   return (
     <Text style={styles.landed} testID={`seed-item-landed-${item.id}`}>

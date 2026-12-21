@@ -6,6 +6,7 @@ import {
   groupReceipts,
   isPipelineBusy,
   landedFolderFor,
+  passDaysAgo,
   passSummary,
   sentSummary,
   stageFinished,
@@ -153,6 +154,27 @@ describe('passSummary', () => {
       ['classify', 'running'],
       ['embeddings', 'running'],
     ]);
+  });
+});
+
+describe('passDaysAgo', () => {
+  const NOW = new Date('2026-11-24T10:00:00Z');
+
+  test('a pass earlier today is zero days ago', () => {
+    expect(passDaysAgo('2026-11-24T00:30:00Z', NOW, TZ)).toBe(0);
+  });
+
+  test('a pass late yesterday is one day ago, though fewer than 24 hours have passed', () => {
+    expect(passDaysAgo('2026-11-23T23:30:00Z', NOW, TZ)).toBe(1);
+  });
+
+  test('counts calendar days in the given zone, not the instant’s own', () => {
+    // 03:00Z on the 24th is still the evening of the 23rd in New York.
+    expect(passDaysAgo('2026-11-24T03:00:00Z', NOW, 'America/New_York')).toBe(1);
+  });
+
+  test('a pass several days back counts every day, across a month’s end', () => {
+    expect(passDaysAgo('2026-10-30T12:00:00Z', NOW, TZ)).toBe(25);
   });
 });
 

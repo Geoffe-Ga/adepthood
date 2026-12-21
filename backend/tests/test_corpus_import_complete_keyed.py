@@ -5,13 +5,13 @@ starts runs in the background, and a relayed key never rides there (#3437). So
 every bulk upload was classified without a model. Now, when the owner agreed
 to their key for one upload, the press carries ``X-LLM-API-Key`` and spends it
 *inside the request*: the classification job is admitted with the key and only
-its job id is recorded. The background driver then only polls.
+its job id is recorded. The tick carries the pass from there, keyless (#3994).
 
 Pinned here, through the real HTTP adapter against a scripted managed vault so
 the headers asserted are the ones a socket would have carried:
 
 * the press admits classification with the key before it answers, and nothing
-  after the request -- job polls, the linkers -- ever carries it;
+  after the request -- the tick's job reads, the linkers -- ever carries it;
 * the key is in no row (the bulk run's, the pipeline's, a retained copy) and in
   no log line, even with at-rest encryption configured, which would otherwise
   retain it (R1-1);
@@ -49,8 +49,8 @@ from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import corpus_sort_run, journal_encryption, vault_bulk_import_run
 from services.botmason import LLM_API_KEY_MAX_LENGTH
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import close_vault_pipeline_tasks, wait_for_vault_pipeline_tasks
 from tests.provider_transport import ANTHROPIC_KEY
+from tests.support.tick_vault import settle_served_vault, tick_while_bulk_runs_wait
 from tests.test_onboarding_key_relay import _ManagedJobVault
 
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
@@ -75,8 +75,9 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest_asyncio.fixture
-async def vault() -> AsyncIterator[_ManagedJobVault]:
+async def vault(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_ManagedJobVault]:
     """A managed vault that spends Anthropic keys and answers classification with a job."""
+    tick_while_bulk_runs_wait(monkeypatch)
     script = _ManagedJobVault()
     async with AsyncClient(transport=MockTransport(script)) as http:
         client = HttpCreekVaultClient(
@@ -88,10 +89,9 @@ async def vault() -> AsyncIterator[_ManagedJobVault]:
         finally:
             script.release_jobs.set()
             await vault_bulk_import_run.wait_for_bulk_import_tasks()
-            await wait_for_vault_pipeline_tasks()
+            await settle_served_vault()
             await vault_bulk_import_run.close_bulk_import_tasks()
             await corpus_sort_run.close_corpus_sort_tasks()
-            await close_vault_pipeline_tasks()
             app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
@@ -123,10 +123,10 @@ async def _press(
 
 
 async def _finish(vault: _ManagedJobVault) -> None:
-    """Let the vault answer its jobs, then let every driver and continuation end."""
+    """Let the vault answer its jobs, then let every driver end and the ticks carry every pass."""
     vault.release_jobs.set()
     await vault_bulk_import_run.wait_for_bulk_import_tasks()
-    await wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
 
 
 def _classification_keys(vault: _ManagedJobVault) -> list[str | None]:

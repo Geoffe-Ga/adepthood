@@ -12,6 +12,7 @@ jest.mock('@react-navigation/native', () => ({
 import JournalHero from '../JournalHero';
 
 import { STAGE_ORDER, onShowcase, touchTarget } from '@/design/tokens';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import {
   TOTAL_PROGRAM_WEEKS,
   programStage,
@@ -32,6 +33,22 @@ afterEach(() => {
   clearServedStages();
   useProgramStore.getState().hydrateProgramStartDate(null);
   jest.useRealTimers();
+});
+
+describe('JournalHero with the Map screen turned off (#4017)', () => {
+  afterEach(() => {
+    useDepthPreferencesStore.setState({ enable_map: true });
+  });
+
+  it('shows the position as plain text, with no door into the hidden Map', () => {
+    useDepthPreferencesStore.setState({ enable_map: false });
+
+    const { getByTestId, queryByRole } = render(<JournalHero />);
+    fireEvent.press(getByTestId('journal-hero-position'));
+
+    expect(queryByRole('button')).toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
 });
 
 describe('JournalHero', () => {

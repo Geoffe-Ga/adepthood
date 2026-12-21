@@ -35,6 +35,13 @@ _BASE_REVISION = "a7c3e9d15b42"  # pragma: allowlist secret
 _REVISION = "c4e8a2f6b9d1"  # pragma: allowlist secret
 
 _INFERENCE = "inference_unavailable"
+
+#: The codes this revision's CHECK names.
+_CODES_AT_THIS_REVISION = (
+    VaultJobFailureCode.REQUEST_KEY_REJECTED,
+    VaultJobFailureCode.BUSY,
+    VaultJobFailureCode.INFERENCE_UNAVAILABLE,
+)
 _BUSY = "busy"
 _FAILED = "failed"
 _TEMPORAL = "temporal"
@@ -177,11 +184,16 @@ def test_the_stage_column_still_admits_every_word_it_ever_did() -> None:
     assert _TEMPORAL not in {stage.value for stage in VaultPipelineStage}
 
 
-@pytest.mark.parametrize("code", list(VaultJobFailureCode), ids=str)
-def test_upgrade_accepts_a_failed_row_naming_every_published_code(
+@pytest.mark.parametrize("code", _CODES_AT_THIS_REVISION, ids=str)
+def test_upgrade_accepts_a_failed_row_naming_every_code_published_by_then(
     migration_config: Config, code: VaultJobFailureCode
 ) -> None:
-    """Every member the model knows persists: a code without its migration fails here."""
+    """Every code published by this revision persists at it.
+
+    A later code needs its own migration, and the newest one's round trip
+    (``test_migration_vault_pipeline_run_failure_code_interrupted.py``) is where
+    every member the model knows is held to the deployed CHECK.
+    """
     command.upgrade(migration_config, _REVISION)
 
     _insert_failed(_url(migration_config), 9, code.value)

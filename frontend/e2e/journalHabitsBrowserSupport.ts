@@ -137,8 +137,8 @@ export function setProgramAnchorSixDaysAgo(email: string): void {
 /**
  * Decline the welcome and wait until the server has recorded it (#3481).
  *
- * Skip closes the welcome at once and writes `has_seen_welcome` with a PATCH it
- * does not wait for. A `goto` or reload sent before that PATCH lands cancels it,
+ * Skip leads to the closing step (#4017); Begin there closes the welcome and
+ * writes `has_seen_welcome` with a PATCH it does not wait for. A `goto` or reload sent before that PATCH lands cancels it,
  * and the app then boots the welcome over whatever screen it was opening.
  */
 export async function skipWelcome(page: Page): Promise<void> {
@@ -147,6 +147,7 @@ export async function skipWelcome(page: Page): Promise<void> {
       response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/ui-flags',
   );
   await page.getByRole('button', { name: 'Skip the welcome' }).click();
+  await page.getByRole('button', { name: 'Begin the journey' }).click();
   expect((await saved).status()).toBe(HTTP_OK);
 }
 

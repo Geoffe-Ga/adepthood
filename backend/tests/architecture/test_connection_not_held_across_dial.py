@@ -99,6 +99,11 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # dials only through the client's authorized transport, handed to it;
         # its route holds the account barrier and commits after the vault answers.
         "services.creek_vault_upload_bundle_wire",
+        # The staged-upload job poll (#4006) imports httpx for the response type
+        # and dials only through the client's authorized transport, handed to it;
+        # the recovery step commits its read of the pending rows, and of the
+        # account's stored connection, before it dials.
+        "services.creek_vault_upload_staged_wire",
         # Operator grants (#3887) import ``jwt`` to sign the Creek operator-grant
         # token locally, as ``services.oauth_tokens`` does: no request leaves.
         # The owner's email goes through the injected sender, after the
@@ -226,6 +231,7 @@ _CLASSES_IMPLEMENTING = {
     ),
     "domain.resonance.ResonanceLLM": frozenset(
         {
+            "domain.resonance.CarefulReading",
             "domain.resonance.ResonanceLLM",
             "services.creek_vault_reflect.VaultResonanceLLM",
             "services.marginalia.BotmasonResonanceLLM",

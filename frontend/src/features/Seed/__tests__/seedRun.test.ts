@@ -2,7 +2,9 @@
 /* global describe, test, expect */
 import {
   EMPTY_SEED_RUN,
+  isLandedSeedStatus,
   isRetryableSeedStatus,
+  isSettledSeedStatus,
   seedRunReducer,
   seedRunTally,
   selectNextQueued,
@@ -23,6 +25,7 @@ function counts(named: Partial<SeedRunTally>): SeedRunTally {
     remaining: 0,
     skipped: 0,
     stopped: 0,
+    awaitingAnswer: 0,
     unconfirmed: 0,
     ...named,
   };
@@ -152,6 +155,20 @@ describe('what the run reports', () => {
     state = seedRunReducer(state, { type: 'settle', id: 'c', status: 'consent_required' });
 
     expect(seedRunTally(state)).toEqual(counts({ total: 3, landed: 2, failed: 1 }));
+  });
+
+  test('counts a staged document as unconfirmed, never as landed, and never resends it', () => {
+    // #4006. A busy vault kept it to file later: nobody can say it landed yet,
+    // and Creek orders a resend behind the kept copy, so there is none.
+    let state = withThreeQueued();
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'staged' });
+
+    expect(isLandedSeedStatus('staged')).toBe(false);
+    expect(isSettledSeedStatus('staged')).toBe(true);
+    expect(isRetryableSeedStatus('staged')).toBe(false);
+    expect(seedRunTally(state)).toEqual(
+      counts({ total: 3, remaining: 2, failed: 1, unconfirmed: 1 }),
+    );
   });
 
   test('counts an upload nobody could confirm as failed, and again as unconfirmed', () => {
@@ -433,5 +450,123 @@ describe('a document waiting out a busy vault (#3770)', () => {
     expect(isRetryableSeedStatus('vault_busy')).toBe(true);
     expect(seedRunTally(settled).failed).toBe(1);
     expect(seedRunTally(settled).unconfirmed).toBe(0);
+  });
+});
+
+describe('a name already taken by a different document (#3992)', () => {
+  function conflicted(): SeedRunState {
+    let state = withThreeQueued();
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'name_conflict' });
+    state = seedRunReducer(state, { type: 'settle', id: 'b', status: 'ingested' });
+    return seedRunReducer(state, { type: 'settle', id: 'c', status: 'failed' });
+  }
+
+  test('is settled, never retried, and counted apart as waiting on an answer', () => {
+    const state = conflicted();
+
+    expect(isSettledSeedStatus('name_conflict')).toBe(true);
+    expect(isRetryableSeedStatus('name_conflict')).toBe(false);
+    expect(seedRunTally(state)).toEqual(
+      counts({ total: 3, landed: 1, failed: 1, awaitingAnswer: 1 }),
+    );
+  });
+
+  test('an answer puts only the conflicted documents back in line', () => {
+    const answered = seedRunReducer(conflicted(), { type: 'answer', ids: ['a', 'b', 'c'] });
+
+    expect(answered.items.a?.status).toBe('queued');
+    expect(answered.items.b?.status).toBe('ingested');
+    expect(answered.items.c?.status).toBe('failed');
+    expect(selectNextQueued(answered)?.id).toBe('a');
+  });
+
+  test('an answer for nothing conflicted changes nothing', () => {
+    const state = conflicted();
+
+    expect(seedRunReducer(state, { type: 'answer', ids: ['b', 'missing'] })).toBe(state);
+  });
+
+  test('a retry never sends a conflicted document', () => {
+    const state = conflicted();
+
+    expect(seedRunReducer(state, { type: 'requeue', ids: ['a'] }).items.a?.status).toBe(
+      'name_conflict',
+    );
+  });
+
+  test('records the name a document was kept under, and forgets it on the next outcome', () => {
+    let state = seedRunReducer(conflicted(), { type: 'answer', ids: ['a'] });
+    state = seedRunReducer(state, {
+      type: 'settle',
+      id: 'a',
+      status: 'ingested',
+      storedAs: 'first (2).md',
+    });
+
+    expect(state.items.a).toEqual({
+      id: 'a',
+      name: 'first.md',
+      status: 'ingested',
+      storedAs: 'first (2).md',
+    });
+
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'degraded' });
+    expect(state.items.a).not.toHaveProperty('storedAs');
+  });
+});
+
+describe('a bundle of documents going over as one request (#3993)', () => {
+  test('starts and holds every document of the bundle in one action', () => {
+    const started = seedRunReducer(withThreeQueued(), { type: 'start', id: 'a', ids: ['a', 'b'] });
+    expect(started.items.a?.status).toBe('uploading');
+    expect(started.items.b?.status).toBe('uploading');
+    expect(started.items.c?.status).toBe('queued');
+
+    const held = seedRunReducer(started, {
+      type: 'wait',
+      id: 'a',
+      ids: ['a', 'b'],
+      cause: 'vault',
+    });
+    expect(held.items.a?.status).toBe('vault_waiting');
+    expect(held.items.b?.status).toBe('vault_waiting');
+    expect(held.counts).toEqual({ vault_waiting: 2, queued: 1 });
+  });
+
+  test('settles each document of the bundle at its own outcome in one action', () => {
+    const started = seedRunReducer(withThreeQueued(), { type: 'start', id: 'a', ids: ['a', 'b'] });
+    const settled = seedRunReducer(started, {
+      type: 'settle_many',
+      outcomes: [
+        { id: 'a', status: 'ingested' },
+        { id: 'b', status: 'unsupported_source' },
+        { id: 'missing', status: 'ingested' },
+      ],
+    });
+    expect(settled.items.a?.status).toBe('ingested');
+    expect(settled.items.b?.status).toBe('unsupported_source');
+    expect(seedRunTally(settled)).toEqual(
+      counts({ total: 3, landed: 1, skipped: 1, remaining: 1 }),
+    );
+  });
+
+  test('puts a deferred document back in line, unsettled and not failed', () => {
+    const started = seedRunReducer(withThreeQueued(), {
+      type: 'start',
+      id: 'a',
+      ids: ['a', 'b', 'c'],
+    });
+    const settled = seedRunReducer(started, { type: 'settle', id: 'a', status: 'ingested' });
+    const deferred = seedRunReducer(settled, { type: 'defer', ids: ['a', 'b'] });
+    // A settled document stays settled; only the one still in flight goes back.
+    expect(deferred.items.a?.status).toBe('ingested');
+    expect(deferred.items.b?.status).toBe('queued');
+    expect(deferred.items.c?.status).toBe('uploading');
+    expect(seedRunTally(deferred)).toEqual(counts({ total: 3, landed: 1, remaining: 2 }));
+  });
+
+  test('a defer naming nothing in flight changes nothing', () => {
+    const state = withThreeQueued();
+    expect(seedRunReducer(state, { type: 'defer', ids: ['a', 'missing'] })).toBe(state);
   });
 });

@@ -28,6 +28,7 @@ import {
   CircleAlert,
   CircleDashed,
   CircleQuestionMark,
+  CircleSlash,
   Clock,
   Hourglass,
   LoaderCircle,
@@ -57,9 +58,11 @@ import {
 import {
   isLadderStage,
   isPipelineBusy,
+  passDaysAgo,
   passSummary,
   passTableRows,
   praxisPass,
+  shortDay,
 } from './vaultDashboardModel';
 
 import { ApiError, vault, type VaultPipeline, type VaultPipelineStage } from '@/api';
@@ -124,8 +127,10 @@ const STATUS_MARKS: Readonly<Record<PassState, LucideIcon>> = {
   partly: CircleDashed,
   unfinished: CircleAlert,
   waitingForAi: Hourglass,
+  cannotYet: CircleSlash,
   unconfirmed: CircleQuestionMark,
   deferred: Clock,
+  waitingOnLinks: Clock,
   unrun: Circle,
 };
 
@@ -135,8 +140,10 @@ const STATUS_INK: Readonly<Record<PassState, string>> = {
   partly: ink.soft,
   unfinished: accent.strong,
   waitingForAi: ink.soft,
+  cannotYet: ink.soft,
   unconfirmed: ink.soft,
   deferred: ink.soft,
+  waitingOnLinks: ink.soft,
   unrun: ink.muted,
 };
 
@@ -315,19 +322,25 @@ const StageRow = ({
   );
 };
 
-/** The newest pass's time, in the device's own clock, under the rows. */
+/** The newest pass's time, and its day when not today, in the device's own clock, under the rows. */
 const LastPass = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const newest = answer.stage_runs[0];
   if (newest === undefined) return null;
+  const timeZone = detectDeviceTimezone();
+  const line = lastPassLine(
+    formatTimeInTZ(new Date(newest.ran_at), timeZone),
+    passDaysAgo(newest.ran_at, new Date(), timeZone),
+    shortDay(newest.ran_at, timeZone),
+  );
   return (
     <Text
       style={[t.caption, styles.foot, styles.numerals]}
       numberOfLines={1}
       testID="vault-pass-last"
     >
-      {lastPassLine(formatTimeInTZ(new Date(newest.ran_at), detectDeviceTimezone()))}
+      {line}
     </Text>
   );
 };

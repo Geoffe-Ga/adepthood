@@ -62,6 +62,9 @@ const RINGS_OFF = {
   enable_practices: false,
   enable_course: false,
   enable_sangha: false,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 /** The Settings switches this lane's bundle always offers, by their testID slug. */
 const SWITCHED_IN_SETTINGS = ['habits', 'practices', 'course'] as const;
