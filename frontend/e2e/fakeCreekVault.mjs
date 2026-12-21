@@ -1798,10 +1798,23 @@ function pipelineTotals(published, trail, count) {
   };
 }
 
+/** Creek's default and ceiling on how many uploads one status read lists. */
+const PIPELINE_STATUS_DEFAULT_LIMIT = 50;
+const PIPELINE_STATUS_MAX_LIMIT = 200;
+
+/** The `limit` a status read asked for, defaulted and clamped as Creek does. */
+function pipelineStatusLimit(request) {
+  const raw = new URL(request.url ?? '/', 'http://localhost').searchParams.get('limit');
+  const asked = raw === null ? PIPELINE_STATUS_DEFAULT_LIMIT : Number(raw);
+  if (!Number.isInteger(asked) || asked < 1) return PIPELINE_STATUS_DEFAULT_LIMIT;
+  return Math.min(asked, PIPELINE_STATUS_MAX_LIMIT);
+}
+
 /**
  * `GET /v1/pipeline/status` (0.34, 0.37): the declared minor's published
  * success cell, its one document repeated once per upload this vault holds
- * under that upload's external id, and at 0.37 the totals over those uploads.
+ * under that upload's external id -- newest first, at most the `limit` asked
+ * for -- and at 0.37 the totals over every upload.
  *
  * Only a call declaring one of those minors to a vault that lists them is
  * answered; anything else is the `409 incompatible_version` Creek gives an
@@ -1824,13 +1837,17 @@ function pipelineStatusRead(request, response) {
     return;
   }
   const [published] = cell.documents;
-  const documents = [...fragments.values()]
-    .filter((fragment) => fragment.kind === 'upload')
+  const uploads = [...fragments.values()].filter((fragment) => fragment.kind === 'upload');
+  // Creek lists the newest uploads first and never more than the limit asked
+  // for; a lane whose earlier specs left hundreds behind must not overflow it.
+  const documents = uploads
+    .slice(-pipelineStatusLimit(request))
+    .reverse()
     .map((fragment) => ({ ...published, external_id: fragment.externalId }));
   const totals =
     cell.totals === undefined
       ? {}
-      : { totals: pipelineTotals(cell.totals, published.stages, documents.length) };
+      : { totals: pipelineTotals(cell.totals, published.stages, uploads.length) };
   send(response, HTTP_OK, { ...cell, documents, ...totals });
 }
 
