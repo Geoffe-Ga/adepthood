@@ -80,8 +80,7 @@ function knownByteLength(document: PickedDocument, file: { size: number }): numb
 }
 
 /** Encode bytes without relying on Node's Buffer, which does not exist on web. */
-function encodeBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+export function encodeSeedBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_BYTES) {
     const chunk = bytes.subarray(offset, offset + BASE64_CHUNK_BYTES);
@@ -109,19 +108,42 @@ function withReadTimeout<T>(read: Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * A browser File's raw bytes, held to the same cap and the same empty-file rule
+ * as the encoded read: what a bundle packs (#3993). Never throws.
+ */
+export type SeedBytesResult =
+  { kind: 'read'; bytes: Uint8Array } | { kind: 'too_large' } | { kind: 'unreadable' };
+
 /** Read the real browser File retained from the picker, not its opaque blob URI. */
-async function readBrowserDocument(document: PickedDocument, file: File): Promise<SeedReadResult> {
-  if (knownByteLength(document, file) > MAX_SEED_DOCUMENT_BYTES) {
-    return { kind: 'too_large' };
-  }
-  const buffer = await withReadTimeout(file.arrayBuffer());
-  if (buffer.byteLength === 0) {
+export async function readBrowserDocumentBytes(
+  document: PickedDocument,
+  file: File,
+): Promise<SeedBytesResult> {
+  try {
+    if (knownByteLength(document, file) > MAX_SEED_DOCUMENT_BYTES) {
+      return { kind: 'too_large' };
+    }
+    const buffer = await withReadTimeout(file.arrayBuffer());
+    if (buffer.byteLength === 0) {
+      return { kind: 'unreadable' };
+    }
+    if (buffer.byteLength > MAX_SEED_DOCUMENT_BYTES) {
+      return { kind: 'too_large' };
+    }
+    return { kind: 'read', bytes: new Uint8Array(buffer) };
+  } catch {
+    // Swallowed deliberately, as below: the error can name the file.
     return { kind: 'unreadable' };
   }
-  if (buffer.byteLength > MAX_SEED_DOCUMENT_BYTES) {
-    return { kind: 'too_large' };
-  }
-  return { kind: 'read', contentBase64: encodeBase64(buffer) };
+}
+
+/** Read and encode the browser File retained from the picker. */
+async function readBrowserDocument(document: PickedDocument, file: File): Promise<SeedReadResult> {
+  const read = await readBrowserDocumentBytes(document, file);
+  return read.kind === 'read'
+    ? { kind: 'read', contentBase64: encodeSeedBase64(read.bytes) }
+    : read;
 }
 
 /**

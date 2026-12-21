@@ -26,10 +26,13 @@ import type { CorpusSeedStatus, SettledSeedStatus, VaultSeedStatus } from './see
 import {
   corpus,
   DocumentUploadError,
+  type VaultBundleMemberStatusT,
   type CorpusImportStatusT,
   type DocumentImportT,
   type ImportOnConflict,
   type JournalClassification,
+  type UploadBundleMemberT,
+  type UploadBundleT,
   type VaultUploadStatusT,
 } from '@/api';
 import { isDeviceKnownOffline } from '@/api/networkSignal';
@@ -76,7 +79,17 @@ export interface SeedAttempt {
    * the one sent (`notes (2).md`, #3992). Absent otherwise.
    */
   storedAs?: string;
+  /**
+   * A bundle's attempt only (#3993), and only when the vault answered for every
+   * member: each member's own outcome, in declared order. `deferred` is a
+   * member the vault's time budget never reached; nothing of it was kept, and
+   * it goes again in a later bundle.
+   */
+  members?: readonly SeedMemberOutcome[];
 }
+
+/** One bundle member's outcome: a settled status, or deferred to a later bundle (#3993). */
+export type SeedMemberOutcome = SettledSeedStatus | 'deferred';
 
 /**
  * The writer's answer to a loose file whose name holds a different document
@@ -128,6 +141,18 @@ const CORPUS_SEED_STATUS: Record<CorpusImportStatusT, CorpusSeedStatus> = {
   document_too_long: 'document_too_long',
   unclassified: 'unclassified',
   vault_required: 'vault_required',
+};
+
+/**
+ * A member's own outcome in the run's words: a lone upload's status, renamed
+ * as a lone upload's is, or deferred (#3993).
+ */
+const MEMBER_SEED_STATUS: Record<VaultBundleMemberStatusT, SeedMemberOutcome> = {
+  accepted: 'ingested',
+  capability_unsupported: 'capability_unsupported',
+  degraded: 'degraded',
+  unsupported_source: 'unsupported_source',
+  deferred: 'deferred',
 };
 
 /** Whether an HTTP status is the server definitely turning the request away. */
@@ -206,6 +231,12 @@ export function decidedOnDevice(status: SettledSeedStatus): SeedAttempt {
   return { status, answered: false, retryAfterSeconds: null, sent: false, passRunning: false };
 }
 
+/** The fields a lone import's answer and a bundle's share (#3993). */
+type ImportAnswer = Pick<
+  DocumentImportT & UploadBundleT,
+  'destination' | 'vault_status' | 'corpus_status' | 'retry_after_seconds' | 'vault_pass_running'
+>;
+
 /**
  * The status a 202 settles on, read off the destination the server named.
  *
@@ -214,7 +245,7 @@ export function decidedOnDevice(status: SettledSeedStatus): SeedAttempt {
  * that cannot say what happened to it cannot honestly be rendered as either
  * "kept" or "nothing was stored".
  */
-function settledStatus(outcome: DocumentImportT): SettledSeedStatus {
+function settledStatus(outcome: ImportAnswer): SettledSeedStatus {
   if (outcome.destination === 'vault') {
     const status = outcome.vault_status;
     return status === null || status === undefined ? 'unconfirmed' : VAULT_SEED_STATUS[status];
@@ -229,7 +260,7 @@ function settledStatus(outcome: DocumentImportT): SettledSeedStatus {
  * unresponsive vault is a wait too (#3852), but its request did reach the
  * server's limiter, so it is counted.
  */
-function waitOrAnswer(outcome: DocumentImportT): SeedAttempt {
+function waitOrAnswer(outcome: ImportAnswer): SeedAttempt {
   const status = settledStatus(outcome);
   const sent = { sent: true, passRunning: outcome.vault_pass_running === true };
   const retryAfterSeconds = outcome.retry_after_seconds ?? null;
@@ -274,6 +305,9 @@ function conflictField(
  * `signal` takes back a request already on its way; only signing out uses it
  * (#3772). An aborted request settles as `unconfirmed`, but nobody reads it:
  * the queue that sent it has already been emptied.
+ *
+ * `contentBase64` is the document already read, for a bundle member that ends
+ * up going alone (#3993): it is sent as it is rather than read a second time.
  */
 export async function attemptSeedDocument(
   document: PickedDocument,
@@ -281,6 +315,7 @@ export async function attemptSeedDocument(
   runId?: string,
   signal?: AbortSignal,
   answer?: SeedConflictAnswer,
+  contentBase64?: string,
 ): Promise<SeedAttempt> {
   // A document the device already skipped keeps its own reason, and is
   // refused here before the read step could open it (#3798).
@@ -297,7 +332,10 @@ export async function attemptSeedDocument(
   if (isDeviceKnownOffline()) {
     return { ...decidedOnDevice('offline'), connection: 'offline' };
   }
-  const read = await readSeedDocument(document);
+  const read =
+    contentBase64 === undefined
+      ? await readSeedDocument(document)
+      : ({ kind: 'read', contentBase64 } as const);
   if (read.kind !== 'read') {
     return decidedOnDevice(read.kind);
   }
@@ -328,4 +366,66 @@ export async function importSeedDocument(
   classification: JournalClassification,
 ): Promise<SettledSeedStatus> {
   return (await attemptSeedDocument(document, classification)).status;
+}
+
+/** One packed bundle as the attempt sends it: its ZIP, its folder, and its members in order. */
+export interface SeedBundleRequest {
+  contentBase64: string;
+  namespace: string;
+  members: readonly string[];
+}
+
+/**
+ * One member's outcome off its row. A row that is missing, names another path,
+ * or states no status cannot vouch for the member, so it is unconfirmed: the
+ * vault may have kept it, and sending it again updates in place.
+ */
+function memberOutcome(row: UploadBundleMemberT | undefined, path: string): SeedMemberOutcome {
+  const status = row?.vault_status;
+  if (row?.relative_path !== path || status === null || status === undefined) return 'unconfirmed';
+  return MEMBER_SEED_STATUS[status];
+}
+
+/**
+ * One bundle's 202 as an attempt. When the vault answered for every member the
+ * attempt carries each member's outcome; otherwise the bundle-level status
+ * answers for all of them, read exactly as a lone upload's (a wait, or final).
+ */
+function attemptForBundle(outcome: UploadBundleT, declared: readonly string[]): SeedAttempt {
+  const attempt = waitOrAnswer(outcome);
+  if (outcome.destination !== 'vault' || outcome.vault_status !== 'accepted') return attempt;
+  return {
+    ...attempt,
+    members: declared.map((path, index) => memberOutcome(outcome.members[index], path)),
+  };
+}
+
+/**
+ * Make one attempt at a bundle of a folder's documents (#3993): send it once
+ * and read the answer. Never retries, never waits and never throws, for the
+ * reasons {@link attemptSeedDocument} does not. A folder member asks nothing
+ * about a taken name: its identity is its path, and a re-import updates it.
+ */
+export async function attemptSeedBundle(
+  bundle: SeedBundleRequest,
+  classification: JournalClassification,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<SeedAttempt> {
+  if (isDeviceKnownOffline()) {
+    return { ...decidedOnDevice('offline'), connection: 'offline' };
+  }
+  try {
+    const outcome = await corpus.importBundle({
+      contentBase64: bundle.contentBase64,
+      classification,
+      namespace: bundle.namespace,
+      members: bundle.members,
+      runId,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return attemptForBundle(outcome, bundle.members);
+  } catch (error: unknown) {
+    return attemptForError(error);
+  }
 }

@@ -525,6 +525,48 @@ export const documentImportSchema = z.object({
 });
 export type DocumentImportT = z.infer<typeof documentImportSchema>;
 
+/**
+ * One bundle member's fate -- the backend's ``VaultBundleMemberStatus`` (#3884,
+ * #3993): a lone upload's status, or ``deferred`` when the vault's time budget
+ * for the bundle ran out before it reached the member, so nothing of it was
+ * written and it goes again.
+ */
+export const vaultBundleMemberStatusSchema = z.enum([
+  'accepted',
+  'capability_unsupported',
+  'degraded',
+  'unsupported_source',
+  'deferred',
+]);
+export type VaultBundleMemberStatusT = z.infer<typeof vaultBundleMemberStatusSchema>;
+
+/** What became of one member, in the order it was declared. */
+export const uploadBundleMemberSchema = z.object({
+  relative_path: z.string(),
+  stored: z.boolean(),
+  /** Null when the bundle's own ``vault_status`` answers for every member. */
+  vault_status: vaultBundleMemberStatusSchema.nullable().optional(),
+  vault_ref: z.string().nullable().optional(),
+});
+export type UploadBundleMemberT = z.infer<typeof uploadBundleMemberSchema>;
+
+/**
+ * One bundle's answer (``POST /corpus/import/bundle``, #3884): the bundle-level
+ * fields of a lone import's answer, then one row per declared member. A
+ * ``vault_status`` other than ``accepted`` answers for the whole bundle --
+ * ``capability_unsupported`` asks the device to send one file per request.
+ */
+export const uploadBundleSchema = z.object({
+  destination: importDestinationSchema,
+  vault_status: vaultUploadStatusSchema.nullable().optional(),
+  corpus_status: corpusImportStatusSchema.nullable().optional(),
+  retry_after_seconds: z.number().int().positive().nullable().optional(),
+  vault_pass_running: z.boolean().optional(),
+  message: z.string(),
+  members: z.array(uploadBundleMemberSchema),
+});
+export type UploadBundleT = z.infer<typeof uploadBundleSchema>;
+
 // ---------------------------------------------------------------------------
 // Per-item schemas for paginated endpoints (replacing loosePageSchema casts).
 // The deep ``mode_config`` / ``mode_metadata`` payloads are validated
