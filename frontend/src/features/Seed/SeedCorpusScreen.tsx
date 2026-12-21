@@ -33,7 +33,7 @@
  */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { SeedConflictAnswerAll } from './SeedConflictActions';
@@ -82,12 +82,23 @@ const TIER_PROMPT = 'Everything you choose now is kept at the privacy level you 
  * A run this tab marked as going that never finished in its page: the browser
  * discarded it (#3811). Read once, on the first open with the queue idle; a
  * queue still sending is this page's own run, and its mark is left alone.
+ *
+ * Taking the mark deletes it, so it is taken after mount, never during render
+ * (#4023): React may render and throw away a first pass -- a sibling that
+ * suspends, or Strict Mode rendering twice -- and a read spent there leaves the
+ * committed screen nothing to say. The ref keeps Strict Mode's second effect
+ * pass from reading again.
  */
 function useStoppedUploadRun(): number | null {
-  const [landed] = useState<number | null>(() => {
-    if (useUploadQueueStore.getState().isSending) return null;
-    return takeStoppedUploadRun()?.landed ?? null;
-  });
+  const [landed, setLanded] = useState<number | null>(null);
+  const taken = useRef(false);
+  useEffect(() => {
+    if (taken.current) return;
+    taken.current = true;
+    if (useUploadQueueStore.getState().isSending) return;
+    const stopped = takeStoppedUploadRun();
+    if (stopped !== null) setLanded(stopped.landed);
+  }, []);
   return landed;
 }
 

@@ -1,8 +1,8 @@
 /* eslint-env jest */
 /* global describe, test, expect, beforeEach, afterEach, jest */
-import { render, waitFor } from '@testing-library/react-native';
-import React from 'react';
-import { Platform } from 'react-native';
+import { act, render, waitFor } from '@testing-library/react-native';
+import React, { Suspense } from 'react';
+import { Platform, View } from 'react-native';
 
 import { SEED_KEEP_TAB_OPEN_LINE, seedStoppedRunLine } from '../seedCopy';
 import SeedCorpusScreen from '../SeedCorpusScreen';
@@ -63,6 +63,27 @@ function browserWindow(pointer: 'coarse' | 'fine'): void {
   };
 }
 
+/**
+ * A sibling that suspends on its first render, so React discards the tree it
+ * was mounting and renders it again once released -- the render a consuming
+ * read in a state initializer would spend the mark on.
+ */
+function suspendOnce(): { Sibling: () => null; release: () => void } {
+  let release = (): void => undefined;
+  let settled = false;
+  const pending = new Promise<void>((resolve) => {
+    release = () => {
+      settled = true;
+      resolve();
+    };
+  });
+  const Sibling = (): null => {
+    if (!settled) throw pending;
+    return null;
+  };
+  return { Sibling, release: () => release() };
+}
+
 beforeEach(() => {
   useUploadQueueStore.getState().reset();
   marks.clear();
@@ -112,6 +133,42 @@ describe('after a page that was discarded mid-upload (#3811)', () => {
 
     expect((await findByTestId('seed-stopped-run')).props.children).toBe(seedStoppedRunLine(11));
     expect(marks.has(UPLOAD_RUN_MARKER_KEY)).toBe(false);
+  });
+
+  test('under Strict Mode the line still shows, and the mark is read once (#4023)', async () => {
+    marks.set(UPLOAD_RUN_MARKER_KEY, JSON.stringify({ sent: 12, landed: 11 }));
+    const storage = globalRef.sessionStorage as { getItem: (key: string) => string | null };
+    const getItem = jest.spyOn(storage, 'getItem');
+
+    const { findByTestId } = render(
+      <React.StrictMode>
+        <SeedCorpusScreen />
+      </React.StrictMode>,
+    );
+
+    expect((await findByTestId('seed-stopped-run')).props.children).toBe(seedStoppedRunLine(11));
+    expect(marks.has(UPLOAD_RUN_MARKER_KEY)).toBe(false);
+    expect(getItem.mock.calls.filter(([key]) => key === UPLOAD_RUN_MARKER_KEY)).toHaveLength(1);
+  });
+
+  test('a first render React throws away does not spend the mark (#4023)', async () => {
+    marks.set(UPLOAD_RUN_MARKER_KEY, JSON.stringify({ sent: 12, landed: 11 }));
+    const gate = suspendOnce();
+
+    const { findByTestId } = render(
+      <View>
+        <Suspense fallback={null}>
+          <SeedCorpusScreen />
+          <gate.Sibling />
+        </Suspense>
+      </View>,
+    );
+    await act(async () => {
+      gate.release();
+      await Promise.resolve();
+    });
+
+    expect((await findByTestId('seed-stopped-run')).props.children).toBe(seedStoppedRunLine(11));
   });
 
   test('says it once: the next open has nothing to say', async () => {
