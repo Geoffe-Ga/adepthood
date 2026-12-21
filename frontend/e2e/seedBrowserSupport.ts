@@ -35,6 +35,8 @@ export interface LedgerUpload {
   action?: string;
   /** Set only when the vault kept the upload and then spoiled its own reply. */
   reply?: string;
+  /** For a bundle's member (#3993): which bundle, in the order the vault filed them. */
+  bundle?: number;
 }
 
 export interface LedgerFragment {
@@ -59,7 +61,10 @@ export interface SentRequest {
 }
 
 const UPLOAD_PATH = '/v1/uploads';
+/** Where the fake records each member of a bundle it filed (#3993). */
+const BUNDLE_PATH = '/v1/upload-bundles';
 export const IMPORT_ROUTE = '/corpus/import';
+export const BUNDLE_ROUTE = '/corpus/import/bundle';
 const SETTINGS_ROW = 'settings-row-seed-corpus';
 
 /** The run's own words, read from the screen. */
@@ -145,6 +150,35 @@ export function uploadCount(ledger: VaultLedger): number {
   return ledger.received.filter((entry) => entry.path === UPLOAD_PATH).length;
 }
 
+/** The bundle members the vault filed (or deferred) since it had filed `from` (#3993). */
+export function bundledSince(ledger: VaultLedger, from: number): LedgerUpload[] {
+  return ledger.received.filter((entry) => entry.path === BUNDLE_PATH).slice(from);
+}
+
+export function bundledCount(ledger: VaultLedger): number {
+  return ledger.received.filter((entry) => entry.path === BUNDLE_PATH).length;
+}
+
+/**
+ * Let the lane's vault take bundles for the length of `run` (#3993), and
+ * withdraw them afterwards whatever happens: every other journey's folder goes
+ * one file per request, and the vault is shared across the lane.
+ */
+export async function withUploadBundles(page: Page, run: () => Promise<void>): Promise<void> {
+  const state = lane();
+  const advertised = await page.request.post(`${state.vaultUrl}/__lane/advertise-upload-bundle`, {
+    headers: bearer(state.vaultApiKey),
+  });
+  expect(advertised.status()).toBe(200);
+  try {
+    await run();
+  } finally {
+    await page.request.post(`${state.vaultUrl}/__lane/withdraw-upload-bundle`, {
+      headers: bearer(state.vaultApiKey),
+    });
+  }
+}
+
 export function uploadFragments(ledger: VaultLedger): LedgerFragment[] {
   return ledger.fragments.filter((fragment) => fragment.kind === 'upload');
 }
@@ -190,6 +224,19 @@ export function importPosts(sent: readonly SentRequest[]): SentRequest[] {
   return sent.filter(
     (entry) => entry.method === 'POST' && new URL(entry.url).pathname === IMPORT_ROUTE,
   );
+}
+
+/** The page's `POST /corpus/import/bundle` requests, in order (#3993). */
+export function bundlePosts(sent: readonly SentRequest[]): SentRequest[] {
+  return sent.filter(
+    (entry) => entry.method === 'POST' && new URL(entry.url).pathname === BUNDLE_ROUTE,
+  );
+}
+
+/** The members a bundle request declared, in order. */
+export function membersOf(entry: SentRequest): string[] {
+  if (entry.body === null) return [];
+  return (JSON.parse(entry.body) as { members?: string[] }).members ?? [];
 }
 
 export function sourcePathOf(entry: SentRequest): string | null {

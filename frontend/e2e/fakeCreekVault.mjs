@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 /**
  * A Creek Vault that takes documents and journal replicas on the real wire.
@@ -185,6 +186,23 @@ import { fileURLToPath } from 'node:url';
  * is a 422 `invalid_request`. `POST /__lane/withdraw-upload-if-exists` restores
  * the default.
  *
+ * Bundles (contract 0.58, Creek-Vault#2309, #3884/#3993) are opt-in too,
+ * because a folder run that can bundle sends its notes in one request rather
+ * than one each, which would change what every other folder journey's ledger
+ * shows: by default `upload-bundle` is not named and 0.58 is not listed, so
+ * adepthood answers every bundle `capability_unsupported` without calling here
+ * and the run goes one file per request. `POST /__lane/advertise-upload-bundle`
+ * names it and lists 0.58; `POST /v1/upload-bundles` then opens the ZIP,
+ * refuses it whole (`422 invalid_request`) unless its entries are exactly the
+ * declared member paths, and files each member exactly as a lone upload of it
+ * would be -- the same `fragments` ledger, keyed by the same external id, and
+ * one `received` row per member at path `/v1/upload-bundles` with the
+ * member's digest and its `bundle` sequence number. `POST
+ * /__lane/defer-bundle-members` with `{count}` makes the next bundle answer
+ * its last `count` members `deferred`, writing nothing of them, as Creek does
+ * when a bundle's time budget runs out. `POST /__lane/withdraw-upload-bundle`
+ * restores the default and disarms any deferral.
+ *
  * `GET /__lane/uploads` reports what actually arrived: every `/v1` request in
  * order, and the fragments the ledger holds. Requests are recorded by shape and
  * by a digest of the bytes, never by the bytes -- which is what lets a spec
@@ -291,6 +309,18 @@ const UPLOAD_IF_EXISTS_MINOR = '0.57';
 const IF_EXISTS_VALUES = ['replace', 'refuse'];
 /** Whether this vault lists 0.57 and honours an upload's `if_exists`. */
 let uploadIfExistsServed = false;
+/** The minor that published `POST /v1/upload-bundles` (contract 0.58, #3993). */
+const UPLOAD_BUNDLE_MINOR = '0.58';
+/** Whether this vault names `upload-bundle`, lists 0.58 and takes bundles. */
+let uploadBundlesServed = false;
+/** How many trailing members of the next bundle are deferred; zero by default. */
+let bundleMembersToDefer = 0;
+/** How many bundles have been filed, so the ledger can say which members went together. */
+let bundlesFiled = 0;
+/** Creek's `MAX_BUNDLE_MEMBERS`. */
+const MAX_BUNDLE_MEMBERS = 500;
+/** The request fields Creek's `UploadBundleRequest` publishes; `timestamp` is optional. */
+const UPLOAD_BUNDLE_FIELDS = ['content_base64', 'members', 'tier', 'timestamp'];
 const CONTRACT_HEADER = 'x-creek-contract-version';
 const CEILING_HEADER = 'x-creek-tier-ceiling';
 
@@ -741,14 +771,16 @@ function capabilities(response) {
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
     .concat(praxisServed ? [PRAXIS_MINOR] : [])
     .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS)
-    .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : []);
+    .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : [])
+    .concat(uploadBundlesServed ? [UPLOAD_BUNDLE_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
       .concat(pipelineAdvertised ? ['pipeline'] : [])
       .concat(readingsAdvertised ? ['reading-recommendations'] : [])
       .concat(exportMode === 'absent' ? [] : ['export'])
       .concat(praxisServed ? ['praxis'] : [])
-      .concat(accessLogMode === 'absent' ? [] : ['access-log']),
+      .concat(accessLogMode === 'absent' ? [] : ['access-log'])
+      .concat(uploadBundlesServed ? ['upload-bundle'] : []),
     contract_minor: readingsAdvertised ? READING_MINOR : CONTRACT_MINOR,
     contract_version: readingsAdvertised ? '0.25.0' : CONTRACT_VERSION,
     ...(readingsAdvertised ? { keyless_inference: true } : {}),
@@ -993,6 +1025,152 @@ async function uploads(request, response) {
     status: 'ok',
     tier_ceiling: body.tier,
   });
+}
+
+/** ZIP record signatures and layout, as the device's own writer lays them out. */
+const ZIP_END_SIGNATURE = 0x06054b50;
+const ZIP_ENTRY_SIGNATURE = 0x02014b50;
+const ZIP_LOCAL_SIGNATURE = 0x04034b50;
+const ZIP_END_BYTES = 22;
+const ZIP_ENTRY_BYTES = 46;
+const ZIP_LOCAL_BYTES = 30;
+const ZIP_METHOD_STORED = 0;
+const ZIP_METHOD_DEFLATE = 8;
+
+/**
+ * Every file entry of a plain ZIP (no zip64, no comment), as `{ path, bytes }`
+ * in directory order; null for anything that is not one. Enough of the format
+ * to open what adepthood's device writes, which is all this vault is sent.
+ */
+function zipEntries(archive) {
+  const end = archive.length - ZIP_END_BYTES;
+  if (end < 0 || archive.readUInt32LE(end) !== ZIP_END_SIGNATURE) return null;
+  const count = archive.readUInt16LE(end + 10);
+  let at = archive.readUInt32LE(end + 16);
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (archive.readUInt32LE(at) !== ZIP_ENTRY_SIGNATURE) return null;
+    const method = archive.readUInt16LE(at + 10);
+    const compressed = archive.readUInt32LE(at + 20);
+    const nameLength = archive.readUInt16LE(at + 28);
+    const extraLength = archive.readUInt16LE(at + 30);
+    const commentLength = archive.readUInt16LE(at + 32);
+    const local = archive.readUInt32LE(at + 42);
+    const path = archive
+      .subarray(at + ZIP_ENTRY_BYTES, at + ZIP_ENTRY_BYTES + nameLength)
+      .toString('utf8');
+    if (archive.readUInt32LE(local) !== ZIP_LOCAL_SIGNATURE) return null;
+    const dataAt =
+      local + ZIP_LOCAL_BYTES + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+    const data = archive.subarray(dataAt, dataAt + compressed);
+    if (method !== ZIP_METHOD_STORED && method !== ZIP_METHOD_DEFLATE) return null;
+    entries.push({ path, bytes: method === ZIP_METHOD_DEFLATE ? inflateRawSync(data) : data });
+    at += ZIP_ENTRY_BYTES + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+/** Whether a bundle body is the published shape: its fields, its tier, distinct members. */
+function malformedBundle(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return true;
+  if (Object.keys(body).some((key) => !UPLOAD_BUNDLE_FIELDS.includes(key))) return true;
+  if (!ADMITTED_TIERS.includes(body.tier) || typeof body.content_base64 !== 'string') return true;
+  const { members } = body;
+  if (!Array.isArray(members) || members.length < 1 || members.length > MAX_BUNDLE_MEMBERS) {
+    return true;
+  }
+  const wellFormed = members.every(
+    (member) =>
+      isRecord(member) &&
+      Object.keys(member).sort().join() === 'external_id,path' &&
+      typeof member.path === 'string' &&
+      typeof member.external_id === 'string' &&
+      member.external_id !== '',
+  );
+  if (!wellFormed) return true;
+  const paths = new Set(members.map((member) => member.path));
+  const ids = new Set(members.map((member) => member.external_id));
+  return paths.size !== members.length || ids.size !== members.length;
+}
+
+/** The ZIP's entries by path when they are exactly the declared members; null otherwise. */
+function declaredEntries(body) {
+  let entries;
+  try {
+    entries = zipEntries(Buffer.from(body.content_base64, 'base64'));
+  } catch {
+    return null;
+  }
+  if (entries === null || entries.length !== body.members.length) return null;
+  const byPath = new Map(entries.map((entry) => [entry.path, entry.bytes]));
+  if (byPath.size !== entries.length) return null;
+  return body.members.every((member) => byPath.has(member.path)) ? byPath : null;
+}
+
+/** File one member exactly as a lone upload of it would be, and answer its row. */
+function fileBundleMember(member, bytes, deferred, context) {
+  const contentBase64 = bytes.toString('base64');
+  const digest = digestOf(contentBase64);
+  const row = { path: member.path, external_id: member.external_id };
+  const record = (action) =>
+    received.push({
+      method: 'POST',
+      path: '/v1/upload-bundles',
+      externalId: member.external_id,
+      tier: context.tier,
+      ceiling: context.ceiling,
+      digest,
+      action,
+      bundle: context.bundle,
+    });
+  if (deferred) {
+    record('deferred');
+    return { ...row, outcome: 'deferred' };
+  }
+  const filename = member.path.slice(member.path.lastIndexOf('/') + 1);
+  if (uploadRouting(filename, contentBase64) === null) {
+    record('refused');
+    return { ...row, outcome: 'refused', code: 'unsupported_source' };
+  }
+  const { fragment, action } = store('upload', member.external_id, digest);
+  record(action);
+  return {
+    ...row,
+    outcome: action,
+    fragment_id: fragment.fragmentId,
+    affected_fragment_ids: [fragment.fragmentId],
+  };
+}
+
+async function uploadBundles(request, response) {
+  if (!uploadBundlesServed) {
+    request.resume();
+    refuse(response, HTTP_NOT_FOUND, 'invalid_request');
+    return;
+  }
+  if (request.headers[CONTRACT_HEADER] !== UPLOAD_BUNDLE_MINOR) {
+    request.resume();
+    refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
+    return;
+  }
+  const body = await readJson(request);
+  const entries = malformedBundle(body) ? null : declaredEntries(body);
+  if (entries === null) {
+    refuse(response, HTTP_UNPROCESSABLE, 'invalid_request');
+    return;
+  }
+  bundlesFiled += 1;
+  const deferFrom = body.members.length - Math.min(bundleMembersToDefer, body.members.length);
+  bundleMembersToDefer = 0;
+  const context = {
+    tier: body.tier,
+    ceiling: request.headers[CEILING_HEADER] ?? null,
+    bundle: bundlesFiled,
+  };
+  const members = body.members.map((member, index) =>
+    fileBundleMember(member, entries.get(member.path), index >= deferFrom, context),
+  );
+  send(response, HTTP_OK, { members, status: 'ok', tier_ceiling: body.tier });
 }
 
 function hasContract(request, response) {
@@ -1812,6 +1990,10 @@ async function capability(request, response, pathname) {
     await uploads(request, response);
     return;
   }
+  if (request.method === 'POST' && pathname === '/v1/upload-bundles') {
+    await uploadBundles(request, response);
+    return;
+  }
   if (request.method === 'POST' && pathname === '/v1/reflections') {
     await reflect(request, response);
     return;
@@ -2030,6 +2212,27 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       uploadIfExistsServed = pathname === '/__lane/advertise-upload-if-exists';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-upload-bundle', '/__lane/withdraw-upload-bundle'].includes(pathname)
+    ) {
+      request.resume();
+      uploadBundlesServed = pathname === '/__lane/advertise-upload-bundle';
+      bundleMembersToDefer = 0;
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/__lane/defer-bundle-members') {
+      const body = await readJson(request);
+      const count = body?.count;
+      if (!Number.isInteger(count) || count < 0 || count > MAX_BUNDLE_MEMBERS) {
+        refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
+        return;
+      }
+      bundleMembersToDefer = count;
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

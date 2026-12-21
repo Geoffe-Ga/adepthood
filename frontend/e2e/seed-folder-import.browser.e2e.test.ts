@@ -6,6 +6,9 @@ import { expect, test, type Route } from '@playwright/test';
 import { backendUrl, bearer, frontendUrl } from './journalHabitsBrowserSupport';
 import {
   base64Of,
+  bundledCount,
+  bundledSince,
+  bundlePosts,
   chooseFolder,
   countsLine,
   DEGRADED_LINE_START,
@@ -17,6 +20,7 @@ import {
   IMPORT_ROUTE,
   lane,
   loginVaultOwner,
+  membersOf,
   occurrences,
   openSeedScreen,
   recordFileReads,
@@ -35,6 +39,7 @@ import {
   uploadsSince,
   registerSeedSpec,
   vaultLedger,
+  withUploadBundles,
   type LedgerFragment,
   type VaultLedger,
 } from './seedBrowserSupport';
@@ -51,6 +56,15 @@ import {
  * `CREEK_VAULT_URL` names -- through its own ledger of what arrived, keyed by
  * the opaque external id the server derives and a digest of the bytes.
  *
+ * The first two journeys run against a vault that takes bundles (#3993), opted
+ * into for their length only: the notes go over packed into one ZIP, one
+ * `POST /corpus/import/bundle`, and the vault files each member exactly as a
+ * lone upload of it would be, under the same external id. The rest run against
+ * the lane's default vault, which takes none: the run asks once, is answered
+ * `capability_unsupported`, and sends each document alone. A large folder
+ * arriving in several bundles is its own journey, in
+ * `seed-folder-bundles.browser.e2e.test.ts`.
+ *
  * One harness-side seam is used, and only where the lane cannot produce the
  * condition itself. The lane server disarms its rate limiter for every journey,
  * so the 429 the run must wait out is fulfilled by the harness for one request
@@ -64,7 +78,6 @@ import {
  * lane never reached cannot make an absence pass.
  */
 
-const UPLOADED_EVENT = 'creek vault upload stored';
 const DEGRADED_EVENT = 'creek vault upload degraded';
 
 const WAITING_LINE = 'Pausing a moment so everything goes over at a steady pace. This one is next.';
@@ -104,119 +117,131 @@ test('a nested folder is reviewed before anything is sent, and its notes land as
     'Attachments/diagram.png': PIXEL_PNG,
     '.obsidian/app.json': OBSIDIAN_CONFIG,
   });
-  const sent = recordRequests(page);
-  await recordFileReads(page);
-  await loginVaultOwner(page);
-  const before = await vaultLedger(page);
-  const logOffset = serverLogSize();
-  await openSeedScreen(page);
+  await withUploadBundles(page, async () => {
+    const sent = recordRequests(page);
+    await recordFileReads(page);
+    await loginVaultOwner(page);
+    const before = await vaultLedger(page);
+    const logOffset = serverLogSize();
+    await openSeedScreen(page);
 
-  // The browser hands the app the folder with every file's place in it.
-  const handed = await chooseFolder(page, folder);
-  expect(handed).toEqual([
-    `${namespace}/.obsidian/app.json`,
-    `${namespace}/Attachments/diagram.png`,
-    `${namespace}/Home/Index.md`,
-    `${namespace}/Work/Index.md`,
-  ]);
+    // The browser hands the app the folder with every file's place in it.
+    const handed = await chooseFolder(page, folder);
+    expect(handed).toEqual([
+      `${namespace}/.obsidian/app.json`,
+      `${namespace}/Attachments/diagram.png`,
+      `${namespace}/Home/Index.md`,
+      `${namespace}/Work/Index.md`,
+    ]);
 
-  // The review, before anything is sent: two notes, an offered attachment,
-  // the settings counted out, and the folder's own name as the import name.
-  await expect(page.getByTestId('seed-folder-namespace')).toHaveValue(namespace);
-  await expect(page.getByTestId('seed-folder-notes')).toHaveText('2 notes selected');
-  await expect(page.getByTestId('seed-folder-skipped')).toContainText('1 app settings');
-  expect(await reviewedPaths(page)).toEqual(['Home/Index.md', 'Work/Index.md']);
-  await expect(page.getByTestId('seed-folder-attachments')).toBeVisible();
-  const readsAtReview = await fileReads(page);
-  const postsAtReview = importPosts(sent).length;
+    // The review, before anything is sent: two notes, an offered attachment,
+    // the settings counted out, and the folder's own name as the import name.
+    await expect(page.getByTestId('seed-folder-namespace')).toHaveValue(namespace);
+    await expect(page.getByTestId('seed-folder-notes')).toHaveText('2 notes selected');
+    await expect(page.getByTestId('seed-folder-skipped')).toContainText('1 app settings');
+    expect(await reviewedPaths(page)).toEqual(['Home/Index.md', 'Work/Index.md']);
+    await expect(page.getByTestId('seed-folder-attachments')).toBeVisible();
+    const readsAtReview = await fileReads(page);
+    const postsAtReview = importPosts(sent).length + bundlePosts(sent).length;
 
-  // Put aside: the review closes and the folder is forgotten.
-  await page.getByTestId('seed-folder-dismiss').click();
-  await expect(page.getByTestId('seed-folder-review')).toHaveCount(0);
-  await expect(page.getByTestId('seed-run-list')).toHaveCount(0);
-  const afterDismiss = await vaultLedger(page);
-  const readsAfterDismiss = await fileReads(page);
-  const postsAfterDismiss = importPosts(sent).length;
+    // Put aside: the review closes and the folder is forgotten.
+    await page.getByTestId('seed-folder-dismiss').click();
+    await expect(page.getByTestId('seed-folder-review')).toHaveCount(0);
+    await expect(page.getByTestId('seed-run-list')).toHaveCount(0);
+    const afterDismiss = await vaultLedger(page);
+    const readsAfterDismiss = await fileReads(page);
+    const postsAfterDismiss = importPosts(sent).length + bundlePosts(sent).length;
 
-  // Chosen again and started, with the attachment switched in.
-  await chooseFolder(page, folder);
-  await page.getByTestId('seed-folder-attachments').click();
-  expect(await reviewedPaths(page)).toEqual([
-    'Attachments/diagram.png',
-    'Home/Index.md',
-    'Work/Index.md',
-  ]);
-  await startImport(page);
-  // The settings file is counted as skipped (#3771), never sent.
-  await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 3, skipped: 1 }));
-  await showSkippedFiles(page);
-  await expect(runRow(page, '.obsidian/app.json')).toContainText(APP_SETTINGS_LINE);
-  for (const path of ['Attachments/diagram.png', 'Home/Index.md', 'Work/Index.md']) {
-    await expectLanded(page, path);
-  }
+    // Chosen again and started, with the attachment switched in.
+    await chooseFolder(page, folder);
+    await page.getByTestId('seed-folder-attachments').click();
+    expect(await reviewedPaths(page)).toEqual([
+      'Attachments/diagram.png',
+      'Home/Index.md',
+      'Work/Index.md',
+    ]);
+    await startImport(page);
+    // The settings file is counted as skipped (#3771), never sent.
+    await expect(page.getByTestId('seed-summary')).toHaveText(
+      countsLine({ landed: 3, skipped: 1 }),
+    );
+    await showSkippedFiles(page);
+    await expect(runRow(page, '.obsidian/app.json')).toContainText(APP_SETTINGS_LINE);
+    for (const path of ['Attachments/diagram.png', 'Home/Index.md', 'Work/Index.md']) {
+      await expectLanded(page, path);
+    }
 
-  // Stored outcomes first: three uploads, one per document, by digest.
-  const after = await vaultLedger(page);
-  const uploads = uploadsSince(after, uploadCount(afterDismiss));
-  expect(uploads).toHaveLength(3);
-  const workUpload = uploadOf(uploads, digestOf(work));
-  const homeUpload = uploadOf(uploads, digestOf(home));
-  const pngUpload = uploadOf(uploads, digestOf(PIXEL_PNG));
-  for (const upload of [workUpload, homeUpload, pngUpload]) {
-    expect(upload.action).toBe('created');
-    expect(upload.tier).toBe('personal');
-  }
-  // Same basename, different folders: two identities, two fragments.
-  const ids = [workUpload.externalId, homeUpload.externalId, pngUpload.externalId];
-  expect(new Set(ids).size).toBe(3);
-  const fragments = uploadFragments(after).filter((fragment) => ids.includes(fragment.externalId));
-  expect(fragments).toHaveLength(3);
-  expect(new Set(fragments.map((fragment) => fragment.fragmentId)).size).toBe(3);
-  expect(fragments.find((f) => f.externalId === workUpload.externalId)?.digest).toBe(
-    digestOf(work),
-  );
-  expect(fragments.find((f) => f.externalId === homeUpload.externalId)?.digest).toBe(
-    digestOf(home),
-  );
-  const posts = importPosts(sent);
-  expect(posts.map(sourcePathOf).sort()).toEqual([
-    'Attachments/diagram.png',
-    'Home/Index.md',
-    'Work/Index.md',
-  ]);
-  const reads = await fileReads(page);
-  expect([...reads].sort()).toEqual([
-    `${namespace}/Attachments/diagram.png`,
-    `${namespace}/Home/Index.md`,
-    `${namespace}/Work/Index.md`,
-  ]);
-  // The server's output reaches the file through the runner, so wait for it.
-  await expect
-    .poll(() => occurrences(serverLogSince(logOffset), UPLOADED_EVENT))
-    .toBeGreaterThanOrEqual(3);
-  const log = serverLogSince(logOffset);
+    // Stored outcomes first: three members of one bundle (#3993), one per
+    // document, by digest -- each filed as its own upload would have been.
+    const after = await vaultLedger(page);
+    const uploads = bundledSince(after, bundledCount(afterDismiss));
+    expect(uploads).toHaveLength(3);
+    expect(new Set(uploads.map((upload) => upload.bundle)).size).toBe(1);
+    expect(uploadsSince(after, uploadCount(afterDismiss))).toEqual([]);
+    const workUpload = uploadOf(uploads, digestOf(work));
+    const homeUpload = uploadOf(uploads, digestOf(home));
+    const pngUpload = uploadOf(uploads, digestOf(PIXEL_PNG));
+    for (const upload of [workUpload, homeUpload, pngUpload]) {
+      expect(upload.action).toBe('created');
+      expect(upload.tier).toBe('personal');
+    }
+    // Same basename, different folders: two identities, two fragments.
+    const ids = [workUpload.externalId, homeUpload.externalId, pngUpload.externalId];
+    expect(new Set(ids).size).toBe(3);
+    const fragments = uploadFragments(after).filter((fragment) =>
+      ids.includes(fragment.externalId),
+    );
+    expect(fragments).toHaveLength(3);
+    expect(new Set(fragments.map((fragment) => fragment.fragmentId)).size).toBe(3);
+    expect(fragments.find((f) => f.externalId === workUpload.externalId)?.digest).toBe(
+      digestOf(work),
+    );
+    expect(fragments.find((f) => f.externalId === homeUpload.externalId)?.digest).toBe(
+      digestOf(home),
+    );
+    // One request carried all three, declaring each by its own path.
+    const posts = bundlePosts(sent);
+    expect(posts).toHaveLength(1);
+    expect(posts.flatMap(membersOf)).toEqual([
+      'Attachments/diagram.png',
+      'Home/Index.md',
+      'Work/Index.md',
+    ]);
+    expect(importPosts(sent)).toEqual([]);
+    const reads = await fileReads(page);
+    expect([...reads].sort()).toEqual([
+      `${namespace}/Attachments/diagram.png`,
+      `${namespace}/Home/Index.md`,
+      `${namespace}/Work/Index.md`,
+    ]);
+    // The bundle route logs nothing for a bundle the vault answered in full;
+    // whatever the server did log while the folder went over is read here,
+    // after the vault's ledger proved arrival.
+    const log = serverLogSince(logOffset);
 
-  // Then the absences, now that arrival is proven. Review and putting aside
-  // read nothing and sent nothing.
-  expect(readsAtReview).toEqual([]);
-  expect(readsAfterDismiss).toEqual([]);
-  expect(postsAtReview).toBe(0);
-  expect(postsAfterDismiss).toBe(0);
-  expect(uploadCount(afterDismiss)).toBe(uploadCount(before));
-  // The settings file was never read, never sent, and never reached the vault.
-  expect(reads.some((path) => path.includes('.obsidian'))).toBe(false);
-  expect(posts.some((entry) => entry.body?.includes('.obsidian') ?? false)).toBe(false);
-  expect(posts.some((entry) => entry.body?.includes(base64Of(OBSIDIAN_CONFIG)) ?? false)).toBe(
-    false,
-  );
-  expect(after.received.map((entry) => entry.digest)).not.toContain(digestOf(OBSIDIAN_CONFIG));
-  // No request line and no server log line names the folder or carries its bytes.
-  const needles = sensitiveNeedles(namespace, [work, home, PIXEL_PNG, OBSIDIAN_CONFIG]);
-  expectNoneIn(
-    sent.map((entry) => entry.url),
-    needles,
-  );
-  expectNoneIn([log], needles);
+    // Then the absences, now that arrival is proven. Review and putting aside
+    // read nothing and sent nothing.
+    expect(readsAtReview).toEqual([]);
+    expect(readsAfterDismiss).toEqual([]);
+    expect(postsAtReview).toBe(0);
+    expect(postsAfterDismiss).toBe(0);
+    expect(uploadCount(afterDismiss)).toBe(uploadCount(before));
+    expect(bundledCount(afterDismiss)).toBe(bundledCount(before));
+    // The settings file was never read, never sent, and never reached the vault.
+    expect(reads.some((path) => path.includes('.obsidian'))).toBe(false);
+    expect(posts.some((entry) => entry.body?.includes('.obsidian') ?? false)).toBe(false);
+    expect(posts.some((entry) => entry.body?.includes(base64Of(OBSIDIAN_CONFIG)) ?? false)).toBe(
+      false,
+    );
+    expect(after.received.map((entry) => entry.digest)).not.toContain(digestOf(OBSIDIAN_CONFIG));
+    // No request line and no server log line names the folder or carries its bytes.
+    const needles = sensitiveNeedles(namespace, [work, home, PIXEL_PNG, OBSIDIAN_CONFIG]);
+    expectNoneIn(
+      sent.map((entry) => entry.url),
+      needles,
+    );
+    expectNoneIn([log], needles);
+  });
 });
 
 test('importing the same folder again updates its notes in place, and an edit moves only its own', async ({
@@ -228,57 +253,59 @@ test('importing the same folder again updates its notes in place, and an edit mo
   const home = '# Home\n\nreimport home sentinel 3557: unchanged throughout.\n';
   const editedWork = '# Work\n\nreimport work sentinel 3557: second draft, edited.\n';
   const folder = writeFolder(namespace, { 'Work/Index.md': work, 'Home/Index.md': home });
-  await loginVaultOwner(page);
-  await openSeedScreen(page);
+  await withUploadBundles(page, async () => {
+    await loginVaultOwner(page);
+    await openSeedScreen(page);
 
-  const start = await vaultLedger(page);
-  await chooseFolder(page, folder);
-  await startImport(page);
-  await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 2 }));
-  const first = uploadsSince(await vaultLedger(page), uploadCount(start));
-  expect(first).toHaveLength(2);
-  const workId = uploadOf(first, digestOf(work)).externalId;
-  const homeId = uploadOf(first, digestOf(home)).externalId;
-  expect(workId).not.toBe(homeId);
+    const start = await vaultLedger(page);
+    await chooseFolder(page, folder);
+    await startImport(page);
+    await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 2 }));
+    const first = bundledSince(await vaultLedger(page), bundledCount(start));
+    expect(first).toHaveLength(2);
+    const workId = uploadOf(first, digestOf(work)).externalId;
+    const homeId = uploadOf(first, digestOf(home)).externalId;
+    expect(workId).not.toBe(homeId);
 
-  // The same folder, under the same name: the same two identities, unchanged.
-  const beforeRepeat = await vaultLedger(page);
-  await chooseFolder(page, folder);
-  await expect(page.getByTestId('seed-folder-namespace')).toHaveValue(namespace);
-  await startImport(page);
-  await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 4 }));
-  const afterRepeat = await vaultLedger(page);
-  const repeat = uploadsSince(afterRepeat, uploadCount(beforeRepeat));
-  expect(repeat).toHaveLength(2);
-  expect(uploadOf(repeat, digestOf(work)).externalId).toBe(workId);
-  expect(uploadOf(repeat, digestOf(home)).externalId).toBe(homeId);
-  expect(repeat.map((entry) => entry.action)).toEqual(['unchanged', 'unchanged']);
-  const ours = (ledger: VaultLedger): LedgerFragment[] =>
-    uploadFragments(ledger).filter((f) => f.externalId === workId || f.externalId === homeId);
-  expect(ours(afterRepeat)).toHaveLength(2);
-  const workFragment = ours(afterRepeat).find((f) => f.externalId === workId)?.fragmentId;
+    // The same folder, under the same name: the same two identities, unchanged.
+    const beforeRepeat = await vaultLedger(page);
+    await chooseFolder(page, folder);
+    await expect(page.getByTestId('seed-folder-namespace')).toHaveValue(namespace);
+    await startImport(page);
+    await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 4 }));
+    const afterRepeat = await vaultLedger(page);
+    const repeat = bundledSince(afterRepeat, bundledCount(beforeRepeat));
+    expect(repeat).toHaveLength(2);
+    expect(uploadOf(repeat, digestOf(work)).externalId).toBe(workId);
+    expect(uploadOf(repeat, digestOf(home)).externalId).toBe(homeId);
+    expect(repeat.map((entry) => entry.action)).toEqual(['unchanged', 'unchanged']);
+    const ours = (ledger: VaultLedger): LedgerFragment[] =>
+      uploadFragments(ledger).filter((f) => f.externalId === workId || f.externalId === homeId);
+    expect(ours(afterRepeat)).toHaveLength(2);
+    const workFragment = ours(afterRepeat).find((f) => f.externalId === workId)?.fragmentId;
 
-  // Edit one note on disk and bring the folder in again: only it changes.
-  writeFileSync(join(folder, 'Work', 'Index.md'), editedWork);
-  const beforeEdit = await vaultLedger(page);
-  await chooseFolder(page, folder);
-  await startImport(page);
-  await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 6 }));
-  const afterEdit = await vaultLedger(page);
-  const edit = uploadsSince(afterEdit, uploadCount(beforeEdit));
-  expect(edit).toHaveLength(2);
-  const editedUpload = uploadOf(edit, digestOf(editedWork));
-  expect(editedUpload.externalId).toBe(workId);
-  expect(editedUpload.action).toBe('updated');
-  const homeAgain = uploadOf(edit, digestOf(home));
-  expect(homeAgain.externalId).toBe(homeId);
-  expect(homeAgain.action).toBe('unchanged');
-  // Still two fragments; the Work fragment is the same one, now at the new digest.
-  expect(ours(afterEdit)).toHaveLength(2);
-  const editedFragment = ours(afterEdit).find((f) => f.externalId === workId);
-  expect(editedFragment?.fragmentId).toBe(workFragment);
-  expect(editedFragment?.digest).toBe(digestOf(editedWork));
-  expect(ours(afterEdit).find((f) => f.externalId === homeId)?.digest).toBe(digestOf(home));
+    // Edit one note on disk and bring the folder in again: only it changes.
+    writeFileSync(join(folder, 'Work', 'Index.md'), editedWork);
+    const beforeEdit = await vaultLedger(page);
+    await chooseFolder(page, folder);
+    await startImport(page);
+    await expect(page.getByTestId('seed-summary')).toHaveText(countsLine({ landed: 6 }));
+    const afterEdit = await vaultLedger(page);
+    const edit = bundledSince(afterEdit, bundledCount(beforeEdit));
+    expect(edit).toHaveLength(2);
+    const editedUpload = uploadOf(edit, digestOf(editedWork));
+    expect(editedUpload.externalId).toBe(workId);
+    expect(editedUpload.action).toBe('updated');
+    const homeAgain = uploadOf(edit, digestOf(home));
+    expect(homeAgain.externalId).toBe(homeId);
+    expect(homeAgain.action).toBe('unchanged');
+    // Still two fragments; the Work fragment is the same one, now at the new digest.
+    expect(ours(afterEdit)).toHaveLength(2);
+    const editedFragment = ours(afterEdit).find((f) => f.externalId === workId);
+    expect(editedFragment?.fragmentId).toBe(workFragment);
+    expect(editedFragment?.digest).toBe(digestOf(editedWork));
+    expect(ours(afterEdit).find((f) => f.externalId === homeId)?.digest).toBe(digestOf(home));
+  });
 });
 
 test('one document the vault refuses is shown, and trying again sends it under the same identity', async ({
@@ -334,6 +361,9 @@ test('one document the vault refuses is shown, and trying again sends it under t
     'Later/Refused.md',
     'Later/Refused.md',
   ]);
+  // This vault takes no bundles (#3993): the run asked once, was answered
+  // capability_unsupported, and sent each document alone -- none twice.
+  expect(bundlePosts(sent).map(membersOf)).toEqual([['Kept.md', 'Later/Refused.md']]);
   // The server logged the refusal without naming the document.
   await expect
     .poll(() => occurrences(serverLogSince(logOffset), DEGRADED_EVENT))
