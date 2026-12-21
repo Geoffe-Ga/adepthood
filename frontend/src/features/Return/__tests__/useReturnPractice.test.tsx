@@ -54,6 +54,7 @@ function metta(overrides: Partial<UseMettaReturnResult> = {}): UseMettaReturnRes
     arc: null,
     satToday: false,
     offerVisible: false,
+    offerDeclinable: false,
     triageVisible: false,
     triageDeferred: false,
     triagePending: false,

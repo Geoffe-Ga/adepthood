@@ -42,6 +42,13 @@ export interface UseMettaReturnResult {
   /** Whether today's sit is already noted, read in the user's own zone (#3951). */
   satToday: boolean;
   offerVisible: boolean;
+  /**
+   * Whether a "Not now" here has a server-side decline to persist: the offer is
+   * visible, or the first read has not landed yet while a contraction is seen
+   * (#4049). In the second case ``dismissOffer`` holds the decline on that read
+   * and sends it once the read lands, only if the offer it shows is still live.
+   */
+  offerDeclinable: boolean;
   /** The arc is running and its habit triage has not been answered or set aside (#3953). */
   triageVisible: boolean;
   /** The arc is running and its triage was set aside: a quiet entry may offer it. */
@@ -298,6 +305,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
   const flags = triageFlags(loaded.arc);
   const offerVisible =
     loaded.eligible && contractionActive && !loaded.dismissed && loaded.arc === null;
+  const offerDeclinable = offerVisible || (!loaded.loaded && contractionActive);
 
   return {
     loaded: loaded.loaded,
@@ -306,6 +314,7 @@ export function useMettaReturn(options: UseMettaReturnOptions = {}): UseMettaRet
     arc: loaded.arc,
     satToday,
     offerVisible,
+    offerDeclinable,
     triageVisible: flags.visible,
     triageDeferred: flags.deferred,
     triagePending: triage.triagePending,
