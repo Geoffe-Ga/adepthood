@@ -446,8 +446,8 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
  *
  * ``name_conflict`` (#3869) answers an upload sent with ``on_conflict: "ask"``
  * whose name already holds a different document: nothing was stored, and the
- * writer chooses whether to replace it or keep both. This client does not ask
- * yet (#3992), so it is accepted here only to keep the vocabulary whole.
+ * writer chooses whether to replace it or keep both. Seed asks for every loose
+ * file and offers the two answers on the row (#3992).
  *
  * ``staged`` (#4006) is pending, never success: a busy vault kept the document
  * to file once its pass lets go. Nothing is resent; the server follows the

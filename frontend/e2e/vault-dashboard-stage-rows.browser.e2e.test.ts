@@ -134,6 +134,18 @@ async function expectSingleLineRows(page: Page, stages: readonly string[] = LADD
   expect(table.x + table.width).toBeLessThanOrEqual(viewport?.width ?? 0);
 }
 
+/** Each section, by testID, starts below the one before it on the page. */
+async function expectSectionsInOrder(page: Page, testIds: readonly string[]): Promise<void> {
+  const tops: number[] = [];
+  for (const testId of testIds) {
+    const box = await page.getByTestId(testId).boundingBox();
+    if (box === null) throw new Error(`the ${testId} section has no box`);
+    tops.push(box.y);
+  }
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
+  expect(new Set(tops).size).toBe(tops.length);
+}
+
 let arrangedFrom: number | null = null;
 
 test.afterEach(async ({ page }) => {
@@ -156,13 +168,15 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   await page.getByTestId('settings-row-vault').click();
   await page.getByTestId('vault-open-dashboard').click();
 
-  // First on the page, as a table: one row per stage, in pipeline order.
+  // First on the page, as a table: one row per stage, in pipeline order, with
+  // the whole corpus straight after it and both above what came in (#3812).
   const table = page.getByTestId('vault-dashboard-passes');
   await expect(table).toBeVisible();
-  const creek = await page.getByTestId('vault-dashboard-creek').boundingBox();
-  const totals = await page.getByTestId('corpus-totals').boundingBox();
-  if (creek === null || totals === null) throw new Error('a dashboard section has no box');
-  expect(creek.y).toBeLessThan(totals.y);
+  await expectSectionsInOrder(page, [
+    'vault-dashboard-creek',
+    'corpus-totals',
+    'vault-dashboard-uploads',
+  ]);
   await expect(table.getByRole('row')).toHaveCount(LADDER.length + 1);
   const shown: string[][] = [];
   for (const stage of LADDER) {
@@ -175,7 +189,7 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     ['Classified', 'Awaiting AI'],
     ['Linked by meaning', "Didn't finish"],
     ['Eddies', 'Unknown'],
-    ['Threads', 'Done · 13,144'],
+    ['Threads', 'Done · 13,144 threads'],
   ]);
   // The stage that wrote nothing is no row at all, and no word on the page.
   await expect(page.getByTestId('vault-pass-temporal')).toHaveCount(0);
@@ -311,7 +325,7 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     expect(stored[stage]).toEqual({ outcome: 'completed', trigger: 'on_demand_stage' });
   }
   expect(stored.threads).toEqual({ outcome: 'completed', trigger: 'bulk_import' });
-  await expect(statusOf(page, 'threads')).toHaveText('Done · 13,144');
+  await expect(statusOf(page, 'threads')).toHaveText('Done · 13,144 threads');
   await expect(actionOf(page, 'threads')).toHaveCount(0);
   await expect(page.getByTestId('vault-pass-waiting-for-ai')).toHaveCount(0);
 

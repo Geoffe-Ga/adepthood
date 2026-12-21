@@ -50,6 +50,13 @@ const STATUS_MAX_CHARS = 13;
 /** The longest a line under the table may be and still fit one line at 360px. */
 const NOTE_MAX_CHARS = 50;
 const A_BIG_COUNT = 13144;
+/**
+ * A finished row has no button, so its status has the button's column too:
+ * the status column, the gap and the button's, about 22 caption characters at
+ * 360px. Measured on the widest unit with a six-digit count.
+ */
+const DONE_STATUS_MAX_CHARS = 22;
+const A_LARGEST_COUNT = 999999;
 
 function pass(state: PassState, emitted = 0, stage = 'embeddings'): PassSummary {
   return { stage, state, emitted, failureCode: null };
@@ -80,10 +87,31 @@ describe('a row’s status', () => {
     ]);
   });
 
-  test('a finished stage carries what it made, grouped', () => {
-    expect(passStatusLabel(pass('done', A_BIG_COUNT))).toBe('Done · 13,144');
+  test('a finished stage carries what it made, grouped and named by its unit', () => {
+    expect(passStatusLabel(pass('done', A_BIG_COUNT))).toBe('Done · 13,144 links');
     expect(passStatusLabel(pass('done', 0))).toBe('Done');
   });
+
+  test.each([
+    ['classify', 20, 'Done · 20 sorted'],
+    ['embeddings', 1, 'Done · 1 link'],
+    ['eddies', 9, 'Done · 9 eddies'],
+    ['eddies', 1, 'Done · 1 eddy'],
+    ['threads', A_BIG_COUNT, 'Done · 13,144 threads'],
+    ['threads', 1, 'Done · 1 thread'],
+    ['mystery', A_BIG_COUNT, 'Done · 13,144'],
+  ])('a finished %s row of %i says what its count counts', (stage, emitted, label) => {
+    expect(passStatusLabel(pass('done', emitted, stage))).toBe(label);
+  });
+
+  test.each(['classify', 'embeddings', 'eddies', 'threads'])(
+    'a finished %s row fits the room a row without a button keeps',
+    (stage) => {
+      const label = passStatusLabel(pass('done', A_LARGEST_COUNT, stage));
+
+      expect(label.length).toBeLessThanOrEqual(DONE_STATUS_MAX_CHARS);
+    },
+  );
 
   test('only a finished stage shows a count: a running one is not a tally', () => {
     expect(passStatusLabel(pass('running', A_BIG_COUNT))).toBe('Running');

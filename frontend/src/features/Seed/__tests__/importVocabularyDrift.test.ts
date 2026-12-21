@@ -92,3 +92,14 @@ describe('the import response this client parses', () => {
     ).toThrow();
   });
 });
+
+describe('the answer to a name already taken (#3992)', () => {
+  test("is the server's own message, word for word", () => {
+    const source = readBackendSource('src', 'schemas', 'journal_upload.py');
+    const entry = /VaultUploadStatus\.NAME_CONFLICT: \(((?:\s*"[^"]*")+)\s*\)/u.exec(source);
+    if (entry === null) throw new Error('journal_upload.py has no NAME_CONFLICT message');
+    const message = [...(entry[1] ?? '').matchAll(/"([^"]*)"/gu)].map((part) => part[1]).join('');
+
+    expect(SEED_STATUS_LINES.name_conflict).toBe(message);
+  });
+});

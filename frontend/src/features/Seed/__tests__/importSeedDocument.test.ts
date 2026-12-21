@@ -104,6 +104,8 @@ describe('picker to request body', () => {
       filename: 'seed.md',
       content_base64: SENTINEL_BASE64,
       classification: 'personal',
+      // A loose file asks before it replaces a different document (#3992).
+      on_conflict: 'ask',
     });
   });
 
@@ -590,5 +592,88 @@ describe('a busy vault (#3770)', () => {
     const bodies = mockFetch.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0].upload_run).toBe('run0123456789abcdef');
     expect(bodies[1]).not.toHaveProperty('upload_run');
+  });
+});
+
+describe('a name already taken by a different document (#3992)', () => {
+  /** The vault's answer to a loose file whose name holds a different document. */
+  function conflictReply(storedAs: string | null = null, vaultStatus = 'name_conflict') {
+    return accepted(202, {
+      destination: 'vault',
+      stored: vaultStatus === 'accepted',
+      vault_status: vaultStatus,
+      vault_ref: null,
+      tags: [],
+      corpus_status: null,
+      fragment_id: null,
+      stored_as: storedAs,
+      message: 'something honest',
+    });
+  }
+
+  test('a loose file is sent asking, and a taken name settles as waiting on an answer', async () => {
+    mockFetch.mockReturnValueOnce(conflictReply());
+
+    const attempt = await attemptSeedDocument(document({ name: 'notes.md' }), 'personal');
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).on_conflict).toBe('ask');
+    expect(attempt.status).toBe('name_conflict');
+    expect(attempt.storedAs).toBeUndefined();
+  });
+
+  test('a folder file is sent without the question, exactly as before', async () => {
+    mockFetch.mockReturnValueOnce(vaultReply('accepted'));
+
+    await attemptSeedDocument(
+      document({ name: 'Index.md', source: { namespace: 'My Vault', relativePath: 'Index.md' } }),
+      'personal',
+    );
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).not.toHaveProperty('on_conflict');
+  });
+
+  test.each(['replace', 'keep_both'] as const)(
+    "an answered loose file is sent with the writer's %s",
+    async (answer) => {
+      mockFetch.mockReturnValueOnce(vaultReply('accepted'));
+
+      await attemptSeedDocument(
+        document({ name: 'notes.md' }),
+        'personal',
+        undefined,
+        undefined,
+        answer,
+      );
+
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body).on_conflict).toBe(answer);
+    },
+  );
+
+  test('an answer never reaches a folder file', async () => {
+    mockFetch.mockReturnValueOnce(vaultReply('accepted'));
+
+    await attemptSeedDocument(
+      document({ name: 'Index.md', source: { namespace: 'My Vault', relativePath: 'Index.md' } }),
+      'personal',
+      undefined,
+      undefined,
+      'keep_both',
+    );
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).not.toHaveProperty('on_conflict');
+  });
+
+  test('a document kept beside the first carries the name it landed under', async () => {
+    mockFetch.mockReturnValueOnce(conflictReply('notes (2).md', 'accepted'));
+
+    const attempt = await attemptSeedDocument(
+      document({ name: 'notes.md' }),
+      'personal',
+      undefined,
+      undefined,
+      'keep_both',
+    );
+
+    expect(attempt).toMatchObject({ status: 'ingested', storedAs: 'notes (2).md' });
   });
 });

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Request } from '@playwright/test';
 
 import {
   askForResonance,
@@ -129,13 +129,50 @@ async function offerTheReturnInTheEntry(page: Page, prefix: string): Promise<str
   return token;
 }
 
-/** A fresh real page/pass remounts the Return consumer without altering stores. */
+/** The Return state every mounted `useMettaReturn` fetches for itself. */
+function isReturnRead(request: Request): boolean {
+  return request.method() === 'GET' && new URL(request.url()).pathname === '/metta-return';
+}
+
+/**
+ * A fresh real page/pass remounts the Return consumer without altering stores.
+ *
+ * It returns only once the card's own Return read has landed. The card mounts
+ * its own `useMettaReturn`, whose first read starts as the card appears, and
+ * until that read lands "Not now" has no offer episode to decline: it sets the
+ * card aside locally and sends nothing. A click that beat the read is how CI
+ * waited 60 s for a dismiss POST that was never coming. So this waits for a
+ * read that began after the pass was asked for, and for every read to finish.
+ */
 async function openFreshResonance(page: Page, token: string): Promise<void> {
   const entryId = await seedFinishedEntry(page.request, token);
   await page.goto(`${frontendUrl()}/journal`);
   await page.reload();
   await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
-  await askForResonance(page);
+  // Only reads that start from here on count: one the shelf began earlier may
+  // still be finishing, and it says nothing about the card's own read.
+  let started = 0;
+  const inFlight = new Set<Request>();
+  const onStart = (request: Request): void => {
+    if (!isReturnRead(request)) return;
+    started += 1;
+    inFlight.add(request);
+  };
+  const onEnd = (request: Request): void => {
+    inFlight.delete(request);
+  };
+  page.on('request', onStart);
+  page.on('requestfinished', onEnd);
+  page.on('requestfailed', onEnd);
+  try {
+    await askForResonance(page);
+    await expect(page.getByTestId('contraction-reflection')).toBeVisible();
+    await expect.poll(() => started > 0 && inFlight.size === 0).toBe(true);
+  } finally {
+    page.off('request', onStart);
+    page.off('requestfinished', onEnd);
+    page.off('requestfailed', onEnd);
+  }
 }
 
 async function logOutOfReturnAccount(page: Page): Promise<void> {

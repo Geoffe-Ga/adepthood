@@ -32,6 +32,14 @@ import {
   seedUnconfirmedLine,
   seedShowSkippedLabel,
   seedSkippedFoldLine,
+  SEED_KEEP_BOTH_LABEL,
+  SEED_REPLACE_LABEL,
+  seedConflictsLine,
+  seedKeepAllLabel,
+  seedKeepBothAccessibilityLabel,
+  seedKeptAsLine,
+  seedReplaceAccessibilityLabel,
+  seedReplaceAllLabel,
 } from '../seedCopy';
 import type { SeedItemStatus, SeedRunTally } from '../seedRun';
 
@@ -50,7 +58,7 @@ function tally(
   remaining: number,
   failed: number,
   unconfirmed = 0,
-  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped'>> = {},
+  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped' | 'awaitingAnswer'>> = {},
 ): SeedRunTally {
   return {
     total,
@@ -60,6 +68,7 @@ function tally(
     unconfirmed,
     skipped: extra.skipped ?? 0,
     stopped: extra.stopped ?? 0,
+    awaitingAnswer: extra.awaitingAnswer ?? 0,
   };
 }
 
@@ -308,6 +317,12 @@ describe('the run summary (#3771)', () => {
     );
     expect(seedSummaryLine(tally(60, 3, 37, 0, 0, { skipped: 20 }))).toBe(
       '3 landed · 0 failed · 37 remaining · 20 skipped',
+    );
+  });
+
+  test('says how many wait on an answer only when some do (#3992)', () => {
+    expect(seedSummaryLine(tally(3, 1, 0, 0, 0, { awaitingAnswer: 2 }))).toBe(
+      '1 landed · 0 failed · 0 remaining · 0 skipped · 2 waiting on your answer',
     );
   });
 
@@ -603,6 +618,7 @@ describe('waiting for a busy vault (#3770)', () => {
       failed: 0,
       skipped: 0,
       stopped: 0,
+      awaitingAnswer: 0,
       unconfirmed: 0,
     };
 
@@ -662,6 +678,7 @@ describe('the two size lines', () => {
         remaining: 0,
         skipped: 1,
         stopped: 0,
+        awaitingAnswer: 0,
         unconfirmed: 0,
       }),
     ).toBe('0 landed · 0 failed · 0 remaining · 1 skipped');
@@ -724,5 +741,34 @@ describe('a phone browser, where leaving the tab pauses the queue (#3811)', () =
   ])('neither ranks nor shames, nor names the plumbing: %s', (line) => {
     expect(ranksOrShames(line)).toBe(false);
     expect(line).not.toMatch(/corpus|vault|wake lock|suspend/iu);
+  });
+});
+
+describe('a name already taken by a different document (#3992)', () => {
+  test('the two answers, keep both first because it loses nothing', () => {
+    expect(SEED_KEEP_BOTH_LABEL).toBe('Keep both');
+    expect(SEED_REPLACE_LABEL).toBe('Replace it');
+  });
+
+  test('each answer names the file to a screen reader', () => {
+    expect(seedKeepBothAccessibilityLabel('notes.md')).toBe(
+      'Keep both: add notes.md beside the document of that name already in your Corpus',
+    );
+    expect(seedReplaceAccessibilityLabel('notes.md')).toBe(
+      'Replace it: notes.md replaces the document of that name already in your Corpus',
+    );
+  });
+
+  test('says where a kept-both document landed', () => {
+    expect(seedKeptAsLine('notes (2).md')).toBe('Kept as notes (2).md');
+  });
+
+  test('offers one answer for every conflict, counting them', () => {
+    expect(seedConflictsLine(3)).toBe(
+      '3 documents share a name with a different document already in your Corpus. ' +
+        'Nothing was changed. Answer each one, or all of them at once.',
+    );
+    expect(seedKeepAllLabel(3)).toBe('Keep both for all 3');
+    expect(seedReplaceAllLabel(3)).toBe('Replace all 3');
   });
 });

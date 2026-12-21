@@ -37,7 +37,12 @@
  * PRIVACY: a document's bytes live in {@link attemptSeedDocument}'s local scope
  * for the length of its own request. Nothing about them enters the run state.
  */
-import { attemptSeedDocument, decidedOnDevice, type SeedAttempt } from './importSeedDocument';
+import {
+  attemptSeedDocument,
+  decidedOnDevice,
+  type SeedAttempt,
+  type SeedConflictAnswer,
+} from './importSeedDocument';
 import type { PickedDocument } from './pickSeedDocuments';
 import { MANAGED_SEED_DOCUMENT_MAX_BYTES, MAX_SEED_DOCUMENT_BYTES } from './readSeedDocument';
 import {
@@ -73,8 +78,35 @@ export interface QueuedDocument {
   tier: JournalClassification;
 }
 
-/** What a send needs of a document: its handle and the tier it goes at. */
-export type SendableDocument = Pick<QueuedDocument, 'document' | 'tier'>;
+/**
+ * What a send needs of a document: its handle, the tier it goes at, and, once
+ * the writer has answered a taken name, their answer (#3992). Without one a
+ * loose file is sent asking.
+ */
+export type SendableDocument = Pick<QueuedDocument, 'document' | 'tier'> & {
+  answer?: SeedConflictAnswer;
+};
+
+/**
+ * How one document's send settled: its status, and the name a "Keep both"
+ * answer landed under when the answer named one (#3992).
+ */
+export interface SeedSettlement {
+  status: SettledSeedStatus;
+  storedAs?: string;
+}
+
+/** A send that settled without a name of its own to report. */
+function settledAs(status: SettledSeedStatus): SeedSettlement {
+  return { status };
+}
+
+/** The settlement an attempt's answer comes to. */
+function settlementOf(attempt: SeedAttempt): SeedSettlement {
+  return attempt.storedAs === undefined
+    ? settledAs(attempt.status)
+    : { status: attempt.status, storedAs: attempt.storedAs };
+}
 
 /** What one document's send needs from the queue. */
 export interface SendContext {
@@ -223,6 +255,7 @@ async function pacedAttempt(
     queued.tier,
     context.runId,
     context.requestSignal,
+    queued.answer,
   );
   if (attempt.answered) context.pacer.record();
   context.connection.observe(attempt);
@@ -284,7 +317,7 @@ export async function sendOne(
   id: string,
   queued: SendableDocument,
   context: SendContext,
-): Promise<SettledSeedStatus> {
+): Promise<SeedSettlement> {
   const taken: WaitsTaken = { rateLimit: 0, vaultBusy: 0, vaultUnresponsive: 0 };
   let attempt = await pacedAttempt(id, queued, context);
   while (attempt !== null) {
@@ -295,9 +328,9 @@ export async function sendOne(
       continue;
     }
     const wait = nextWait(attempt, taken);
-    if (wait === null) return attempt.status;
-    if (!(await holdFor(id, wait.ms, context, wait.cause))) return 'cancelled';
+    if (wait === null) return settlementOf(attempt);
+    if (!(await holdFor(id, wait.ms, context, wait.cause))) return settledAs('cancelled');
     attempt = await pacedAttempt(id, queued, context);
   }
-  return 'cancelled';
+  return settledAs('cancelled');
 }

@@ -123,4 +123,26 @@ describe('a Seed run’s receipts', () => {
     expect(mockPipeline).toHaveBeenLastCalledWith({ before: 9 });
     expect(mockPipeline).toHaveBeenCalledTimes(2);
   });
+
+  test('a row kept beside a same-named document matches the receipt of its stored name (#3992)', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        recent_uploads: [
+          receipt({ id: 1, filename: 'notes.md', landed_in: 'Writing' }),
+          receipt({ id: 2, filename: 'notes (2).md', landed_in: 'Writing · Substack' }),
+        ],
+      }),
+    );
+    const kept: SeedItem = {
+      id: 'seed-0',
+      name: 'notes.md',
+      status: 'ingested',
+      storedAs: 'notes (2).md',
+    };
+    const screen = render(<Run items={[kept]} isSending={false} />);
+
+    expect(await screen.findByTestId('seed-item-landed-seed-0')).toHaveTextContent(
+      'Landed in Writing · Substack',
+    );
+  });
 });
