@@ -126,7 +126,8 @@ def loop_to_next_cycle(
     the outgoing cycle's recorded end -- the incoming anchor -- stays true.
 
     Before anything moves, the Course high-water mark records how far the
-    outgoing pass had dripped the mark's stage as of ``now``
+    Course was open under the outgoing pass as of ``now``, stages only the
+    calendar had opened included
     (:func:`domain.course.hold_course_high_water`, issue #3744), so the reset
     returns the record to stage 1 without taking back any reading.
     """

@@ -54,6 +54,11 @@ from rate_limit import (  # noqa: E402
 from schemas.gumroad import GumroadPurchase  # noqa: E402
 from services.botmason import STUB_SEAM_ENV_VAR  # noqa: E402
 from services.corpus_sort_run import close_corpus_sort_tasks  # noqa: E402
+from tests.helpers.aiosqlite_stop import stop_each_connection_once  # noqa: E402
+
+# Before any engine connects: without it a lifespan shut down mid-query can
+# hang the whole suite.
+stop_each_connection_once()
 
 # The default signup license gate stubbed into every test that does not opt into
 # the real gate (via the ``real_license_gate`` marker). Feature-specific tests in

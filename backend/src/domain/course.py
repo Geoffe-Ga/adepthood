@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import math
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from domain.constants import STAGE_DURATIONS_DAYS
 from domain.dates import ensure_aware, to_user_date
 from domain.program_calendar import calendar_day_in_stage, days_until_start, effective_anchor
-from domain.stage_authority import open_through, reanchor_program
+from domain.stage_authority import course_mark, open_through, reanchor_program
 
 if TYPE_CHECKING:
     from models.stage_progress import StageProgress
@@ -46,11 +46,18 @@ NOT_BEGUN_DAY = 0
 # The owner's decision on epic #3722: "The course work should stay at the
 # highest unlocked point that the user has reached until they begin to pass
 # their high water mark again, never go back down to beige in a reset, metta or
-# otherwise." The mark is ``StageProgress.highest_stage_reached`` (the stage)
+# otherwise." The mark is :func:`domain.stage_authority.course_mark` (the stage)
 # with ``highest_drip_day`` (how far that stage had dripped), and the two
 # functions below are the whole rule: the stage gate and the drip both read it,
-# so the Courses router and the reading invitations cannot disagree. It is
-# about Course access only -- ``current_stage``, the calendar and
+# so the Courses router and the reading invitations cannot disagree.
+#
+# "Unlocked", not "entered": the calendar opens a stage whether or not the
+# person turned up for it, so a reset holds what the Course actually had open
+# (issue #3753). That reach is kept in its own column, ``course_held_through``,
+# rather than by raising ``highest_stage_reached``: Return eligibility and the
+# contraction invitation read that one, and time away must not feed them.
+#
+# The mark is about access only -- ``current_stage``, the calendar and
 # :func:`domain.stage_authority.open_through` (pacing for habits, practice and
 # prompts) are left exactly as they were.
 
@@ -70,17 +77,17 @@ def course_open_through(
     opened = open_through(progress, now, tz=tz)
     if progress is None:
         return opened
-    return max(opened, progress.highest_stage_reached)
+    return max(opened, course_mark(progress))
 
 
 def held_drip_day(progress: StageProgress, stage_number: int, *, duration_days: int) -> int:
     """The drip day the lifetime mark holds open in ``stage_number``.
 
     Every stage below the mark is held fully open, the mark itself as far as it
-    had dripped when the record last left it, and anything above it not at all
+    had dripped when a reset last held it, and anything above it not at all
     -- there the live calendar and record are the only pacing.
     """
-    mark = progress.highest_stage_reached
+    mark = course_mark(progress)
     if stage_number < mark:
         return duration_days
     if stage_number == mark:
@@ -94,27 +101,42 @@ def stage_duration_days(stage_number: int) -> int:
     return STAGE_DURATIONS_DAYS[index]
 
 
-def course_high_water_day(progress: StageProgress, *, now: datetime, tz: str) -> int:
-    """How far the mark's own stage has dripped for ``progress`` as of ``now``.
+class CourseReach(NamedTuple):
+    """How far the Course is open: its highest open stage, and the drip day within it."""
 
-    Monotone: the day measured already includes what the mark held, so holding
-    it again never shrinks what is held.
+    stage: int
+    day: int
+
+
+def course_reach(progress: StageProgress, *, now: datetime, tz: str) -> CourseReach:
+    """How far the Course is open to ``progress`` as of ``now``.
+
+    Monotone: both answers already include what the mark held, so holding them
+    again never shrinks what is held.
     """
-    mark = progress.highest_stage_reached
-    return drip_day_in_stage(
-        progress, mark, duration_days=stage_duration_days(mark), tz=tz, now=now
+    stage = course_open_through(progress, now, tz=tz)
+    day = drip_day_in_stage(
+        progress, stage, duration_days=stage_duration_days(stage), tz=tz, now=now
     )
+    return CourseReach(stage, day)
+
+
+def _hold(progress: StageProgress, reach: CourseReach) -> None:
+    """Keep the Course open to ``reach`` through whatever the record does next."""
+    progress.course_held_through = reach.stage
+    progress.highest_drip_day = reach.day
 
 
 def hold_course_high_water(progress: StageProgress, *, now: datetime, tz: str) -> None:
-    """Hold how far the mark's stage has dripped, before a reset moves the record back.
+    """Hold how far the Course is open, before a reset moves the record back.
 
     Called by the cycle loop shared by begin-again, a rescaffold and an arriving
-    pending pass, immediately before it returns the record to stage 1. ``now``
-    is the last moment the outgoing calendar was the one the person saw.
-    Mutates in place; the caller holds the row lock and commits.
+    pending pass, and by the same-cycle relaunch, immediately before the record
+    returns to stage 1. ``now`` is the last moment the outgoing calendar was the
+    one the person saw. Mutates in place; the caller holds the row lock and
+    commits.
     """
-    progress.highest_drip_day = course_high_water_day(progress, now=now, tz=tz)
+    _hold(progress, course_reach(progress, now=now, tz=tz))
 
 
 def reanchor_keeping_course(
@@ -123,16 +145,16 @@ def reanchor_keeping_course(
     """:func:`domain.stage_authority.reanchor_program`, keeping the Course where it was.
 
     The first-cycle re-pick is a correction of the pass the person is in, not a
-    reset, so the mark's drip is held only when the correction moves the record
-    off the mark -- below it. A re-pick that leaves the record on the mark keeps
-    the live drip and the not-yet-begun rule of issue #3725 exactly as they
-    were; one that carries the record past it raises the mark instead.
+    reset, so the Course is held only when the correction puts the record below
+    the highest stage that was open. A re-pick that leaves the record on that
+    stage keeps the live drip and the not-yet-begun rule of issue #3725 exactly
+    as they were; one that carries the record past it raises the mark instead.
     Mutates in place; the caller holds the row lock and commits.
     """
-    reached = course_high_water_day(progress, now=now, tz=tz)
+    reached = course_reach(progress, now=now, tz=tz)
     reanchor_program(progress, anchor, now, tz=tz)
-    if progress.current_stage < progress.highest_stage_reached:
-        progress.highest_drip_day = reached
+    if progress.current_stage < reached.stage:
+        _hold(progress, reached)
 
 
 def drip_day_in_stage(

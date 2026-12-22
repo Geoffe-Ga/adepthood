@@ -155,7 +155,12 @@ minversion = "7.0"
 # coverage.sh --report-only), the `backend-tests-coverage` pre-push hook, and
 # backend-ci.yml. The measured file set stays {src, scripts}, declared once in
 # [tool.coverage.run] source below rather than restated per invocation.
-addopts = "-q --strict-markers --strict-config"
+# ``--max-worker-restart=0``: a crashed xdist worker ends the run, which then
+# names the test it died in. Left to restart, ``--dist loadfile`` gives that
+# test to a second worker, and once that one dies too the run never ends -- so
+# the exit below turned a stall into a silent 90-minute job, not a named
+# failure (#4088). No effect without ``-n``.
+addopts = "-q --strict-markers --strict-config --max-worker-restart=0"
 # A test still running after 5 minutes dumps every thread's stack and ends its
 # process (pytest's built-in faulthandler, no plugin), so xdist reports that
 # test as a crashed-worker failure and the run finishes. The suite has stalled
