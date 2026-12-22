@@ -239,7 +239,7 @@ discuss what you would like to add.
 
 ## License
 
-MIT, as declared in [`frontend/package.json`](./frontend/package.json).
+All rights reserved. See [`LICENSE`](./LICENSE).
 
 ---
 

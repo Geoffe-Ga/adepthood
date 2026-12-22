@@ -79,7 +79,7 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.69.0"
   },
-  "license": "MIT",
+  "license": "UNLICENSED",
   "main": "src/index.ts",
   "name": "frontend",
   "private": true,
@@ -112,6 +112,7 @@
     "postcss": "^8.5.23",
     "nanoid": "^3.3.17",
     "node-forge": "1.4.2",
+    "plist": "6.0.1",
     "@expo/cli": {
       "zod": "$zod"
     }

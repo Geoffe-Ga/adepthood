@@ -112,6 +112,10 @@ cd frontend && npx tsc --noEmit     # Type check
 
 ### Things I Must Never Do
 - Comment out tests to make the suite pass
+- Build a no-AI stand-in for an AI feature: no word-matching "reflections",
+  keyword or rule classifiers, or other heuristic passed off as the feature.
+  Without AI, the feature asks for an AI key or a token pack (owner rule,
+  2026-12-22)
 - Retry, quarantine or skip a flaky test to get green — a flaky test is worse
   than no test: fix its root cause, decouple what it tests, or delete it with a
   stated reason
