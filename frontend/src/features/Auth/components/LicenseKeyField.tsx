@@ -1,9 +1,10 @@
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 import type { TextInputProps } from 'react-native';
 
 import { authStyles as styles } from '../auth.styles';
 
+import { AppLink } from '@/components/AppLink';
 import { TextField } from '@/components/TextField';
 import { SPACING, touchTarget } from '@/design/tokens';
 
@@ -33,8 +34,12 @@ const DEFAULT_HELP_LABEL = 'Find your license key';
 interface LicenseKeyFieldProps extends TextInputProps {
   /** Inline, field-scoped error copy; hidden when null. */
   error?: string | null;
-  /** Opens the "where do I find my key" help page. */
-  onPressHelp: () => void;
+  /**
+   * The "where do I find my key" help page. Always static config: appending the
+   * typed key would leak a credential into the browser's URL bar, history and
+   * referrer header.
+   */
+  helpHref: string;
   /** Identifiers for the error slot and the help link, scoped by the caller when it draws more than one field. */
   errorTestID?: string;
   helpTestID?: string;
@@ -60,7 +65,7 @@ interface LicenseKeyFieldProps extends TextInputProps {
  */
 export function LicenseKeyField({
   error,
-  onPressHelp,
+  helpHref,
   errorTestID = DEFAULT_ERROR_TEST_ID,
   helpTestID = DEFAULT_HELP_TEST_ID,
   helpAccessibilityLabel = DEFAULT_HELP_LABEL,
@@ -90,15 +95,14 @@ export function LicenseKeyField({
           {error}
         </Text>
       ) : null}
-      <TouchableOpacity
+      <AppLink
         accessibilityLabel={helpAccessibilityLabel}
-        accessibilityRole="link"
         hitSlop={HELP_LINK_HIT_SLOP}
-        onPress={onPressHelp}
+        href={helpHref}
         testID={helpTestID}
       >
         <Text style={styles.helpLink}>Where&apos;s my key?</Text>
-      </TouchableOpacity>
+      </AppLink>
     </>
   );
 }

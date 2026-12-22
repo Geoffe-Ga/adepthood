@@ -1,10 +1,11 @@
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthBrandBand } from './AuthBrandBand';
 import { AuthScreenContainer } from './AuthScreenContainer';
 
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { CalloutBand } from '@/components/layout/CalloutBand';
 import { GUMROAD_PRODUCT_URL } from '@/config';
@@ -63,15 +64,14 @@ export default function GetStartedScreen({ navigation }: Props): React.JSX.Eleme
         style={styles.ctaSpacing}
         testID="get-started-have-key"
       />
-      <TouchableOpacity
+      <AppLink
         accessibilityLabel="Go to log-in screen"
-        accessibilityRole="link"
         onPress={() => navigation.navigate('Login')}
       >
         <Text style={styles.link}>
           Already have an account? <Text style={styles.linkBold}>Log In</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </AuthScreenContainer>
   );
 }

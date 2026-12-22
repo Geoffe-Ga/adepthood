@@ -14,14 +14,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { ChevronRight } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { VAULT_DASHBOARD_RETRY, VAULT_DASHBOARD_UNREACHABLE } from './vaultDashboardCopy';
 import {
@@ -37,6 +30,7 @@ import { isKeywordMade } from './vaultPraxisModel';
 import { ApiError, vault, type VaultPraxisDetail } from '@/api';
 import { captureAuthScope, isAuthScopeCurrent } from '@/api/sessionToken';
 import { decorativeHidden } from '@/components/a11yHidden';
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
 import { EditorialSection } from '@/components/layout/EditorialSection';
@@ -125,9 +119,8 @@ const SourceRow = ({
     );
   }
   return (
-    <TouchableOpacity
+    <AppLink
       onPress={() => navigation?.navigate?.('JournalEntry', { entryId })}
-      accessibilityRole="link"
       accessibilityLabel={source.title}
       style={[styles.sourceRow, index === 0 ? styles.firstRow : null]}
       testID={`praxis-source-link-${at}`}
@@ -136,7 +129,7 @@ const SourceRow = ({
         {source.title}
       </Text>
       <ChevronRight color={accent.primary} size={NAV_ICON_SIZE} {...decorativeHidden()} />
-    </TouchableOpacity>
+    </AppLink>
   );
 };
 

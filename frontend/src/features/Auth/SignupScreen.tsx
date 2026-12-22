@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthBrandBand } from './AuthBrandBand';
@@ -13,9 +13,9 @@ import { SocialAuthButtons } from './SocialAuthButtons';
 import { useSignupForm } from './useSignupForm';
 import type { SignupForm } from './useSignupForm';
 
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { GUMROAD_HELP_URL } from '@/config';
-import { openExternalUrl } from '@/utils/openExternalUrl';
 
 /** The field the guard names; the message quotes it back to the user. */
 const EMAIL_FIELD = 'email';
@@ -32,10 +32,9 @@ interface Props {
 
 interface SignupFieldsProps {
   form: SignupForm;
-  onPressHelp: () => void;
 }
 
-function SignupFields({ form, onPressHelp }: SignupFieldsProps): React.JSX.Element {
+function SignupFields({ form }: SignupFieldsProps): React.JSX.Element {
   return (
     <>
       <EmailField
@@ -60,7 +59,7 @@ function SignupFields({ form, onPressHelp }: SignupFieldsProps): React.JSX.Eleme
       />
       <LicenseKeyField
         error={form.licenseError}
-        onPressHelp={onPressHelp}
+        helpHref={GUMROAD_HELP_URL}
         value={form.licenseKey}
         onChangeText={form.setLicenseKey}
         returnKeyType="go"
@@ -88,15 +87,11 @@ function SignupActions({ onSignup, onNavigateLogin, submitting }: SignupActionsP
         testID="signup-submit"
         label={submitting ? 'Creating account...' : 'Sign Up'}
       />
-      <TouchableOpacity
-        accessibilityLabel="Go to log-in screen"
-        accessibilityRole="link"
-        onPress={onNavigateLogin}
-      >
+      <AppLink accessibilityLabel="Go to log-in screen" onPress={onNavigateLogin}>
         <Text style={styles.link}>
           Already have an account? <Text style={styles.linkBold}>Log In</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </>
   );
 }
@@ -104,19 +99,12 @@ function SignupActions({ onSignup, onNavigateLogin, submitting }: SignupActionsP
 export default function SignupScreen({ navigation, route }: Props) {
   const form = useSignupForm(route?.params?.licenseKey ?? '');
 
-  // The help page is static config: appending the typed key would leak a
-  // credential into the browser URL bar, history and referrer header.
-  // ``openExternalUrl`` reports its own failures, so the form surfaces nothing.
-  const handlePressHelp = (): void => {
-    void openExternalUrl(GUMROAD_HELP_URL).catch(() => undefined);
-  };
-
   return (
     <AuthScreenContainer testID="signup">
       <AuthBrandBand />
       <Text style={styles.title}>Begin</Text>
       <Text style={styles.lead}>Create your account and start the practice.</Text>
-      <SignupFields form={form} onPressHelp={handlePressHelp} />
+      <SignupFields form={form} />
       <AuthErrorBanner message={form.error} testID="signup-error" />
       <SignupActions
         onSignup={form.handleSignup}

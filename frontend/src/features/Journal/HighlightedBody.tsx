@@ -37,6 +37,7 @@ import { lineSlice } from './renderedSpans';
 import StaleQuoteNotes from './StaleQuoteNotes';
 
 import type { Marginalia, PromotedQuote } from '@/api';
+import { InlineLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { SPACING, accent, colors, editorialType } from '@/design/tokens';
 
@@ -88,7 +89,7 @@ function QuoteSpan({
   focused: boolean;
 }): React.JSX.Element {
   return (
-    <Text
+    <InlineLink
       style={[
         quote.pending ? styles.quotePending : styles.quoteIncluded,
         focused && styles.focused,
@@ -101,12 +102,11 @@ function QuoteSpan({
             }
           : undefined
       }
-      accessibilityRole="link"
       accessibilityLabel={quote.pending ? 'Promoted passage' : 'Included passage'}
       testID={quoteTestID(quote.id, continuation, focused)}
     >
       {children}
-    </Text>
+    </InlineLink>
   );
 }
 
@@ -207,7 +207,7 @@ function NoteSpan({
   const navigation = useMarginNavigation();
   if (navigation?.isStale(note)) return <>{children}</>;
   return (
-    <Text
+    <InlineLink
       style={[
         styles.highlight,
         { color: colors.marginalia[note.kind] },
@@ -218,12 +218,11 @@ function NoteSpan({
         if (navigation) navigation.fromPassage(note, onOpen);
         else onOpen(note);
       }}
-      accessibilityRole="link"
       accessibilityLabel={`Highlighted ${note.kind} passage`}
       testID={continuation ? `highlight-${note.id}-continuation` : `highlight-${note.id}`}
     >
       {children}
-    </Text>
+    </InlineLink>
   );
 }
 

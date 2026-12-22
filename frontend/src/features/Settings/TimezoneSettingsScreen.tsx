@@ -18,6 +18,7 @@ import type { SettingsFormState } from './shared/useSettingsForm';
 import { useSettingsFormState, useSettingsSubmit } from './shared/useSettingsForm';
 
 import { ApiError, users } from '@/api';
+import { AppLink } from '@/components/AppLink';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
 import { useAuth } from '@/context/AuthContext';
 import { BORDER_RADIUS, SPACING, ink, surface } from '@/design/tokens';
@@ -151,14 +152,9 @@ const ScreenFooter = ({
       <Text style={settingsFormStyles.primaryButtonText}>{submitting ? 'Saving…' : 'Save'}</Text>
     </TouchableOpacity>
     {onBack && (
-      <TouchableOpacity
-        onPress={onBack}
-        style={settingsFormStyles.linkRow}
-        accessibilityLabel="Go back"
-        accessibilityRole="link"
-      >
+      <AppLink onPress={onBack} style={settingsFormStyles.linkRow} accessibilityLabel="Go back">
         <Text style={settingsFormStyles.link}>Back</Text>
-      </TouchableOpacity>
+      </AppLink>
     )}
   </>
 );

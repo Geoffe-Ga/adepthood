@@ -9,8 +9,8 @@
  * configured (#3262). Neither offers a key, because a vault answers these and
  * never uses one. Stating the remedy once keeps the two from drifting apart.
  */
-import React, { useCallback } from 'react';
-import { Platform, StyleSheet, Text, TouchableOpacity, View, type TextProps } from 'react-native';
+import React from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import {
   CREDIT_PACK_LINK,
@@ -19,9 +19,9 @@ import {
   creditPackUrl,
 } from './creditPack';
 
+import { AppLink } from '@/components/AppLink';
 import { CREDIT_PACK_URL } from '@/config';
 import { colors, editorialType, spacing, touchTarget } from '@/design/tokens';
-import { openExternalUrl } from '@/utils/openExternalUrl';
 
 /** The configured pack page, read at render: the page is meant to be replaceable. */
 export function configuredCreditPackUrl(): string | null {
@@ -68,49 +68,17 @@ export function walletCancelA11y(packUrl: string | null): string {
     : 'Not now — close without buying credits';
 }
 
-/**
- * What react-native-web adds to ``Text`` to render a real ``<a href>``.
- *
- * A pressable with the link role is focusable on the web but not keyboard
- * operable: react-native-web leaves Enter on a link to the browser's native
- * activation, and a ``div`` styled as a link has none. A real anchor has it,
- * so on the web the pack link is one, opening in a new tab like the press does.
- */
-interface WebAnchorProps {
-  href: string;
-  hrefAttrs: { target: '_blank'; rel: string };
-}
-
-/** The pack page's own link: an anchor on the web, a press-to-open elsewhere. */
+/** The pack page's own link. */
 function CreditPackLink({ url, testID }: { url: string; testID: string }): React.JSX.Element {
-  const open = useCallback(() => {
-    void openExternalUrl(url);
-  }, [url]);
-  if (Platform.OS === 'web') {
-    const anchor: TextProps & WebAnchorProps = {
-      href: url,
-      hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' },
-      accessibilityRole: 'link',
-      accessibilityLabel: CREDIT_PACK_LINK_A11Y,
-      testID,
-      style: [styles.packLinkLabel, styles.webAnchor],
-    };
-    return (
-      <View style={styles.packLink}>
-        <Text {...anchor}>{CREDIT_PACK_LINK}</Text>
-      </View>
-    );
-  }
   return (
-    <TouchableOpacity
-      style={styles.packLink}
-      onPress={open}
-      accessibilityRole="link"
+    <AppLink
+      href={url}
+      style={[styles.packLink, Platform.OS === 'web' && styles.webPackLink]}
       accessibilityLabel={CREDIT_PACK_LINK_A11Y}
       testID={testID}
     >
       <Text style={styles.packLinkLabel}>{CREDIT_PACK_LINK}</Text>
-    </TouchableOpacity>
+    </AppLink>
   );
 }
 
@@ -136,11 +104,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: spacing(1),
   },
-  // The anchor itself is the focus and hit target, so it carries the minimum.
-  webAnchor: {
-    minHeight: touchTarget.minimum,
-    display: 'flex',
-    alignItems: 'center',
+  // The focus ring drawn round it on the web hugs the words.
+  webPackLink: {
     alignSelf: 'flex-start',
   },
   packLinkLabel: {
