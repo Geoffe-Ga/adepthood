@@ -3,16 +3,7 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React, { useCallback } from 'react';
-import {
-  ActivityIndicator,
-  Appearance,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  useColorScheme,
-  View,
-} from 'react-native';
+import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -167,12 +158,12 @@ function ConfigErrorScreen({ message }: { message: string }): React.JSX.Element 
 }
 
 /**
- * BUG-FRONTEND-INFRA-021 — reflect the current color scheme so the status
- * bar glyphs remain legible in dark mode. Falls back to the system default.
+ * BUG-FRONTEND-INFRA-021 — keep the status bar glyphs legible against the app's
+ * own ground: the mode the app paints, not the one the system prefers (#3834).
  */
 function ThemedStatusBar(): React.JSX.Element {
-  const scheme = useColorScheme() ?? Appearance.getColorScheme() ?? 'light';
-  return <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />;
+  const { mode } = useTheme();
+  return <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />;
 }
 
 function AppShell(): React.JSX.Element {

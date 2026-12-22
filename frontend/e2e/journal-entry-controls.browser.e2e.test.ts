@@ -218,6 +218,10 @@ async function expectWritingTabOrder(page: Page): Promise<void> {
     'journal-format-heading',
     'journal-format-list',
     'journal-format-quote',
+    'journal-format-strike',
+    'journal-format-highlight',
+    'journal-format-code',
+    'journal-format-link',
     'journal-body-input',
   ]) {
     await page.keyboard.press('Tab');

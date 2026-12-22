@@ -444,6 +444,63 @@ def test_unknown_past_anchor_is_omitted_without_guessing() -> None:
     assert build_progress_overview(_input()).cycles == []
 
 
+#: Cycle 1 ran ten full weeks before cycle 2 began on ``START``.
+_CYCLE_ONE_DAYS = 70
+_CYCLE_ONE_START = START - timedelta(days=_CYCLE_ONE_DAYS)
+#: Purple is stage 2: it opens on day 21 of a cycle and runs 21 days.
+_PURPLE_OPENS = timedelta(days=21)
+
+
+def _purple_scheduled_days(habit: Habit, *completions: GoalCompletion) -> dict[str, list[int]]:
+    """Scheduled days per cycle in the Beige and Purple windows, thirty days into cycle 2."""
+    data = replace(_input(30), habits=[habit], goals=[_goal()], completions=completions)
+    assert data.progress is not None
+    data.progress.cycle_number = 2
+    data.progress.past_cycle_anchors = [f"{_CYCLE_ONE_START.isoformat()}T00:00:00+00:00"]
+    beige, purple = build_progress_overview(data).cycles[:2]
+    assert [rate.cycle for rate in purple.rates] == [1, 2]
+    return {
+        "beige": [rate.scheduled_days for rate in beige.rates],
+        "purple": [rate.scheduled_days for rate in purple.rates],
+    }
+
+
+def _laddered_purple() -> Habit:
+    """An unlocked Purple habit whose start date predates both cycles."""
+    return _habit(start=date(2025, 4, 1), stage="Purple")
+
+
+def test_a_past_cycle_counts_an_unlocked_laddered_habit_from_that_cycles_own_opening() -> None:
+    """Unlocked in cycle 2, it still joins cycle 1 when cycle 1's Purple opened."""
+    habit = _laddered_purple()
+    habit.auto_revealed_at = datetime.combine(START + _PURPLE_OPENS, datetime.min.time(), UTC)
+
+    # Cycle 2 is thirty days old: nine of its Purple days have come.
+    assert _purple_scheduled_days(habit) == {"beige": [0, 0], "purple": [21, 9]}
+
+
+def test_a_laddered_habit_locked_today_is_counted_in_no_cycle() -> None:
+    """The lock is live state: cycle 1's own unlock and logs do not bring it back."""
+    habit = _laddered_purple()
+    habit.auto_revealed_at = datetime.combine(
+        _CYCLE_ONE_START + _PURPLE_OPENS, datetime.min.time(), UTC
+    )
+    habit.revealed = False
+    logged = _completion(_CYCLE_ONE_START + _PURPLE_OPENS)
+
+    assert _purple_scheduled_days(habit, logged) == {"beige": [0, 0], "purple": [0, 0]}
+
+
+def test_a_laddered_habit_logged_in_cycle_one_joins_cycle_two_on_its_first_day() -> None:
+    """Already part of the practice, it does not wait for cycle 2's Purple to open."""
+    logged = _completion(_CYCLE_ONE_START + _PURPLE_OPENS)
+
+    assert _purple_scheduled_days(_laddered_purple(), logged) == {
+        "beige": [0, 21],
+        "purple": [21, 9],
+    }
+
+
 def test_cycle_population_matches_rhythm_and_clamps_successor_midnight() -> None:
     """No scheduled opportunity leaks across a retained cycle boundary."""
     data = replace(

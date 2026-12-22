@@ -237,7 +237,9 @@ function useDisclosureDecision(input: DisclosureDecisionInput) {
     async (isCurrent: () => boolean): Promise<void> => {
       const known = input.flag.known();
       const dismissed = known ?? (await input.flag.read());
-      if (isCurrent()) await resolveDisclosureDecision(dismissed, input, isCurrent);
+      // ``null``: the account that pressed has gone, and its press with it (#3320).
+      if (dismissed !== null && isCurrent())
+        await resolveDisclosureDecision(dismissed, input, isCurrent);
     },
     [input],
   );

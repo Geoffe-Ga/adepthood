@@ -21,6 +21,7 @@ import {
   writingField,
   writingFieldFocus,
 } from '@/design/tokens';
+import '@/testing/loadReactNative';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<(_e: unknown) => Promise<JournalMessage>>;

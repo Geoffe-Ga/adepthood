@@ -11,16 +11,19 @@
  * character that is still in the source stream at its own offset; revealing it
  * is a derived range, never a mutation.
  */
-import type { InlineSpan, JournalMarkdownDocument, SourceLine } from './journalMarkdownTypes';
+import { NO_INLINE_STYLES } from './journalMarkdownInline';
+import type {
+  InlineSpan,
+  InlineStyleFlags,
+  JournalMarkdownDocument,
+  SourceLine,
+} from './journalMarkdownTypes';
 
-/** A span of inline emphasis, delimiters included. */
-export interface JournalMarkdownSpan {
+/** A span of inline styling, delimiters included. */
+export interface JournalMarkdownSpan extends InlineStyleFlags {
   /** Source range covering the styled text AND its hidden delimiters. */
   start: number;
   end: number;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
 /** A collapsed caret or a selected range, in source positions. */
@@ -93,11 +96,10 @@ function owningSpans(document: JournalMarkdownDocument, sourceIndex: number): In
  * The outermost of several overlapping owners.
  *
  * Earliest start is enough to identify it: a source position opens at most one
- * delimiter pair, because `isMarkerRun` requires a whole run and the passes are
- * keyed by distinct marker/width combinations, and the only tag pair opens on
- * `<`, which no symmetric pass uses. (Brute-forced over every body of up to six
- * tokens from `*`, `_`, `<u>`, `</u>`, `a`, space, `\\`, `-`, `>`: no two
- * recorded pairs ever share a start.)
+ * span, because `isMarkerRun` requires a whole run, the symmetric passes are
+ * keyed by distinct marker/width combinations, and every other span opens on a
+ * character of its own -- `<u>` on `<`, a link on `[`, a tag on `#`, a bare
+ * address on `h` -- that no symmetric pass uses.
  */
 function outermost(owners: InlineSpan[]): InlineSpan {
   return owners.reduce((chosen, span) => (span.start < chosen.start ? span : chosen));
@@ -127,13 +129,11 @@ export function spanAt(
   const owners = owningSpans(document, sourceIndex);
   if (owners.length === 0) return null;
   const { start, end } = outermost(owners);
-  return {
-    start,
-    end,
-    bold: owners.some((span) => span.style === 'bold'),
-    italic: owners.some((span) => span.style === 'italic'),
-    underline: owners.some((span) => span.style === 'underline'),
-  };
+  const styles = owners.reduce<InlineStyleFlags>(
+    (flags, span) => ({ ...flags, [span.style]: true }),
+    NO_INLINE_STYLES,
+  );
+  return { ...styles, start, end };
 }
 
 /** The hidden runs inside one span, as source ranges. */

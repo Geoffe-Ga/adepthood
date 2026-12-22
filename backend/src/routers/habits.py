@@ -133,6 +133,23 @@ def _recent_completions_cutoff() -> datetime:
     return datetime.now(UTC) - timedelta(days=_COMPLETIONS_WINDOW_DAYS)
 
 
+#: What a habit payload carries that is not a column of the habit row.
+_NOT_HABIT_COLUMNS = {"goals", "offer_again"}
+
+
+def _settle_auto_reveal(habit: Habit, payload: HabitCreate) -> None:
+    """Give the one-shot auto-reveal back, or consume it, as ``payload`` asks.
+
+    Energy Scaffolding re-locks a habit in order to offer it again on its new
+    day (#4079), and says so with ``offer_again``. Every other change of the
+    lock is the person's own decision and consumes the invitation.
+    """
+    if payload.offer_again and not payload.revealed and not payload.is_carryover:
+        habit.auto_revealed_at = None
+        return
+    _consume_auto_reveal_on_manual_change(habit, payload)
+
+
 def _consume_auto_reveal_on_manual_change(habit: Habit, payload: HabitCreate) -> None:
     """Record a regular habit's explicit lock-state decision exactly once."""
     if payload.revealed == habit.revealed:
@@ -348,7 +365,7 @@ def _new_habit(payload: HabitCreate, current_user: int) -> Habit:
     consumed at birth -- exactly as a manual unlock would consume it -- and a
     later manual re-lock stays a real choice.
     """
-    habit = Habit(user_id=current_user, **payload.model_dump(exclude={"goals"}))
+    habit = Habit(user_id=current_user, **payload.model_dump(exclude=_NOT_HABIT_COLUMNS))
     if payload.goals is not None and payload.revealed and not payload.is_carryover:
         habit.auto_revealed_at = datetime.now(UTC)
     return habit
@@ -455,6 +472,8 @@ async def update_habit(
     """Replace a habit; 422 invisible name or a goals block, 409 on rename collision.
 
     A change of ``revealed`` on a program habit appends to the unlock log (#3724).
+    A locked program habit sent with ``offer_again`` opens by itself on its new
+    day even if it was unlocked before (#4079); any other lock holds.
     """
     if payload.goals is not None:
         # Goals are create-only; silently dropping them would read as success.
@@ -464,8 +483,9 @@ async def update_habit(
     await _settle_before_logging(session, current_user, user_tz, will_log=lock_changed)
     # A manual accept or decline consumes the same one-shot invitation. Without
     # this, an early unlock followed by a re-lock would reopen at eligibility.
-    _consume_auto_reveal_on_manual_change(habit, canonical_payload)
-    for key, value in canonical_payload.model_dump(exclude={"goals"}).items():
+    # A habit laid again by scaffolding is the exception: its invitation returns.
+    _settle_auto_reveal(habit, canonical_payload)
+    for key, value in canonical_payload.model_dump(exclude=_NOT_HABIT_COLUMNS).items():
         setattr(habit, key, value)
     session.add(habit)
     try:

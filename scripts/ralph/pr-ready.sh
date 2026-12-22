@@ -44,7 +44,8 @@
 #   changes-requested  a FRESH verdict (posted after the PR's HEAD commit) that
 #                    is CHANGES_REQUESTED → Step 2 (address-feedback): Gate 4 has
 #                    spoken and wants changes
-#   awaiting-review  no verdict yet, or only a stale one (predates HEAD) → wait
+#   awaiting-review  no verdict yet, only a stale one (predates HEAD), or a latest
+#                    one that is placeholder text rather than a review → wait
 #   review-self-skipped  this PR edits the review workflow, so claude-code-action
 #                    self-skipped (anti-tamper) and no verdict will EVER arrive →
 #                    terminal: hand it to a human. The loop must stop re-checking
@@ -284,6 +285,13 @@ readonly VERDICT_COMMENTS_RE="${VERDICT_RE}+comments"
 # them together. Lowercase here because the comparison lowercases the login.
 readonly VERDICT_AUTHORS_JQ='["geoffe-ga","github-actions"]'
 
+# A right-looking author and verdict line are not enough: a review run has posted
+# `test`, the LGTM heading, `test` (#3551). `is_placeholder_review` lives in one
+# file shared with `claude-code-review.yml`, which refuses to post such output.
+REVIEW_SUBSTANCE_JQ="$(cat "$(dirname "${BASH_SOURCE[0]}")/review_substance.jq")" ||
+  die "could not read review_substance.jq; refusing to trust a verdict unchecked"
+readonly REVIEW_SUBSTANCE_JQ
+
 # `${arr[@]+"${arr[@]}"}` expands to nothing when the array is empty instead of
 # tripping `set -u` on bash 3.2 (stock /bin/bash on macOS).
 gh_args=("$pr" ${repo_args[@]+"${repo_args[@]}"})
@@ -459,7 +467,9 @@ fi
 
 # --- CI is green: check mergeability + a FRESH LGTM verdict -----------------
 # One call yields "<mergeStateStatus>|<HEAD committedDate>|<HEAD author login>",
-# another the latest top-level verdict from an allowlisted author as "<createdAt>|<isLGTM>|<isCOMMENTS>". gh applies --jq
+# another the latest top-level verdict from an allowlisted author as "<createdAt>|<isLGTM>|<isCOMMENTS>". A latest
+# verdict that is placeholder text blanks the whole answer, so the lane waits; it
+# never falls back to an older verdict the placeholder superseded. gh applies --jq
 # server-side. The HEAD author rides along here rather than in its own call: it is
 # only needed by `review_gate_absent`, and `gh` already hands us the commit.
 # (`gh` caps `commits` at 100. That is already how `head_date` is derived, and it
@@ -476,10 +486,12 @@ IFS='|' read -r merge_state head_date head_author merge_rest <<<"$merge_line"
 
 verdict_line="$(gh pr view "${gh_args[@]}" \
   --json comments \
-  --jq "$VERDICT_AUTHORS_JQ as \$authors
+  --jq "$REVIEW_SUBSTANCE_JQ
+        $VERDICT_AUTHORS_JQ as \$authors
         | ([.comments[]
             | select((.author.login // \"\" | ascii_downcase) as \$a | \$authors | index([\$a]))
-            | select(.body != null and (.body | test(\"$VERDICT_RE\")))] | last) as \$v
+            | select(.body != null and (.body | test(\"$VERDICT_RE\")))] | last
+           | if . != null and (.body | is_placeholder_review) then null else . end) as \$v
         | ((\$v.createdAt // \"\") + \"|\" + ((\$v.body // \"\" | test(\"$VERDICT_LGTM_RE\")) | tostring)
            + \"|\" + ((\$v.body // \"\" | test(\"$VERDICT_COMMENTS_RE\")) | tostring))")"
 # Split by field count, as for merge_line: a surplus field means the answer is

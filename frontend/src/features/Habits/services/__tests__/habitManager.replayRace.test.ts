@@ -152,6 +152,153 @@ describe('offline queue replay with concurrent writers (#3086)', () => {
     expect(goalCompletions.create).toHaveBeenCalledTimes(1);
   });
 
+  /**
+   * #3207: before entries had identities, a failed queue cleanup left one tap
+   * in both the quarantine and the queue, with no id on either.
+   */
+  describe('a pre-upgrade loss whose queued twin was never removed (#3207)', () => {
+    const PENDING_KEY = '@adepthood/pending_checkins#u1';
+    const DROPPED_KEY = '@adepthood/dropped_checkins#u1';
+    const legacy = {
+      goal_id: 1,
+      did_complete: true,
+      completed_units: 2,
+      timestamp: '2026-10-12T12:00:00Z',
+      completed_on: '2026-10-11',
+    };
+    const legacyLoss = {
+      ...legacy,
+      status: 404,
+      dropped_at: '2026-10-12T13:00:00Z',
+    };
+
+    const realRemove = jest.mocked(AsyncStorage.removeItem).getMockImplementation()!;
+
+    afterEach(() => {
+      jest.mocked(AsyncStorage.removeItem).mockImplementation(realRemove);
+    });
+
+    const seed = async (pending: object[], dropped: object[]) => {
+      await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+      await AsyncStorage.setItem(DROPPED_KEY, JSON.stringify(dropped));
+    };
+
+    beforeEach(() => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      jest.mocked(goalCompletions.create).mockRejectedValue(new ApiError(404, 'goal_not_found'));
+    });
+
+    it('reports the tap once on the first retry after the upgrade', async () => {
+      await seed([legacy], [legacyLoss]);
+
+      await habitManager.loadHabits('UTC');
+
+      expect(goalCompletions.create).toHaveBeenCalledTimes(1);
+      expect(await loadDroppedCheckIns()).toEqual([legacyLoss]);
+      expect(useDroppedCheckInStore.getState().entries).toEqual([legacyLoss]);
+      expect(await loadPendingCheckIns()).toEqual([]);
+    });
+
+    it('still reports it once when the cleanup keeps failing', async () => {
+      await seed([legacy], [legacyLoss]);
+      jest
+        .mocked(AsyncStorage.removeItem)
+        .mockImplementation((key) =>
+          key === PENDING_KEY ? Promise.reject(new Error('cleanup failure')) : realRemove(key),
+        );
+
+      await habitManager.loadHabits('UTC').catch(() => undefined);
+      const [retained] = await loadPendingCheckIns();
+      await habitManager.loadHabits('UTC').catch(() => undefined);
+
+      expect(goalCompletions.create).toHaveBeenCalledTimes(2);
+      expect(await loadDroppedCheckIns()).toEqual([legacyLoss]);
+      // The identity minted on the first retry is the one every later retry uses.
+      expect(retained?.replay_id).toEqual(expect.any(String));
+      expect(await loadPendingCheckIns()).toEqual([retained]);
+    });
+
+    it('never sends the device-only fields to the server', async () => {
+      await seed([legacy], [legacyLoss]);
+
+      await habitManager.loadHabits('UTC');
+
+      const [payload] = jest.mocked(goalCompletions.create).mock.calls[0]!;
+      expect(Object.keys(payload).sort()).toEqual([
+        'completed_on',
+        'completed_units',
+        'did_complete',
+        'goal_id',
+      ]);
+    });
+
+    it('counts a second tap with identical fields as a loss of its own', async () => {
+      await seed([legacy, legacy], [legacyLoss]);
+
+      await habitManager.loadHabits('UTC');
+
+      const dropped = await loadDroppedCheckIns();
+      expect(dropped).toHaveLength(2);
+      expect(dropped[0]).toEqual(legacyLoss);
+      expect(dropped[1]).toEqual(
+        expect.objectContaining({ ...legacy, replay_id: expect.any(String) }),
+      );
+    });
+
+    it('does not let a later identical tap reuse a record its twin has claimed', async () => {
+      await seed([legacy], [legacyLoss]);
+      await loadPendingCheckIns(capturePendingCheckInScope(), true);
+      await savePendingCheckIn(legacy);
+
+      await habitManager.loadHabits('UTC');
+
+      expect(await loadDroppedCheckIns()).toHaveLength(2);
+    });
+
+    it.each([
+      ['goal', { goal_id: 2 }],
+      ['time', { timestamp: '2026-10-12T12:00:01Z' }],
+      ['completion', { did_complete: false }],
+      ['units', { completed_units: 3 }],
+      ['day', { completed_on: '2026-10-10' }],
+      ['identity', { operation_id: 'another-tap' }],
+    ])('keeps a loss that differs by %s apart', async (_field, difference) => {
+      const unrelated = { ...legacyLoss, ...difference };
+      await seed([legacy], [unrelated]);
+
+      await habitManager.loadHabits('UTC');
+
+      const dropped = await loadDroppedCheckIns();
+      expect(dropped).toHaveLength(2);
+      expect(dropped[0]).toEqual(unrelated);
+    });
+
+    it("never reads another account's quarantine", async () => {
+      await AsyncStorage.setItem(PENDING_KEY, JSON.stringify([legacy]));
+      await AsyncStorage.setItem('@adepthood/dropped_checkins#u2', JSON.stringify([legacyLoss]));
+
+      await habitManager.loadHabits('UTC');
+
+      expect(await loadDroppedCheckIns()).toHaveLength(1);
+      setActiveUser(2);
+      expect(await loadDroppedCheckIns()).toEqual([legacyLoss]);
+    });
+
+    it('defers the replay when the quarantine cannot be read', async () => {
+      await seed([legacy], [legacyLoss]);
+      const read = jest.mocked(AsyncStorage.getItem);
+      read.mockImplementation((key) =>
+        key === DROPPED_KEY ? Promise.reject(new Error('transient read')) : mockStorageRead(key),
+      );
+
+      await habitManager.loadHabits('UTC');
+
+      expect(goalCompletions.create).not.toHaveBeenCalled();
+      read.mockImplementation(mockStorageRead);
+      expect(await loadPendingCheckIns()).toEqual([legacy]);
+    });
+  });
+
   it('quarantines a legacy rejection once across cleanup failure and repeated loads (#3184)', async () => {
     const legacy = { goal_id: 1, did_complete: true, timestamp: '2026-10-12T12:00:00Z' };
     await savePendingCheckIn(legacy);

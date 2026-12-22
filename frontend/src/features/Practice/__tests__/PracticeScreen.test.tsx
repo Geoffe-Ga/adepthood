@@ -27,6 +27,9 @@ import { useProgramStore } from '../../../store/useProgramStore';
 import * as accessibilityFocus from '../../../utils/accessibilityFocus';
 import { storyFixture } from '../testSupport/practiceStoryFixture';
 
+import { settle } from '@/testing/asyncSettle';
+import '@/testing/loadReactNative';
+
 // PracticeScreen reads useSafeAreaInsets; stub it with non-zero insets (no
 // SafeAreaProvider in tests) so the safe-area padding is observable.
 // No Return runs here: the tab plays the person's own practice (#3973). The
@@ -2191,6 +2194,18 @@ describe('PracticeScreen manual log', () => {
     await waitFor(() => expect(getByTestId('log-session-save')).toBeTruthy());
   };
 
+  /** ``openLogSheet`` for fulfilled reads: settled, so no clock is involved (#3571). */
+  const openLogSheetSettled = async (getByTestId: ElementQuery, getByLabelText: ElementQuery) => {
+    await settle();
+    expect(getByTestId('active-practice-card')).toBeTruthy();
+    fireEvent.press(getByLabelText('Open Practice menu'));
+    await act(async () => {
+      fireEvent.press(getByTestId('practice-drawer-log'));
+    });
+    await settle();
+    expect(getByTestId('log-session-save')).toBeTruthy();
+  };
+
   function habitBindings() {
     const confirmed = { streak: 1, milestones: [], reason_code: 'completed', day_units: 10 };
     const ctx = {
@@ -2915,6 +2930,21 @@ describe('PracticeScreen manual log', () => {
     });
   }
 
+  it('opens the log sheet without moving a fake clock (#3571)', async () => {
+    authenticateHabitOwner();
+    mockUserPracticesList.mockResolvedValue([sampleUserPractice({ habit_id: 25 })]);
+    jest.useFakeTimers();
+    try {
+      const before = Date.now();
+      const view = render(<PracticeScreenWithHeader habitBindings={habitBindings()} />);
+      await openLogSheetSettled(view.getByTestId, view.getByLabelText);
+      expect(Date.now()).toBe(before);
+      view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   for (const nextOwner of ['same owner', 'account ABA'] as const) {
     it(`mounted habit controller reconciles an already committed result after unmount only for ${nextOwner}`, async () => {
       authenticateHabitOwner();
@@ -2931,11 +2961,12 @@ describe('PracticeScreen manual log', () => {
         },
       );
       const view = render(<PracticeScreenWithHeader habitBindings={bindings} />);
-      await openLogSheet(view.getByTestId, view.getByLabelText);
+      await openLogSheetSettled(view.getByTestId, view.getByLabelText);
       await act(async () => {
         fireEvent.press(view.getByTestId('log-session-save'));
       });
-      await waitFor(() => expect(bindings.manager.commitLogUnitContext).toHaveBeenCalledTimes(1));
+      await settle();
+      expect(bindings.manager.commitLogUnitContext).toHaveBeenCalledTimes(1);
       view.unmount();
       if (nextOwner === 'account ABA') {
         setActiveUser(2);

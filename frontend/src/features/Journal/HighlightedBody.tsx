@@ -29,6 +29,7 @@ import {
   JOURNAL_RULE_STYLE,
   headingProps,
   headingStyle,
+  renderAnchoredRuns,
   renderMarkdownRun,
   webRole,
 } from './ReadOnlyMarkdownText';
@@ -172,7 +173,7 @@ function anchoredSliceContent(
   hasAnchor: boolean,
 ): React.ReactNode[] {
   const runs = markdownRuns(document, start, end);
-  if (runs.length > 0) return runs.map(renderMarkdownRun);
+  if (runs.length > 0) return hasAnchor ? renderAnchoredRuns(runs) : runs.map(renderMarkdownRun);
   // A selection may consist solely of hidden Markdown punctuation. Showing that
   // tiny literal only while it owns an anchor keeps the saved note/promotion
   // discoverable and removable instead of creating an unreachable database row.

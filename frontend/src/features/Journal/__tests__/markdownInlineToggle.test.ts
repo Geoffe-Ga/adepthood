@@ -3,17 +3,24 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   INLINE_DELIMITERS,
+  INLINE_STYLES,
   parseJournalMarkdown,
+  sameStyling,
   sourceToUtf16,
   sourceToVisible,
   utf16ToSource,
+  type CharacterFormat,
+  type DelimitedStyle,
   type InlineStyle,
+  type JournalMarkdownDocument,
 } from '../journalMarkdown';
+import type { MarkdownEdit } from '../markdownEditing';
 import { inlineStyleActive, toggleInlineStyle } from '../markdownInlineToggle';
 
 import { CORPUS } from './fixtures/journalMarkdownCorpus';
 
-const STYLES: readonly InlineStyle[] = ['bold', 'italic', 'underline'];
+/** Every style the action toggles, read from the table so a new one is tested as it lands. */
+const STYLES = Object.keys(INLINE_DELIMITERS) as DelimitedStyle[];
 
 type Selection = { start: number; end: number };
 
@@ -82,7 +89,7 @@ describe('toggleInlineStyle -- wrapping a selection', () => {
   it.each([
     ['bold', 'for**ward**', { start: 5, end: 9 }],
     ['underline', 'for<u>ward</u>', { start: 6, end: 10 }],
-  ] as [InlineStyle, string, Selection][])(
+  ] as [DelimitedStyle, string, Selection][])(
     'does not snap %s, which the dialect reads mid-word',
     (style, text, selection) => {
       const body = 'forward';
@@ -232,6 +239,51 @@ describe('toggleInlineStyle -- a collapsed caret', () => {
   });
 });
 
+describe('toggleInlineStyle -- code (#3255)', () => {
+  it('refuses a selection holding a line feed: a code span is one line', () => {
+    expect(toggleInlineStyle('one\ntwo', { start: 0, end: 7 }, 'code')).toBeNull();
+    expect(toggleInlineStyle('one\ntwo', { start: 0, end: 4 }, 'code')).toBeNull();
+    expect(toggleInlineStyle('one\ntwo', { start: 0, end: 3 }, 'code')?.text).toBe('`one`\ntwo');
+  });
+
+  it('takes a tag and a bare address in as plain characters, and gives them back', () => {
+    const body = 'see #tag https://x.org ok';
+    const on = toggleInlineStyle(body, { start: 0, end: body.length }, 'code');
+    expect(on?.text).toBe('`see #tag https://x.org ok`');
+    expect(toggleInlineStyle(on!.text, on!.selection!, 'code')).toEqual({
+      text: body,
+      selection: { start: 0, end: body.length },
+    });
+  });
+
+  it('lets what the backticks held be read again when they come off', () => {
+    expect(toggleInlineStyle('a `*x*` b', { start: 4, end: 4 }, 'code')?.text).toBe('a *x* b');
+    expect(toggleInlineStyle('a `*x*` b', { start: 3, end: 6 }, 'code')?.text).toBe('a *x* b');
+  });
+
+  it('refuses to come off when that would restyle the text outside it', () => {
+    expect(toggleInlineStyle('*a `b* c` d', { start: 5, end: 5 }, 'code')).toBeNull();
+  });
+
+  it('refuses a selection holding another style’s delimiters, which it would lay bare', () => {
+    expect(toggleInlineStyle('x **a** y', { start: 0, end: 9 }, 'code')).toBeNull();
+  });
+});
+
+describe('toggleInlineStyle -- links and tags are left whole', () => {
+  it.each<[string, Selection, DelimitedStyle, string | null]>([
+    ['at [a b](https://x.org)', { start: 4, end: 5 }, 'bold', 'at [**a** b](https://x.org)'],
+    ['see https://x.org', { start: 0, end: 17 }, 'bold', '**see https://x.org**'],
+    ['see https://x.org', { start: 4, end: 17 }, 'highlight', 'see ==https://x.org=='],
+    ['https://x.org/ab', { start: 14, end: 15 }, 'bold', null],
+    ['https://x.org', { start: 13, end: 13 }, 'bold', null],
+    ['say #grief', { start: 4, end: 10 }, 'strike', 'say ~~#grief~~'],
+    ['say #grief', { start: 6, end: 10 }, 'bold', null],
+  ])('on %j at %j, %s gives %j', (body, selection, style, expected) => {
+    expect(toggleInlineStyle(body, selection, style)?.text ?? null).toBe(expected);
+  });
+});
+
 describe('inlineStyleActive', () => {
   it('reports the style at a caret inside a span, and not just past it', () => {
     expect(inlineStyleActive('**a**', { start: 3, end: 3 }, 'bold')).toBe(true);
@@ -249,22 +301,50 @@ describe('inlineStyleActive', () => {
   });
 });
 
+/** What is wrong with one toggle's result, in words, or null when nothing is. */
+type Judge = (body: string, selection: Selection, style: DelimitedStyle) => string | null;
+
+/** Every selection of a body, carets included, in UTF-16 units. */
+function everySelection(body: string): Selection[] {
+  return Array.from({ length: body.length + 1 }, (_, start) =>
+    Array.from({ length: body.length + 1 - start }, (__, width) => ({ start, end: start + width })),
+  ).flat();
+}
+
+/**
+ * The first fault ``judge`` finds over every selection of ``body`` in every
+ * style, or null. One sweep of the corpus is some 55,000 toggles, each judged
+ * character by character, and a Jest ``expect`` costs far more than the
+ * comparison it wraps. So the judges compare in plain code, and each test
+ * asserts once, on what this returns (#4095).
+ */
+function firstFault(body: string, judge: Judge): string | null {
+  const selections = everySelection(body);
+  for (const style of STYLES) {
+    for (const selection of selections) {
+      const fault = judge(body, selection, style);
+      if (fault != null) {
+        return `${style} over ${selection.start}-${selection.end} of ${JSON.stringify(body)}: ${fault}`;
+      }
+    }
+  }
+  return null;
+}
+
 /** A toggle either refuses, or leaves the selected content wholly on or wholly off. */
-function expectWholeToggle(
-  body: string,
-  selection: { start: number; end: number },
-  style: InlineStyle,
-): void {
+const halfStyled: Judge = (body, selection, style) => {
   const edit = toggleInlineStyle(body, selection, style);
   // A range inside one surrogate pair is a collapsed caret in source terms.
   if (edit == null || utf16ToSource(body, selection.start) === utf16ToSource(body, selection.end)) {
-    return;
+    return null;
   }
   const wanted = !inlineStyleActive(body, selection, style);
   const content = selectedContent(edit.text, edit.selection!);
-  expect(content.length).toBeGreaterThan(0);
-  expect(content.every((entry) => entry.format[style] === wanted)).toBe(true);
-}
+  if (content.length === 0) return `selects nothing in ${JSON.stringify(edit.text)}`;
+  return content.every((entry) => entry.format[style] === wanted)
+    ? null
+    : `is not wholly ${wanted ? 'on' : 'off'} in ${JSON.stringify(edit.text)}`;
+};
 
 describe('toggleInlineStyle -- the parse postcondition, over the corpus', () => {
   /**
@@ -273,12 +353,7 @@ describe('toggleInlineStyle -- the parse postcondition, over the corpus', () => 
    * (a wrap) or NONE of it does (an unwrap). No third outcome exists.
    */
   it.each(CORPUS)('never leaves %j half-styled', (body) => {
-    for (const style of STYLES) {
-      for (let start = 0; start <= body.length; start += 1) {
-        for (let end = start; end <= body.length; end += 1)
-          expectWholeToggle(body, { start, end }, style);
-      }
-    }
+    expect(firstFault(body, halfStyled)).toBeNull();
   });
 
   it('keeps every returned selection on code-point boundaries', () => {
@@ -294,83 +369,124 @@ describe('toggleInlineStyle -- the parse postcondition, over the corpus', () => 
   });
 });
 
+/** A visible character with its format. */
+interface VisibleCell {
+  char: string;
+  format: CharacterFormat;
+}
+
 /** The visible characters of a body, each with its format. */
-function visibleCells(text: string) {
-  const document = parseJournalMarkdown(text);
+function visibleCells(document: JournalMarkdownDocument): VisibleCell[] {
   return document.chars
     .map((char, index) => ({ char, format: document.formats[index]! }))
     .filter((cell) => cell.format.visible);
 }
 
-const OTHER_STYLES: Record<InlineStyle, InlineStyle[]> = {
-  bold: ['italic', 'underline'],
-  italic: ['bold', 'underline'],
-  underline: ['bold', 'italic'],
-};
+function spelling(cells: VisibleCell[]): string {
+  return cells.map((cell) => cell.char).join('');
+}
+
+/**
+ * What a code span may take from, or give back to, the text it covers: inside
+ * backticks a tag or a bare address is only its characters.
+ */
+const CODE_MOVES: readonly InlineStyle[] = ['tag', 'link'];
+
+/** The first character whose format is not the one ``allowed`` lets it have, in words. */
+function firstMoved(
+  before: VisibleCell[],
+  after: VisibleCell[],
+  allowed: (other: InlineStyle, index: number) => boolean,
+): string | null {
+  for (const [index, cell] of after.entries()) {
+    const old = before[index]!.format;
+    const moved = INLINE_STYLES.find(
+      (other) => cell.format[other] !== old[other] && !allowed(other, index),
+    );
+    if (moved != null) {
+      return `${moved} went ${cell.format[moved] ? 'on' : 'off'} at visible ${index} (${JSON.stringify(cell.char)})`;
+    }
+  }
+  return null;
+}
+
+/** An inserted pair is judged by typing a probe character into it. */
+function probeFault(
+  before: VisibleCell[],
+  edit: MarkdownEdit,
+  style: DelimitedStyle,
+): string | null {
+  const at = edit.selection!.start;
+  const probe = `${edit.text.slice(0, at)}x${edit.text.slice(at)}`;
+  const document = parseJournalMarkdown(probe);
+  const x = utf16ToSource(probe, at);
+  const typed = document.formats[x]!;
+  if (!typed.visible || !typed[style])
+    return 'text typed into the new pair does not take the style';
+  const typedAt = sourceToVisible(document, x);
+  const after = visibleCells(document).filter((_, index) => index !== typedAt);
+  if (spelling(after) !== spelling(before)) return `the text became ${JSON.stringify(probe)}`;
+  return firstUnequal(before, after);
+}
+
+/** The first character whose whole format differs, a link's address included. */
+function firstUnequal(before: VisibleCell[], after: VisibleCell[]): string | null {
+  const at = after.findIndex(({ format }, index) => !sameStyling(format, before[index]!.format));
+  return at === -1 ? null : `visible ${at} (${JSON.stringify(after[at]!.char)}) changed format`;
+}
+
+/** A range may move the style, and only on the characters the edit reports acting on. */
+function rangeFault(
+  before: VisibleCell[],
+  after: VisibleCell[],
+  document: JournalMarkdownDocument,
+  edit: MarkdownEdit,
+  style: DelimitedStyle,
+): string | null {
+  const low = sourceToVisible(document, utf16ToSource(edit.text, edit.selection!.start));
+  const high = sourceToVisible(document, utf16ToSource(edit.text, edit.selection!.end));
+  // A line feed between wrapped lines is never inside a pair.
+  const isActed = (index: number): boolean =>
+    index >= low && index < high && after[index]!.char !== '\n';
+  const acted = after.filter((_, index) => isActed(index));
+  if (acted.some((cell) => cell.format[style] !== acted[0]!.format[style])) {
+    return 'the characters acted on do not agree';
+  }
+  const mayMove: readonly InlineStyle[] = style === 'code' ? [style, ...CODE_MOVES] : [style];
+  return firstMoved(before, after, (other, index) => isActed(index) && mayMove.includes(other));
+}
 
 /**
  * An oracle independent of the implementation: whatever a toggle does, the
  * writer's visible text must survive it, and no character's formatting may
  * change except the requested style on the characters the edit reports acting
- * on. A collapsed insert is judged by typing a probe character into it.
+ * on.
  */
-function expectNoCollateralDamage(
-  body: string,
-  selection: { start: number; end: number },
-  style: InlineStyle,
-): void {
+const collateralDamage: Judge = (body, selection, style) => {
   const edit = toggleInlineStyle(body, selection, style);
-  if (edit == null) return;
-  const before = visibleCells(body);
+  if (edit == null) return null;
+  // Taking backticks off lets their content be read again, which is judged apart.
+  if (style === 'code' && inlineStyleActive(body, selection, style)) return null;
+  const before = visibleCells(parseJournalMarkdown(body));
   const collapsed = utf16ToSource(body, selection.start) === utf16ToSource(body, selection.end);
   if (collapsed && Array.from(edit.text).length > Array.from(body).length) {
-    const at = edit.selection!.start;
-    const probe = `${edit.text.slice(0, at)}x${edit.text.slice(at)}`;
-    const probeDocument = parseJournalMarkdown(probe);
-    const x = utf16ToSource(probe, at);
-    expect(probeDocument.formats[x]).toMatchObject({ visible: true, [style]: true });
-    const after = visibleCells(probe).filter(
-      (_, index) => index !== sourceToVisible(probeDocument, x),
-    );
-    expect(after).toEqual(before);
-    return;
+    return probeFault(before, edit, style);
   }
-  const after = visibleCells(edit.text);
-  if (after.length !== before.length) {
-    // Only an empty pair the caret sat between may disappear.
-    const { open, close } = INLINE_DELIMITERS[style];
-    expect(after.map((cell) => cell.char).join('')).toBe(
-      before
-        .map((cell) => cell.char)
-        .join('')
-        .replace(`${open}${close}`, ''),
-    );
-    return;
-  }
-  expect(after.map((cell) => cell.char)).toEqual(before.map((cell) => cell.char));
-  if (collapsed) {
-    // A caret unwraps: the style may only come off, and nothing else may move.
-    after.forEach((cell, index) => {
-      const old = before[index]!.format;
-      for (const other of OTHER_STYLES[style]) expect(cell.format[other]).toBe(old[other]);
-      if (cell.format[style]) expect(old[style]).toBe(true);
-    });
-    return;
-  }
-  const resultDocument = parseJournalMarkdown(edit.text);
-  const low = sourceToVisible(resultDocument, utf16ToSource(edit.text, edit.selection!.start));
-  const high = sourceToVisible(resultDocument, utf16ToSource(edit.text, edit.selection!.end));
-  // A line feed between wrapped lines is never inside a pair.
-  const isActed = (index: number): boolean =>
-    index >= low && index < high && after[index]!.char !== '\n';
-  const wanted = after.find((_, index) => isActed(index))?.format[style];
-  after.forEach((cell, index) => {
-    const old = before[index]!.format;
-    for (const other of OTHER_STYLES[style]) expect(cell.format[other]).toBe(old[other]);
-    if (isActed(index)) expect(cell.format[style]).toBe(wanted);
-    else expect(cell.format[style]).toBe(old[style]);
-  });
-}
+  const document = parseJournalMarkdown(edit.text);
+  const after = visibleCells(document);
+  // Only an empty pair the caret sat between may disappear.
+  const { open, close } = INLINE_DELIMITERS[style];
+  const kept =
+    after.length === before.length
+      ? spelling(before)
+      : spelling(before).replace(`${open}${close}`, '');
+  if (spelling(after) !== kept) return `the text became ${JSON.stringify(edit.text)}`;
+  if (after.length !== before.length) return null;
+  // A caret unwraps: the style may only come off, and nothing else may move.
+  return collapsed
+    ? firstMoved(before, after, (other, index) => other === style && !after[index]!.format[style])
+    : rangeFault(before, after, document, edit, style);
+};
 
 describe('toggleInlineStyle -- never damages the source around it', () => {
   it.each([
@@ -382,7 +498,7 @@ describe('toggleInlineStyle -- never damages the source around it', () => {
     ['<u>ab</u>', 6, 'underline', 'ab', 2],
     ['<u>ab</u>', 7, 'underline', 'ab', 2],
     ['a <u>b</u>', 2, 'underline', 'a b', 2],
-  ] as [string, number, InlineStyle, string, number][])(
+  ] as [string, number, DelimitedStyle, string, number][])(
     'treats a caret on or in the delimiters of %j (at %i) as in its %s span, and unwraps it',
     (body, caret, style, text, landed) => {
       expect(toggleInlineStyle(body, { start: caret, end: caret }, style)).toEqual({
@@ -408,7 +524,7 @@ describe('toggleInlineStyle -- never damages the source around it', () => {
     ['x<u>ab</u>', { start: 2, end: 6 }, 'italic', 'x<u>_ab_</u>'],
     ['x<u>ab</u>', { start: 4, end: 8 }, 'bold', 'x<u>**ab**</u>'],
     ['x **ab**', { start: 3, end: 6 }, 'italic', 'x **_ab_**'],
-  ] as [string, Selection, InlineStyle, string][])(
+  ] as [string, Selection, DelimitedStyle, string][])(
     'trims a range edge inside %j\u2019s delimiters back to the content before wrapping',
     (body, selection, style, text) => {
       expect(toggleInlineStyle(body, selection, style)?.text).toBe(text);
@@ -418,7 +534,7 @@ describe('toggleInlineStyle -- never damages the source around it', () => {
   it.each([
     ['a <u>b c', { start: 7, end: 8 }, 'underline'],
     ['a _b c', { start: 5, end: 6 }, 'italic'],
-  ] as [string, Selection, InlineStyle][])(
+  ] as [string, Selection, DelimitedStyle][])(
     'refuses a wrap of %j that an unmatched delimiter on the line would capture',
     (body, selection, style) => {
       expect(toggleInlineStyle(body, selection, style)).toBeNull();
@@ -437,28 +553,21 @@ describe('toggleInlineStyle -- never damages the source around it', () => {
     'x<u>ab</u>',
     '*a **b** c*',
     '- **a** b\n> _c_',
+    '~~a~~ ==b c',
+    '==a== `b` #c',
+    '`*a*` b',
+    '[a](https://x.y) b',
+    'https://x.y #a',
   ];
 
   it.each(SWEEP)(
     'leaves every other character of %j as it was, for every caret and range',
     (body) => {
-      for (const style of STYLES) {
-        for (let start = 0; start <= body.length; start += 1) {
-          for (let end = start; end <= body.length; end += 1) {
-            expectNoCollateralDamage(body, { start, end }, style);
-          }
-        }
-      }
+      expect(firstFault(body, collateralDamage)).toBeNull();
     },
   );
 
   it.each(CORPUS)('leaves every other character of corpus body %j as it was', (body) => {
-    for (const style of STYLES) {
-      for (let start = 0; start <= body.length; start += 1) {
-        for (let end = start; end <= body.length; end += 1) {
-          expectNoCollateralDamage(body, { start, end }, style);
-        }
-      }
-    }
+    expect(firstFault(body, collateralDamage)).toBeNull();
   });
 });

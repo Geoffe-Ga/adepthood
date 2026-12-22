@@ -2,6 +2,8 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  INLINE_STYLES,
+  NO_INLINE_STYLES,
   parseJournalMarkdown,
   revealedDelimiters,
   serializeJournalMarkdown,
@@ -10,8 +12,18 @@ import {
   spanAt,
   utf16ToSource,
   visibleToSource,
+  type InlineStyle,
+  type InlineStyleFlags,
 } from '../journalMarkdown';
 import { continueMarkdownEdit, deleteBackwardEdit } from '../markdownEditing';
+
+/** Every style flag, on for the styles named and off for the rest. */
+function styles(...on: InlineStyle[]): InlineStyleFlags {
+  return on.reduce<InlineStyleFlags>(
+    (flags, style) => ({ ...flags, [style]: true }),
+    NO_INLINE_STYLES,
+  );
+}
 
 describe('visibleToSource tie-breaks', () => {
   it('binds a caret before a LEADING hidden run to the document start, outside the span', () => {
@@ -63,9 +75,7 @@ describe('spanAt', () => {
     expect(spanAt(document, 3)).toEqual({
       start: 0,
       end: 8,
-      bold: true,
-      italic: false,
-      underline: false,
+      ...styles('bold'),
     });
     expect(spanAt(document, 0)).toMatchObject({ start: 0, end: 8 });
   });
@@ -92,8 +102,8 @@ describe('spanAt', () => {
     // immediately after an emphasised word -- so it must report the bold span,
     // not the italic one that merely abuts it.
     const document = parseJournalMarkdown('**bold**_italic_');
-    const bold = { start: 0, end: 8, bold: true, italic: false, underline: false };
-    const italic = { start: 8, end: 16, bold: false, italic: true, underline: false };
+    const bold = { start: 0, end: 8, ...styles('bold') };
+    const italic = { start: 8, end: 16, ...styles('italic') };
     expect(spanAt(document, 6)).toEqual(bold);
     expect(spanAt(document, 7)).toEqual(bold);
     expect(spanAt(document, 3)).toEqual(bold);
@@ -115,9 +125,7 @@ describe('spanAt', () => {
       expect(spanAt(document, contentStart)).toEqual({
         start: contentStart,
         end: contentStart + 5,
-        bold: true,
-        italic: false,
-        underline: false,
+        ...styles('bold'),
       });
     },
   );
@@ -126,7 +134,7 @@ describe('spanAt', () => {
     // The '*' pass runs before the '_' pass, so in '_*a*_' the INNER pair is
     // recorded first. A reveal has to un-hide both pairs, which is the OUTER
     // range -- picking the first recorded owner would under-report it.
-    const nested = { start: 0, end: 5, bold: true, italic: true, underline: false };
+    const nested = { start: 0, end: 5, ...styles('bold', 'italic') };
     expect(spanAt(parseJournalMarkdown('_*a*_'), 2)).toEqual(nested);
     expect(spanAt(parseJournalMarkdown('*_a_*'), 2)).toEqual(nested);
 
@@ -135,17 +143,31 @@ describe('spanAt', () => {
     expect(spanAt(parseJournalMarkdown('_*a*_'), 0)).toEqual({
       start: 0,
       end: 5,
-      bold: false,
-      italic: true,
-      underline: false,
+      ...styles('italic'),
     });
     expect(spanAt(parseJournalMarkdown('*_a_*'), 0)).toEqual({
       start: 0,
       end: 5,
-      bold: true,
-      italic: false,
-      underline: false,
+      ...styles('bold'),
     });
+  });
+
+  it.each<[InlineStyle, string, number, { start: number; end: number }]>([
+    ['bold', 'a **x** b', 4, { start: 2, end: 7 }],
+    ['italic', 'a _x_ b', 3, { start: 2, end: 5 }],
+    ['underline', 'a <u>x</u> b', 5, { start: 2, end: 10 }],
+    ['strike', 'a ~~x~~ b', 4, { start: 2, end: 7 }],
+    ['highlight', 'a ==x== b', 4, { start: 2, end: 7 }],
+    ['code', 'a `x` b', 3, { start: 2, end: 5 }],
+    ['link', 'a [x](https://x.org) b', 3, { start: 2, end: 20 }],
+    ['tag', 'a #x b', 3, { start: 2, end: 4 }],
+  ])('reports a %s span and no other style', (style, body, index, range) => {
+    expect(spanAt(parseJournalMarkdown(body), index)).toEqual({ ...range, ...styles(style) });
+  });
+
+  it('covers every inline style in the case above', () => {
+    // A ninth style has to be added there, or a half-wired one passes unseen.
+    expect(INLINE_STYLES).toHaveLength(8);
   });
 
   it('reports an underlined span', () => {
@@ -229,8 +251,27 @@ describe('revealedDelimiters', () => {
     ]);
   });
 
+  it('reveals a link\u2019s brackets and its whole address for a caret in its text', () => {
+    const document = parseJournalMarkdown('at [the lake](https://x.org) now');
+    expect(revealedDelimiters(document, { start: 6, end: 6 })).toEqual([
+      { start: 3, end: 4 },
+      { start: 12, end: 28 },
+    ]);
+    // Inside the address counts as inside the link.
+    expect(revealedDelimiters(document, { start: 20, end: 20 })).toHaveLength(2);
+    expect(revealedDelimiters(document, { start: 30, end: 30 })).toEqual([]);
+  });
+
+  it.each(['see #tag now', 'see https://x.org now'])(
+    'has nothing to reveal in %j, which hides nothing',
+    (body) => {
+      const document = parseJournalMarkdown(body);
+      expect(revealedDelimiters(document, { start: 0, end: body.length })).toEqual([]);
+    },
+  );
+
   it('never writes a visible flag on the stored document', () => {
-    const body = '**bold** and _soft_';
+    const body = '**bold** and _soft_ ==wash== [a](https://x.org) #t';
     const document = parseJournalMarkdown(body);
     const before = document.formats.map((format) => format.visible);
 
@@ -272,6 +313,9 @@ describe('sourceRuns', () => {
     ['bold', '*_a_*', ['*', '_', 'a', '_', '*']],
     ['italic', '_*a*_', ['_', '*', 'a', '*', '_']],
     ['underline', '<u>*a*</u>', ['<u>', '*', 'a', '*', '</u>']],
+    ['strike', '~~*a*~~', ['~~', '*', 'a', '*', '~~']],
+    ['highlight', '==*a*==', ['==', '*', 'a', '*', '==']],
+    ['link', '[*a*](https://x.org)', ['[', '*', 'a', '*', '](https://x.org)']],
   ])('splits adjacent hidden delimiters that differ only in %s', (_term, body, texts) => {
     const document = parseJournalMarkdown(body);
     const runs = sourceRuns(document, 0, document.chars.length);

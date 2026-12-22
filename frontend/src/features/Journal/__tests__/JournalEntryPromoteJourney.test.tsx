@@ -10,6 +10,7 @@ import React from 'react';
 import { spyOnFocus } from './focusSpyTestKit';
 
 import type { JournalMessage, PromotedQuote, ReflectionDue, ReflectionSourceItem } from '@/api';
+import '@/testing/loadReactNative';
 
 /** A never-settling promise plus its resolve, for pinning a slow ``promotions.list`` hydrate. */
 function deferredPromotionsList(): {

@@ -13,6 +13,7 @@ import { LLM_KEY_REQUIRED_COPY } from '@/api/errorMessages';
 import { toISODate } from '@/components/DatePicker';
 import { useCapturedTranscriptStore } from '@/store/useCapturedTranscriptStore';
 import { settle } from '@/testing/asyncSettle';
+import '@/testing/loadReactNative';
 
 // Real-clock-relative dates stay deterministic without fake timers (which leak into RNTL waitFor).
 const isoOffsetFromToday = (days: number): string => {
