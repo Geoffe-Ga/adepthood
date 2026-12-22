@@ -160,6 +160,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-unlinked-timer-nudge.browser.e2e.test.ts',
   'journal-writing-timer.browser.e2e.test.ts',
   'managed-agent-address-unconfirmed.browser.e2e.test.ts',
+  'managed-vault-check-now.browser.e2e.test.ts',
   'managed-vault-own-key.browser.e2e.test.ts',
   'map-clear-light-mode.browser.e2e.test.ts',
   'map-continue-course.browser.e2e.test.ts',
@@ -208,6 +209,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'settings-gain-copy.browser.e2e.test.ts',
   'text-order.browser.e2e.test.ts',
   'vault-dashboard-every-receipt.browser.e2e.test.ts',
+  'vault-dashboard-fix-now.browser.e2e.test.ts',
   'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
@@ -711,6 +713,20 @@ describe('the external Creek boundary stays protocol-shaped and secret hostile',
     expect(fake).not.toContain('/key-ceremony');
     expect(fake).not.toContain('passphrase_wrapped');
     expect(fake).not.toContain('recovery_wrapped');
+  });
+
+  it('moves one handoff to an address nothing resolves, only when a journey arms it', () => {
+    // Off by default and spent by the handoff it changes, so every other
+    // journey's managed vault keeps its address. `.invalid` is reserved, so the
+    // dial guard refuses it on any network: no SSRF control is relaxed for it.
+    const fake = read(FAKE_CREEK, 'The Check now journey needs an undialable allocation.');
+
+    expect(fake).toContain('let unresolvableHandoffArmed = false;');
+    expect(fake).toContain(
+      'if (!unresolvableHandoffArmed) return CLIENT_VAULT_URL;\n  unresolvableHandoffArmed = false;',
+    );
+    expect(fake).toMatch(/const UNRESOLVABLE_VAULT_URL = 'https:\/\/[a-z.-]+\.invalid';/u);
+    expect(fake).toContain("pathname === '/__lane/unresolvable-next-handoff'");
   });
 });
 
