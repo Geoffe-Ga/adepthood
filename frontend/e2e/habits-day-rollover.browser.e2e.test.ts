@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 
 import {
   completionsOf,
@@ -86,8 +86,26 @@ async function arrange(page: Page, prefix: string, wall: string): Promise<Arrang
   expect(dayKeyIn(instant.toISOString(), USER_TIMEZONE)).toBe(localDay);
   await page.clock.setSystemTime(instant);
   await page.reload();
-  await expect(page.getByTestId('journal-habits-tile')).toBeVisible();
+  // The habit was seeded behind the app's back, so no cache holds it: the shelf
+  // can only count it once its own list read has landed.
+  await expect(page.getByTestId('journal-habits-tile')).toContainText(SHELF_BEFORE);
   return { token, habitId, localDay };
+}
+
+/** Resolves when the server has answered the next read of the habits list. */
+function nextHabitsListRead(page: Page): Promise<Response> {
+  return page.waitForResponse((response) => isHabitsListRead(response.request()));
+}
+
+/**
+ * Go to Habits and wait out the arrival's own read. The screen paints the rows
+ * the store already holds before it sends that read, so a tally opened on sight
+ * of the tile could count the arrival as well.
+ */
+async function arriveOnHabits(page: Page): Promise<void> {
+  const arrivalRead = nextHabitsListRead(page);
+  await openHabits(page);
+  await arrivalRead;
 }
 
 function habitTile(page: Page) {
@@ -98,7 +116,7 @@ test('a habit done before local midnight reads not-done-today after it, without 
   page,
 }) => {
   const { token, habitId, localDay } = await arrange(page, 'day-rollover-tile', PRE_MIDNIGHT_WALL);
-  await openHabits(page);
+  await arriveOnHabits(page);
   const tile = habitTile(page);
   await expect(tile.getByTestId('habit-streak')).toContainText(ACHIEVED_TODAY);
   expect(await litTierMarkers(tile)).toBeGreaterThan(0);
@@ -128,8 +146,11 @@ test('the journal shelf turns over at midnight, and each return re-reads exactly
   await arrange(page, 'day-rollover-shelf', PRE_MIDNIGHT_WALL);
   const shelf = page.getByTestId('journal-habits-tile');
   await expect(shelf).toContainText(SHELF_BEFORE);
+  const boundaryRead = nextHabitsListRead(page);
   await page.clock.fastForward(PAST_MIDNIGHT_SPAN);
   await expect(shelf).toContainText(SHELF_AFTER);
+  // The shelf re-reads at the boundary too; let that land before counting.
+  await boundaryRead;
 
   const listReads = requestTally(page, isHabitsListRead);
   await listReads.expectSinceMark(0, 'nothing should read while the shelf sits still');
@@ -147,7 +168,7 @@ test('foregrounding the app onto the tab the user never left re-reads it once', 
   page,
 }) => {
   await arrange(page, 'day-rollover-foreground', MIDDAY_WALL);
-  await openHabits(page);
+  await arriveOnHabits(page);
   await expect(habitTile(page).getByTestId('habit-streak')).toContainText(ACHIEVED_TODAY);
 
   const listReads = requestTally(page, isHabitsListRead);
