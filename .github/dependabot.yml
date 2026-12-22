@@ -8,16 +8,22 @@ updates:
       prefix: "chore(deps)"
     # Batch low-risk patch + minor bumps into a single PR per ecosystem so the
     # Dependabot → Ralph bridge files one issue per batch instead of one per
-    # dependency. Major bumps stay individual (separate PRs) so they get
-    # focused review — they may carry breaking changes Ralph must adapt to.
+    # dependency. Major versions are not proposed; see the ignore rule below.
     groups:
       pip-patch-minor:
         update-types:
           - "patch"
           - "minor"
     # Grouped batches can exceed the default cap; raise the limit so a weekly
-    # batch plus outstanding majors are never throttled.
+    # batch plus security updates are never throttled.
     open-pull-requests-limit: 15
+    ignore:
+      # Owner's call (2026-12-22): a new major version is a migration we choose,
+      # not a weekly PR. `update-types` mutes version updates only, so a
+      # security update still opens its PR.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "pip"
     directory: "/scripts/graph"
@@ -27,13 +33,17 @@ updates:
       prefix: "chore(deps)"
     # scripts/graph pins a single build tool (graphifyy). Batch its patch +
     # minor bumps like the backend entry so the Dependabot → Ralph bridge files
-    # one issue per batch; a major bump stays individual for focused review.
+    # one issue per batch.
     groups:
       graph-patch-minor:
         update-types:
           - "patch"
           - "minor"
     open-pull-requests-limit: 15
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/frontend"
@@ -41,7 +51,7 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
-    # Batch patch + minor into one PR per run; majors stay individual.
+    # Batch patch + minor into one PR per run.
     #
     # expo-sdk is listed FIRST on purpose: Dependabot puts a dependency in the
     # first group whose rules match, so below npm-patch-minor it would never
@@ -72,6 +82,9 @@ updates:
           - "minor"
     open-pull-requests-limit: 15
     ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
       # react-native-web 0.21.2 still declares styleq ^0.1.3; the 0.2.x line
       # targets a later RNW. This one outlived the SDK 52 era -- the blocker is
       # the pinned RNW major, not the Expo SDK. Unpin when RNW moves past 0.21.
@@ -213,13 +226,17 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci(deps)"
-    # Batch patch + minor action bumps; majors stay individual.
+    # Batch patch + minor action bumps.
     groups:
       actions-patch-minor:
         update-types:
           - "patch"
           - "minor"
     open-pull-requests-limit: 15
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   # Base images. No lockfile names them, so nothing else here watches them: the
   # web image sat on nginx 1.27 for twenty months after its last patch release.
@@ -233,15 +250,19 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    groups:
+      docker-patch-minor:
+        update-types:
+          - "patch"
+          - "minor"
     open-pull-requests-limit: 15
     ignore:
-      # The interpreter and the Node toolchain move with CI, not on their own:
-      # backend-ci.yml tests the image's Python 3.12, and frontend/.nvmrc pins
-      # the Node major the build stage uses.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      # The interpreter moves with CI, not on its own: backend-ci.yml tests the
+      # image's Python 3.12. The rule above holds Node the same way, on the
+      # major frontend/.nvmrc pins.
       - dependency-name: "python"
         update-types:
-          - "version-update:semver-major"
           - "version-update:semver-minor"
-      - dependency-name: "node"
-        update-types:
-          - "version-update:semver-major"

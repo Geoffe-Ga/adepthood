@@ -37,6 +37,21 @@ _DIRECTORY = re.compile(r'^    directory: "(?P<path>[^"]+)"', re.MULTILINE)
 _DIRECTORIES = re.compile(r'^    directories:\n(?P<items>(?:      - "[^"]+"\n)+)', re.MULTILINE)
 
 
+# One PR for small updates, none for new majors. The rule names an update type,
+# not a version range, because a range would silence security updates as well.
+_SKIPS_MAJORS = (
+    '      - dependency-name: "*"\n'
+    "        update-types:\n"
+    '          - "version-update:semver-major"\n'
+)
+_GROUPS_SMALL_UPDATES = re.compile(
+    r"^        update-types:\n"
+    r'(?=(?:          - "\w+"\n)*          - "patch"\n)'
+    r'(?=(?:          - "\w+"\n)*          - "minor"\n)',
+    re.MULTILINE,
+)
+
+
 def watched_directories(config: str) -> set[tuple[str, str]]:
     """Return every ``(ecosystem, directory)`` pair a Dependabot config declares."""
     pairs: set[tuple[str, str]] = set()
@@ -84,3 +99,14 @@ def test_the_parser_reads_both_directory_spellings() -> None:
         '      - "/web"\n'
     )
     assert watched_directories(config) == {("npm", "/web"), ("docker", "/api"), ("docker", "/web")}
+
+
+def test_every_entry_groups_small_updates_and_skips_majors() -> None:
+    """No entry proposes majors, or one PR per small update."""
+    entries = list(_ENTRY.finditer(DEPENDABOT_CONFIG.read_text(encoding="utf-8")))
+    assert entries, "parsed no entries; this guard would be vacuous"
+    for entry in entries:
+        body = entry.group("body")
+        name = entry.group("ecosystem")
+        assert _SKIPS_MAJORS in body, f"a {name} entry still proposes major versions"
+        assert _GROUPS_SMALL_UPDATES.search(body), f"a {name} entry does not batch small updates"
