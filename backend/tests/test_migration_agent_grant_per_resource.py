@@ -25,7 +25,7 @@ from models.agent_grant import AgentGrant
 
 _PRE_OAUTH_REVISION = "b2c3d4e5f6a8"  # pragma: allowlist secret
 _OAUTH_TABLES_REVISION = "06ce4a324061"  # pragma: allowlist secret
-_DOWN_REVISION = "c8ef15bb879e"  # pragma: allowlist secret
+_DOWN_REVISION = "ddd68fb82743"  # pragma: allowlist secret
 _REVISION = "a4d1c7e90b23"  # pragma: allowlist secret
 _TABLE = AgentGrant.__tablename__
 _VAULT = "https://vault.example/mcp"

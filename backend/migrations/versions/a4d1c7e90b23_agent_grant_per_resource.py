@@ -1,7 +1,7 @@
 """Let one agent hold a vault grant and a Habit Goblin grant for one account.
 
 Revision ID: a4d1c7e90b23
-Revises: c8ef15bb879e
+Revises: ddd68fb82743
 Create Date: 2026-12-18 12:00:00.000000
 
 ``agent_grant`` was one row per (account, client): one agent, one standing
@@ -33,7 +33,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a4d1c7e90b23"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "c8ef15bb879e"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "ddd68fb82743"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
