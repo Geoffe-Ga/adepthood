@@ -282,6 +282,25 @@ check "a TIMED_OUT conclusion still → ci-failed" "ci-failed" \
   "$(CHECKS_EC=1 CI_CONFIRM_JSON='{"statusCheckRollup":[{"name":"e2e","conclusion":"TIMED_OUT"}]}' \
      run 100)"
 
+# A red `claude-review` is the reviewer failing (no usable output), not the code.
+# Its remedy is one re-run of the review, so it must not reach ci-debugging.
+REVIEW_FAILED_ROLLUP='{"statusCheckRollup":[{"name":"backend-ci","conclusion":"SUCCESS"},{"name":"claude-review","conclusion":"FAILURE"}]}'
+check "only claude-review failed → review-failed" "review-failed" \
+  "$(CHECKS_EC=1 CI_CONFIRM_JSON="$REVIEW_FAILED_ROLLUP" run 100)"
+check "claude-review timed out, nothing else failed → review-failed" "review-failed" \
+  "$(CHECKS_EC=1 CI_CONFIRM_JSON='{"statusCheckRollup":[{"name":"claude-review","conclusion":"TIMED_OUT"}]}' \
+     run 100)"
+# Real breakage outranks it: re-running the review cannot turn that lane green.
+check "claude-review and another check failed → ci-failed" "ci-failed" \
+  "$(CHECKS_EC=1 CI_CONFIRM_JSON='{"statusCheckRollup":[{"name":"claude-review","conclusion":"FAILURE"},{"name":"backend-ci","conclusion":"FAILURE"}]}' \
+     run 100)"
+check "claude-review and a legacy status context failed → ci-failed" "ci-failed" \
+  "$(CHECKS_EC=1 CI_CONFIRM_JSON='{"statusCheckRollup":[{"name":"claude-review","conclusion":"FAILURE"},{"context":"ci/legacy","state":"FAILURE"}]}' \
+     run 100)"
+# Still running elsewhere is `pending`, whatever the review did.
+check "claude-review failed while CI runs → pending" "pending" \
+  "$(CHECKS_EC=8 CI_CONFIRM_JSON="$REVIEW_FAILED_ROLLUP" run 100)"
+
 # The confirmation costs an API call, so it must stay off every lane that never
 # claimed a failure in the first place.
 S_CONFIRM_GREEN="$WORK/ci-confirm-green"

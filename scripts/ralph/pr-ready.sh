@@ -36,6 +36,9 @@
 #   pending          CI still running → wait for a later wake
 #   ci-failed        CI has a failing/errored check, CORROBORATED by the rollup
 #                    naming it → Step 2 (ci-debugging)
+#   review-failed    the ONLY failing check is `claude-review`: the reviewer
+#                    returned nothing usable, which says nothing about the code →
+#                    re-run that review once; do NOT dispatch a debugger
 #   transport-error  `gh` could not be asked, or answered non-zero with no failing
 #                    check to corroborate it (no network, TLS, expired token,
 #                    rate limit, 5xx, a PR with no checks at all) → RETRY on a
@@ -182,7 +185,7 @@ set -euo pipefail
 # `gh pr checks` exit code that means "checks still pending" (gh's documented
 # contract: 0 = pass, 8 = pending, other = failure). "Failure" there covers the
 # command failing as well as a check failing, which is why the other end of that
-# mapping needs corroborating — see `failing_checks_confirmed`.
+# mapping needs corroborating — see `confirmed_failure_token`.
 readonly CHECKS_PENDING_EC=8
 
 # The rollup conclusions that constitute a genuinely red lane. FAILURE is the
@@ -429,14 +432,24 @@ fi
 # first would call a genuinely red PR a network blip. jq's `//` handles the
 # absent/null field for us. LAZY — only a lane whose `gh pr checks` already went
 # non-zero pays for it, so a green or pending lane costs exactly what it did.
-failing_checks_confirmed() {
-  local failures
-  failures="$(gh pr view "${gh_args[@]}" --json statusCheckRollup \
-    --jq "[.statusCheckRollup[]? | ((.conclusion // .state // \"\") | ascii_upcase)
-           | select(test(\"^($FAILING_CONCLUSIONS_RE)$\"))] | length" \
+#
+# Prints the verdict it can support: `review-failed` when every failing check is
+# the review itself, `ci-failed` when anything else failed too. A failed review
+# is a reviewer that returned nothing usable, so a debugger would find no fault
+# in the code; a real failure alongside it still wins.
+confirmed_failure_token() {
+  local answer failures others
+  answer="$(gh pr view "${gh_args[@]}" --json statusCheckRollup \
+    --jq "[.statusCheckRollup[]?
+           | select((.conclusion // .state // \"\") | ascii_upcase | test(\"^($FAILING_CONCLUSIONS_RE)$\"))
+           | .name // \"\"]
+           | \"\(length)|\(map(select(. != \"$REVIEW_CHECK_NAME\")) | length)\"" \
     2>/dev/null)" || return 1
-  [[ "$failures" =~ ^[0-9]+$ ]] || return 1
-  [[ "$failures" -gt 0 ]]
+  [[ "$answer" =~ ^[0-9]+\|[0-9]+$ ]] || return 1
+  failures="${answer%%|*}"
+  others="${answer#*|}"
+  [[ "$failures" -gt 0 ]] || return 1
+  if [[ "$others" -eq 0 ]]; then echo "review-failed"; else echo "ci-failed"; fi
 }
 
 # --- CI state from the exit code, not the text table -----------------------
@@ -457,8 +470,8 @@ elif [[ "$ci_ec" -ne 0 ]]; then
   # happened, on a PR that was often about to go green. So the verdict is only
   # believed when a second query corroborates it by naming a failing check;
   # otherwise the honest answer is "I could not tell", which is its own token.
-  if failing_checks_confirmed; then
-    echo "ci-failed"; exit 0
+  if failure_token="$(confirmed_failure_token)"; then
+    echo "$failure_token"; exit 0
   fi
   [[ -z "$ci_err" ]] ||
     printf 'pr-ready: gh pr checks exited %s: %s\n' "$ci_ec" "${ci_err%%$'\n'*}" >&2
