@@ -17,6 +17,8 @@ export interface LaneState {
   habitGoblinDir: string;
   /** Process group leader of the isolated fake Creek control plane. */
   creekPid: number;
+  /** Origin of that control plane, which a journey arms its next handoff through. */
+  creekUrl: string;
   /** Process group leader of the loopback fake the provider SDKs are pointed at. */
   providerPid: number;
   /** Origin of that fake, which a journey reads its attempt counters from. */

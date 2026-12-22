@@ -153,6 +153,14 @@ cross-platform screen tests pin the matching operator-readable/not-confidential-
 compute copy and the absence of ceremony controls. The fake is killed with its
 generated credential directory at teardown.
 
+Its handoff names `https://1.1.1.1`, a real public address, so what a handshake
+against that vault finds depends on the runner's network.
+`POST /__lane/unresolvable-next-handoff` moves exactly the next handoff to a
+name under `.invalid`, which RFC 2606 reserves and no resolver answers: the
+server's own dial guard refuses it the same way with or without egress, which is
+what lets `managed-vault-check-now.browser.e2e.test.ts` assert one outcome of
+"Check now" without relaxing any SSRF control.
+
 The spent-provider-balance journey adds another external boundary: a
 loopback process that speaks both LLM providers' HTTP APIs. The lane's server
 runs the stub BotMason provider, which has no account, no key and no network and

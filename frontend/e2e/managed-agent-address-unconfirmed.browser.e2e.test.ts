@@ -2,14 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
-import {
-  ACCOUNT_PHRASE,
-  backendUrl,
-  bearer,
-  frontendUrl,
-  logIn,
-} from './journalHabitsBrowserSupport';
-import { freshLicenseKey } from './licenseKey';
+import { backendUrl, bearer, frontendUrl, logIn } from './journalHabitsBrowserSupport';
+import { activateManagedVault, pilotAccount } from './managedVaultBrowserSupport';
 
 import {
   AGENTS_EMPTY,
@@ -44,16 +38,12 @@ import {
  * here; see `vault.managed-agent-sign-in-availability` in `journeys.json`.
  */
 
-/** `globalSetup` enrols exactly these ids in the managed-vault pilot. */
-const PILOT_ACCOUNT_IDS = 100;
 /** The shared-edge resource of the fake control plane's handoff URL (`https://1.1.1.1`). */
 const SHARED_EDGE_RESOURCE = 'https://1.1.1.1/mcp';
 const AGENT_NAME = 'A lane agent approved before the address was known';
 const AGENT_SCOPE = 'vault:read offline_access';
 const REGISTERED_REDIRECT = 'http://127.0.0.1/callback';
 const PRESENTED_REDIRECT = 'http://127.0.0.1:40377/callback';
-/** Pending, provisioning, then the handoff: a few reads, bounded. */
-const ACTIVATION_READS = 8;
 const VERIFIER_BYTES = 32;
 const TICKET = /name="ticket" value="([^"]+)"/u;
 const HTTP_OK = 200;
@@ -64,69 +54,6 @@ const HTTP_NO_CONTENT = 204;
 /** A phone-height viewport, as the other Settings frames use. */
 const VIEWPORT_HEIGHT = 844;
 const WIDTHS = [390, 1280] as const;
-
-interface Account {
-  email: string;
-  token: string;
-}
-
-interface VaultActivationStatus {
-  state: string;
-  recovery_available: boolean;
-  credential_received: boolean;
-}
-
-/** A pilot account, signed up over the real route and past the welcome. */
-async function pilotAccount(request: APIRequestContext): Promise<Account> {
-  const email = `managed-agent-${randomBytes(6).toString('hex')}@example.com`;
-  const signup = await request.post(`${backendUrl()}/auth/signup`, {
-    data: { email, password: ACCOUNT_PHRASE, timezone: 'UTC', license_key: freshLicenseKey() },
-  });
-  expect(signup.status()).toBe(HTTP_OK);
-  const { token, user_id: userId } = (await signup.json()) as { token: string; user_id: number };
-  // An id past the allowlist is refused activation, which would turn this spec
-  // into one about the pilot gate. Fail naming the cause instead.
-  expect(userId, 'the managed-vault pilot allowlist covers ids 1..100').toBeLessThanOrEqual(
-    PILOT_ACCOUNT_IDS,
-  );
-  const flags = await request.patch(`${backendUrl()}/ui-flags`, {
-    headers: bearer(token),
-    data: { has_seen_welcome: true },
-  });
-  expect(flags.status()).toBe(HTTP_OK);
-  return { email, token };
-}
-
-async function activationCall(
-  request: APIRequestContext,
-  token: string,
-  method: 'get' | 'post',
-  path = '',
-): Promise<VaultActivationStatus> {
-  const response = await request[method](`${backendUrl()}/vault/activation${path}`, {
-    headers: bearer(token),
-  });
-  expect(response.ok(), `${method.toUpperCase()} /vault/activation${path}`).toBe(true);
-  return (await response.json()) as VaultActivationStatus;
-}
-
-/**
- * Activate a managed vault and read it to `ready`.
- *
- * The fake answers the run's first activation with a terminal provider
- * rejection; whichever spec meets it recovers, exactly as a person would.
- */
-async function activateManagedVault(request: APIRequestContext, token: string): Promise<void> {
-  let status = await activationCall(request, token, 'post');
-  if (status.state === 'failed') {
-    expect(status.recovery_available).toBe(true);
-    status = await activationCall(request, token, 'post', '/recover');
-  }
-  for (let read = 0; status.state !== 'ready' && read < ACTIVATION_READS; read += 1) {
-    status = await activationCall(request, token, 'get');
-  }
-  expect(status).toMatchObject({ state: 'ready', credential_received: true });
-}
 
 interface ApprovedAgent {
   clientId: string;
