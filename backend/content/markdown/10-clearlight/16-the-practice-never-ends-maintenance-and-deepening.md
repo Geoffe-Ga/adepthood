@@ -12,6 +12,12 @@ media: []
 
 ## The Practice Never Ends: Maintenance and Deepening
 
+> … in the awakening of the heart there is no such thing as enlightened retirement. That is not how it happens to us.
+>
+> ~ Jack Kornfield, *After the Ecstasy, the Laundry* (2000)
+
+Nobody hands you a gold watch at the end of this. You get another morning, and a cushion.
+
 Let me be clear: Clear Light is not the finish line. It isn't a plateau either. It's one more note—one you'll keep losing and finding. The practice continues.
 
 You'll still sit 90 minutes, 4x per week—if you choose to. Not to get somewhere, and not to stop yourself sliding back. There's no back. You sit because sitting is how you keep the whole instrument in tune.

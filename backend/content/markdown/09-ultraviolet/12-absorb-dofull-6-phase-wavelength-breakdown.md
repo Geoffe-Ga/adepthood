@@ -2,7 +2,7 @@
 id: ultraviolet-12
 stage: 9
 chapter: 12
-order: 12
+order: 13
 slug: absorb-dofull-6-phase-wavelength-breakdown
 title: "\"ABSORB (Do/Feel)\"—Full 6-Phase Wavelength Breakdown"
 content_type: chapter

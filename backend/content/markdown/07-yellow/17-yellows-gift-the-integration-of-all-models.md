@@ -12,11 +12,17 @@ media: []
 
 ## Yellow's Gift: The Integration of All Models
 
+> All models are wrong but some are useful.
+>
+> ~ George E. P. Box, "Robustness in the Strategy of Scientific Model Building" (1979)
+
+Box was a statistician writing for other scientists, and his line is good news. You can stop hunting for the model that's right and start asking which one helps.
+
 Yellow's deepest gift is the capacity to hold multiple models without needing them to agree.
 
 You can appreciate Spiral Dynamics *and* recognize its limitations. You can use the Enneagram *and* know it's not the whole story. You can honor scientific materialism *and* mystical direct experience. You can see that all models are maps—and maps are never the territory.
 
-This is what George Box meant when he said, "All models are wrong, but some are useful."
+This is what George Box meant.
 
 Yellow gets this. It doesn't cling to any single framework. It uses frameworks *contextually*. When you need to understand development, you pull out Spiral Dynamics. When you need to understand personality, you pull out the Enneagram. When you need to understand trauma, you pull out polyvagal theory. And you don't waste energy trying to make them all fit into one grand unified theory.
 

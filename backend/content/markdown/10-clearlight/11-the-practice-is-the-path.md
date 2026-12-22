@@ -42,18 +42,6 @@ Welcome home, Adept. The journey continues. Forever and always, just this.
 
 ---
 
-*"We are as gods. We might as well become good at it."*
-~ Stewart Brand
-
-*"Enlightenment does exist. It is possible to awaken. Unbounded freedom and joy, oneness with the Divine, awakening into a state of timeless grace—these experiences are more common than you know, and not far away. There is one further truth, however: They don't last. In fact, in the awakening of the heart there is no such thing as enlightened retirement. That is not how it happens to us. We all know that after the honeymoon comes the marriage... In spiritual life it is the same: After the ecstasy comes the laundry."*
-~ Jack Kornfield, *After the Ecstasy the Laundry*
-
-*"We live in illusion and the appearance of things. There is a reality. We are that reality. When you understand this, you see that you are nothing, and being nothing, you are everything. That is all."*
-~ Kalu Rinpoche
-
-*"Nobody Cares."*
-~ Wavy Gravy, the Nobody for President campaign
-
 *"It wasn't David versus Goliath, it was a pendulum
 Eternally swayin' from the dark to the light
 And the more intensely that the light shone, the darker the shadow it cast
@@ -66,6 +54,8 @@ It is this eternal dance that separates human beings
 From angels, from demons, from gods
 And I must not forget, we must not forget
 That we are human beings"*
+
+~ Ren, "Hi Ren"
 
 ---
 

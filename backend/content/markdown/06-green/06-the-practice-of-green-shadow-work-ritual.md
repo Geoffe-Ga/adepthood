@@ -12,6 +12,12 @@ media: []
 
 ## The Practice of Green: Shadow Work Ritual
 
+> What you resist, persists.
+>
+> ~ A popular saying, often credited to Carl Jung but not found in his work
+
+What Jung did write is close: "We cannot change anything unless we accept it" (*Psychology and Religion: West and East*, *Collected Works*, volume 11, paragraph 519). This ritual is that sentence, with two chairs.
+
 We're at 30 minutes now—double Red, triple Purple. You're building the capacity for sustained, focused inner work. And the practice that does this most powerfully at Green is the **Shadow Work Ritual**.
 
 This is not passive meditation. This is active alchemy. You're going into the basement of your psyche, turning on the lights, and inviting the monsters to tea.

@@ -98,6 +98,28 @@ describe('a quote in a chapter', () => {
     expect(sources).toEqual([1, 1]);
   });
 
+  it('keeps every paragraph of a longer quote apart from its source', async () => {
+    const screen = await openChapter(
+      '> Enlightenment does exist.\n>\n> It is possible to awaken.\n>\n> ~ Jack Kornfield',
+    );
+    const box = within(screen.getByTestId('chapter-quote'));
+    for (const words of ['Enlightenment does exist.', 'It is possible to awaken.']) {
+      expect(textStyle(box.getByText(words)).fontStyle).toBe('italic');
+    }
+    expect(textStyle(box.getByText('~ Jack Kornfield')).fontStyle).toBe('normal');
+  });
+
+  it('breaks verse where the poem does', async () => {
+    const screen = await openChapter(
+      '> The Perfect Way knows no difficulties\\\n> Except that it refuses to make preference.\n>\n> ~ Seng-ts’an',
+    );
+    const box = within(screen.getByTestId('chapter-quote'));
+    // Two runs of text, each on a row of its own, not one run joined by a space.
+    expect(box.getByText('The Perfect Way knows no difficulties')).toBeTruthy();
+    expect(box.getByText('Except that it refuses to make preference.')).toBeTruthy();
+    expect(box.getByTestId('chapter-quote-source')).toBeTruthy();
+  });
+
   it('accepts an em dash before the source', async () => {
     const screen = await openChapter('> Take the curriculum!\n>\n> — Ram Dass');
     expect(within(screen.getByTestId('chapter-quote-source')).getByText('— Ram Dass')).toBeTruthy();

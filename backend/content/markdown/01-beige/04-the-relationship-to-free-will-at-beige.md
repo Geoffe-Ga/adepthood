@@ -12,6 +12,12 @@ media: []
 
 ## The Relationship to Free Will at Beige
 
+> In the beginning, I was almost like an automaton, thoughtlessly performing the actions that would keep me alive.
+>
+> ~ Patrick Rothfuss, *The Name of the Wind* (2007), chapter 19
+
+This is Kvothe earlier in the same story, a child who has just lost his whole family. Nobody in that sentence is choosing anything yet, and that’s where every one of us starts.
+
 Let’s get right to it. What is the relationship to Free Will? That’s what this whole course is about after all, isn’t it?
 
 When Beige is the loudest note in someone’s life, there is no complex concept of “free will.” And it is the loudest note for all of us, at first: the stages come online in order, roughly the way Wilber describes it—by what he calls decentration: each new stage lets you step back and look at the water you were just swimming in. But a new stage coming online never sends Beige into the past. Its behaviors and concerns keep arising whenever life calls for them—in skillful dosages or discordant ones—for the rest of your days. Few adults walk around with Beige as their loudest note, and fewer still sign up for a course about Free Will while their concerns are hung up in its realm. But if you haven’t integrated this root note properly, you will likely recognize its chief concerns sounding through your current personality, either as allergies or as addictions.
