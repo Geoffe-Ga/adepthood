@@ -33,6 +33,7 @@ export interface LanePorts {
 
 const LANE_PORTS: LanePorts = {
   claim: LANE_CLAIM_PORT,
+  // The demo port too: habits-demo-tile starts its own server there mid-run.
   frontend: [DEFAULT_FRONTEND_PORT, DEMO_FRONTEND_PORT],
 };
 
