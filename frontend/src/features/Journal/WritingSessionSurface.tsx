@@ -51,6 +51,7 @@ import {
   WRITING_BAND_LOWERED_CLEARANCE,
   WRITING_TIMER_CLEARANCE,
 } from './JournalEntry.styles';
+import { webBoxOf, webContainerBoxOf, type Box } from './webBox';
 import type { LoggedWritingSession, WritingSessionResult } from './writingSession';
 import WritingSessionBanner from './WritingSessionBanner';
 import WritingTimer, { type WritingTimerStow } from './WritingTimer';
@@ -392,6 +393,23 @@ function useWritingBandLayout(
   };
 }
 
+/**
+ * Where a running timer may be dragged. The band is laid out against the
+ * screen, so that is the area. A band that scrolls clips anything outside
+ * itself, so there the pill stays within the band.
+ */
+function useTimerDragBounds(scrollWholeSurface: boolean): {
+  bandRef: React.RefObject<View | null>;
+  dragBounds: () => Box | null;
+} {
+  const bandRef = useRef<View>(null);
+  const dragBounds = useCallback(
+    () => (scrollWholeSurface ? webBoxOf(bandRef.current) : webContainerBoxOf(bandRef.current)),
+    [scrollWholeSurface],
+  );
+  return { bandRef, dragBounds };
+}
+
 function WritingSessionSurface({
   loggedSession,
   renderOffer,
@@ -406,8 +424,10 @@ function WritingSessionSurface({
   const layout = useWritingBandLayout(onClearanceChange, onIdleDockHeightChange, {
     empty: stow?.stowed === true && note === null,
   });
+  const { bandRef, dragBounds } = useTimerDragBounds(layout.scrollWholeSurface);
   return (
     <View
+      ref={bandRef}
       style={writingBandStyle(layout)}
       pointerEvents={layout.unreserved ? 'none' : 'box-none'}
       {...decorativeHidden(layout.unreserved)}
@@ -437,6 +457,7 @@ function WritingSessionSurface({
           onStart={layout.beginFloatingSession}
           withinBand
           stow={stow}
+          dragBounds={dragBounds}
         />
       </ScrollView>
     </View>

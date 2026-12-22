@@ -3611,6 +3611,47 @@
     "coveredBy": "frontend/e2e/journal-running-timer-passthrough.browser.e2e.test.ts"
   },
   {
+    "id": "journal.running-timer-can-be-dragged",
+    "description": "A writer at 1280x720 starts the writing timer and a grip appears on the running pill, which the idle one does not have (#3132). Dragging the grip 300px moves the pill exactly that far without scrolling or selecting the page beneath; the entry body is still typed into and Finish is still hit-testable. A pull past every edge stops the pill at the edges of the screen, below the navigation header; the arrow keys move it too; narrowing the window brings it back into view; and the next session starts on the default rail. Native keeps the fixed rail and draws no grip, which WritingTimerDrag.test.tsx pins with the responder arithmetic. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": ["POST /auth/signup", "GET /journal/"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
+    "id": "journal.header-keeps-the-page-theme-on-a-dark-system",
+    "description": "With the browser reporting prefers-color-scheme: dark, a writer opens a journal entry and then Settings at 390x844 and 1280x720 (#3834). The app ships one light palette, so the navigation header stays on it with the page: the painted title clears WCAG AA against the bar actually behind it, and the bar and the page's own ground are both light. It used to go dark alone, under a title still in dark ink. Uncovered because its browser spec has not been run yet; #4082 holds it. Pinned meanwhile by ThemeContext.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": ["POST /auth/signup", "GET /journal/"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
+    "id": "journal.writing-offer-belongs-to-the-signed-in-account",
+    "description": "Account A runs out a timed writing session and declines the offer to keep it (#3319). A's credential is really revoked on the server, A's next autosave is refused, and account B signs in through the re-auth sheet over the still-mounted page. The same standing note then makes B an offer of B's own, with A's stored answer untouched and nothing stored for B until B declines, which adds B's own account-scoped record. Late A callbacks, including across A to B to A, are pinned by WritingSessionOfferOwnership.test.tsx. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /auth/login",
+        "POST /auth/refresh",
+        "PATCH /journal/{entry_id}"
+      ],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
     "id": "journal.minimized-writing-timer-waits-in-the-header",
     "description": "A writer opens a draft at 390x844 and meets the idle writing timer's tray below the paper with at least 12px of page between the two, so the tray never butts against the sheet. Minimizing it removes the tray entirely: no pill is left in the writing column, a timer icon named 'Open the writing timer' appears in the page's top-right exit row, and the sheet grows into the height the tray held. Tapping the icon brings the full setter back (every preset in reach, the gap restored) and a session starts from it. Below the 1020px desk-side rail a finished session also puts the resting timer away into that icon rather than leaving a compact clock; at the rail the established docked clock is unchanged (journal.writing-timer-elevation-through-its-lifecycle exercises both).",
     "crosses": {
