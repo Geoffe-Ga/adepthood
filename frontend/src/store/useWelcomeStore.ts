@@ -92,7 +92,7 @@ export interface FirstRun {
  * cache both directions, and falls back to that cache when the server is
  * unreachable. ``isFirstRun`` is ``true`` exactly when the flag resolves to
  * unset; it flips to ``false`` the moment ``markSeen`` runs, so the welcome
- * shows once per account and never again.
+ * shows once per account and never again. Without a token it stays unhydrated.
  */
 export function useFirstRun(token?: string | null): FirstRun {
   const normalizedToken = token ?? undefined;
@@ -101,7 +101,11 @@ export function useFirstRun(token?: string | null): FirstRun {
   const markWelcomeSeen = useWelcomeStore((s) => s.markWelcomeSeen);
 
   useEffect(() => {
-    if (hasSeenWelcome !== null) return;
+    // The flag belongs to an account, so with nobody signed in there is nothing
+    // to ask. An account taking over at the re-auth sheet passes through here:
+    // its stores are wiped before its token arrives, and a tokenless read then
+    // answered 401 and played the welcome over the page they came to (#3319).
+    if (hasSeenWelcome !== null || normalizedToken === undefined) return;
     let cancelled = false;
     void resolveHasSeenWelcome(normalizedToken).then((seen) => {
       if (cancelled) return;

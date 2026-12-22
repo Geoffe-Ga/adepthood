@@ -428,6 +428,9 @@ const fillMarkerInteraction = (
 ): MarkerInteraction => {
   const { tier, goal } = marker;
   const walksBack = unitsInCurrentPeriod(habit, goal, tz) > getGoalTarget(goal);
+  const hint = walksBack
+    ? `Hold to walk back to your ${TIER_LABELS[tier]} target.`
+    : `Hold to log your ${TIER_LABELS[tier]} for today.`;
   return {
     Wrapper: TouchableOpacity,
     interactionProps: {
@@ -440,10 +443,9 @@ const fillMarkerInteraction = (
       delayLongPress: STAR_LONG_PRESS_MS,
       accessibilityRole: 'button',
       accessibilityLabel: TIER_LABELS[tier],
-      accessibilityHint: walksBack
-        ? `Hold to walk back to your ${TIER_LABELS[tier]} target.`
-        : `Hold to log your ${TIER_LABELS[tier]} for today.`,
+      accessibilityHint: hint,
     },
+    webHint: { id: `habit-${habit.id}-${tier}-hold-hint`, text: hint },
   };
 };
 
