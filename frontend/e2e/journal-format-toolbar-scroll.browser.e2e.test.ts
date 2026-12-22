@@ -6,8 +6,9 @@ import { backendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
  * The journal's formatting toolbar: every action on show -- inline styles,
  * line styles (heading, the one List control, quote) and list nesting -- on
  * one line that never wraps, scrolling sideways when it outgrows its width. At
- * phone width every style, List included, is reachable without a swipe; only
- * Indent and Outdent may sit behind one. On web a mouse
+ * phone width the six main styles, List included, are reachable without a
+ * swipe (#3826); the marks added after them (#3255) and the nesting actions may
+ * sit behind one. On web a mouse
  * click-and-drag pans the strip, and the release that ends a drag never
  * presses the button it lands on. (A finger swipe is the browser's own
  * overflow scroll, which this does not re-test.)
@@ -20,6 +21,10 @@ const ACTIONS = [
   'heading',
   'list',
   'quote',
+  'strike',
+  'highlight',
+  'code',
+  'link',
   'indent',
   'outdent',
 ] as const;
@@ -67,7 +72,7 @@ test('shows every formatting action on one line, list actions disabled on prose'
   expect(new Set(await actionTops(page)).size).toBe(1);
 });
 
-test('at phone width every style, List included, is in reach without scrolling the strip', async ({
+test('at phone width the six main styles, List included, are in reach without scrolling the strip', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });

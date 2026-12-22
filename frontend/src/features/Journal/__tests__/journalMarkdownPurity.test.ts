@@ -96,8 +96,8 @@ function walkModel(roots: string[] = [MODEL_ROOT]): { modules: string[]; edges: 
 const MODEL = walkModel();
 
 describe('the Markdown model stays free of the renderer', () => {
-  it('is exactly the six modules reachable from the facade', () => {
-    // Discovered, not declared: a seventh module is checked the moment it is
+  it('is exactly the eight modules reachable from the facade', () => {
+    // Discovered, not declared: a ninth module is checked the moment it is
     // imported, and a module dropped from the model is visible here too.
     expect(MODEL.modules).toEqual([
       'codePoints.ts',
@@ -105,6 +105,8 @@ describe('the Markdown model stays free of the renderer', () => {
       'journalMarkdownCaret.ts',
       'journalMarkdownInline.ts',
       'journalMarkdownLines.ts',
+      'journalMarkdownLinks.ts',
+      'journalMarkdownScan.ts',
       'journalMarkdownTypes.ts',
     ]);
   });
@@ -142,6 +144,7 @@ describe('the Markdown model stays free of the renderer', () => {
         'markdownEditing.ts',
         'markdownIndent.ts',
         'markdownInlineToggle.ts',
+        'markdownLinkToggle.ts',
         'markdownMirror.ts',
       ]),
     );
