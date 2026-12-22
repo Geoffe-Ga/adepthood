@@ -25,8 +25,6 @@ import {
 } from './ExplainerDialogParts';
 import JournalModalShell from './JournalModalShell';
 import {
-  KEY_NEEDED_SETTINGS,
-  KEY_NEEDED_SETTINGS_A11Y,
   RESONANCE_EXPLAINER_CANCEL,
   RESONANCE_EXPLAINER_CANCEL_A11Y,
   RESONANCE_EXPLAINER_CHOICE,
@@ -38,6 +36,7 @@ import {
   RESONANCE_EXPLAINER_TITLE,
   RESONANCE_EXPLAINER_WHAT,
 } from './resonanceExplainerCopy';
+import { KEY_ASK_ACTION, KEY_ASK_ACTION_A11Y, KEY_ASK_LEAD } from './resonanceKeyAskCopy';
 
 export interface ResonanceExplainerDialogProps {
   visible: boolean;
@@ -53,9 +52,10 @@ export interface ResonanceExplainerDialogProps {
   /** Leave without a pass. Also what the scrim and the hardware back do. */
   onCancel: () => void;
   /**
-   * Only the writer's own key could pay (#3262): the charged arm becomes
-   * {@link onOpenSettings}, and the "don’t show" box is not offered, since this
-   * showing is a remedy rather than the disclosure.
+   * Only the writer's own key could pay (#3262): a writer with no vault and no
+   * key. The disclosure gives way to one ask for an AI key (#4001), its charged
+   * arm becomes {@link onOpenSettings}, and the "don’t show" box is not offered,
+   * since this showing is a remedy rather than the disclosure.
    */
   keyNeeded?: boolean;
   /** Leave for Settings to add a key. Required for ``keyNeeded`` to act. */
@@ -79,8 +79,8 @@ function ResonanceArms({
 >): React.JSX.Element {
   const proceed = keyNeeded
     ? {
-        label: KEY_NEEDED_SETTINGS,
-        accessibilityLabel: KEY_NEEDED_SETTINGS_A11Y,
+        label: KEY_ASK_ACTION,
+        accessibilityLabel: KEY_ASK_ACTION_A11Y,
         testID: 'resonance-explainer-open-settings',
         onPress: onOpenSettings,
       }
@@ -123,6 +123,51 @@ function DontShowAgain({
   );
 }
 
+/**
+ * What a pass does, what it costs, and that declining is free -- shown when a
+ * payer could fund it. Unchanged for a writer with a key or a vault (#4001).
+ */
+function Disclosure({
+  cost,
+  dontShowAgain,
+  onToggleDontShowAgain,
+  payerChanged = false,
+}: Pick<
+  ResonanceExplainerDialogProps,
+  'cost' | 'dontShowAgain' | 'onToggleDontShowAgain' | 'payerChanged'
+>): React.JSX.Element {
+  return (
+    <>
+      <Text style={styles.body} testID="resonance-explainer-what">
+        {RESONANCE_EXPLAINER_WHAT}
+      </Text>
+      <PayerChangedNotice visible={payerChanged} testID="resonance-explainer-payer-changed" />
+      <Text style={styles.body} testID="resonance-explainer-cost">
+        {cost}
+      </Text>
+      <Text style={styles.body} testID="resonance-explainer-choice">
+        {RESONANCE_EXPLAINER_CHOICE}
+      </Text>
+      <DontShowAgain dontShowAgain={dontShowAgain} onToggle={onToggleDontShowAgain} />
+    </>
+  );
+}
+
+/**
+ * The one ask for a writer with no vault and no key (#4001): a reflection needs
+ * AI, so it asks for a key and offers nothing in its place.
+ */
+function KeyAsk({ payerChanged }: { payerChanged: boolean }): React.JSX.Element {
+  return (
+    <>
+      <PayerChangedNotice visible={payerChanged} testID="resonance-explainer-payer-changed" />
+      <Text style={styles.body} testID="resonance-key-ask">
+        {KEY_ASK_LEAD}
+      </Text>
+    </>
+  );
+}
+
 function ResonanceExplainerDialog({
   visible,
   cost,
@@ -149,18 +194,15 @@ function ResonanceExplainerDialog({
         <Text style={styles.title} accessibilityRole="header">
           {RESONANCE_EXPLAINER_TITLE}
         </Text>
-        <Text style={styles.body} testID="resonance-explainer-what">
-          {RESONANCE_EXPLAINER_WHAT}
-        </Text>
-        <PayerChangedNotice visible={payerChanged} testID="resonance-explainer-payer-changed" />
-        <Text style={styles.body} testID="resonance-explainer-cost">
-          {cost}
-        </Text>
-        <Text style={styles.body} testID="resonance-explainer-choice">
-          {RESONANCE_EXPLAINER_CHOICE}
-        </Text>
-        {keyNeeded ? null : (
-          <DontShowAgain dontShowAgain={dontShowAgain} onToggle={onToggleDontShowAgain} />
+        {keyNeeded ? (
+          <KeyAsk payerChanged={payerChanged} />
+        ) : (
+          <Disclosure
+            cost={cost}
+            dontShowAgain={dontShowAgain}
+            onToggleDontShowAgain={onToggleDontShowAgain}
+            payerChanged={payerChanged}
+          />
         )}
         <ResonanceArms
           continueDisabled={continueDisabled}
