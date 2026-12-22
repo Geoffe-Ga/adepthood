@@ -159,6 +159,11 @@ export async function loadVaultReceiptsFor(names: readonly string[]): Promise<vo
   }
 }
 
+/** The dashboard read as last known, outside a render: null before the first. */
+export function currentVaultPipeline(): VaultPipeline | null {
+  return usePipelineState.getState().answer;
+}
+
 /** The dashboard read as last known, and whether the latest read failed. */
 export function useVaultPipeline(): PipelineState {
   return usePipelineState((state) => state);

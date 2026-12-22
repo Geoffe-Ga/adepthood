@@ -28,6 +28,7 @@ import {
   SEED_VAULT_BUSY_PROGRESS_LINE,
   seedProgressLine,
   seedRetryLabel,
+  seedStagedCountLine,
   seedSummaryLine,
   seedUnconfirmedLine,
   seedShowSkippedLabel,
@@ -58,7 +59,7 @@ function tally(
   remaining: number,
   failed: number,
   unconfirmed = 0,
-  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped' | 'awaitingAnswer'>> = {},
+  extra: Partial<Pick<SeedRunTally, 'skipped' | 'stopped' | 'awaitingAnswer' | 'staged'>> = {},
 ): SeedRunTally {
   return {
     total,
@@ -69,6 +70,7 @@ function tally(
     skipped: extra.skipped ?? 0,
     stopped: extra.stopped ?? 0,
     awaitingAnswer: extra.awaitingAnswer ?? 0,
+    staged: extra.staged ?? 0,
   };
 }
 
@@ -324,6 +326,29 @@ describe('the run summary (#3771)', () => {
     expect(seedSummaryLine(tally(3, 1, 0, 0, 0, { awaitingAnswer: 2 }))).toBe(
       '1 landed · 0 failed · 0 remaining · 0 skipped · 2 waiting on your answer',
     );
+  });
+
+  test('gives what the vault kept to file later a count of its own (#4073)', () => {
+    // Staged is neither landed nor failed nor unconfirmed: the vault answered
+    // that it holds the document and files it once free, and nothing more.
+    const line = seedSummaryLine(tally(4, 1, 0, 0, 0, { staged: 3 }));
+
+    expect(line).toBe(
+      '1 landed · 0 failed · 0 remaining · 0 skipped · 3 kept by your Corpus, filed once it is free',
+    );
+    expect(seedUnconfirmedLine(tally(4, 1, 0, 0, 0, { staged: 3 }))).toBeNull();
+  });
+
+  test('says nothing of staged documents when there are none', () => {
+    expect(seedSummaryLine(tally(2, 2, 0, 0))).not.toContain('kept');
+  });
+
+  test('the staged count promises no more than the vault answered', () => {
+    const line = seedStagedCountLine(1);
+
+    expect(line).toBe('1 kept by your Corpus, filed once it is free');
+    expect(line).not.toMatch(/landed|stored|in your corpus|again|soon|minute|hour/iu);
+    expect(ranksOrShames(line)).toBe(false);
   });
 
   test('adds what was stopped only when something was', () => {
@@ -619,6 +644,7 @@ describe('waiting for a busy vault (#3770)', () => {
       skipped: 0,
       stopped: 0,
       awaitingAnswer: 0,
+      staged: 0,
       unconfirmed: 0,
     };
 
@@ -679,6 +705,7 @@ describe('the two size lines', () => {
         skipped: 1,
         stopped: 0,
         awaitingAnswer: 0,
+        staged: 0,
         unconfirmed: 0,
       }),
     ).toBe('0 landed · 0 failed · 0 remaining · 1 skipped');
