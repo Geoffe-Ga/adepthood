@@ -132,16 +132,24 @@ async def pending_follow_up(
 
 
 async def intent_for_queued_stage(
-    session: AsyncSession, user_id: int, stage: VaultPipelineStage
+    session: AsyncSession, user_id: int, stage: VaultPipelineStage, trigger: str | None
 ) -> VaultPipelineFollowUp | None:
-    """The joined-write intent a queued run admits with, locked, or ``None``.
+    """The joined-write intent a queued run takes over, locked, or ``None``.
 
     The intent row asks for a classification, so only a queued classification
     reads it and takes its scope. A linker queued on its own
     (:func:`services.creek_vault_pipeline_single.queue_linker_alone`) is not
     one: it leaves the intent for the classification it was written for.
+
+    Nor is a classification pressed alone from its own row (``trigger`` is
+    :attr:`~services.creek_vault_pipeline_scope.VaultPipelineTrigger.ON_DEMAND_STAGE`,
+    #3874): the press promised that one stage, so it neither climbs for the
+    deeper occasion nor spends its intent. Landing the pressed classification
+    queues that occasion's own pass from the intent still standing.
     """
     if stage is not VaultPipelineStage.CLASSIFY:
+        return None
+    if trigger == VaultPipelineTrigger.ON_DEMAND_STAGE.value:
         return None
     return await pending_follow_up(session, user_id, for_update=True)
 

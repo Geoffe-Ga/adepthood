@@ -203,6 +203,24 @@ import { inflateRawSync } from 'node:zlib';
  * when a bundle's time budget runs out. `POST /__lane/withdraw-upload-bundle`
  * restores the default and disarms any deferral.
  *
+ * Staged uploads (contract 0.59, Creek-Vault#2129, #4006/#4074) are opt-in as
+ * well, because adepthood declares 0.59 on every single-file upload to a vault
+ * that lists it: by default 0.59 is not listed. `POST
+ * /__lane/advertise-upload-staged` lists it, and `POST
+ * /__lane/hold-content-lock` stands in for a classify or link pass holding the
+ * content lock. While it is held, an upload declaring 0.59 is kept as a queued
+ * job and answered `202 staged` with its job id, writing nothing (the ledger
+ * records it with action `staged` and its `jobId`); one declaring an earlier
+ * minor is refused `503 temporarily_unavailable`. `GET /v1/jobs/{job_id}`
+ * answers that job `queued` until `POST /__lane/release-content-lock` (a JSON
+ * body, `{}` or `{failure_code}`) lets go: each queued job then ends `failed`
+ * with the named 0.59 upload code, or, with none named, is filed exactly as a
+ * lone upload of it would be and ends `succeeded` with its `UploadResponse`
+ * (the ledger records the filing with method `FILE` at the job's path).
+ * Both answers are held to the vendored 0.59 schemas. `POST
+ * /__lane/withdraw-upload-staged` restores the default and lets go of the
+ * lock.
+ *
  * `GET /__lane/uploads` reports what actually arrived: every `/v1` request in
  * order, and the fragments the ledger holds. Requests are recorded by shape and
  * by a digest of the bytes, never by the bytes -- which is what lets a spec
@@ -508,6 +526,74 @@ function shapedLike(cell, values) {
   return { ...cell, ...values };
 }
 
+/** The minor that stages a busy upload (contract 0.59, Creek-Vault#2129, #4006/#4074). */
+const UPLOAD_STAGED_MINOR = '0.59';
+/** Whether this vault lists 0.59, so adepthood declares it on every single-file upload. */
+let uploadStagedServed = false;
+/**
+ * Whether a classify or link pass holds this vault's content lock. While it
+ * does, an upload declaring 0.59 is kept and answered `202 staged`, and one
+ * declaring an earlier minor is refused `503 temporarily_unavailable`, as
+ * Creek answers both. Set only by `POST /__lane/hold-content-lock`.
+ */
+let contentLockHeld = false;
+/**
+ * Each staged upload's job, by its id: what was sent (by digest, never the
+ * bytes past filing), and how it ended once the lock was released.
+ */
+const uploadJobs = new Map();
+/** The `JobFailureCode` members 0.59 published for a staged upload. */
+const UPLOAD_JOB_FAILURE_CODES = [
+  'privacy_refused',
+  'document_exists',
+  'unsupported_source',
+  'invalid_request',
+  'purged',
+];
+for (const code of UPLOAD_JOB_FAILURE_CODES)
+  FAILURE_CODE_SINCE_MINOR.set(code, UPLOAD_STAGED_MINOR);
+
+/** One vendored 0.59 schema, verbatim: what a staged answer and its job's status are held to. */
+function stagedSchema(model) {
+  return JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL(
+          `../../backend/tests/fixtures/creek_upload_staged_v059/schemas/${model}.schema.json`,
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    ),
+  );
+}
+
+const STAGED_SCHEMA = stagedSchema('UploadStagedResponse');
+const JOB_STATUS_SCHEMA = stagedSchema('JobStatusResponse');
+
+/** The published `JobState` and `JobFailureCode` vocabularies. */
+const JOB_STATES = JOB_STATUS_SCHEMA.$defs.JobState.enum;
+const JOB_FAILURE_CODES = JOB_STATUS_SCHEMA.$defs.JobFailureCode.enum;
+for (const code of UPLOAD_JOB_FAILURE_CODES) {
+  if (!JOB_FAILURE_CODES.includes(code)) {
+    throw new Error(`the vendored 0.59 JobFailureCode no longer names ${code}`);
+  }
+}
+
+/**
+ * `body`, once its keys are exactly within the schema's properties and hold
+ * every required one; anything else is drift, and throws rather than serve it.
+ */
+function publishedAs(schema, model, body) {
+  const allowed = Object.keys(schema.properties);
+  const keys = Object.keys(body);
+  const drifted =
+    keys.some((key) => !allowed.includes(key)) ||
+    schema.required.some((key) => !keys.includes(key));
+  if (drifted) throw new Error(`a lane ${model} drifted from the vendored 0.59 schema`);
+  return body;
+}
+
 /**
  * The staged canary document: synthetic bytes held only by this vault, never
  * sent to it by any journey, so finding them in an export proves the vault is
@@ -772,7 +858,8 @@ function capabilities(response) {
     .concat(praxisServed ? [PRAXIS_MINOR] : [])
     .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS)
     .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : [])
-    .concat(uploadBundlesServed ? [UPLOAD_BUNDLE_MINOR] : []);
+    .concat(uploadBundlesServed ? [UPLOAD_BUNDLE_MINOR] : [])
+    .concat(uploadStagedServed ? [UPLOAD_STAGED_MINOR] : []);
   send(response, HTTP_OK, {
     capabilities: ADVERTISED_CAPABILITIES.filter((name) => !lettersHeld || name !== 'letters')
       .concat(pipelineAdvertised ? ['pipeline'] : [])
@@ -887,8 +974,15 @@ function uploadRouting(filename, contentBase64) {
 /** Whether an upload declares a minor this vault answers uploads under. */
 function declaresUploadMinor(declared) {
   return (
-    declared === CONTRACT_MINOR || (uploadIfExistsServed && declared === UPLOAD_IF_EXISTS_MINOR)
+    declared === CONTRACT_MINOR ||
+    (uploadIfExistsServed && declared === UPLOAD_IF_EXISTS_MINOR) ||
+    (uploadStagedServed && declared === UPLOAD_STAGED_MINOR)
   );
+}
+
+/** Whether a declaration may carry `if_exists`: 0.57, or 0.59, which serves every 0.57 field. */
+function declaresIfExists(declared) {
+  return declared === UPLOAD_IF_EXISTS_MINOR || declared === UPLOAD_STAGED_MINOR;
 }
 
 /**
@@ -901,7 +995,7 @@ function splitIfExists(body, declared) {
     return { body, ifExists: null };
   }
   const { if_exists: ifExists, ...rest } = body;
-  if (declared !== UPLOAD_IF_EXISTS_MINOR || !IF_EXISTS_VALUES.includes(ifExists)) return null;
+  if (!declaresIfExists(declared) || !IF_EXISTS_VALUES.includes(ifExists)) return null;
   return { body: rest, ifExists };
 }
 
@@ -935,6 +1029,10 @@ async function uploads(request, response) {
     return;
   }
   const digest = digestOf(body.content_base64);
+  if (contentLockHeld) {
+    stageUpload(request, response, { body, ifExists, digest, declared });
+    return;
+  }
   if (busyUploadsRemaining > 0) {
     busyUploadsRemaining -= 1;
     received.push({
@@ -1016,15 +1114,124 @@ async function uploads(request, response) {
     response.end(UNREADABLE_REPLY);
     return;
   }
-  send(response, HTTP_OK, {
+  send(response, HTTP_OK, uploadAnswer(body, fragment, action, routing.sourceType));
+}
+
+/** The `UploadResponse` a filed document answers, synchronously or as its job's result. */
+function uploadAnswer(body, fragment, action, sourceType) {
+  return {
     action,
     affected_fragment_ids: [fragment.fragmentId],
     external_id: body.external_id,
     fragment_id: fragment.fragmentId,
-    source_type: routing.sourceType,
+    source_type: sourceType,
     status: 'ok',
     tier_ceiling: body.tier,
+  };
+}
+
+/**
+ * An upload that met the held content lock (Creek 0.59): kept as a queued job
+ * and answered `202 staged`, writing nothing yet. A caller declaring an earlier
+ * minor is refused busy instead, as Creek refuses it.
+ */
+function stageUpload(request, response, { body, ifExists, digest, declared }) {
+  const entry = {
+    method: 'POST',
+    path: '/v1/uploads',
+    externalId: body.external_id,
+    tier: body.tier,
+    ceiling: request.headers[CEILING_HEADER] ?? null,
+    digest,
+    declared,
+  };
+  if (declared !== UPLOAD_STAGED_MINOR) {
+    received.push({ ...entry, action: 'busy' });
+    refuse(response, HTTP_SERVICE_UNAVAILABLE, 'temporarily_unavailable');
+    return;
+  }
+  const jobId = randomUUID();
+  uploadJobs.set(jobId, {
+    body,
+    ifExists,
+    digest,
+    status: { status: 'ok', job_id: jobId, state: 'queued' },
   });
+  received.push({ ...entry, action: 'staged', jobId });
+  const staged = {
+    status: 'staged',
+    tier_ceiling: entry.ceiling ?? body.tier,
+    external_id: body.external_id,
+    job_id: jobId,
+  };
+  send(response, HTTP_ACCEPTED, publishedAs(STAGED_SCHEMA, 'UploadStagedResponse', staged));
+}
+
+/**
+ * How one queued job ends once the lock lets go: `failureCode` when the lane
+ * named one, else filed exactly as a lone upload of it would be -- refused for
+ * its type or for a different document under its id, or stored.
+ */
+function fileStagedUpload(jobId, job, failureCode) {
+  const { body, ifExists, digest } = job;
+  const ended = (state, extra) => ({ status: 'ok', job_id: jobId, state, ...extra });
+  const failed = (code) => ended('failed', { result: null, failure_code: code });
+  const routing = uploadRouting(body.filename, body.content_base64);
+  let status;
+  let action;
+  if (failureCode !== null) [status, action] = [failed(failureCode), 'failed'];
+  else if (routing === null) [status, action] = [failed('unsupported_source'), 'refused'];
+  else if (refusesExisting(ifExists, body.external_id, digest)) {
+    [status, action] = [failed('document_exists'), 'exists'];
+  } else {
+    const filed = store('upload', body.external_id, digest);
+    action = filed.action;
+    status = ended('succeeded', {
+      result: uploadAnswer(body, filed.fragment, filed.action, routing.sourceType),
+      failure_code: null,
+    });
+  }
+  received.push({
+    method: 'FILE',
+    path: `/v1/jobs/${jobId}`,
+    externalId: body.external_id,
+    tier: body.tier,
+    digest,
+    action,
+    jobId,
+  });
+  // Only the digest is kept past filing: the bytes go with the job's end.
+  uploadJobs.set(jobId, { digest, status });
+}
+
+/** Let go of the content lock: every queued job ends, failed with `failureCode` when named. */
+function releaseContentLock(failureCode) {
+  contentLockHeld = false;
+  for (const [jobId, job] of uploadJobs) {
+    if (job.status.state === 'queued') fileStagedUpload(jobId, job, failureCode);
+  }
+}
+
+/**
+ * `GET /v1/jobs/{job_id}` for a staged upload: its status as Creek serves it
+ * to the declared minor (a 0.59 upload code is `null` below 0.59). False for
+ * a job this vault never staged, which is left to the pipeline's jobs.
+ */
+function uploadJobRead(request, response, pathname) {
+  if (request.method !== 'GET' || !pathname.startsWith('/v1/jobs/')) return false;
+  const jobId = pathname.slice('/v1/jobs/'.length);
+  const job = uploadJobs.get(jobId);
+  if (job === undefined) return false;
+  const declared = request.headers[CONTRACT_HEADER] ?? null;
+  received.push({ method: 'GET', path: pathname, externalId: null, tier: null, declared });
+  const { failure_code: code, ...rest } = job.status;
+  const status =
+    code === undefined || code === null
+      ? job.status
+      : { ...rest, ...servedFailureCode(declared, code) };
+  if (!JOB_STATES.includes(status.state)) throw new Error('a lane upload job left JobState');
+  send(response, HTTP_OK, publishedAs(JOB_STATUS_SCHEMA, 'JobStatusResponse', status));
+  return true;
 }
 
 /** ZIP record signatures and layout, as the device's own writer lays them out. */
@@ -1972,6 +2179,7 @@ async function capability(request, response, pathname) {
     await recommendReading(request, response);
     return;
   }
+  if (uploadJobRead(request, response, pathname)) return;
   if (await pipelineCall(request, response, pathname)) return;
   if (request.method === 'GET' && pathname === '/v1/capabilities') {
     received.push({ method: 'GET', path: pathname, externalId: null, tier: null, digest: null });
@@ -2239,6 +2447,34 @@ const server = createServer((request, response) => {
       request.resume();
       uploadBundlesServed = pathname === '/__lane/advertise-upload-bundle';
       bundleMembersToDefer = 0;
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-upload-staged', '/__lane/withdraw-upload-staged'].includes(pathname)
+    ) {
+      request.resume();
+      uploadStagedServed = pathname === '/__lane/advertise-upload-staged';
+      // Withdrawing also lets go of the lock, so no later journey meets it.
+      if (!uploadStagedServed) contentLockHeld = false;
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/__lane/hold-content-lock') {
+      request.resume();
+      contentLockHeld = true;
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/__lane/release-content-lock') {
+      const body = await readJson(request);
+      const failureCode = body?.failure_code ?? null;
+      if (failureCode !== null && !UPLOAD_JOB_FAILURE_CODES.includes(failureCode)) {
+        refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
+        return;
+      }
+      releaseContentLock(failureCode);
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

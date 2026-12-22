@@ -15,6 +15,12 @@ the stage going. The request takes the rung's first step -- a
 classification is submitted with the owner's key, when they gave one -- and
 the vault pass tick finishes it.
 
+**A deeper occasion already waiting keeps its own pass.** A document import
+that arrived while an earlier classification was going may have left an intent
+for the whole ladder (:mod:`models.vault_pipeline_follow_up`). A press takes
+neither its scope nor its place (#3874): the pressed stage runs alone, and
+landing a pressed classification queues the import's pass from that intent.
+
 **Idempotent for the row pressed.** A stage already queued or awaiting its
 answer answers ``already_running`` and queues nothing: pressing a row twice
 is one run.

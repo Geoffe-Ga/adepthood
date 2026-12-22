@@ -10,7 +10,9 @@ stage and the condition it is waiting on:
   often as the time already spent, capped at a minute, and given up
   ``ambiguous`` six hours after the row was recorded.
 * :attr:`PassCondition.LOCK_HELD` -- the vault reports another pass holding
-  its lock. The linker waits as a row, on the job's cadence and ceiling.
+  its lock. The linker waits as a row, on the job's cadence and ceiling: a
+  queued linker past it is held back ``deferred``, a resubmitted one ends
+  ``ambiguous``.
 * :attr:`PassCondition.TRANSIENT` -- a refused or unanswered dial, or a job
   that failed ``busy``: resubmitted in seconds.
 * :attr:`PassCondition.JOB_LOST` -- a job that failed with no reason or

@@ -141,6 +141,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GEOFFE_GA_PAT || secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           STRUCTURED: ${{ steps.claude-review.outputs.structured_output }}
         run: |
           set -euo pipefail
@@ -168,6 +169,19 @@ jobs:
             echo "::error::Review reports PR #${reviewed:-<missing>} but this run is for PR #$PR_NUMBER — refusing to post a review of a different change."
             exit 1
           fi
+          # Refuse to post a placeholder. The schema accepts any string, and a run
+          # once returned "test" for both fields of an LGTM, which was published
+          # as a merge-clearing verdict (#3551). The rule lives in one file shared
+          # with pr-ready.sh and is read from the default branch, never from the
+          # checkout: the checkout is the pull request, which could rewrite it.
+          substance=$(gh api "repos/$REPO/contents/scripts/ralph/review_substance.jq?ref=$DEFAULT_BRANCH" \
+            -H 'Accept: application/vnd.github.raw+json')
+          for field in review_markdown verdict_rationale; do
+            if ! jq -e --arg field "$field" "$substance"' .[$field] // "" | has_substance' <<<"$STRUCTURED" >/dev/null; then
+              echo "::error::Claude review returned no usable $field (blank, placeholder text or an unfilled template) — failing so it is re-run, never a published verdict."
+              exit 1
+            fi
+          done
           verdict=$(jq -r '.verdict' <<<"$STRUCTURED")
           rationale=$(jq -r '.verdict_rationale // ""' <<<"$STRUCTURED")
           jq -r '.review_markdown' <<<"$STRUCTURED" > review.md

@@ -7,6 +7,8 @@ queues *that one stage* for the caller's own vault, past its window, under the
 
 Pinned here: the press runs the named rung and nothing after it; it is
 idempotent for a rung already going (``202 already_running``, nothing queued);
+a deeper pass another write left waiting keeps its own turn, neither folded into
+the press nor dropped (#3874);
 another rung going refuses it (``409``), as "Try to fix now" is refused; a
 linker waits on what the ladder already makes it wait on -- a classification
 that landed, and for eddies and threads a finished embeddings pass -- and says
@@ -187,6 +189,16 @@ async def _seed(session: AsyncSession, *runs: VaultPipelineRun) -> None:
 def _stage_scope_rows(rows: list[VaultPipelineRun]) -> list[tuple[str, str]]:
     """``(stage, outcome)`` of every row this door wrote."""
     return [(row.stage, row.outcome) for row in rows if row.trigger == _STAGE_SCOPE]
+
+
+async def _pending_intent(session: AsyncSession, user_id: int) -> list[str]:
+    """The scope another write left waiting for a classification, if any."""
+    intents = await session.execute(
+        select(col(VaultPipelineFollowUp.trigger)).where(
+            col(VaultPipelineFollowUp.user_id) == user_id
+        )
+    )
+    return list(intents.scalars().all())
 
 
 def test_the_stage_scope_is_the_shallowest_and_climbs_nothing_after_its_rung() -> None:
@@ -433,14 +445,71 @@ async def test_a_queued_linker_leaves_a_joined_writes_classification_intent_alon
 
     assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
     assert _stage_scope_rows(await _rows(db_session, user_id)) == [("embeddings", "completed")]
-    intents = await db_session.execute(
-        select(col(VaultPipelineFollowUp.trigger)).where(
-            col(VaultPipelineFollowUp.user_id) == user_id
-        )
-    )
-    assert intents.scalars().all() == [VaultPipelineTrigger.DOCUMENT_IMPORT.value]
+    assert await _pending_intent(db_session, user_id) == [
+        VaultPipelineTrigger.DOCUMENT_IMPORT.value
+    ]
     assert vault.link_stages == [VaultLinkStage.EMBEDDINGS]
     assert vault.classification_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_queued_classification_leaves_a_joined_writes_intent_alone(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    vault: _PipelineVaultDouble,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queued beside a waiting import, the press takes neither its scope nor its place (#3874)."""
+    headers, user_id = await _signup(async_client, "stage-now-classify-intent-queued")
+    db_session.add(
+        VaultPipelineFollowUp(user_id=user_id, trigger=VaultPipelineTrigger.DOCUMENT_IMPORT.value)
+    )
+    await db_session.commit()
+    monkeypatch.setattr("services.vault_pass_start.take_first_step", _never_stepped)
+
+    resp = await async_client.post(_path(VaultPipelineStage.CLASSIFY), headers=headers)
+
+    assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
+    assert _stage_scope_rows(await _rows(db_session, user_id)) == [("classify", "queued")]
+    assert await _pending_intent(db_session, user_id) == [
+        VaultPipelineTrigger.DOCUMENT_IMPORT.value
+    ]
+    assert vault.classification_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_pressed_classification_runs_alone_and_the_waiting_import_then_climbs(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
+) -> None:
+    """The press runs its one rung; landing it queues the import's own whole pass (#3874)."""
+    headers, user_id = await _signup(async_client, "stage-now-classify-intent")
+    imported = VaultPipelineTrigger.DOCUMENT_IMPORT.value
+    db_session.add(VaultPipelineFollowUp(user_id=user_id, trigger=imported))
+    await db_session.commit()
+
+    resp = await async_client.post(_path(VaultPipelineStage.CLASSIFY), headers=headers)
+
+    assert resp.status_code == HTTPStatus.ACCEPTED, resp.text
+    pressed = await _rows(db_session, user_id)
+    assert [(row.stage, row.trigger, row.outcome) for row in pressed] == [
+        ("classify", _STAGE_SCOPE, "completed"),
+        ("classify", imported, "queued"),
+    ]
+    assert vault.classification_calls == 1
+    assert vault.link_stages == []
+    assert await _pending_intent(db_session, user_id) == []
+
+    await settle_served_vault()
+
+    settled = await _rows(db_session, user_id)
+    assert _stage_scope_rows(settled) == [("classify", "completed")]
+    assert [(row.stage, row.outcome) for row in settled if row.trigger == imported] == [
+        ("classify", "completed"),
+        ("embeddings", "completed"),
+        ("eddies", "completed"),
+        ("threads", "completed"),
+    ]
+    assert vault.classification_calls == 2
 
 
 @pytest.mark.asyncio

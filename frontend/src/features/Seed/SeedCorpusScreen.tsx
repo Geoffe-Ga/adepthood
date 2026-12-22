@@ -57,6 +57,7 @@ import { SEED_CHOOSE_FOLDER_LABEL } from './seedFolderCopy';
 import { SeedFolderReview } from './SeedFolderReview';
 import { SEED_JSON_EXPORT_NOTE } from './seedJsonExport';
 import { SeedRunList } from './SeedRunList';
+import { useFollowStagedSeed } from './seedStagedFollow';
 import { SeedVaultReceiptsLink } from './SeedVaultReceipts';
 import { isTouchFirstWeb } from './touchFirstWeb';
 import { takeStoppedUploadRun } from './uploadRunMarker';
@@ -421,6 +422,8 @@ function SeedCorpusScreen(): React.JSX.Element {
   // its limit before reading it (#3872).
   const run = useSeedRun({ askKeyConsent: keyConsent.ask, managedVault: vault.kind === 'managed' });
   const folder = useSeedFolder(run.sendDocuments);
+  // A staged row takes the outcome its vault job came to, once known (#4073).
+  useFollowStagedSeed();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const openConsent = useCallback(() => navigation.navigate('CorpusConsent'), [navigation]);
   const openVault = useCallback(() => navigation.navigate('VaultSettings'), [navigation]);

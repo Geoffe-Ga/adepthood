@@ -3,9 +3,9 @@ import { join } from 'node:path';
 
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 
-import { bearer, frontendUrl } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
-import { lane, loginVaultOwner, vaultLedger } from './seedBrowserSupport';
+import { frontendUrl } from './journalHabitsBrowserSupport';
+import { loginVaultOwner } from './seedBrowserSupport';
+import { passesAsked, stageRows, vaultControl } from './vaultPipelineBrowserSupport';
 
 /**
  * The stage table on "Your Corpus": what has been done with the Corpus, first
@@ -30,13 +30,11 @@ import { lane, loginVaultOwner, vaultLedger } from './seedBrowserSupport';
  * the row follows Classified, with no button of its own.
  */
 
-const STAGE_ROWS_HELPER = 'tests.e2e.pipeline_stage_rows';
 const STAGE_ARTIFACT_DIR = join(__dirname, 'artifacts', 'pipeline-table');
 const PHONE = { width: 390, height: 844 } as const;
 const SMALL_PHONE = { width: 360, height: 780 } as const;
 /** A desktop window, where the type ramp sets every caption larger than a phone's. */
 const DESKTOP = { width: 1280, height: 720 } as const;
-const HTTP_OK = 200;
 const HTTP_ACCEPTED = 202;
 const HTTP_CONFLICT = 409;
 const TOUCH_TARGET_MIN = 44;
@@ -55,33 +53,6 @@ const PRAXIS_STATUS = '1 marked';
 const WAITING_FOR_AI =
   'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
 type LadderStage = (typeof LADDER)[number];
-
-interface PipelineEntry {
-  method: string;
-  path: string;
-  linkMethod?: string;
-}
-
-function stageRows(command: 'arrange' | 'show' | 'clear', extra: readonly string[] = []): unknown {
-  return JSON.parse(
-    runBackendModule(STAGE_ROWS_HELPER, [command, '--email', lane().vaultOwnerEmail, ...extra]),
-  );
-}
-
-async function vaultControl(page: Page, name: string): Promise<void> {
-  const response = await page.request.post(`${lane().vaultUrl}/__lane/${name}`, {
-    headers: bearer(lane().vaultApiKey),
-  });
-  expect(response.status()).toBe(HTTP_OK);
-}
-
-/** The passes the vault was asked for, in the order they arrived. */
-async function passesAsked(page: Page): Promise<PipelineEntry[]> {
-  const ledger = await vaultLedger(page);
-  return (ledger.received as PipelineEntry[]).filter(
-    (entry) => entry.method === 'POST' && ['/v1/classifications', '/v1/links'].includes(entry.path),
-  );
-}
 
 function stagePress(page: Page, stage: LadderStage): Promise<Response> {
   return page.waitForResponse(

@@ -152,7 +152,7 @@ non-zero when it cannot classify a lane (including when a bot PR about to merge
 has a hold it can neither find nor rule out), and an unchecked `$STATUS` would
 just come back empty:
 ```bash
-STATUS=$(scripts/ralph/pr-ready.sh "$PR_NUM") && RC=0 || RC=$?   # ready | ready-comments | ready-unreviewed | behind | unknown | draft | blocked | conflicted | pending | ci-failed | transport-error | changes-requested | awaiting-review | review-self-skipped | optout
+STATUS=$(scripts/ralph/pr-ready.sh "$PR_NUM") && RC=0 || RC=$?   # ready | ready-comments | ready-unreviewed | behind | unknown | draft | blocked | conflicted | pending | ci-failed | review-failed | transport-error | changes-requested | awaiting-review | review-self-skipped | optout
 ```
 Read the PR's comments once for context (which issue it closes, verdict text):
 ```bash
@@ -263,6 +263,14 @@ Then act on `$STATUS`:
   says — a review that genuinely can still arrive.
 - **`ci-failed`** — a check failed, **and a second query confirmed it** by naming
   a check whose conclusion is failing. Advance it via Step 2 (`ci-debugging`).
+- **`review-failed`** — the **only** failing check is `claude-review`: the
+  reviewer returned nothing usable, so there is no code to debug. **Do not
+  dispatch a `ci-debugging` worker.** Find the run and its attempt number with
+  `gh run list --workflow claude-code-review.yml --commit "$(gh pr view "$PR_NUM" --json headRefOid --jq .headRefOid)" --json databaseId,attempt`.
+  On attempt 1, re-run it once: `gh run rerun <databaseId> --failed`. On a later
+  attempt, hand the lane to a human: the reviewer itself is broken, and more
+  re-runs only spend more on it. When any other check failed too, the token is
+  `ci-failed`, because a new review cannot turn that lane green.
 - **`transport-error`** — `pr-ready.sh` could not get a trustworthy answer out of
   `gh`: no network, a TLS failure, an expired token, a rate-limit block, a 5xx,
   or a PR reporting no checks at all. It is **not** a claim about CI, so there is
@@ -313,7 +321,7 @@ reuses the existing branch):
   **`address-feedback`** flow in the worktree — triage, TDD fix loop dispatching
   the specialist that owns each comment, re-clear Gate 2 + Gate 2.5, push, reply,
   resolve threads.
-- **Gate 3 failed** (CI rollup has a failure): worker runs **`ci-debugging`** in
+- **Gate 3 failed** (`pr-ready.sh` printed `ci-failed`): worker runs **`ci-debugging`** in
   the worktree — reproduce locally, fix the root cause (failing test first),
   re-clear Gate 2/2.5, push.
 - **In progress** (CI running, or verdict not yet posted): do nothing — this

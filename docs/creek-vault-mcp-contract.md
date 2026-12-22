@@ -511,6 +511,20 @@ capability is still used for the others it supports:
   CHECK, widened by migration `166523efc36e`.
   `backend/tests/test_creek_contract_0_29_busy.py` pins the negotiation
   against the vendored `creek_jobs_v029` snapshot.
+- **A classification pass that used two routes (0.61 extension; content pin
+  stays 0.22).** `inference_source` names one route for a whole pass, but when
+  that route may not see `intimate` content (the shared pool, a cloud key, a
+  writer's key) the vault sends `intimate` fragments to its own model. Creek
+  0.61 (Creek-Vault#1921) adds `split_route` to the classification result of
+  `GET /v1/jobs/{job_id}`: `true` when that happened, `false` when it did not.
+  The job-status poll alone declares `0.61`, and only to a vault whose
+  handshake lists it (`SPLIT_ROUTE_SINCE_MINOR`). Both values are carried on
+  `VaultClassificationPass`; a missing or unreadable `split_route` is `None`,
+  which means "not said" and never `False`. Neither is stored or shown yet.
+  Anything that later tells a person where their entries were classified has to
+  read both, or it would say intimate entries went to the pool when they did
+  not. `backend/tests/test_creek_contract_0_61_split_route.py` pins this
+  against the vendored `creek_jobs_v061` snapshot.
 - **The owner's voice and related threads on REFLECT and LETTERS (0.35 and
   0.36 extensions; content pin stays 0.22).** Creek 0.35 (Creek-Vault#2126)
   writes a reflection or letter in the owner's own style — from their own
@@ -614,7 +628,10 @@ capability is still used for the others it supports:
   limited per account like `POST /corpus/import/complete`.
   `POST /vault/pipeline/stages/{stage}/run` (one row's "Retry" or "Complete"
   in the dashboard's stage table) queues that one rung alone under
-  `on_demand_stage`, window-free, with nothing climbed after it. It needs no
+  `on_demand_stage`, window-free, with nothing climbed after it. A deeper pass
+  another write already left waiting (a document import's, say) is neither
+  folded into the press nor dropped: the pressed classification runs alone, and
+  once it ends that pass is queued under its own scope. It needs no
   new Creek route: classification is the same `POST /v1/classifications`, a
   linker the same `POST /v1/links` with its `method`. `202` with `started`,
   or `already_running` when that rung was already going; `409

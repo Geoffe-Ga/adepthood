@@ -276,15 +276,29 @@ const COUNT_SEPARATOR = ' · ';
 const SKIPPED_LABEL = 'skipped';
 
 /**
+ * How many documents a busy vault kept to file once it is free (#4006, #4073).
+ *
+ * DRAFT copy (#4073), pending the owner's wording. It says only what the vault
+ * answered -- it holds them and files them when free -- and nothing it did not:
+ * not that they landed, not when. A count of its own in the run's line, never
+ * folded into landed or into the failed nobody could confirm.
+ */
+export function seedStagedCountLine(count: number): string {
+  return `${count} kept by your Corpus, filed once it is free`;
+}
+
+/**
  * The run's four counts, always in this order and always all four (#3771):
  * `12 landed · 3 failed · 40 remaining · 18 skipped`. A
- * fifth, `stopped`, follows only when the person stopped something. Null
+ * fifth, `stopped`, follows only when the person stopped something, and the
+ * documents a busy vault kept to file later only when it kept some (#4073). Null
  * before the first pick, when there is nothing honest to count.
  *
  * Plain counts, no praise and no pressure: the same line reads the same
  * whether everything landed or nothing did. Deliberately says "landed" rather
  * than naming a destination -- which one answered is the server's word per
- * request, and the per-document row is where the place is named.
+ * request, and the per-document row is where the place is named. The staged
+ * count is the one exception, because only a vault ever answers it.
  */
 export function seedSummaryLine(tally: SeedRunTally): string | null {
   if (tally.total === 0) {
@@ -298,6 +312,7 @@ export function seedSummaryLine(tally: SeedRunTally): string | null {
   ];
   if (tally.stopped > 0) counts.push(`${tally.stopped} stopped`);
   if (tally.awaitingAnswer > 0) counts.push(`${tally.awaitingAnswer} waiting on your answer`);
+  if (tally.staged > 0) counts.push(seedStagedCountLine(tally.staged));
   return counts.join(COUNT_SEPARATOR);
 }
 

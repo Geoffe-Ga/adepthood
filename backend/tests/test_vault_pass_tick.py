@@ -550,6 +550,56 @@ async def test_a_timed_out_linker_is_not_resent_while_the_vault_is_still_busy(
     assert vault.link_methods == []
 
 
+@pytest.mark.asyncio
+async def test_a_resubmit_held_by_a_pass_that_never_ends_stops_at_the_lock_ceiling(
+    db_session: AsyncSession,
+    factory: async_sessionmaker[AsyncSession],
+    vaults: VaultBuilder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#4072: the resubmit's lock wait ends ``ambiguous`` at the ceiling, as a job's does.
+
+    The vault reports a pass going on every tick. The row waits on the held
+    lock's cadence while it is younger than the ceiling, and on the first tick
+    at or past it closes ``ambiguous``, unsent: the timed-out linker it waited
+    for may have run or not, which is what ``ambiguous`` records.
+    """
+    vault, resolve = await vaults()
+
+    async def _going(*_args: object) -> bool:
+        return True
+
+    monkeypatch.setattr(vault_pass_step, "vault_reports_a_pass_going", _going)
+    caplog.set_level(logging.WARNING, logger=vault_pass_step.__name__)
+    held = pass_wait(VaultPipelineStage.EDDIES, PassCondition.LOCK_HELD)
+    assert held.ceiling is not None
+    clock = datetime.now(UTC)
+    ran_at = clock - held.ceiling + 3 * _CAP
+    run_id = await _seed(
+        db_session,
+        stage=VaultPipelineStage.EDDIES.value,
+        admission_unanswered=True,
+        ran_at=ran_at,
+        next_check_at=clock,
+    )
+
+    for _ in range(_MAX_TICKS):
+        await tick_vault_passes(factory, resolve, now=clock)
+        row = await _row(db_session, run_id)
+        if row.outcome != VaultPipelineOutcome.ATTEMPTED.value:
+            break
+        assert clock - ran_at < held.ceiling
+        due = _aware(row.next_check_at)
+        assert due is not None
+        clock = due
+
+    assert (row.outcome, row.attempt_count) == (VaultPipelineOutcome.AMBIGUOUS.value, 1)
+    assert clock - ran_at >= held.ceiling
+    assert vault.link_methods == []
+    assert vault_pass_step.LOCK_CEILING_EVENT in caplog.messages
+
+
 # -- What the tick sets aside -------------------------------------------------
 
 
