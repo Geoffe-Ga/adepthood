@@ -95,6 +95,8 @@ import { uiFlags } from '@/api';
 import { RootNavigator } from '@/App';
 import * as AuthContextModule from '@/context/AuthContext';
 import type { AuthStatus } from '@/context/AuthContext';
+import * as depthPreferencesStorage from '@/storage/depthPreferencesStorage';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import { useWelcomeStore } from '@/store/useWelcomeStore';
 
 const mockUiFlagsGet = jest.mocked(uiFlags.get);
@@ -117,6 +119,47 @@ function mockAuthenticated() {
 beforeEach(() => {
   jest.restoreAllMocks();
   mockAuthenticated();
+  // The device copy of the screen choices has been read: these tests are about
+  // the welcome flag. The cache's own gate is pinned below.
+  act(() => useDepthPreferencesStore.setState({ cacheReady: true }));
+});
+
+describe('WelcomeGate — last-known screen choices (#4047 follow-up)', () => {
+  it('holds the shell until the device copy of the screen choices is read', async () => {
+    act(() => {
+      useWelcomeStore.setState({ hasSeenWelcome: true });
+      useDepthPreferencesStore.getState().reset();
+    });
+    const { getByTestId, queryByTestId } = render(<RootNavigator />);
+    expect(queryByTestId('root-stack')).toBeNull();
+    expect(getByTestId('screen-choices-loading')).toBeTruthy();
+
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+    expect(useDepthPreferencesStore.getState().cacheReady).toBe(true);
+  });
+
+  it('opens the shell on the cached choices, before the server answers', async () => {
+    act(() => {
+      useWelcomeStore.setState({ hasSeenWelcome: true });
+      useDepthPreferencesStore.getState().reset();
+    });
+    const spy = jest
+      .spyOn(depthPreferencesStorage, 'loadCachedDepthPreferences')
+      .mockResolvedValueOnce({
+        enable_habits: true,
+        enable_practices: true,
+        enable_course: true,
+        enable_sangha: true,
+        enable_journal: false,
+        enable_prompts: true,
+        enable_map: true,
+      });
+    const { getByTestId } = render(<RootNavigator />);
+
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+    expect(spy).toHaveBeenCalled();
+    expect(useDepthPreferencesStore.getState().enable_journal).toBe(false);
+  });
 });
 
 describe('WelcomeGate (issue #836)', () => {

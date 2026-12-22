@@ -32,6 +32,7 @@ import { useLockPortraitUp } from './hooks/useLockPortraitUp';
 import { linking } from './navigation/linking';
 import RootStack from './navigation/RootStack';
 import { navThemeFor } from './navigation/theme';
+import { useCachedDepthPreferencesReady } from './store/useDepthPreferencesStore';
 import { useHydrateProgramStore } from './store/useProgramStore';
 import { useFirstRun } from './store/useWelcomeStore';
 
@@ -92,16 +93,29 @@ function AuthNavigator() {
  * shell, which lands on the first screen still shown — the Journal home unless
  * it was set aside. Returning users (flag set) never see it; before hydration
  * ``isFirstRun`` is false, so the shell renders without a flash.
+ *
+ * The shell itself waits, on the cold-start splash, for the device's copy of
+ * the account's last-known screen choices (#4047 follow-up), so it opens on
+ * the screens the person kept instead of flashing the Journal home until the
+ * server answers. A device with no copy opens on the defaults, as before.
  */
 function WelcomeGate(): React.JSX.Element {
   const { token } = useAuth();
   const { isFirstRun, markSeen } = useFirstRun(token);
+  const screenChoicesReady = useCachedDepthPreferencesReady();
   const onComplete = useCallback(
     (choices: ScreenFlags | null) => void completeWelcome(choices, token ?? undefined, markSeen),
     [token, markSeen],
   );
   if (isFirstRun) {
     return <WelcomeScreen onComplete={onComplete} />;
+  }
+  if (!screenChoicesReady) {
+    return (
+      <View style={styles.loading} testID="screen-choices-loading">
+        <ActivityIndicator size="large" />
+      </View>
+    );
   }
   return <RootStack key="auth" />;
 }
