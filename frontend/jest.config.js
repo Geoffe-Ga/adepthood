@@ -73,7 +73,19 @@ module.exports = {
       '@noble/.*|' +
       '@scure/.*|' +
       'react-native-markdown-display|' +
-      'uuid' +
+      'uuid|' +
+      // css-select 7 and its tree (pinned for react-native-svg in the
+      // package.json overrides, GHSA-42h4-gpjh-8xhf) are ESM-only, so
+      // `react-native-svg/css` cannot load under Jest untransformed.
+      'css-select|' +
+      'css-what|' +
+      'nth-check|' +
+      'boolbase|' +
+      'domutils|' +
+      'domhandler|' +
+      'domelementtype|' +
+      'dom-serializer|' +
+      'entities' +
       ')/)',
   ],
   // Bound what a worker may hold before Jest recycles it, so the suite's
