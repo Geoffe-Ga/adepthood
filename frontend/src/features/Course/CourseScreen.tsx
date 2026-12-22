@@ -488,7 +488,7 @@ const ContentArea = ({
 function useJournalHandoff(
   selectedStage: number,
   viewingItem: ContentItem | null,
-  clearViewingItem: () => void,
+  closeReader: () => void,
 ) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
@@ -498,7 +498,7 @@ function useJournalHandoff(
   //
   // Deliberately no `scrollOffset`, unlike the passage-note flow below. Nothing
   // on this path has one to give: `onReflect` takes no argument, so where the
-  // reader stood was never captured, and `clearViewingItem()` closes the reader
+  // reader stood was never captured, and `closeReader()` closes the reader
   // a line later -- there is no warm reader left to return to. The button that
   // fires this only appears once the chapter is read, so the honest landing is
   // the chapter reopened at its top, which is what an absent offset asks for
@@ -513,8 +513,8 @@ function useJournalHandoff(
         params: { stageNumber: selectedStage, contentId: viewingItem.id },
       },
     });
-    clearViewingItem();
-  }, [viewingItem, selectedStage, navigation, clearViewingItem]);
+    closeReader();
+  }, [viewingItem, selectedStage, navigation, closeReader]);
 
   // Fold the chosen passage into the journal while the reader stays mounted, so
   // "Back to reading" is a cheap warm return to the same scroll position.
@@ -545,57 +545,66 @@ interface RestoreTarget {
   highlight?: ChapterHighlightSpan;
 }
 
+/**
+ * What the reader is showing: one chapter, one Start Here resource or one stage
+ * introduction. A single value rather than one flag per kind, so opening any of
+ * them always replaces the others and nothing can linger underneath (#3327).
+ */
+type ViewerMode =
+  | { kind: 'chapter'; item: ContentItem; restore: RestoreTarget }
+  | { kind: 'resource'; resource: ResourceTarget }
+  | { kind: 'intro'; stageNumber: number };
+
+/** A manual open starts at the top, with no scroll or passage carried over. */
+const NO_RESTORE: RestoreTarget = {};
+
+/** The mode, read back as the one field each reader and drawer row asks for. */
+function viewingFields(mode: ViewerMode | null) {
+  return {
+    viewingItem: mode?.kind === 'chapter' ? mode.item : null,
+    // Only set on a warm return (or a promoted quote's Open, #3659).
+    restore: mode?.kind === 'chapter' ? mode.restore : NO_RESTORE,
+    viewingResource: mode?.kind === 'resource' ? mode.resource : null,
+    viewingIntro: mode?.kind === 'intro' ? mode.stageNumber : null,
+  };
+}
+
 function useCourseViewer(selectedStage: number, setSelectedStage: (_stageNumber: number) => void) {
-  const [viewingItem, setViewingItem] = useState<ContentItem | null>(null);
-  const [viewingResource, setViewingResource] = useState<ResourceTarget | null>(null);
-  const [viewingIntro, setViewingIntro] = useState<number | null>(null);
-  // Only set on a warm return (or a promoted quote's Open, #3659); a manual open
-  // clears it so no stale scroll or passage leaks into the next chapter.
-  const [restore, setRestore] = useState<RestoreTarget>({});
-
-  const clearViewingItem = useCallback(() => setViewingItem(null), []);
-
-  const handleContentPress = useCallback((item: ContentItem) => {
-    if (item.is_locked) return;
-    setRestore({});
-    setViewingItem(item);
-  }, []);
+  const [mode, setMode] = useState<ViewerMode | null>(null);
+  const viewing = viewingFields(mode);
 
   const openForRestore = useCallback(
-    (item: ContentItem, offset: number, highlight?: ChapterHighlightSpan) => {
-      setRestore({ offset, highlight });
-      setViewingItem(item);
-    },
+    (item: ContentItem, offset: number, highlight?: ChapterHighlightSpan) =>
+      setMode({ kind: 'chapter', item, restore: { offset, highlight } }),
     [],
   );
 
-  const handleResourcePress = useCallback((resource: ResourceTarget) => {
-    setViewingResource(resource);
+  const handleContentPress = useCallback((item: ContentItem) => {
+    if (item.is_locked) return;
+    setMode({ kind: 'chapter', item, restore: NO_RESTORE });
   }, []);
 
-  const handleIntroPress = useCallback((stageNumber: number) => {
-    setViewingIntro(stageNumber);
-  }, []);
+  const handleResourcePress = useCallback(
+    (resource: ResourceTarget) => setMode({ kind: 'resource', resource }),
+    [],
+  );
 
-  const handleBack = useCallback(() => {
-    setViewingItem(null);
-    setViewingResource(null);
-    setViewingIntro(null);
-    setRestore({});
-  }, []);
+  const handleIntroPress = useCallback(
+    (stageNumber: number) => setMode({ kind: 'intro', stageNumber }),
+    [],
+  );
+
+  const handleBack = useCallback(() => setMode(null), []);
 
   const { handleReflect, handleWriteNote } = useJournalHandoff(
     selectedStage,
-    viewingItem,
-    clearViewingItem,
+    viewing.viewingItem,
+    handleBack,
   );
   useOpenCourseSection(setSelectedStage, handleBack);
 
   return {
-    viewingItem,
-    viewingResource,
-    viewingIntro,
-    restore,
+    ...viewing,
     openForRestore,
     handleContentPress,
     handleResourcePress,
@@ -682,7 +691,12 @@ function useReaderRestore(
       return;
     }
     if (contentId === null || restoredIdRef.current === contentId) return;
-    if (currentViewingId === contentId) return;
+    if (currentViewingId === contentId) {
+      // Already open, so the return is complete: leaving it unrecorded would
+      // reopen the chapter over whatever the reader chose next (#3327).
+      restoredIdRef.current = contentId;
+      return;
+    }
     const item = content.find((c) => c.id === contentId);
     if (!item || item.is_locked) return;
     restoredIdRef.current = contentId;

@@ -1,9 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { Text } from 'react-native';
 
+import { linking } from '../linking';
+import { PRACTICE_LINK_INVALID_TITLE } from '../PracticeDetailRoute';
 import RootStack, { type RootStackParamList } from '../RootStack';
 
 /**
@@ -48,7 +50,7 @@ jest.mock('@/features/Practice/screens/PracticeCatalogScreen', () => ({
   PracticeCatalogScreen: mockPlaceholder('x'),
 }));
 jest.mock('@/features/Practice/screens/PracticeDetailScreen', () => ({
-  PracticeDetailScreen: mockPlaceholder('x'),
+  PracticeDetailScreen: mockPlaceholder('PracticeDetail'),
 }));
 jest.mock('@/features/Practice/screens/SharePreviewScreen', () => ({
   __esModule: true,
@@ -127,5 +129,44 @@ describe('RootStack', () => {
 
     expect(screen.getByTestId('screen-JournalNotifications')).toBeTruthy();
     expect(ref.getCurrentRoute()?.name).toBe('JournalNotifications');
+  });
+
+  describe('opened on a practice details address (#3570)', () => {
+    const openAddress = (path: string) => {
+      const ref = createNavigationContainerRef<RootStackParamList>();
+      const initialState = linking.getStateFromPath?.(path, linking.config);
+      const screen = render(
+        <NavigationContainer ref={ref} initialState={initialState}>
+          <RootStack />
+        </NavigationContainer>,
+      );
+      return { ref, screen };
+    };
+
+    it('shows the details, and Back returns to the tabs', async () => {
+      const { ref, screen } = openAddress('practices/42');
+      expect(screen.getByTestId('screen-PracticeDetail')).toBeTruthy();
+      expect(ref.getCurrentRoute()?.params).toMatchObject({ practiceId: 42 });
+
+      await act(async () => {
+        ref.goBack();
+      });
+      expect(ref.getCurrentRoute()?.name).toBe('Tabs');
+    });
+
+    it.each(['practices', 'practices/abc'])(
+      'says %s opens no practice and offers the Practice tab',
+      async (path) => {
+        const { ref, screen } = openAddress(path);
+        expect(screen.queryByTestId('screen-PracticeDetail')).toBeNull();
+        expect(screen.getByText(PRACTICE_LINK_INVALID_TITLE)).toBeTruthy();
+
+        await act(async () => {
+          fireEvent.press(screen.getByTestId('practice-link-invalid-cta'));
+        });
+        expect(ref.getCurrentRoute()?.name).toBe('Tabs');
+        expect(ref.getCurrentRoute()?.params).toMatchObject({ screen: 'Practice' });
+      },
+    );
   });
 });

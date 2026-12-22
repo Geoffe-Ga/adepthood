@@ -36,11 +36,22 @@ const ReturnIcon = (): React.JSX.Element => (
   </View>
 );
 
+interface CaptionProps {
+  text: string;
+  testID?: string;
+  /** Speak the line when it appears, without taking focus: for news, not description. */
+  announce?: boolean;
+}
+
 /** A line under the row's label, set in from the icon so it aligns with the label. */
-const Caption = ({ text, testID }: { text: string; testID?: string }): React.JSX.Element => {
+const Caption = ({ text, testID, announce = false }: CaptionProps): React.JSX.Element => {
   const { width } = useWindowDimensions();
   return (
-    <Text style={[type(width).caption, styles.caption]} testID={testID}>
+    <Text
+      style={[type(width).caption, styles.caption]}
+      accessibilityLiveRegion={announce ? 'polite' : undefined}
+      testID={testID}
+    >
       {text}
     </Text>
   );
@@ -49,11 +60,7 @@ const Caption = ({ text, testID }: { text: string; testID?: string }): React.JSX
 /** The confirm and any failure line. */
 const ReturnBeginFollowUp = ({ mode }: { mode: ReturnMode }): React.JSX.Element => (
   <>
-    {mode.error === null ? null : (
-      <Text style={styles.caption} accessibilityLiveRegion="polite" testID="map-return-error">
-        {mode.error}
-      </Text>
-    )}
+    {mode.error === null ? null : <Caption text={mode.error} announce testID="map-return-error" />}
     <ReturnConfirmDialog
       visible={mode.confirming === 'begin'}
       weeks={mode.weeks}

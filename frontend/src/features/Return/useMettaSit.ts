@@ -4,10 +4,10 @@
  * that ran its full length (#3951). Wherever the sit is played — today, the
  * Practice tab (#3973) — it is driven from here.
  *
- * Only a sit that ran to its end yields a window; a cancel back to idle forgets
- * the start, so closing early notes nothing and costs nothing. A finished sit
- * is noted once through ``onSitComplete``; a note that fails can be retried
- * with the same instants.
+ * Only a sit that ran to its end yields a window; closing early notes nothing
+ * and costs nothing. The window is as long as the sitting itself: time spent
+ * paused is no part of it (#3957). A finished sit is noted once through
+ * ``onSitComplete``; a note that fails can be retried with the same instants.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -15,12 +15,7 @@ import { RETURN_SIT_CONFIG } from './returnWeekPractice';
 
 import { createExpoAudioAdapter } from '@/features/Practice/engine/adapters/audio';
 import { createExpoHapticsAdapter } from '@/features/Practice/engine/adapters/haptics';
-import type {
-  EngineDeps,
-  EngineStatus,
-  RitualControls,
-  RitualState,
-} from '@/features/Practice/engine/types';
+import type { EngineDeps, RitualControls, RitualState } from '@/features/Practice/engine/types';
 import { useKeepAwakeWhileRunning } from '@/features/Practice/engine/useKeepAwakeWhileRunning';
 import { useRitualEngine } from '@/features/Practice/engine/useRitualEngine';
 
@@ -55,27 +50,26 @@ function useSitEngineDeps(injected: EngineDeps | undefined): EngineDeps {
 }
 
 /**
- * Watch the engine's status for one sit's two instants: the first moment it
- * runs, and the moment it completes. A cancel back to idle forgets the start,
- * so only a sit that ran its full length yields a window.
+ * The window of one finished sit: it ends when the engine completes and spans
+ * the engine's own active time, so a long pause can neither stretch the sit nor
+ * push it past the server's ceiling, where no retry could ever land (#3957).
  */
-function useSitWindow(status: EngineStatus, now: () => number): SitWindow | null {
-  const startedAtRef = useRef<number | null>(null);
+function useSitWindow(
+  { status, elapsedMs }: Pick<RitualState, 'status' | 'elapsedMs'>,
+  now: () => number,
+): SitWindow | null {
   const [sit, setSit] = useState<SitWindow | null>(null);
+  // Read through a ref so the ticking clock does not re-run the effect; by the
+  // render that turns ``complete`` it holds the sit's final active time.
+  const elapsedMsRef = useRef(elapsedMs);
+  elapsedMsRef.current = elapsedMs;
   useEffect(() => {
-    if (status === 'idle') {
-      startedAtRef.current = null;
-      return;
-    }
-    if (status === 'running' && startedAtRef.current === null) {
-      startedAtRef.current = now();
-      return;
-    }
-    if (status === 'complete' && startedAtRef.current !== null) {
-      const startedAt = new Date(startedAtRef.current).toISOString();
-      startedAtRef.current = null;
-      setSit({ startedAt, endedAt: new Date(now()).toISOString() });
-    }
+    if (status !== 'complete') return;
+    const endedAtMs = now();
+    setSit({
+      startedAt: new Date(endedAtMs - elapsedMsRef.current).toISOString(),
+      endedAt: new Date(endedAtMs).toISOString(),
+    });
   }, [status, now]);
   return sit;
 }
@@ -118,6 +112,6 @@ export function useMettaSit(onSitComplete: OnSitComplete, engineDeps?: EngineDep
   const [state, controls] = useRitualEngine(RETURN_SIT_CONFIG, deps);
   useKeepAwakeWhileRunning(state.status);
   const now = deps.now ?? Date.now;
-  const note = useSitNote(useSitWindow(state.status, now), onSitComplete);
+  const note = useSitNote(useSitWindow(state, now), onSitComplete);
   return { state, controls, note };
 }

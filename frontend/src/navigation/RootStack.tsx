@@ -12,7 +12,6 @@ import VoiceDraftsShelfScreen from '../features/Journal/VoiceDraftsShelfScreen';
 import { ProgressScreen } from '../features/Map/progress/ProgressScreen';
 import { CreatePracticeWizard } from '../features/Practice/screens/CreatePracticeWizard';
 import { PracticeCatalogScreen } from '../features/Practice/screens/PracticeCatalogScreen';
-import { PracticeDetailScreen } from '../features/Practice/screens/PracticeDetailScreen';
 import SharePreviewScreen from '../features/Practice/screens/SharePreviewScreen';
 import ReturnPracticeDetailScreen from '../features/Return/ReturnPracticeDetailScreen';
 import SeedCorpusScreen from '../features/Seed/SeedCorpusScreen';
@@ -36,6 +35,7 @@ import VaultSettingsScreen from '../features/Settings/VaultSettingsScreen';
 import type { RootTabParamList } from './BottomTabs';
 import BottomTabs from './BottomTabs';
 import { NAV_SCREEN_OPTIONS } from './navScreenOptions';
+import { PracticeDetailRoute } from './PracticeDetailRoute';
 
 import type { JournalClassification, ReflectionLevel, ReturnWeek } from '@/api';
 import type { ModeConfig } from '@/features/Practice/engine/types';
@@ -302,7 +302,7 @@ const PracticeScreens = (): React.JSX.Element => (
   <>
     <Stack.Screen
       name="PracticeDetail"
-      component={PracticeDetailScreen}
+      component={PracticeDetailRoute}
       options={{ title: 'Practice' }}
     />
     <Stack.Screen

@@ -8,10 +8,12 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import MapReturnEntry from '../MapReturnEntry';
 
 import type { ReturnArc, ReturnWeek } from '@/api';
+import { type } from '@/design/tokens';
 import { RETURN_START_ERROR } from '@/features/Return/returnCopy';
 import {
   RETURN_MAP_BEGIN,
@@ -100,6 +102,17 @@ describe('MapReturnEntry (#3950) — a row of the Map drawer', () => {
     mockMode = { error: RETURN_START_ERROR };
     const { getByTestId } = render(<MapReturnEntry />);
     expect(getByTestId('map-return-error')).toHaveTextContent(RETURN_START_ERROR);
+  });
+
+  it("sets the failure line in the row's caption type and speaks it politely (#3968)", () => {
+    mockMode = { error: RETURN_START_ERROR };
+    const { getByTestId, getByText } = render(<MapReturnEntry />);
+    const error = getByTestId('map-return-error');
+    const { caption } = type(Dimensions.get('window').width);
+    expect(StyleSheet.flatten(error.props.style)).toMatchObject(caption);
+    expect(error.props.accessibilityLiveRegion).toBe('polite');
+    // The row's standing description is not news, so it is not announced.
+    expect(getByText(RETURN_MAP_OPEN_BODY).props.accessibilityLiveRegion).toBeUndefined();
   });
 
   it('is absent while the Return is not open, or the habits ring is declined', () => {

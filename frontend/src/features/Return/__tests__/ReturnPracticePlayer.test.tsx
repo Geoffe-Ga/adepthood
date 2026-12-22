@@ -30,6 +30,8 @@ import type { EngineDeps } from '@/features/Practice/engine/types';
 
 const MINUTE_MS = 60_000;
 const SIT_MS = METTA_SIT_MINUTES * MINUTE_MS;
+/** Longer than the server's 180-minute ceiling on one sit (METTA_SIT_MAX_MINUTES). */
+const LONG_PAUSE_MS = 200 * MINUTE_MS;
 const NOW = Date.parse('2026-12-04T15:00:00.000Z');
 
 const SELF_WEEK: ReturnWeek = {
@@ -202,6 +204,31 @@ describe('ReturnPracticePlayer — the week as the active practice (#3973)', () 
     fireEvent.press(getByTestId('ritual-resume'));
     sitFor(15 * MINUTE_MS);
     await waitFor(() => expect(onSitComplete).toHaveBeenCalledTimes(1));
+  });
+
+  it('notes a long-paused sit as its active twenty minutes, and retries that same window (#3957)', async () => {
+    const onSitComplete = jest
+      .fn<SitFn>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined);
+    const { getByTestId, findByText } = renderPlayer({ onSitComplete });
+    fireEvent.press(getByTestId('ritual-start'));
+    sitFor(5 * MINUTE_MS);
+    fireEvent.press(getByTestId('ritual-pause'));
+    sitFor(LONG_PAUSE_MS);
+    fireEvent.press(getByTestId('ritual-resume'));
+    sitFor(15 * MINUTE_MS);
+    expect(await findByText(METTA_SESSION_NOTE_FAILED)).toBeTruthy();
+    const endedAt = NOW + SIT_MS + LONG_PAUSE_MS;
+    const activeWindow = [
+      new Date(endedAt - SIT_MS).toISOString(),
+      new Date(endedAt).toISOString(),
+    ];
+    expect(onSitComplete.mock.calls).toEqual([activeWindow]);
+
+    fireEvent.press(getByTestId('metta-sit-note-retry'));
+    expect(await findByText(METTA_SESSION_NOTED)).toBeTruthy();
+    expect(onSitComplete.mock.calls).toEqual([activeWindow, activeWindow]);
   });
 
   it('cancelling mid-sit returns to the opening without noting anything', () => {
