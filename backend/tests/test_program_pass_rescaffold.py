@@ -37,6 +37,7 @@ from domain.program_start import ProgramStartBounds, pass_start_verdict, program
 from domain.stage_progress import ensure_user_progress
 from models.course_stage import CourseStage
 from models.habit import Habit
+from models.habit_unlock_event import HabitUnlockEvent, UnlockKind, UnlockSource
 from models.journal_entry import JournalEntry
 from models.program_pass import PassOrigin, ProgramPass
 from models.stage_content import StageContent
@@ -56,6 +57,20 @@ _THIRTY_DAYS = 30
 _ONE_DAY = timedelta(days=1)
 _LADDER = (("Beige ring", "Beige", 1), ("Purple ring", "Purple", 2), ("Red ring", "Red", 3))
 _LOCKED_RING = ("Blue ring", "Blue", 4)
+_PURPLE_RING = _LADDER[1][0]
+# Purple is stage 2: it opens on day 21 of a pass.
+_PURPLE_DAY = 21
+# What the habit PUT needs of a listed habit to replace it unchanged.
+_HABIT_FIELDS = (
+    "name",
+    "icon",
+    "start_date",
+    "energy_cost",
+    "energy_return",
+    "stage",
+    "sort_order",
+    "is_carryover",
+)
 # Stage 1 is seeded with this many chapters, released on these days.
 _CHAPTER_DAYS = (0, 7, 14)
 
@@ -114,14 +129,19 @@ async def _pick(client: AsyncClient, headers: dict[str, str], chosen: date) -> d
 
 
 async def _add_ring(
-    client: AsyncClient, headers: dict[str, str], name: str, stage: str, slot: int
+    client: AsyncClient,
+    headers: dict[str, str],
+    ring: tuple[str, str, int],
+    start_day: date | None = None,
 ) -> None:
+    """Lay one locked habit, given as ``(name, stage, slot)``, from ``start_day`` or today."""
+    name, stage, slot = ring
     resp = await client.post(
         "/habits/",
         json={
             "name": name,
             "icon": "*",
-            "start_date": _today().isoformat(),
+            "start_date": (start_day or _today()).isoformat(),
             "energy_cost": 1,
             "energy_return": 1,
             "stage": stage,
@@ -375,6 +395,141 @@ async def test_a_person_with_no_progress_row_opens_their_first_pass_on_the_day(
     assert (only.pass_number, only.origin, only.started_on) == (1, PassOrigin.FIRST_RUN, chosen)
 
 
+@pytest.mark.asyncio
+async def test_the_habit_list_keeps_a_pending_passs_first_habit_locked(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Laid for the held day, its first ring is not opened by the pass still running (#3767)."""
+    headers, user_id = await _signup(async_client, "rescaffold_pending_habits")
+    await _pick(async_client, headers, _today())
+    pending = _today() + timedelta(days=_SIXTEEN_DAYS)
+    await _open(async_client, headers, pending)
+    await _add_ring(async_client, headers, _LADDER[0])
+    await _add_ring(async_client, headers, ("Next Beige", "Beige", 2), pending)
+
+    assert await _revealed(async_client, headers, db_session) == {_LADDER[0][0]}
+
+    # Rescheduled a day earlier, before its habits have been re-sent: still locked.
+    await _open(async_client, headers, pending - _ONE_DAY)
+    assert await _revealed(async_client, headers, db_session) == {_LADDER[0][0]}
+    logged = (
+        (
+            await db_session.execute(
+                select(Habit.name)
+                .join(HabitUnlockEvent, col(HabitUnlockEvent.habit_id) == col(Habit.id))
+                .where(col(HabitUnlockEvent.user_id) == user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert list(logged) == [_LADDER[0][0]]
+
+
+# -- Laid again after an unlock (issue #4079) ---------------------------------
+
+
+async def _relock_purple(
+    client: AsyncClient, headers: dict[str, str], **changes: object
+) -> dict[str, object]:
+    """Lock the Purple ring again through the habit PUT, with ``changes`` applied."""
+    listed = (await client.get("/habits/", headers=headers)).json()
+    (purple,) = (habit for habit in listed if habit["name"] == _PURPLE_RING)
+    assert purple["revealed"] is True
+    sent = {key: purple[key] for key in _HABIT_FIELDS} | {"revealed": False} | changes
+    resp = await client.put(f"/habits/{purple['id']}", json=sent, headers=headers)
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    body: dict[str, object] = resp.json()
+    return body
+
+
+async def _purple_after_a_new_pass(
+    client: AsyncClient, session: AsyncSession, username: str, **changes: object
+) -> tuple[bool, bool, int]:
+    """Open Purple in pass 1, re-lock it on a new pass, then read it either side of day 21.
+
+    Returns whether it is open on the eve, whether it is open on the day, and the user id.
+    """
+    headers, user_id = await _signup(client, username)
+    for ring in _LADDER:
+        await _add_ring(client, headers, ring)
+    await _pick(client, headers, _today() - timedelta(days=_SIXTY_DAYS))
+    assert _PURPLE_RING in await _revealed(client, headers, session)
+    await _open(client, headers, _today())
+    await _relock_purple(client, headers, **changes)
+
+    await _shift_back(session, user_id, _PURPLE_DAY - 1)
+    eve = _PURPLE_RING in await _revealed(client, headers, session)
+    await _shift_back(session, user_id, 1)
+    return eve, _PURPLE_RING in await _revealed(client, headers, session), user_id
+
+
+@pytest.mark.asyncio
+async def test_a_habit_laid_again_opens_on_its_new_day(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Scaffolding offers it again, so it opens with its stage in the new pass, and is logged."""
+    eve, on_the_day, user_id = await _purple_after_a_new_pass(
+        async_client,
+        db_session,
+        "laid_again",
+        offer_again=True,
+        start_date=(_today() + timedelta(days=_PURPLE_DAY)).isoformat(),
+    )
+
+    assert (eve, on_the_day) == (False, True)
+    rows = await db_session.execute(
+        select(HabitUnlockEvent.kind, HabitUnlockEvent.source, ProgramPass.pass_number)
+        .join(Habit, col(Habit.id) == col(HabitUnlockEvent.habit_id))
+        .join(ProgramPass, col(ProgramPass.id) == col(HabitUnlockEvent.pass_id))
+        .where(col(HabitUnlockEvent.user_id) == user_id, col(Habit.name) == _PURPLE_RING)
+        .order_by(col(HabitUnlockEvent.id))
+    )
+    assert [tuple(row) for row in rows.all()] == [
+        (UnlockKind.UNLOCKED, UnlockSource.AUTO_REVEAL, 1),
+        (UnlockKind.RELOCKED, UnlockSource.MANUAL, 2),
+        (UnlockKind.UNLOCKED, UnlockSource.AUTO_REVEAL, 2),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moves_date", [False, True])
+async def test_a_habit_the_person_locked_stays_locked(
+    async_client: AsyncClient, db_session: AsyncSession, *, moves_date: bool
+) -> None:
+    """A lock from habit settings is a choice, even when the same save moves the date."""
+    changes = (
+        {"start_date": (_today() + timedelta(days=_PURPLE_DAY)).isoformat()} if moves_date else {}
+    )
+
+    eve, on_the_day, _ = await _purple_after_a_new_pass(
+        async_client, db_session, f"locked_by_hand_{moves_date}", **changes
+    )
+
+    assert (eve, on_the_day) == (False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changes", [{"revealed": True}, {"is_carryover": True}])
+async def test_offering_again_means_nothing_for_an_open_or_carryover_habit(
+    async_client: AsyncClient, db_session: AsyncSession, changes: dict[str, object]
+) -> None:
+    """Only a locked program habit has a day to wait for; any other keeps its stamp."""
+    headers, _ = await _signup(async_client, f"offer_nothing_{next(iter(changes))}")
+    await _add_ring(async_client, headers, _LADDER[1])
+    await _pick(async_client, headers, _today() - timedelta(days=_SIXTY_DAYS))
+    await _revealed(async_client, headers, db_session)
+
+    body = await _relock_purple(async_client, headers, offer_again=True, **changes)
+
+    assert "offer_again" not in body
+    db_session.expire_all()
+    habit = (
+        await db_session.execute(select(Habit).where(col(Habit.name) == _PURPLE_RING))
+    ).scalar_one()
+    assert habit.auto_revealed_at is not None
+
+
 # -- What is refused ---------------------------------------------------------
 
 
@@ -439,8 +594,8 @@ async def test_a_future_pass_leaves_stage_reveal_and_course_on_the_running_pass(
 ) -> None:
     headers, user_id = await _signup(async_client, "rescaffold_future")
     await _seed_stage_one_chapters(db_session)
-    for name, stage, slot in (*_LADDER, _LOCKED_RING):
-        await _add_ring(async_client, headers, name, stage, slot)
+    for ring in (*_LADDER, _LOCKED_RING):
+        await _add_ring(async_client, headers, ring)
     await _pick(async_client, headers, _today() - timedelta(days=_SIXTY_DAYS))
     start_day = _today() + timedelta(days=_SIXTEEN_DAYS)
 
@@ -528,7 +683,7 @@ async def test_the_habit_list_also_settles_an_arrived_pass(
 ) -> None:
     """A person who opens their habits first still lands in the new pass."""
     headers, user_id = await _signup(async_client, "rescaffold_arrival_habits")
-    await _add_ring(async_client, headers, *_LADDER[0])
+    await _add_ring(async_client, headers, _LADDER[0])
     await _pick(async_client, headers, _today() - timedelta(days=_SIXTY_DAYS))
     await _open(async_client, headers, _today() + timedelta(days=_SIXTEEN_DAYS))
     await _shift_back(db_session, user_id, _SIXTEEN_DAYS)
@@ -604,7 +759,7 @@ async def test_a_first_cycle_pass_moved_into_the_future_has_not_begun(
 ) -> None:
     headers, user_id = await _signup(async_client, "rescaffold_not_begun")
     await _seed_stage_one_chapters(db_session)
-    await _add_ring(async_client, headers, *_LADDER[0])
+    await _add_ring(async_client, headers, _LADDER[0])
     start_day = _today() + timedelta(days=_SIXTEEN_DAYS)
 
     body = await _pick(async_client, headers, start_day)
@@ -625,7 +780,7 @@ async def test_the_first_day_opens_what_waited_for_it(
 ) -> None:
     headers, user_id = await _signup(async_client, "rescaffold_begins")
     await _seed_stage_one_chapters(db_session)
-    await _add_ring(async_client, headers, *_LADDER[0])
+    await _add_ring(async_client, headers, _LADDER[0])
     await _pick(async_client, headers, _today() + timedelta(days=_SIXTEEN_DAYS))
     await _revealed(async_client, headers, db_session)
     await _shift_back(db_session, user_id, _SIXTEEN_DAYS)

@@ -16,6 +16,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
+from domain.constants import TOTAL_STAGES
 from main import app
 from models.practice import Practice
 from models.practice_session import PracticeSession
@@ -1518,3 +1519,30 @@ async def test_locked_stage_session_with_idempotency_key_burns_no_spend(
         "/practice-sessions/", json=payload, headers=idem_headers
     )
     assert unlocked_resp.status_code == HTTPStatus.CREATED
+
+
+@pytest.mark.asyncio
+async def test_a_stage_reached_before_begin_again_stays_loggable(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The session gate shares the Course mark: a reset never revokes a practice (#3752)."""
+    headers, user_id = await _signup(async_client, "sessionafterreset")
+    up_id = await _insert_stage_two_user_practice(db_session, user_id)
+    db_session.add(
+        StageProgress(
+            user_id=user_id,
+            current_stage=TOTAL_STAGES,
+            completed_stages=list(range(1, TOTAL_STAGES)),
+            highest_stage_reached=TOTAL_STAGES,
+        )
+    )
+    await db_session.commit()
+    looped = await async_client.post("/stages/begin-again", headers=headers)
+    assert looped.status_code == HTTPStatus.OK
+    assert looped.json()["current_stage"] == 1
+
+    resp = await async_client.post(
+        "/practice-sessions/", json=_session_payload(up_id), headers=headers
+    )
+
+    assert resp.status_code == HTTPStatus.CREATED

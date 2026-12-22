@@ -1897,6 +1897,48 @@ describe('ReorderHabitsModal — a pending pass is rescheduled, not locked (#374
       ]);
     });
 
+    /**
+     * #3766: a drag used to re-lay the whole list 21 days apart from its first
+     * row, rewriting days already lived. It only reorders now: the waiting rows
+     * cascade by their new slots and a begun habit never moves.
+     */
+    describe.each([
+      ['the held day', pendingDay, false],
+      ['a newly picked day', movedDay, true],
+    ])('a drag while the pass is pending on %s (#3766)', (_name, passDay, picks) => {
+      const STAGE_DAYS = 21;
+
+      it('leaves a begun habit on its own date and re-lays only the waiting rows', async () => {
+        const [first, second] = [
+          { ...PENDING_ROWS[0]!, id: 21 },
+          { ...PENDING_ROWS[1]!, id: 22 },
+        ];
+        const { result, onSaveOrder } = openWith([RUNNING_ROW, first, second]);
+        if (picks) pickPassDay(result, passDay);
+
+        const shown = getOrderedHabits(result);
+        const rowOf = (id: number) => shown.find((row) => row.id === id)!;
+        act(() => {
+          result
+            .getByTestId('reorder-list')
+            .props.onDragEnd({ data: [rowOf(22), rowOf(RUNNING_ROW.id), rowOf(21)] });
+        });
+        await act(async () => {
+          fireEvent.press(result.getByText('Save Order'));
+        });
+
+        const saved = onSaveOrder.mock.calls[0]![0];
+        expect(saved.map((row) => row.id)).toEqual([22, RUNNING_ROW.id, 21]);
+        expect(startDays(saved)).toEqual([
+          // Dragged to slot 0, it begins on the day the pass does.
+          passDay,
+          '2026-03-10',
+          // Slot 2 is two 21-day stages after it.
+          addDaysInTZ(passDay, 2 * STAGE_DAYS, DEVICE_ZONE),
+        ]);
+      });
+    });
+
     it('moves no row on a refusal', async () => {
       mockCommitPassStart.mockImplementationOnce(() =>
         Promise.resolve({ kind: 'refused', message: 'Too far ahead.' }),

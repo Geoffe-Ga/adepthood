@@ -13,6 +13,7 @@ import { captureNetInfoListener, type NetInfoHandle } from './netInfoTestKit';
 import type { JournalClassification, JournalMessage } from '@/api';
 import { NetworkStatusProvider } from '@/context/NetworkStatusContext';
 import { settle } from '@/testing/asyncSettle';
+import '@/testing/loadReactNative';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<

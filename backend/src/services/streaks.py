@@ -15,7 +15,7 @@ which calendar date is today for recency and subtractive streak walks.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import cast
@@ -71,7 +71,7 @@ def subtractive_context_for_goals(
     if not non_additive:
         return None
     threshold_goal = _subtractive_threshold_goal(goals, non_additive)
-    return SubtractiveContext(threshold=threshold_goal.target, start_date=start_date)
+    return SubtractiveContext(threshold=_day_amount(threshold_goal), start_date=start_date)
 
 
 def _subtractive_threshold_goal(goals: Sequence[Goal], non_additive: Sequence[Goal]) -> Goal:
@@ -81,7 +81,7 @@ def _subtractive_threshold_goal(goals: Sequence[Goal], non_additive: Sequence[Go
     ambiguous ladder with two clear rows still raises.
     """
     clear = _single_clear_goal(goals)
-    low = _low_grit_goal(_tier_goals(goals, "low"), subtractive=True)
+    low = _low_grit_goal(_tier_goals(goals, "low"), _day_amount, subtractive=True)
     return low or clear or non_additive[0]
 
 
@@ -108,7 +108,7 @@ def period_cadence_for_goals(goals: Sequence[Goal], start_date: date) -> PeriodC
     target_goal = _period_target_goal(goals, goal, subtractive=subtractive)
     return PeriodCadence(
         unit=cast("PeriodUnit", goal.frequency_unit),
-        period_target=target_goal.target * target_goal.frequency,
+        period_target=_period_amount(target_goal),
         start_date=start_date,
         subtractive=subtractive,
     )
@@ -117,7 +117,7 @@ def period_cadence_for_goals(goals: Sequence[Goal], start_date: date) -> PeriodC
 def _period_target_goal(goals: Sequence[Goal], cadence_goal: Goal, *, subtractive: bool) -> Goal:
     """The Low Grit goal counted in the cadence's own period unit, else ``cadence_goal``."""
     lows = [g for g in _tier_goals(goals, "low") if g.frequency_unit == cadence_goal.frequency_unit]
-    return _low_grit_goal(lows, subtractive=subtractive) or cadence_goal
+    return _low_grit_goal(lows, _period_amount, subtractive=subtractive) or cadence_goal
 
 
 def _tier_goals(goals: Sequence[Goal], tier: str) -> list[Goal]:
@@ -125,22 +125,32 @@ def _tier_goals(goals: Sequence[Goal], tier: str) -> list[Goal]:
     return [goal for goal in goals if goal.tier == tier]
 
 
-def _low_grit_goal(lows: Sequence[Goal], *, subtractive: bool) -> Goal | None:
+def _day_amount(goal: Goal) -> float:
+    """The amount a day is held to: the goal's own target."""
+    return goal.target
+
+
+def _period_amount(goal: Goal) -> float:
+    """The amount a week or month is held to: ``target * frequency``."""
+    return goal.target * goal.frequency
+
+
+def _low_grit_goal(
+    lows: Sequence[Goal], amount: Callable[[Goal], float], *, subtractive: bool
+) -> Goal | None:
     """Return the most forgiving of the habit's Low Grit goals, else ``None``.
 
     Low Grit is the bar that keeps a run alive, so when a ladder carries more
     than one low row the easiest one wins rather than whichever loaded first:
-    the lowest ``target * frequency`` floor for an additive habit, the highest
-    limit for a subtractive one. Mirrors the frontend ``lowGritGoal`` in
-    ``HabitUtils.ts``; change both together.
+    the lowest floor for an additive habit, the highest limit for a subtractive
+    one. ``amount`` is the very figure the caller's streak compares against
+    (:func:`_day_amount` or :func:`_period_amount`), so the row that wins is
+    the most forgiving by the number actually used (#3690). Mirrors the
+    frontend ``lowGritGoal`` in ``HabitUtils.ts``; change both together.
     """
     if not lows:
         return None
-
-    def period_amount(goal: Goal) -> float:
-        return goal.target * goal.frequency
-
-    return max(lows, key=period_amount) if subtractive else min(lows, key=period_amount)
+    return max(lows, key=amount) if subtractive else min(lows, key=amount)
 
 
 def _cadence_goal(goals: Sequence[Goal]) -> Goal | None:

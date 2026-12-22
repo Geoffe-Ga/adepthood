@@ -686,19 +686,30 @@ export const periodLongestStreak = (
   return longest;
 };
 
+/** The amount a day is held to: the goal's own target. */
+const dayAmount = (goal: Goal): number => goal.target;
+
+/** The amount a week or month is held to: `target × frequency`. */
+const periodAmount = (goal: Goal): number => goal.target * goal.frequency;
+
 /**
  * The most forgiving of a habit's Low Grit goals, or `undefined`. Low Grit
  * keeps the run alive, always, so with more than one low row the easiest one
- * wins rather than whichever loaded first: the lowest `target × frequency`
- * floor for an additive habit, the highest limit for a subtractive one.
+ * wins rather than whichever loaded first: the lowest floor for an additive
+ * habit, the highest limit for a subtractive one. `amount` is the very figure
+ * the caller's streak compares against, so the row that wins is the most
+ * forgiving by the number actually used (#3690).
  * Mirrors the backend ``_low_grit_goal``; change both together.
  */
-const lowGritGoal = (lows: ReadonlyArray<Goal>, subtractive: boolean): Goal | undefined =>
+const lowGritGoal = (
+  lows: ReadonlyArray<Goal>,
+  amount: (_goal: Goal) => number,
+  subtractive: boolean,
+): Goal | undefined =>
   lows.reduce<Goal | undefined>((best, goal) => {
     if (!best) return goal;
-    const amount = goal.target * goal.frequency;
-    const bestAmount = best.target * best.frequency;
-    return (subtractive ? amount > bestAmount : amount < bestAmount) ? goal : best;
+    const easier = subtractive ? amount(goal) > amount(best) : amount(goal) < amount(best);
+    return easier ? goal : best;
   }, undefined);
 
 /**
@@ -716,10 +727,10 @@ export const periodStreakCadence = (habit: Habit, tz: string): PeriodStreakCaden
   const lows = habit.goals.filter(
     (g) => g.tier === 'low' && g.frequency_unit === goal.frequency_unit,
   );
-  const targetGoal = lowGritGoal(lows, subtractive) ?? goal;
+  const targetGoal = lowGritGoal(lows, periodAmount, subtractive) ?? goal;
   return {
     kind,
-    periodTarget: targetGoal.target * targetGoal.frequency,
+    periodTarget: periodAmount(targetGoal),
     startDay: dayKeyInTZ(habit.start_date, tz),
     subtractive,
   };
@@ -753,12 +764,13 @@ const subtractiveStreakInputs = (
   const thresholdGoal =
     lowGritGoal(
       habit.goals.filter((g) => g.tier === 'low'),
+      dayAmount,
       true,
     ) ??
     habit.goals.find((g) => g.tier === 'clear') ??
     nonAdditive[0]!;
   return {
-    threshold: thresholdGoal.target,
+    threshold: dayAmount(thresholdGoal),
     startDate: dayKeyInTZ(habit.start_date, tz),
   };
 };
