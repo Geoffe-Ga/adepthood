@@ -23,7 +23,10 @@ not sent. Intimate entries and accounts without standing consent are never
 sent.
 
 **Small and patient.** At most :data:`RESEND_BATCH_SIZE` entries per account
-per tick, over at most :data:`RESEND_ACCOUNTS_PER_TICK` accounts. A vault that
+per tick, over at most :data:`RESEND_ACCOUNTS_PER_TICK` accounts. Only an
+account with an entry its *current* vault may be sent takes one of those places
+(#3923): one whose every owed entry is bound to a vault it has since left has
+nothing to send, so it is left alone like a struggling vault. A vault that
 cannot take writing (unavailable, shedding, or degraded) stops that account's
 batch, and the account is left alone for a growing interval
 (:class:`ResendBackoff`) before the loop tries it again.
@@ -46,7 +49,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
-from dependencies.creek_vault import OWNER_ENV_VAR, resolved_vault_destination
+from dependencies.creek_vault import (
+    OWNER_ENV_VAR,
+    resolved_vault_destination,
+    vault_destination_fingerprint,
+)
 from domain.creek_vault import CreekVaultClient, resolve_vault_owner
 from models.journal_entry import JournalEntry
 from models.user_vault_config import UserVaultConfig
@@ -66,8 +73,13 @@ logger = logging.getLogger(__name__)
 #: The most owed entries one account is sent per tick.
 RESEND_BATCH_SIZE: Final = 5
 
-#: The most accounts one tick visits.
+#: The most accounts one tick sends for.
 RESEND_ACCOUNTS_PER_TICK: Final = 20
+
+#: The most owed accounts one tick looks at to fill those places. Looking costs
+#: a few indexed reads and dials nothing; an account found with nothing to send
+#: is left alone afterwards, so a longer queue of them is walked across ticks.
+RESEND_ACCOUNTS_EXAMINED_PER_TICK: Final = 200
 
 #: How long an account whose vault could not take writing is first left alone.
 RESEND_BACKOFF_BASE_SECONDS: Final = 60.0
@@ -149,6 +161,37 @@ async def owed_account_ids(session: AsyncSession, *, skip: frozenset[int], limit
     return list(result.scalars().all())
 
 
+async def _has_sendable_entry(session: AsyncSession, user_id: int) -> bool:
+    """Whether the account owes an entry the vault it is connected to now may be sent.
+
+    The destination half of the predicate :func:`pending_vault_entry_ids` sends
+    by. It is asked per account because a destination is a per-account
+    fingerprint of the stored connection, which SQL cannot compute. Read fresh:
+    no client has been resolved for the account in this tick yet, and an earlier
+    tick's answer may name a vault it has since left.
+    """
+    destination = await vault_destination_fingerprint(session, user_id)
+    return bool(
+        await pending_vault_entry_ids(session, user_id, destination, below_id=None, limit=1)
+    )
+
+
+async def _accounts_to_send(session: AsyncSession, backoff: ResendBackoff) -> list[int]:
+    """This tick's accounts: each with something to send, none inside its wait."""
+    owed = await owed_account_ids(
+        session, skip=backoff.waiting(), limit=RESEND_ACCOUNTS_EXAMINED_PER_TICK
+    )
+    chosen: list[int] = []
+    for user_id in owed:
+        if len(chosen) == RESEND_ACCOUNTS_PER_TICK:
+            break
+        if await _has_sendable_entry(session, user_id):
+            chosen.append(user_id)
+        else:
+            backoff.failed(user_id)
+    return chosen
+
+
 async def _target(
     session: AsyncSession, user_id: int, resolve_client: ResolveClient
 ) -> VaultTarget | None:
@@ -212,8 +255,6 @@ async def resend_owed_journal_entries(
 ) -> None:
     """One recovery tick: send each owed account's next small batch, unless it is waiting."""
     async with factory() as session:
-        accounts = await owed_account_ids(
-            session, skip=backoff.waiting(), limit=RESEND_ACCOUNTS_PER_TICK
-        )
+        accounts = await _accounts_to_send(session, backoff)
     for user_id in accounts:
         await _resend_account(factory, resolve_client, user_id, backoff)

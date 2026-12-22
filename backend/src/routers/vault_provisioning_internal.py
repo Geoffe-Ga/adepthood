@@ -125,6 +125,14 @@ class _FleetAlertKind(StrEnum):
     POOL_ADMISSION_REFUSED = "pool_admission_refused"
     POOL_VENDOR_RATE_LIMITED = "pool_vendor_rate_limited"
     POOL_QUOTA_EXHAUSTED = "pool_quota_exhausted"
+    # Creek #1931: a pool's minimum residency reads below one. Admitted here
+    # first; Creek registers and sends it only once this list is deployed.
+    POOL_MIN_BELOW_ONE = "pool_min_below_one"
+    # Creek #1919: a vault's encrypted secret bundle cannot be decrypted or
+    # parsed, so its credentials cannot be revoked and its deletion never ends.
+    # The member drops "secret" as FLEET_OVERRAN drops "pass": a name holding it
+    # beside a string literal reads as a hardcoded password to S105 and B105.
+    RUNTIME_BUNDLE_UNREADABLE = "runtime_secret_unreadable"
 
 
 #: What the operator should do about each kind: fixed copy, one line per kind,
@@ -189,6 +197,11 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
         "The pool vendor refused a vault's pool key, so that vault's pool calls"
         " are refused. Replace the key."
     ),
+    _FleetAlertKind.POOL_MIN_BELOW_ONE: (
+        "A pool's minimum residency reads below one, so the first call after an"
+        " idle spell can be a cold start. Set it back to at least one; a reading"
+        " of one or more does not prove the vendor kept the pool warm."
+    ),
     _FleetAlertKind.POOL_QUOTA_EXHAUSTED: (
         "A vault's pool key reached its monthly cost cap, so its pool calls are"
         " refused. Raise the cap or wait for the monthly reset."
@@ -207,6 +220,12 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
     _FleetAlertKind.PROVIDER_UNAVAILABLE: (
         "The Fly API could not be reached for a fleet pass. Vaults keep serving"
         " and the pass retries; check Fly's status if health stays failed."
+    ),
+    _FleetAlertKind.RUNTIME_BUNDLE_UNREADABLE: (
+        "A vault's encrypted secret bundle cannot be decrypted or parsed, so its"
+        " credentials cannot be revoked and its deletion cannot finish. Restore"
+        " the bundle or its key, or revoke the credentials on each provider's"
+        " console."
     ),
     _FleetAlertKind.STUCK_DELETION: (
         "A vault deletion has gone unconfirmed past its bound. Reconcile retries"

@@ -91,8 +91,14 @@ _CREEK_ALERT_KINDS = frozenset(
         "pool_admission_refused",
         "pool_vendor_rate_limited",
         "pool_quota_exhausted",
+        # Creek #1931 and #1919, admitted here before Creek registers them.
+        "pool_min_below_one",
+        "runtime_secret_unreadable",
     }
 )
+
+#: A kind no Creek build has ever named, so the vocabulary can widen without it.
+_UNKNOWN_KIND = "a_kind_creek_never_named"
 
 
 class FakeEmailSender:
@@ -1071,13 +1077,13 @@ async def test_fleet_alert_with_one_unknown_kind_is_refused_whole(
         headers={"Authorization": f"Bearer {_HANDOFF_TOKEN}"},
         json={
             "schema": "creek_fleet_alert_v1",
-            "counts": {"orphan_resource": 2, "pool_min_below_one": 1},
+            "counts": {"orphan_resource": 2, _UNKNOWN_KIND: 1},
         },
     )
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.json() == {"detail": "invalid_fleet_alert"}
-    assert "pool_min_below_one" not in response.text
+    assert _UNKNOWN_KIND not in response.text
     assert email_sender.factory_calls == 0
     assert email_sender.calls == []
 

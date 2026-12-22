@@ -15,6 +15,8 @@ converges with nobody pressing anything:
   consent, and entries whose deletion is in progress are not sent.
 * **Patient.** A vault that cannot take writing is left alone for a growing
   wait, then tried again.
+* **Only for accounts with something to send.** An account whose every owed
+  entry is bound to a vault it has left takes no place in a tick (#3923).
 * **Tenant-tight.** Each account's owed entries reach its own vault and no other.
 
 Deterministic: no sleeps, and the backoff reads an injected clock.
@@ -39,12 +41,14 @@ from domain.creek_vault import (
     VaultIngestResult,
 )
 from main import app
-from models.journal_entry import JournalEntry
+from models.journal_entry import VAULT_DESTINATION_WIDTH, JournalEntry
 from models.journal_withdrawal_obligation import JournalWithdrawalState
+from models.user import User
 from services.corpus_consent import set_consent
 from services.corpus_ingest import INGEST_SOURCE
 from services.corpus_vault_sort import count_vault_pending
 from services.journal_vault_resend import (
+    RESEND_ACCOUNTS_PER_TICK,
     RESEND_BACKOFF_BASE_SECONDS,
     ResendBackoff,
     ResolveClient,
@@ -57,6 +61,8 @@ from tests.test_journal_vault_write import SequencedVaultClient
 _PASSWORD = "secret12345"  # pragma: allowlist secret
 _KEY = "resend-vault-key-0123456789"  # pragma: allowlist secret
 _FIRST = "Eight o'clock: the first draft of this morning."
+#: The fingerprint of a vault no account here is connected to.
+_A_VAULT_SINCE_LEFT = "f" * VAULT_DESTINATION_WIDTH
 _EDITED = "Nine o'clock: what I actually meant to say."
 
 
@@ -384,3 +390,85 @@ async def test_an_account_with_no_vault_is_never_visited(
     await resend_owed_journal_entries(_factory(db_session), _resolve, backoff=ResendBackoff())
 
     assert asked == []
+
+
+async def _account_owing(session: AsyncSession, name: str, *, destination: str | None) -> int:
+    """A consented, vault-bound account whose one entry is owed, bound to ``destination``."""
+    user = User(email=f"{name}@example.com", password_hash="x")  # pragma: allowlist secret
+    session.add(user)
+    await session.commit()
+    assert user.id is not None
+    await _vault_bound(session, user.id, name)
+    session.add(
+        JournalEntry(sender="user", user_id=user.id, message=_FIRST, vault_destination=destination)
+    )
+    await session.commit()
+    return user.id
+
+
+@pytest.mark.asyncio
+async def test_accounts_with_nothing_sendable_do_not_crowd_out_one_that_is_owed(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """More accounts than a tick sends for owe only a vault they left; the last is still sent to."""
+    vaults: dict[int, CreekVaultClient] = {}
+    for index in range(RESEND_ACCOUNTS_PER_TICK + 1):
+        left = await _account_owing(
+            db_session, f"resend-left-{index}", destination=_A_VAULT_SINCE_LEFT
+        )
+        vaults[left] = _RefusesNext()
+    owed_vault = _RefusesNext()
+    owed = await _account_owing(db_session, "resend-behind-them", destination=None)
+    assert owed > max(vaults)
+
+    with caplog.at_level("INFO"):
+        await resend_owed_journal_entries(
+            _factory(db_session), _resolver({**vaults, owed: owed_vault}), backoff=ResendBackoff()
+        )
+
+    assert [call.body for call in owed_vault.ingest_calls] == [_FIRST]
+    assert all(isinstance(v, _RefusesNext) and v.ingest_calls == [] for v in vaults.values())
+    assert _FIRST not in caplog.text
+    assert _A_VAULT_SINCE_LEFT not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_account_with_nothing_sendable_is_left_alone_until_its_wait_ends(
+    db_session: AsyncSession,
+) -> None:
+    """Owed only to a vault it left, an account is neither dialled for nor looked at each tick."""
+    user_id = await _account_owing(db_session, "resend-left", destination=_A_VAULT_SINCE_LEFT)
+    asked: list[int] = []
+
+    async def _resolve(_session: AsyncSession, asked_for: int) -> CreekVaultClient:
+        asked.append(asked_for)
+        return _RefusesNext()
+
+    clock = _Clock()
+    backoff = ResendBackoff(clock=clock)
+    await resend_owed_journal_entries(_factory(db_session), _resolve, backoff=backoff)
+    assert user_id in backoff.waiting()
+
+    clock.now = RESEND_BACKOFF_BASE_SECONDS + 1
+    assert user_id not in backoff.waiting()
+    await resend_owed_journal_entries(_factory(db_session), _resolve, backoff=backoff)
+
+    assert user_id in backoff.waiting()
+    assert asked == []
+
+
+@pytest.mark.asyncio
+async def test_an_account_owing_both_vaults_is_sent_only_what_this_one_may_have(
+    db_session: AsyncSession,
+) -> None:
+    """One sendable entry is enough to be visited; the entry bound elsewhere still stays put."""
+    user_id = await _account_owing(db_session, "resend-both", destination=_A_VAULT_SINCE_LEFT)
+    db_session.add(JournalEntry(sender="user", user_id=user_id, message=_EDITED))
+    await db_session.commit()
+    vault = _RefusesNext()
+
+    await resend_owed_journal_entries(
+        _factory(db_session), _resolver({user_id: vault}), backoff=ResendBackoff()
+    )
+
+    assert [call.body for call in vault.ingest_calls] == [_EDITED]

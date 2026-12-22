@@ -16,6 +16,8 @@ alone. Pinned here, through the routes:
   whether it carries the body or only the status;
 - an Intimate entry, a vault that cannot scope, and a vault that fails all
   leave the Finish succeeding with nothing else asked of the vault;
+- the off-request pass outlasts the hold Creek puts on a submit while the
+  consumer's own job runs, inside the deadline that bounds a relayed key;
 - a Finish whose replication outruns the foreground budget still classifies
   once the continuation lands it, and an autosave's continuation does not.
 """
@@ -531,3 +533,55 @@ async def test_a_pass_that_never_reaches_the_barrier_ends_at_its_deadline(
     await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
 
     assert vault.scoped_passes == []
+
+
+#: Creek's own hold on a scoped submit while the consumer's job runs
+#: (``OWN_JOB_WAIT_SECONDS``, ``creek_mcp/httpapi/pipeline.py``).
+_CREEK_OWN_JOB_WAIT_SECONDS: Final = 10.0
+#: Past the five seconds a pass used to give up at, and inside Creek's hold.
+_HOLD_SECONDS: Final = 9.0
+#: Enough loop turns for a timer that came due to fire and cancel its task.
+_TURNS_FOR_A_DUE_TIMER: Final = 5
+
+
+class _HoldingVault(_ScopedVault):
+    """A 0.40 vault that holds the submit for :data:`_HOLD_SECONDS`, then admits it.
+
+    The hold passes on the event loop's clock rather than the wall's: the clock
+    jumps, every timer that came due fires, and only a pass still waiting is
+    recorded. So the test is exact about the bound and waits for nothing.
+    """
+
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass | VaultPipelineJob:
+        """Let the hold elapse, then record the pass if the caller is still there."""
+        loop = asyncio.get_running_loop()
+        started = loop.time
+        with pytest.MonkeyPatch.context() as clock:
+            clock.setattr(loop, "time", lambda: started() + _HOLD_SECONDS)
+            for _ in range(_TURNS_FOR_A_DUE_TIMER):
+                await asyncio.sleep(0)
+        return await super().classify_journal_entries(entry_ids)
+
+
+@pytest.mark.asyncio
+async def test_a_submit_the_vault_holds_for_its_own_job_is_still_recorded(
+    async_client: AsyncClient,
+) -> None:
+    """The off-request submit outlasts Creek's hold, so a Finish mid-ladder classifies (#4040)."""
+    vault = _HoldingVault()
+    _serve(vault)
+    headers = await _signup(async_client, "held_submit")
+    entry_id = await _create(async_client, headers)
+
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+    await wait_for_deferred_journal_writes()
+
+    assert vault.scoped_passes == [(entry_id,)]
+
+
+def test_the_submit_bound_sits_between_creeks_hold_and_the_passs_deadline() -> None:
+    """Long enough to hear Creek's answer, short enough that the relayed key's bound stands."""
+    assert finish_classify.FINISH_CLASSIFY_SECONDS > _CREEK_OWN_JOB_WAIT_SECONDS
+    assert finish_classify.FINISH_CLASSIFY_SECONDS < finish_classify.FINISH_PASS_DEADLINE_SECONDS
