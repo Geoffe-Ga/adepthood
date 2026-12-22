@@ -160,18 +160,14 @@ async def _classify_off_request(
     or a database fault is logged by entry id; the entry stays saved and
     finished either way.
     """
-    submit: asyncio.Task[None] | None = None
+    started: list[asyncio.Task[None]] = []
     try:
         async with asyncio.timeout(FINISH_PASS_DEADLINE_SECONDS):
-            async with factory() as session, hold_account(session, user_id):
-                submit = await _classify_if_still_due(
-                    session, vault_client, user_id=user_id, entry_id=entry_id
-                )
-                if submit is not None:
-                    await asyncio.wait({submit}, timeout=FINISH_PASS_BARRIER_SECONDS)
+            await _start_under_barrier(
+                factory, vault_client, user_id=user_id, entry_id=entry_id, started=started
+            )
             # The barrier is free here: a submit still out finishes on its own bound.
-            if submit is not None:
-                await submit
+            await asyncio.gather(*started)
     except TimeoutError:
         logger.warning(_FAILED_EVENT, extra={"entry_id": entry_id, "error": "TimeoutError"})
     except (SQLAlchemyError, HTTPException, OSError):
@@ -179,8 +175,30 @@ async def _classify_off_request(
     finally:
         # The deadline or a shutdown ends the submit with the pass, so the key
         # it relays never outlives FINISH_PASS_DEADLINE_SECONDS.
-        if submit is not None and not submit.done():
+        for submit in started:
             submit.cancel()
+
+
+async def _start_under_barrier(
+    factory: async_sessionmaker[AsyncSession],
+    vault_client: _ScopingVaultClient,
+    *,
+    user_id: int,
+    entry_id: int,
+    started: list[asyncio.Task[None]],
+) -> None:
+    """Take the barrier, start the submit if due, and hold the barrier a bounded while.
+
+    The started submit is appended to ``started`` before any wait, so the
+    caller can cancel it whatever ends the pass.
+    """
+    async with factory() as session, hold_account(session, user_id):
+        submit = await _classify_if_still_due(
+            session, vault_client, user_id=user_id, entry_id=entry_id
+        )
+        if submit is not None:
+            started.append(submit)
+            await asyncio.wait({submit}, timeout=FINISH_PASS_BARRIER_SECONDS)
 
 
 async def _classify_if_still_due(

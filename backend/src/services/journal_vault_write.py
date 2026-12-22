@@ -162,15 +162,18 @@ async def record_vault_outcome(
     """Store a committed entry via the Creek Vault, reconciling its ref columns.
 
     Returns the write's outcome, or ``None`` when nothing was offered (an
-    unsaved entry, or one whose earlier copy is owed to another vault) or when
-    the outcome was handed off-request. A save ignores it; a sort reads it to
-    stop on a vault that cannot take writing.
+    unsaved entry, or one whose earlier copy is owed to another vault). A save
+    ignores it; a background send reads it to stop on a vault that cannot take
+    writing just now.
 
     ``foreground_budget`` bounds how long the vault calls may hold the caller
     (#3856). Past it, the replication carries on off-request and this returns
     a ``DEGRADED`` outcome: the ingest may have been dialled, and its answer
-    belongs to the continuation. ``None``, the default, waits for the vault as before: a sort runs
-    off-request already and wants each answer.
+    belongs to the continuation. ``None``, the default, waits for the
+    vault's own answer; the off-request continuation's own re-sends use it.
+    Background sends (:func:`services.corpus_vault_sort.offer_to_vault`) pass
+    the save's budget, because every save on the account waits on the barrier
+    they hold.
 
     ``finished=True`` is the explicit Finish (#3859): after an ``INGESTED``
     write, and only then, the vault is asked to classify this entry's own
