@@ -38,6 +38,7 @@ import {
   unitsInCurrentPeriod,
 } from './HabitUtils';
 import { useStarFill, type StarFillControls } from './hooks/useStarFill';
+import { useStarHoldPress, type StarHoldPress } from './hooks/useStarHoldPress';
 import { longPressGestureStyle } from './longPressGestureStyle';
 import { STAR_LONG_PRESS_MS } from './starFill';
 import {
@@ -812,11 +813,12 @@ interface TileProgressSectionProps {
   tz: string;
   scale: number;
   tooltipFontSize: number;
-  barHeight: number;
   progressPercentage: number;
   progressBarColor: string;
   markers: TileMarkerSpec[];
   onLogUnit?: HabitTileProps['onLogUnit'];
+  /** Told when a star hold begins and ends, so its release never presses the tile. */
+  starHold: Pick<StarHoldPress, 'hold' | 'release'>;
 }
 
 /**
@@ -831,12 +833,13 @@ const TileProgressSection = ({
   tz,
   scale,
   tooltipFontSize,
-  barHeight,
   progressPercentage,
   progressBarColor,
   markers,
   onLogUnit,
+  starHold,
 }: TileProgressSectionProps) => {
+  const barHeight = Math.max(8, spacing(2, scale));
   const [tooltip, setTooltip] = useState<TierType | null>(null);
   const fill = useStarFill({
     habit,
@@ -847,6 +850,16 @@ const TileProgressSection = ({
     // lingers when the touch-end event fails to arrive (the reported symptom).
     onSettle: () => setTooltip(null),
   });
+  const starFill: StarFillControls = {
+    begin: (tier) => {
+      starHold.hold();
+      fill.begin(tier);
+    },
+    release: () => {
+      fill.release();
+      starHold.release();
+    },
+  };
 
   return (
     <ProgressBar
@@ -860,7 +873,7 @@ const TileProgressSection = ({
       tooltip={tooltip}
       setTooltip={setTooltip}
       tz={tz}
-      starFill={fill}
+      starFill={starFill}
       hasLogUnit={onLogUnit !== undefined}
     />
   );
@@ -891,13 +904,14 @@ const UnlockedTile = ({
   const { progressPercentage, progressBarColor, hasCompletedGoal, achievementPeriod, markers } =
     useHabitTileData(habit, tz, stageColor);
 
-  const barHeight = Math.max(8, spacing(2, scale));
+  const starHold = useStarHoldPress(onOpenGoals);
 
   return (
     <TouchableOpacity
       testID="habit-tile"
       style={buildUnlockedTileStyle(stageColor, scale, gridGutter, tileMinHeight)}
-      onPress={onOpenGoals}
+      onPressIn={starHold.forget}
+      onPress={starHold.onPress}
       onLongPress={onLongPress}
     >
       <HabitHeader
@@ -918,11 +932,11 @@ const UnlockedTile = ({
         tz={tz}
         scale={scale}
         tooltipFontSize={gridType.tooltip}
-        barHeight={barHeight}
         progressPercentage={progressPercentage}
         progressBarColor={progressBarColor}
         markers={markers}
         onLogUnit={onLogUnit}
+        starHold={starHold}
       />
     </TouchableOpacity>
   );

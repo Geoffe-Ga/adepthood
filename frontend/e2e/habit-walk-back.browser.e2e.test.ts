@@ -170,6 +170,8 @@ test('a star held on the tile walks a day back from far beyond Stretch', async (
   await expect
     .poll(() => fillRatio(tile.getByTestId('progress-fill')))
     .toBeCloseTo(1, FILL_PRECISION);
+  // The star left the held pointer, so the release lands on the tile: it ends
+  // the hold, and must not open the goals.
   await expect(page.getByTestId('goal-modal-card')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('tile-walked-back.png') });
 });
@@ -207,6 +209,8 @@ test('the goal modal keeps its tiers in order when a day ran far beyond Stretch'
   await tile.getByText(HABIT).click();
   const card = page.getByTestId('goal-modal-card');
   await expect(card).toBeVisible();
+  // The modal slides in; a trial click waits until the star has come to rest.
+  await card.getByTestId('modal-marker-low').click({ trial: true });
   await expectSeparateStars(card, 'modal-marker');
   await page.screenshot({ path: info.outputPath('modal-beyond-stretch.png') });
 

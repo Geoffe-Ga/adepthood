@@ -107,6 +107,47 @@ describe('HabitTile star long-press fill', () => {
     expect(props.onLogUnit).toHaveBeenCalledWith(HABIT_ID, 3);
   });
 
+  it('does not open the goals when letting go of a held star clicks the tile', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const star = getByTestId(MARKER_STRETCH);
+    const tile = getByTestId('habit-tile');
+
+    // A mouse released where the star no longer is: the browser's click goes to
+    // the tile, in the same task as the release.
+    fireEvent(star, 'longPress');
+    advance(FULL_SWEEP_MS + 100);
+    fireEvent(star, 'pressOut');
+    fireEvent.press(tile);
+    expect(props.onOpenGoals).not.toHaveBeenCalled();
+
+    fireEvent.press(tile);
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the goals on the first press after a star hold that made no click', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const star = getByTestId(MARKER_STRETCH);
+
+    fireEvent(star, 'longPress');
+    fireEvent(star, 'pressOut');
+    advance(0);
+    fireEvent.press(getByTestId('habit-tile'));
+
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the goals on a new press even when the star never reported its release', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const tile = getByTestId('habit-tile');
+
+    fireEvent(getByTestId(MARKER_STRETCH), 'longPress');
+    advance(FULL_SWEEP_MS + 100);
+    fireEvent(tile, 'pressIn');
+    fireEvent.press(tile);
+
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
   it('fills to the clear star and logs the clear delta', () => {
     const { getByTestId, props } = renderTile(makeHabit());
 

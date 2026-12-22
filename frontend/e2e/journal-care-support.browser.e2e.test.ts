@@ -193,6 +193,9 @@ for (const viewport of [
     await runFirstPass(page);
     await expect(page.getByTestId('care-support-card')).toBeVisible();
 
+    // No offer beside the crisis lines: it alone could push the page off screen.
+    await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
+
     for (const scale of [1, 2]) {
       if (scale === 2) await doubleText(page);
       // The screen itself cannot scroll, so the notes above the page must.
