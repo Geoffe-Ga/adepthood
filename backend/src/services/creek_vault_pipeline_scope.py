@@ -63,7 +63,9 @@ class VaultPipelineTrigger(enum.StrEnum):
         ON_DEMAND_STAGE: The owner pressed one row's "Retry" or "Complete" on
             the Corpus dashboard (``POST /vault/pipeline/stages/{stage}/run``).
             Window-free, and exactly the rung the row names: the row is
-            recorded for that stage, and nothing is climbed after it.
+            recorded for that stage, and nothing is climbed after it. A deeper
+            occasion's intent already pending is left for that occasion's own
+            pass (#3874).
     """
 
     JOURNAL_WRITE = "journal_write"

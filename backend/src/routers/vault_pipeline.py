@@ -28,7 +28,9 @@ vault (:mod:`services.vault_pipeline_stage_now`). ``stage`` is a rung of the
 ladder by name -- a closed vocabulary, and the only thing the request names; a
 classification row's press may also carry the owner's key (#3815).
 ``202`` with ``started``, or with ``already_running`` when that stage was
-already going (pressing a row twice is one run). The whole-ladder press's
+already going (pressing a row twice is one run). A deeper pass another write is
+already waiting for is neither folded into the press nor dropped: once a
+pressed classification ends, that pass is queued on its own. The whole-ladder press's
 refusals apply, with one more: ``409 stage_waiting_on_earlier`` for a linker
 before any classification landed, or eddies and threads before a finished
 embeddings pass. Same per-account budget, counted on its own.
