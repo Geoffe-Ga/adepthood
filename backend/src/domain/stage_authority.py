@@ -85,6 +85,7 @@ if TYPE_CHECKING:
 __all__ = [
     "FIRST_STAGE",
     "StageStanding",
+    "course_mark",
     "open_through",
     "reanchor_program",
     "record_stage_entry",
@@ -95,7 +96,7 @@ __all__ = [
 #: program's first stage is open to everyone from the first screen.
 FIRST_STAGE = 1
 
-#: ``highest_drip_day`` for a mark the record stands on: nothing held, the live drip paces it.
+#: ``highest_drip_day`` for a mark the record just rose to: nothing held, the live drip paces it.
 _NOTHING_HELD = 0
 
 
@@ -164,6 +165,19 @@ def open_through(
     return max(standing.offered, standing.entered)
 
 
+def course_mark(progress: StageProgress) -> int:
+    """The highest stage the Course keeps open for this person, whatever the live pass says.
+
+    The further of two marks (issue #3753): ``highest_stage_reached``, the
+    highest stage they ever ENTERED, and ``course_held_through``, the highest
+    the Course had OPEN when a reset last held it -- further when the calendar
+    had moved on while they were away. ``highest_drip_day`` describes this
+    stage. Only Course access reads it; what a person has lived -- Return
+    eligibility, the contraction invitation -- stays with the entered mark.
+    """
+    return max(progress.highest_stage_reached, progress.course_held_through)
+
+
 def _enter(progress: StageProgress, stage_number: int, entered_at: datetime) -> None:
     """Move the record into ``stage_number`` as of ``entered_at``.
 
@@ -174,16 +188,17 @@ def _enter(progress: StageProgress, stage_number: int, entered_at: datetime) -> 
     inside a stage is measured by ``compute_stage_progress``, which reads
     habits, practice and course rows and knows nothing of this column.
 
-    Entering past the lifetime mark raises it and clears ``highest_drip_day``,
-    which only ever describes the mark's own stage.
+    Entering past :func:`course_mark` clears ``highest_drip_day``, which only
+    ever describes that mark's own stage. Entering a stage the Course already
+    held open raises the entered mark and keeps the day held.
     """
-    progress.current_stage = stage_number
-    progress.completed_stages = list(range(FIRST_STAGE, stage_number))
-    if stage_number > progress.highest_stage_reached:
+    if stage_number > course_mark(progress):
         # The mark moves onto a stage the record now stands on, so the live
         # drip paces it and nothing is held there yet (issue #3744).
-        progress.highest_stage_reached = stage_number
         progress.highest_drip_day = _NOTHING_HELD
+    progress.current_stage = stage_number
+    progress.completed_stages = list(range(FIRST_STAGE, stage_number))
+    progress.highest_stage_reached = max(progress.highest_stage_reached, stage_number)
     progress.stage_started_at = entered_at
 
 

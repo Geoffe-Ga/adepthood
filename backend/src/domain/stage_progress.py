@@ -128,12 +128,16 @@ def is_stage_unlocked(
     *,
     tz: str | None = None,
 ) -> bool:
-    """Return True iff the stage is open by the calendar, the record OR the lifetime mark.
+    """Return True iff the stage is open by the calendar, the record OR the Course mark.
 
     The gate is :func:`domain.course.course_open_through` and nothing else --
     :func:`domain.stage_authority.open_through` widened by
-    ``highest_stage_reached``, so a stage once reached stays open after
-    begin-again, a rescaffold or a re-pick (issue #3744). ``open_through`` is:
+    :func:`domain.stage_authority.course_mark`, so a stage once open stays open
+    after begin-again, a rescaffold or a re-pick (issue #3744). The gate is
+    shared on purpose (issue #3752): it also answers for practice-session
+    logging, accepting a journal's practice suggestion, the Map padlock and
+    stage history, because opening is never revoked anywhere -- a practice taken
+    up before a reset stays loggable after it. ``open_through`` is:
     the union of what the calendar has opened and what the record has entered,
     evaluated in the caller's timezone (``tz``; UTC when None) so the server
     counts the same local midnights the client does and never 403s a stage the
