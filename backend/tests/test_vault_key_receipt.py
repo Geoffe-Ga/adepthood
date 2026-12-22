@@ -43,8 +43,8 @@ from domain.creek_vault import (
     VaultReflectionNote,
     VaultReflectionStatus,
     VaultTierCeiling,
-    spent_request_key,
 )
+from domain.vault_inference_route import spent_request_key
 from main import app
 from models.marginalia import Marginalia
 from models.user import User

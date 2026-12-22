@@ -1,0 +1,493 @@
+{
+  "$defs": {
+    "ClassificationMethod": {
+      "description": "The classification methods ``POST /v1/classifications`` serves.\n\nOne, since contract 0.42 (#2156): ``llm``, accepted only through the\ndurable job surface added at contract 0.14 (#1605), because a pass can\ntake minutes or hours. The detached worker still invokes the existing\nclassify tool, including ModelRouter's intimate-never-cloud gate.\n\n``rules`` \u2014 keyword classification, the synchronous path from 0.10 to\n0.41 \u2014 is gone at every minor, a breaking change taken deliberately\n(epic #2155: \"I'd rather fail than pass on keywords and rules\"). A\ncaller whose vendored schema still names it is refused ``422\ninvalid_request`` for it, a code its vocabulary already holds; no keyword\npass is ever run in its place.\n\nAttributes:\n    LLM: Model-backed classification, returned as a durable job handle.",
+      "enum": [
+        "llm"
+      ],
+      "title": "ClassificationMethod",
+      "type": "string"
+    },
+    "ClassificationResponse": {
+      "additionalProperties": false,
+      "description": "What one classification pass did, in counts alone (#1570).\n\n**Nothing here names a fragment.** No id, no path, no title, no excerpt,\nnot even an error string \u2014 the engine's per-fragment errors interpolate\nfile paths, so they are collapsed into :attr:`complete`. That is what makes\nit safe for this route to run over the *whole* vault while serving a caller\ncapped at ``personal``: the pass reads material above the ceiling on the\nhost, and reports nothing about it beyond :attr:`split_route`.\n\nAttributes:\n    status: Always ``\"ok\"``. Failure is an :class:`ErrorEnvelope`.\n    tier_ceiling: The ceiling the call ran at.\n    method: The classifier that ran: ``llm``, the only one since 0.42.\n    total: Creek fragments visited.\n    classified: Fragments whose classification the model wrote this run.\n        A fragment whose model call failed is not counted, and no verdict\n        is written for it (#2156); it makes :attr:`complete` false.\n    preserved_manual: Fragments left alone because an operator had stamped\n        them by hand.\n    preserved_llm: Fragments left alone by the resume short-circuit.\n    privacy_tiers_assigned: Fragments whose privacy tier this run derived.\n        **Zero is the expected answer for a network-seeded corpus**, and it\n        is not a failure: ``POST /v1/uploads`` requires an explicit tier\n        (#1497), so an uploaded fragment already carries the caller's\n        declared one and the tier pass does not own it. Only ``retier``\n        re-opens that case.\n    retiered: Subset of the above where an already-recorded tier was\n        replaced by a stricter one. Non-zero only under ``retier``.\n    praxis_marked: Fragments raised to a stronger praxis potential.\n    tags_extracted: Fragments that gained a hashtag ``tags`` entry.\n    complete: Whether every visited fragment was processed without error\n        and every model call returned a verdict.\n        ``False`` means some were skipped, and \u2014 because the pass is\n        resumable \u2014 that the honest next step is to call again rather than\n        to treat the corpus as done. The *reasons* stay in the server log:\n        each one names the file it failed on.\n    inference_source: The route that answered, one of ``pool:creek``,\n        ``pool:attested:<vendor>``, ``request_key:<vendor>`` or ``local``\n        (ADR-0016 Decision 1 item 11). Since contract 0.19, and omitted\n        for a caller declaring an earlier minor. Also omitted \u2014 rather\n        than guessed \u2014 on an answer this vocabulary does not label, which\n        today is an operator's own cloud key on a self-hosted vault or an\n        attested enclave (unreadable, and still off-device). The\n        consumer's use for the field is to notice a route it did not\n        expect, so a label the server cannot stand behind would be worse\n        than none. It names the route non-intimate fragments use, which is\n        not always the only one: see :attr:`split_route`.\n    split_route: Whether any fragment was sent to a different route from\n        the one :attr:`inference_source` names (#1921). ``True`` when the\n        named route may not see intimate content (the pool, a cloud key, a\n        writer's key) and this pass sent an intimate fragment to the\n        vault's own model instead. The label therefore only ever\n        over-states what left. ``False`` means the named route is the only\n        one the pass used. Since contract 0.61, and omitted for a caller\n        declaring an earlier minor and for a job recorded before it. A job\n        resumed after a restart reports its last run, as its counts do.\n        Like ``intimate_skipped`` on :class:`LinkResponse`, ``True`` tells\n        the caller that intimate content exists, and nothing else about it.",
+      "properties": {
+        "classified": {
+          "description": "Fragments rewritten this run.",
+          "minimum": 0,
+          "title": "Classified",
+          "type": "integer"
+        },
+        "complete": {
+          "description": "Every visited fragment processed cleanly.",
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "inference_source": {
+          "anyOf": [
+            {
+              "pattern": "^(?:local|pool:creek|pool:attested:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|request_key:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Route non-intimate fragments used: pool:creek, pool:attested:<vendor>, request_key:<vendor> or local. Since contract 0.19.",
+          "title": "Inference Source"
+        },
+        "method": {
+          "$ref": "#/$defs/ClassificationMethod",
+          "description": "The classifier that ran."
+        },
+        "praxis_marked": {
+          "description": "Fragments raised to praxis.",
+          "minimum": 0,
+          "title": "Praxis Marked",
+          "type": "integer"
+        },
+        "preserved_llm": {
+          "description": "Left alone: resume stamp.",
+          "minimum": 0,
+          "title": "Preserved Llm",
+          "type": "integer"
+        },
+        "preserved_manual": {
+          "description": "Left alone: operator stamp.",
+          "minimum": 0,
+          "title": "Preserved Manual",
+          "type": "integer"
+        },
+        "privacy_tiers_assigned": {
+          "description": "Tiers derived this run.",
+          "minimum": 0,
+          "title": "Privacy Tiers Assigned",
+          "type": "integer"
+        },
+        "retiered": {
+          "description": "Recorded tiers replaced by stricter.",
+          "minimum": 0,
+          "title": "Retiered",
+          "type": "integer"
+        },
+        "split_route": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether any fragment was sent to a route other than the one inference_source names: intimate fragments use the vault's own model when that route may not see them. Since contract 0.61.",
+          "title": "Split Route"
+        },
+        "status": {
+          "const": "ok",
+          "description": "Always ok; failure is an error.",
+          "title": "Status",
+          "type": "string"
+        },
+        "tags_extracted": {
+          "description": "Fragments that gained tags.",
+          "minimum": 0,
+          "title": "Tags Extracted",
+          "type": "integer"
+        },
+        "tier_ceiling": {
+          "$ref": "#/$defs/WireTierCeiling",
+          "description": "Ceiling the call ran at."
+        },
+        "total": {
+          "description": "Creek fragments visited.",
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "tier_ceiling",
+        "method",
+        "total",
+        "classified",
+        "preserved_manual",
+        "preserved_llm",
+        "privacy_tiers_assigned",
+        "retiered",
+        "praxis_marked",
+        "tags_extracted",
+        "complete"
+      ],
+      "title": "ClassificationResponse",
+      "type": "object"
+    },
+    "JobFailureCode": {
+      "description": "Why a ``failed`` pipeline job failed, when the caller can act on it (#1877).\n\nClosed and deliberately small: a code is published only when it changes\nwhat the caller should do or say. Until 0.41 that meant only a failure the\n*caller* can remedy, including by resubmitting the same request. #2152\nnarrows that rule rather than reversing it: ``inference_unavailable`` is\nnot remediable by the caller, but leaving it codeless made it read as an\nunknown transient fault, and a client told its user a retry would fix\nsomething no retry can. Every other operator-side fault stays\n``failure_code: null``, and every fault's detail stays in the server log.\nEach member is served only to a caller declaring at least the minor it was\npublished at, named below; an earlier caller is served ``null`` for the\nsame failure.\n\nAttributes:\n    REQUEST_KEY_REJECTED: The writer's request-scoped provider key\n        (ADR-0015) was refused by its vendor with ``401``/``403``. The\n        pass stopped at the first refusal, without retrying, and nothing\n        it had not yet started was sent. Retrying with the same key will\n        fail the same way; the writer must replace the key. Since\n        contract 0.26.\n    BUSY: Another writer held the vault content-mutation lock past its\n        bounded wait (#2075). The pass takes that lock before touching any\n        fragment, so a timeout taking it means nothing was written; and\n        both passes are idempotent and resumable, so a resubmit converges\n        either way. The condition is transient \u2014 the same one the\n        synchronous routes answer ``503 temporarily_unavailable`` \u2014 so\n        resubmit the same request, with backoff. Since contract 0.29.\n    INFERENCE_UNAVAILABLE: No inference route could run the pass (#2152):\n        the embedding model cannot load and no pool is live, or the\n        ``llm`` classifier has no reachable provider. Final for this\n        vault until its operator adds a model or a pool, so **do not\n        resubmit**: the same request fails the same way. Content-free;\n        the model name, cache path and loader error stay in the operator\n        log. Since contract 0.41.\n    INTERRUPTED: The pass was cut off by a process restart, a deploy or a\n        Machine stop more often than the vault resumes one (#2203). A job\n        cut off by a restart is re-queued when the vault next starts and\n        continues where it stopped; this code means it was cut off again\n        after its last allowed resume, so the vault gave it up rather than\n        loop. The work it finished is kept, because both passes are\n        resumable: a resubmit continues from there. Resubmit once; if it\n        ends ``interrupted`` again, the pass itself is likely what stops\n        the process, so tell the owner rather than retrying. Since\n        contract 0.56.\n    PRIVACY_REFUSED: A staged upload (#2129) was refused when it ran,\n        for the reason a synchronous upload answers ``privacy_refused``:\n        it would overwrite a fragment above the caller's ceiling. Nothing\n        was written; do not resubmit. Since contract 0.59.\n    DOCUMENT_EXISTS: A staged upload sent with ``if_exists: refuse`` met\n        a different document already held under its ``external_id`` when\n        it ran, as ``409 document_exists`` does synchronously. Nothing was\n        written. Since contract 0.59.\n    UNSUPPORTED_SOURCE: A staged upload was not a format Creek ingests as\n        a document, as ``415 unsupported_source`` says synchronously.\n        Nothing was written; count it skipped. Since contract 0.59.\n    INVALID_REQUEST: A staged upload was refused when it ran for a reason\n        in the request itself, as ``invalid_request`` says synchronously:\n        its ``external_id`` is already bound to a different extension, or\n        the archive it carried could not be read safely. Nothing was\n        written; do not resubmit it unchanged. Since contract 0.59.\n    PURGED: A staged upload's document was erased \u2014 a purge of the\n        document it would have updated, or of the whole vault \u2014 before it\n        ran. Its queued bytes were erased with it and nothing was\n        written. The erasure is the owner's decision: **do not\n        resubmit**, and drop any local copy kept for the retry. Since\n        contract 0.59.",
+      "enum": [
+        "request_key_rejected",
+        "busy",
+        "inference_unavailable",
+        "interrupted",
+        "privacy_refused",
+        "document_exists",
+        "unsupported_source",
+        "invalid_request",
+        "purged"
+      ],
+      "title": "JobFailureCode",
+      "type": "string"
+    },
+    "JobState": {
+      "description": "The closed lifecycle vocabulary for a durable pipeline job.",
+      "enum": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed"
+      ],
+      "title": "JobState",
+      "type": "string"
+    },
+    "JournalAction": {
+      "description": "What an idempotent write actually did \u2014 journal upsert or upload.\n\n``UNCHANGED`` is a success, not an error: re-sending an unmodified entry is\nthe steady state of a continuous sync, and a client must be able to tell it\napart from a write without diffing content itself.\n\nShared by :class:`JournalUpsertResponse` and :class:`UploadResponse` rather\nthan duplicated under a second name. The three words are the same three\n:func:`creek_mcp.tools.upload._action_of` collapses an ingest tally into,\nand the ledger that decides them is one ledger. The name kept its\n``Journal`` prefix through contract 0.8 because it is a **published schema\ncomponent name**: Adepthood has vendored ``$defs/JournalAction`` since 0.2,\nand renaming it would break every consumer's schema validation to buy\nnothing a docstring cannot say.\n\nAttributes:\n    CREATED: A new fragment was written.\n    UPDATED: An existing fragment was updated in place.\n    UNCHANGED: The content hash matched; nothing was written.",
+      "enum": [
+        "created",
+        "updated",
+        "unchanged"
+      ],
+      "title": "JournalAction",
+      "type": "string"
+    },
+    "LinkMethod": {
+      "description": "The linker stages ``POST /v1/links`` serves.\n\nAll three :data:`creek.surface_modes.LINK_METHODS` values are expressible.\n``embeddings`` uses the durable job surface because it is the O(n\u00b2)\npairwise-similarity stage. From contract 0.55 (#2192) ``eddies`` and\n``threads`` do too, paced to a managed vault's CPU budget; a caller\ndeclaring an earlier minor is answered synchronously with ``200``.\n``temporal`` was deleted at contract 0.47 (#2159): it scored\npairs by a hand-weighted label score and wrote nothing, and a body naming\nit is refused ``422 invalid_request`` at every served minor.\n\n**Excluding it does not make every served member cheap, and the schema\nshould not be read as promising that.** ``eddies`` and ``threads`` both\nneed vectors, so both fill the embeddings parquet on a cold cache \u2014 a\nlocal sentence-transformer pass over every uncached fragment, which is\nminutes of work on a large vault and can outrun the request deadline.\nThey are served anyway because the parquet is a *cache*: the work a\ntimed-out first call performs still lands, so a retry converges instead of\nstarting over. Nothing about that reaches a network provider; the model is\nlocal (ADR-0004). Budget for the first call on a cold vault.\n\nAttributes:\n    EDDIES: Topic clusters, materialised under ``03-Eddies/``. Embeds on a\n        cold cache; each page is named by a model (0.47). A durable job\n        handle from 0.55.\n    THREADS: Narrative currents, materialised under ``02-Threads/``. Embeds\n        on a cold cache; joins on embedding similarity only and is refused\n        ``inference_unavailable`` with no vector at all (0.47). A durable\n        job handle from 0.55.\n    EMBEDDINGS: Pairwise similarity links, returned as a durable job handle.",
+      "enum": [
+        "eddies",
+        "threads",
+        "embeddings"
+      ],
+      "title": "LinkMethod",
+      "type": "string"
+    },
+    "LinkResponse": {
+      "additionalProperties": false,
+      "description": "What one linker stage did, in counts alone (#1570).\n\nCounts only, for the same reason :class:`ClassificationResponse` carries\nnone: the stage runs over every fragment in the vault, including material\nfar above the caller's ceiling, and a thread title or an eddy name is the\ncorpus talking.\n\nThere is no ``complete`` twin of the classification field. The linker has\nno per-fragment error accumulator to collapse \u2014 a stage either finishes or\nraises, and a raise is an :class:`ErrorEnvelope` \u2014 so a boolean here would\nbe a constant ``True`` wearing the shape of a fact.\n:attr:`oversized_discarded` is the honest partial-loss signal instead.\n\nAttributes:\n    status: Always ``\"ok\"``. Failure is an :class:`ErrorEnvelope`.\n    tier_ceiling: The ceiling the call ran at.\n    method: The stage that ran, echoed for correlation.\n    fragment_count: Fragments loaded from the vault.\n    link_count: The stage's own count \u2014 similarity edges, eddies\n        detected, or threads detected.\n    largest_cluster_fragments: Members of the biggest cluster emitted; the\n        proof that no single cluster swallowed the corpus (#880).\n    clusters_split: Clusters re-clustered at a tighter parameter for\n        exceeding the configured ceiling.\n    oversized_discarded: Fragments dropped to noise because their cluster\n        stayed oversized after the split budget was spent. **This is data\n        loss** \u2014 those fragments carry no link at all \u2014 and it is published\n        rather than folded away because a caller who cannot see it reads a\n        lossy pass as a clean one (#1372).\n    intimate_skipped: Fragments an off-device embedding route (the pool,\n        or the writer's relayed key) refused by tier and never sent:\n        INTIMATE, or with no recognisable tier. Skipped, not failed; they\n        carry no embedding link. ``0`` on the local route. Since contract\n        0.46, and omitted for a caller declaring an earlier minor (#2154).\n    names_pending: Eddy or thread pages written under a structural\n        placeholder (source and date span) and tagged ``needs-name``,\n        because no model could name them: none reachable, none allowed to\n        see any member by tier, or a failed answer. Membership is written;\n        only the name was refused, and a later pass with a model names\n        them. ``0`` for ``embeddings``. Since contract 0.47, and omitted\n        for a caller declaring an earlier minor (#2159).",
+      "properties": {
+        "clusters_split": {
+          "description": "Clusters re-clustered tighter.",
+          "minimum": 0,
+          "title": "Clusters Split",
+          "type": "integer"
+        },
+        "fragment_count": {
+          "description": "Fragments loaded from the vault.",
+          "minimum": 0,
+          "title": "Fragment Count",
+          "type": "integer"
+        },
+        "intimate_skipped": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fragments withheld from an off-device route by tier (0.46+).",
+          "title": "Intimate Skipped"
+        },
+        "largest_cluster_fragments": {
+          "description": "Biggest cluster's size.",
+          "minimum": 0,
+          "title": "Largest Cluster Fragments",
+          "type": "integer"
+        },
+        "link_count": {
+          "description": "The stage's own count.",
+          "minimum": 0,
+          "title": "Link Count",
+          "type": "integer"
+        },
+        "method": {
+          "$ref": "#/$defs/LinkMethod",
+          "description": "The linker stage that ran."
+        },
+        "names_pending": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Pages no model could name, left on a placeholder (0.47+).",
+          "title": "Names Pending"
+        },
+        "oversized_discarded": {
+          "description": "Fragments dropped to noise.",
+          "minimum": 0,
+          "title": "Oversized Discarded",
+          "type": "integer"
+        },
+        "status": {
+          "const": "ok",
+          "description": "Always ok; failure is an error.",
+          "title": "Status",
+          "type": "string"
+        },
+        "tier_ceiling": {
+          "$ref": "#/$defs/WireTierCeiling",
+          "description": "Ceiling the call ran at."
+        }
+      },
+      "required": [
+        "status",
+        "tier_ceiling",
+        "method",
+        "fragment_count",
+        "link_count",
+        "largest_cluster_fragments",
+        "clusters_split",
+        "oversized_discarded"
+      ],
+      "title": "LinkResponse",
+      "type": "object"
+    },
+    "UploadManifestResponse": {
+      "additionalProperties": false,
+      "description": "A loose Substack ``posts.csv`` recognised as its export manifest (#2123).\n\nThe ``202`` twin of :class:`UploadResponse`. adepthood's folder import\nsends an unzipped export one file at a time; the manifest among them is\nmetadata, not writing, so it is kept to date and title the posts it lists\n\u2014 those uploaded afterwards \u2014 and never written as a fragment. There is\ntherefore no ``fragment_id``, and no ``tier`` for the reason\n:class:`UploadResponse` has none.\n\nAttributes:\n    status: Always ``\"manifest\"``.\n    tier_ceiling: The ceiling the call was served under, echoed.\n    external_id: The consumer-side identity of the upload, unchanged.\n    source_type: Always ``substack``: the export the manifest belongs to.\n    manifest_posts: How many joinable post rows the manifest held.",
+      "properties": {
+        "external_id": {
+          "description": "Consumer-side upload identity.",
+          "title": "External Id",
+          "type": "string"
+        },
+        "manifest_posts": {
+          "description": "Joinable post rows the manifest held.",
+          "minimum": 0,
+          "title": "Manifest Posts",
+          "type": "integer"
+        },
+        "source_type": {
+          "const": "substack",
+          "description": "The export the manifest belongs to.",
+          "title": "Source Type",
+          "type": "string"
+        },
+        "status": {
+          "const": "manifest",
+          "description": "The file was kept as an export manifest, not a fragment.",
+          "title": "Status",
+          "type": "string"
+        },
+        "tier_ceiling": {
+          "$ref": "#/$defs/WireTierCeiling",
+          "description": "Ceiling the call ran at."
+        }
+      },
+      "required": [
+        "status",
+        "tier_ceiling",
+        "external_id",
+        "source_type",
+        "manifest_posts"
+      ],
+      "title": "UploadManifestResponse",
+      "type": "object"
+    },
+    "UploadResponse": {
+      "additionalProperties": false,
+      "description": "The result of an idempotent document upload.\n\n**There is deliberately no ``tier`` field**, and its absence is the whole\nof this model's privacy argument. ``creek classify`` is escalate-only and\n:meth:`creek.vault.writer.VaultWriter.update_fragment` re-derives a\nfragment's tier the same way, so an uploaded ``.md`` whose own frontmatter\ndeclares ``intimate`` is filed at ``intimate`` however modest a tier the\ncaller declared. A ``tier`` field here would have exactly two possible\nvalues and both are wrong: echo the declared tier and the response asserts\nsomething about the file on disk that is false \u2014 the #1491 defect, where a\nresponse claimed a tier the bytes did not carry \u2014 or report the resolved\ntier and the response becomes a tier oracle, spelled in a vocabulary\n(:class:`WireTierCeiling`) that cannot even express the answer. So the\nresponse says only what it can say truthfully: which ceiling the call ran\nat, and which fragments now exist.\n\nAttributes:\n    status: Always ``\"ok\"``. Failure is an :class:`ErrorEnvelope`.\n    tier_ceiling: The ceiling the call was served under \u2014 the caller's own\n        declared value, echoed for correlation and carrying no bit of the\n        vault's state.\n    external_id: The consumer-side identity of the document, unchanged.\n    fragment_id: The vault-side identity now backing it. For the\n        one-fragment-per-file majority this is simply *the* fragment; for a\n        document that splits (a multi-sheet workbook) it is the first of\n        :attr:`affected_fragment_ids` in ledger-key order, which is\n        deterministic across runs.\n    affected_fragment_ids: **Every** fragment this document produced, in\n        that same order. Published rather than left implicit because a\n        right-to-be-forgotten request answered from ``fragment_id`` alone\n        would miss the other sheets of a workbook (#1305).\n    action: Whether the upload created, updated, or changed nothing.\n    source_type: The ingestor the extension dispatched to (``markdown``,\n        ``document``, ``spreadsheet``, \u2026). Derived from the caller's own\n        filename, so it discloses nothing, and worth publishing because\n        \"which reader interpreted my bytes\" is otherwise unknowable.\n    warnings: Content-free operator advisories this ingest produced, absent\n        entirely when there were none \u2014 the same optional-and-omitted shape\n        :class:`JournalUpsertResponse` uses, and for the same reason. This\n        is the surface that most needs it: the collapsed-unit advisory\n        reports actual data loss on the multi-sheet workbook path. Every\n        entry is proven ceiling-safe at the producer (see\n        :attr:`creek.ingest.pipeline.IngestRunResult.ceiling_safe_warnings`).",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/JournalAction",
+          "description": "Created, updated, or unchanged."
+        },
+        "affected_fragment_ids": {
+          "description": "Every fragment this document produced, in ledger order.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Fragment Ids",
+          "type": "array"
+        },
+        "external_id": {
+          "description": "Consumer-side document identity.",
+          "title": "External Id",
+          "type": "string"
+        },
+        "fragment_id": {
+          "description": "Vault-side fragment identity.",
+          "title": "Fragment Id",
+          "type": "string"
+        },
+        "source_type": {
+          "description": "Ingestor the extension dispatched to.",
+          "title": "Source Type",
+          "type": "string"
+        },
+        "status": {
+          "const": "ok",
+          "description": "Always ok; failure is an error.",
+          "title": "Status",
+          "type": "string"
+        },
+        "tier_ceiling": {
+          "$ref": "#/$defs/WireTierCeiling",
+          "description": "Ceiling the call ran at."
+        },
+        "warnings": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Content-free operator advisories this upload produced; absent when none.",
+          "title": "Warnings"
+        }
+      },
+      "required": [
+        "status",
+        "tier_ceiling",
+        "external_id",
+        "fragment_id",
+        "affected_fragment_ids",
+        "action",
+        "source_type"
+      ],
+      "title": "UploadResponse",
+      "type": "object"
+    },
+    "VoiceProfilesResponse": {
+      "additionalProperties": false,
+      "description": "What one voice pass did, in counts alone (#2153).\n\nThe pass writes the per-register profiles under ``07-Voice/`` and copies\neach register's ranked exemplars, verbatim, under\n``07-Voice/Register-Samples/``, deleting the copies whose fragment left\nthe corpus. A copy's filename is a fragment id and its body is the\nfragment, so this body carries neither: no path, no register name, no\nsample text.\n\nAttributes:\n    status: Always ``\"ok\"``. Failure is a failed job.\n    tier_ceiling: The ceiling the pass ran at, which was also the corpus\n        ceiling of both halves.\n    profiles: Profiles written, one per register with exemplars.\n    samples_written: Exemplar copies written this pass.\n    samples_removed: Stale copies deleted this pass: their fragment was\n        deleted, rose above the ceiling, or no longer ranks.",
+      "properties": {
+        "profiles": {
+          "description": "Voice profiles written.",
+          "minimum": 0,
+          "title": "Profiles",
+          "type": "integer"
+        },
+        "samples_removed": {
+          "description": "Stale sample copies deleted.",
+          "minimum": 0,
+          "title": "Samples Removed",
+          "type": "integer"
+        },
+        "samples_written": {
+          "description": "Register sample copies written.",
+          "minimum": 0,
+          "title": "Samples Written",
+          "type": "integer"
+        },
+        "status": {
+          "const": "ok",
+          "description": "Always ok; failure is a failed job.",
+          "title": "Status",
+          "type": "string"
+        },
+        "tier_ceiling": {
+          "$ref": "#/$defs/WireTierCeiling",
+          "description": "Ceiling the pass ran at."
+        }
+      },
+      "required": [
+        "status",
+        "tier_ceiling",
+        "profiles",
+        "samples_written",
+        "samples_removed"
+      ],
+      "title": "VoiceProfilesResponse",
+      "type": "object"
+    },
+    "WireTierCeiling": {
+      "description": "The only two tier ceilings expressible on ``/v1``.\n\n``/v1`` is remote by construction, and\n:func:`creek_mcp.policy.admitted_ceiling` refuses any remote call declaring\na ceiling outside :data:`creek_mcp.policy.REMOTE_ADMITTED_CEILINGS` *before\ndispatch*. Since #1073 that decision is transport-neutral, so every adapter\nis meant to reach it the same way; the MCP surface does so today through\n:meth:`creek_mcp.server._BoundedFastMCP.call_tool`, and #1074 mounts the\n``/v1`` handlers that will. This enum mirrors that frozenset, so\n``intimate`` and ``all`` are not merely refused at runtime \u2014 they cannot be\nconstructed at all, which is the half of the guarantee that does not depend\non a handler remembering to ask.\n\nThe same two values double as the wire's *tier* vocabulary (see\n:class:`JournalUpsertRequest`, :class:`JournalUpsertResponse` and\n:class:`ReflectionResponse`). The two vocabularies coincide by\nconstruction: the set of tiers a remote caller may name is exactly the set\nof ceilings a remote caller may declare, because a tier above the remote\ncap is one no remote request can reach in either direction.\n\nAttributes:\n    OPEN: Openly publishable content only (ontology \u00a713.2).\n    PERSONAL: Adds personal \u2014 and, per #961, ``unclassified`` \u2014 content.",
+      "enum": [
+        "open",
+        "personal"
+      ],
+      "title": "WireTierCeiling",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The counts-only public projection of one consumer-bound pipeline job.",
+  "properties": {
+    "failure_code": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobFailureCode"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Why a failed job failed, when the code changes what the caller should do: request_key_rejected since contract 0.26 (replace the key), busy since 0.29 (resubmit), inference_unavailable since 0.41 (final until the vault's operator adds a model or pool; do not resubmit), interrupted since 0.56, and for a staged upload privacy_refused, document_exists, unsupported_source and invalid_request since 0.59; null otherwise. Since contract 0.26."
+    },
+    "job_id": {
+      "description": "Opaque server-generated job identifier.",
+      "format": "uuid",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ClassificationResponse"
+        },
+        {
+          "$ref": "#/$defs/LinkResponse"
+        },
+        {
+          "$ref": "#/$defs/VoiceProfilesResponse"
+        },
+        {
+          "$ref": "#/$defs/UploadResponse"
+        },
+        {
+          "$ref": "#/$defs/UploadManifestResponse"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Counts-only result, present only after successful completion. A voice-profiles job (0.45+) carries VoiceProfilesResponse; a staged upload (0.59+) carries UploadResponse or UploadManifestResponse.",
+      "title": "Result"
+    },
+    "state": {
+      "$ref": "#/$defs/JobState",
+      "description": "Current lifecycle state."
+    },
+    "status": {
+      "const": "ok",
+      "description": "The status lookup succeeded.",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "job_id",
+    "state"
+  ],
+  "title": "JobStatusResponse",
+  "type": "object"
+}

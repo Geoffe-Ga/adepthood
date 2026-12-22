@@ -57,7 +57,6 @@ from uuid import UUID
 
 from domain.constants import TOTAL_STAGES
 from domain.creek_vault import (
-    INFERENCE_SOURCE_PATTERN,
     CreekCapability,
     CreekVaultCareEscalationError,
     CreekVaultPayloadError,
@@ -94,6 +93,7 @@ from domain.creek_vault import (
     wire_ceiling_for,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX
+from domain.vault_inference_route import INFERENCE_SOURCE_PATTERN
 from domain.vault_model_only import CreekVaultClassifierRefusedError
 from domain.vault_related import VaultRelatedThread, VaultReplyVoice, VaultThreadStatus
 
@@ -1318,6 +1318,15 @@ def _admissible_pipeline_body(
     return _ceiling_admissible(payload["tier_ceiling"], accepted)
 
 
+def _split_route(raw: object) -> bool | None:
+    """Read Creek 0.61's ``split_route``: a published boolean, else ``None``.
+
+    ``None`` is "not said", never ``False``: an older vault and a job recorded
+    before 0.61 both omit it, and a wrong-typed value cannot be read as either.
+    """
+    return raw if isinstance(raw, bool) else None
+
+
 def _parse_classification_pass(
     payload: Mapping[str, object],
     accepted: VaultTierCeiling,
@@ -1328,6 +1337,9 @@ def _parse_classification_pass(
     ``bool`` specifically: it is the field that says whether the pass finished,
     so a vault answering ``"false"`` or ``0`` must not read as a clean run, and
     truthiness is exactly the reading that would let it.
+
+    The two route fields are optional and say nothing about whether the pass
+    finished, so one that cannot be read is dropped and the counts still land.
 
     Raises:
         CreekVaultClassifierRefusedError: When an otherwise admissible body
@@ -1354,6 +1366,8 @@ def _parse_classification_pass(
         praxis_marked=counts["praxis_marked"],
         tags_extracted=counts["tags_extracted"],
         complete=complete,
+        inference_source=_inference_source(payload.get("inference_source")),
+        split_route=_split_route(payload.get("split_route")),
     )
 
 
