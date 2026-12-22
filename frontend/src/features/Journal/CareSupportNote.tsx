@@ -6,8 +6,12 @@
  * trust) and clinical care rather than left alone with AI-generated text.
  *
  * Deliberately NOT a chatbot: there is no avatar, no sender, no reply, no Send.
- * It is a warm, non-shaming card — a short header-role title, the message as
- * body text, and the ordered resources, crisis lines first (#2862).
+ * It is a warm, non-shaming card — a short header-role title, the first crisis
+ * line, the message as body text, then the rest of the resources in server order
+ * (#2862). The first crisis line leads the message so that it is in view without
+ * scrolling on a phone at 200% text, where the message alone fills the card
+ * (#3480). The copy stays true in that order: the people "below" the message are
+ * the remaining resources.
  *
  * The X in the corner removes the whole card, but never the way back to help:
  * one "Support options" line stays in its place and restores the card in a tap,
@@ -76,7 +80,8 @@ function ReopenLine({
 }
 
 /**
- * The card: title, message, the resources in server order, then the X. The X
+ * The card: title, the first resource, the message, the other resources in
+ * server order, then the X. The X
  * is last in the tree so a screen reader meets the help before the way to hide
  * it; it is drawn in the top-right corner by absolute placement.
  */
@@ -93,6 +98,7 @@ function CareCard({
   headingRef: React.Ref<Text>;
   flush: boolean;
 }): React.JSX.Element {
+  const [first, ...rest] = care.resources;
   return (
     // tabIndex -1: the web can focus the card on reopen without it becoming a tab stop.
     <View
@@ -104,8 +110,9 @@ function CareCard({
       <Text ref={headingRef} style={reflectionCardStyles.heading} accessibilityRole="header">
         {care.title}
       </Text>
-      <Text style={reflectionCardStyles.careBody}>{care.message}</Text>
-      {care.resources.map((resource) => (
+      {first === undefined ? null : <CareResourceCard resource={first} compact />}
+      <Text style={[reflectionCardStyles.careBody, styles.message]}>{care.message}</Text>
+      {rest.map((resource) => (
         <CareResourceCard key={resource.kind} resource={resource} compact />
       ))}
       <ReflectionDismiss
@@ -159,6 +166,9 @@ function CareSupportNote({ care, flush = false }: CareSupportNoteProps): React.J
 }
 
 const styles = StyleSheet.create({
+  message: {
+    marginTop: SPACING.sm,
+  },
   reopenLine: {
     marginHorizontal: SPACING.lg,
   },

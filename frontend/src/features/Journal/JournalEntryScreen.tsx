@@ -5142,17 +5142,25 @@ function EntryWritingCanvas({
  * the acute-distress support surface first, then the warmer foundation reflection,
  * so a distress signal always reads before the gentler nudge. Both are siblings of
  * the page — never nested in the margin column — and hide on a healthy pass.
+ *
+ * They scroll within a share of the screen: at 200% text on a phone the support
+ * card is taller than the screen, which cannot scroll, so its last resources
+ * were cut off with no way to reach them (#3480).
  */
 function EntryCareSurfaces({ ctl }: { ctl: Controller }): React.JSX.Element {
   return (
-    <>
+    <ScrollView
+      style={styles.careSurfaces}
+      keyboardShouldPersistTaps="handled"
+      testID="journal-care-surfaces"
+    >
       <CareSupportNote care={ctl.resonance.care} />
       {/* Names a thinning habit foundation, so a declined habits ring quiets it
           here as well as on the server (#3073). */}
       <DepthGate ring="habits">
         <ContractionReflectionNote contraction={ctl.resonance.contraction} />
       </DepthGate>
-    </>
+    </ScrollView>
   );
 }
 

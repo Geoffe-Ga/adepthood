@@ -1256,6 +1256,27 @@ describe("a vault care escalation answers the ask with the server's reviewed car
     expect(mockEssay).toHaveBeenCalledTimes(1);
   });
 
+  it('seats the care flush in the letter card, which already supplies the gutter (#3480)', async () => {
+    mockEssay.mockImplementation(escalated);
+    const { findByTestId } = render(modal());
+    await askForTheLetter(findByTestId);
+
+    const card = await findByTestId('care-support-card');
+    const { margin, marginHorizontal } = StyleSheet.flatten(card.props.style);
+    expect({ margin, marginHorizontal }).toEqual({ margin: 0, marginHorizontal: 0 });
+  });
+
+  it('gives the quoted passage’s room to the care, and to nothing else (#3480)', async () => {
+    mockEssay.mockImplementation(escalated);
+    const { findByTestId, getByTestId, queryByTestId } = render(modal());
+    expect(getByTestId('essay-quote')).toBeTruthy();
+    await askForTheLetter(findByTestId);
+
+    await findByTestId('care-support-card');
+    expect(queryByTestId('essay-quote')).toBeNull();
+    expect(getByTestId('essay-close')).toBeTruthy();
+  });
+
   it('keeps showing the care on a reopen, without asking again', async () => {
     mockEssay.mockImplementation(escalated);
     const { findByTestId, getByTestId, rerender } = render(modal());

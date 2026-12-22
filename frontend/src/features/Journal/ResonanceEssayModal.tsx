@@ -16,7 +16,9 @@
  * A vault-bound writer's ask can be answered by the vault's care guard instead
  * of a letter (#3380). The server then sends its own reviewed care surface, and
  * the card shows exactly that -- the same ``CareSupportNote`` a resonance pass
- * shows -- rather than a blank-letter error and a nudge to ask again.
+ * shows -- rather than a blank-letter error and a nudge to ask again. The quoted
+ * passage steps aside for it: on a phone at 200% text the quote alone pushed the
+ * crisis line below the fold (#3480), and it still stands on the page beneath.
  *
  * The ask carries the payer route its price was disclosed for (#3385). When
  * another device has connected or disconnected a vault since, the server
@@ -670,9 +672,11 @@ function ResonanceEssayModal({
       cardStyle={styles.essayCard}
     >
       <EssayHeader note={note} onClose={onClose} />
-      <Text style={styles.quote} testID="essay-quote">
-        “{note?.anchor_text}”
-      </Text>
+      {shown.care === undefined ? (
+        <Text style={styles.quote} testID="essay-quote">
+          “{note?.anchor_text}”
+        </Text>
+      ) : null}
       <ScrollView contentContainerStyle={styles.bodyScroll}>
         {shown.offer ? (
           <EssayOffer
