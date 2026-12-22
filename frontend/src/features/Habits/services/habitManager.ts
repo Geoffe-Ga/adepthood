@@ -822,10 +822,16 @@ const releaseHabits = async (releases: readonly Habit[]): Promise<Habit[]> => {
 };
 
 /** Per-row tolerance, matching the create loop: one bad row does not stop the pass. */
-const pushHabitUpdates = async (updates: readonly Habit[], tz: string): Promise<void> => {
+const pushHabitUpdates = async (
+  { updates, offeredAgain }: HabitMergeOps,
+  tz: string,
+): Promise<void> => {
   for (const habit of updates) {
     try {
-      await habitsApi.update(habit.id, toApiPayload(habit, tz));
+      await habitsApi.update(habit.id, {
+        ...toApiPayload(habit, tz),
+        ...(offeredAgain.has(habit.id) ? { offer_again: true } : {}),
+      });
     } catch {
       reportDiagnostic('habit_update_failed');
     }
@@ -857,7 +863,7 @@ const asMergePlan = (
  */
 const commitHabitMerge = async (ops: HabitMergeOps, tz: string): Promise<Habit[]> => {
   const stillHere = await releaseHabits(ops.releases);
-  await pushHabitUpdates(ops.updates, tz);
+  await pushHabitUpdates(ops, tz);
   await syncOnboardingHabits(ops.creates, tz);
   return stillHere;
 };
@@ -1567,6 +1573,9 @@ const postPendingCheckIn = async (
  *
  * The record is built field by field rather than spread from the entry, so
  * nothing the queue might one day carry leaks into the quarantine unnamed.
+ *
+ * An entry whose loss an earlier version of the app already recorded is not
+ * recorded again (#3207): one lost tap is reported once.
  */
 const quarantineCheckIn = async (
   checkIn: PendingCheckIn,
@@ -1576,6 +1585,7 @@ const quarantineCheckIn = async (
 ): Promise<void> => {
   if (!scope.current()) return;
   reportDiagnostic(reason === 'gave_up' ? 'checkin_gave_up' : 'checkin_rejected', { status });
+  if (checkIn.loss_recorded) return;
   const quarantined: DroppedCheckIn = {
     goal_id: checkIn.goal_id,
     did_complete: checkIn.did_complete,

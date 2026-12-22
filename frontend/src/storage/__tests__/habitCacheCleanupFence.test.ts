@@ -155,6 +155,21 @@ describe('habit cache writes are fenced by account cleanup (#3372)', () => {
     expect(await readCacheAs(USER_A)).toBeNull();
   });
 
+  test('a write issued while the cleanup is still open is dropped, not committed (#3413)', async () => {
+    setActiveUser(USER_A);
+    await saveHabits([habitNamed(1, 'A before logout')]);
+
+    // The clear has already gone through, but the account is still being wiped:
+    // this write is captured at the cleanup's own generation, so only the
+    // transition itself can refuse it.
+    await startCleanup(USER_A);
+    await saveHabits([habitNamed(1, 'A mid-wipe')]);
+    setActiveUser(USER_B);
+
+    expect(await readCacheAs(USER_A)).toBeNull();
+    expect(await readCacheAs(USER_B)).toBeNull();
+  });
+
   test('repeated cleanup over a held write still ends with no rows', async () => {
     setActiveUser(USER_A);
     const held = holdNextHabitWrite();

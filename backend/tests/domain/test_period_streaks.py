@@ -178,6 +178,34 @@ def test_duplicate_low_tiers_pick_the_most_forgiving_floor() -> None:
     assert ctx.threshold == 6
 
 
+@pytest.mark.parametrize("order", [1, -1], ids=["loaded first", "loaded last"])
+def test_duplicate_daily_low_tiers_rank_by_the_raw_target(order: int) -> None:
+    """A day is held to ``target``, so frequency must not pick the row (#3690).
+
+    ``4 x 2`` beats ``6 x 1`` as a period amount, yet a day compares the raw
+    target, where 6 is the more forgiving limit.
+    """
+    goals = _goals(_case("daily subtractive keeps"))
+    low, rest = goals[0], goals[1:]
+    looser = low.model_copy(update={"id": 8, "target": 6, "frequency": 1})
+    stricter = low.model_copy(update={"id": 9, "target": 4, "frequency": 2})
+    ctx = subtractive_context_for_goals([*[looser, stricter][::order], *rest], date(2026, 1, 1))
+    assert ctx is not None
+    assert ctx.threshold == 6
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["loaded first", "loaded last"])
+def test_duplicate_weekly_low_tiers_rank_by_target_times_frequency(order: int) -> None:
+    """A week is held to ``target * frequency``, so that product picks the row (#3690)."""
+    goals = _goals(_case("weekly subtractive: abstention weeks count"))
+    low, rest = goals[0], goals[1:]
+    stricter = low.model_copy(update={"id": 8, "target": 6, "frequency": 1})
+    looser = low.model_copy(update={"id": 9, "target": 4, "frequency": 2})
+    cadence = period_cadence_for_goals([*[stricter, looser][::order], *rest], date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.period_target == 8
+
+
 def test_daily_subtractive_threshold_is_the_low_grit_limit() -> None:
     """A daily abstention run survives any day kept within the Low Grit limit."""
     case = _case("daily subtractive keeps")

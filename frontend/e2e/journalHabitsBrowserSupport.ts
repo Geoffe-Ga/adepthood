@@ -366,10 +366,19 @@ export async function openJournal(page: Page): Promise<void> {
   await expect(page.getByTestId('journal-habits-tile')).toBeVisible();
 }
 
+/**
+ * Open the reorder modal from a habit's settings, reached in edit mode. The
+ * tile pressed is the first unlocked one: a locked tile only offers to unlock,
+ * and habits waiting for a pass can stand ahead of the one being lived (#3768).
+ */
 export async function openReorder(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Open Habits menu' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByTestId('habit-tile').first().click();
+  await page
+    .getByTestId('habit-tile')
+    .filter({ hasNot: page.getByTestId('unlock-label') })
+    .first()
+    .click();
   await page.getByTestId('habit-settings-reorder').click();
   await expect(page.getByTestId('reorder-modal-card')).toBeVisible();
 }
