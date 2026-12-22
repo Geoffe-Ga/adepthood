@@ -22,6 +22,10 @@ class StageProgress(SQLModel, table=True):
             "highest_drip_day >= 0",
             name="ck_stageprogress_highest_drip_day_non_negative",
         ),
+        CheckConstraint(
+            "course_held_through >= 1",
+            name="ck_stageprogress_course_held_through_positive",
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -77,13 +81,20 @@ class StageProgress(SQLModel, table=True):
     # Monotone — bumped on advance, never cleared by begin-again — so a Return
     # stays eligible from any current stage once Blue was ever passed.
     highest_stage_reached: int = Field(default=1, ge=1)
-    # How far the Course had dripped inside ``highest_stage_reached`` when the
-    # record last left it (issue #3744). The Course holds every stage below the
-    # mark fully open and the mark itself open to at least this day, through
+    # The highest stage the Course had open when a reset last held it (issue
+    # #3753). It can sit above ``highest_stage_reached``: the calendar opens
+    # stages the person never entered, and a reset must not shut them. Kept
+    # apart because that field also decides Return eligibility and the
+    # contraction invitation, which only entered stages may feed. The Course
+    # reads the further of the two, ``domain.stage_authority.course_mark``.
+    course_held_through: int = Field(default=1, ge=1)
+    # How far the Course had dripped inside its mark's own stage when a reset
+    # last held it (issue #3744). The Course holds every stage below the mark
+    # fully open and the mark itself open to at least this day, through
     # begin-again, a rescaffold and a first-cycle re-pick, so a reset never
-    # takes back a chapter the person already had. 0 while the record still
-    # stands on the mark (the live drip answers) and whenever the mark rises
-    # onto a new stage. Written by ``domain.course.hold_course_high_water``.
+    # takes back a chapter the person already had. 0 while nothing is held (the
+    # live drip answers) and whenever the record rises past the mark onto a new
+    # stage. Written by ``domain.course.hold_course_high_water``.
     highest_drip_day: int = Field(default=0, ge=0)
     user_id: int = Field(foreign_key="user.id", unique=True, ondelete="CASCADE")
     user: "User" = Relationship(back_populates="stage_progress")
