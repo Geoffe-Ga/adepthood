@@ -62,8 +62,12 @@ def test_every_shipped_manifest_is_watched(manifest: str, ecosystem: str) -> Non
 
 
 def test_every_dockerfile_is_listed_here() -> None:
-    """A new top-level Dockerfile must join the table above, not go unwatched."""
-    found = {path.relative_to(REPO_ROOT).as_posix() for path in REPO_ROOT.glob("*/Dockerfile")}
+    """A new Dockerfile must join the table above, not go unwatched."""
+    found = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for depth in ("", "*/", "*/*/")
+        for path in REPO_ROOT.glob(f"{depth}Dockerfile")
+    }
     listed = {name for name, ecosystem in _WATCHED_FILES.items() if ecosystem == "docker"}
     assert found == listed
 
