@@ -12,6 +12,7 @@ import { captureNetInfoListener, type NetInfoHandle } from './netInfoTestKit';
 
 import type { JournalClassification, JournalMessage } from '@/api';
 import { NetworkStatusProvider } from '@/context/NetworkStatusContext';
+import { settle } from '@/testing/asyncSettle';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<
@@ -1352,7 +1353,13 @@ describe('reconnect reload of an unloaded entry (#2935)', () => {
         .mockResolvedValueOnce(entry({ classification: 'public' }));
       const server = serverDouble();
       server.state.commitAtSend = options.commitAtSend ?? false;
-      const screen = await openFailed();
+      // The rejection is immediate, so it needs settling, not polling: a polled
+      // wait advances the fake clock before the writer has done anything (#3571).
+      const openedAt = Date.now();
+      const screen = renderScreen({ entryId: 7 });
+      await settle();
+      expect(screen.getByTestId('journal-load-error')).toBeTruthy();
+      expect(Date.now()).toBe(openedAt);
       await typeBody(screen, TYPED);
       await reconnect();
       await waitFor(() => expect(server.tierWrites).toHaveLength(1));

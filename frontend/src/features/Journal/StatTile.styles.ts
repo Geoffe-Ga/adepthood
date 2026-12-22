@@ -22,6 +22,12 @@ export const SKELETON_HEIGHT = 20;
  * and lines break only at spaces.
  */
 export const STAT_TILE_MIN_COLUMN = 140;
+/**
+ * A tile's starting share of the row (#3144): over a third, so a third tile
+ * always wraps and up to four read as two rows of two, and under half, so the
+ * gap still fits between a pair. A tile alone on its line grows to fill it.
+ */
+export const STAT_TILE_BASIS = '40%';
 
 const styles = StyleSheet.create({
   row: {
@@ -34,8 +40,8 @@ const styles = StyleSheet.create({
     // Equal shares while two fit (so the wide layout is unchanged), a full row each when not.
     flexGrow: 1,
     flexShrink: 1,
-    flexBasis: STAT_TILE_MIN_COLUMN,
-    minWidth: 0,
+    flexBasis: STAT_TILE_BASIS,
+    minWidth: STAT_TILE_MIN_COLUMN,
     minHeight: touchTarget.minimum,
     padding: SPACING.md,
     borderRadius: BORDER_RADIUS.md,

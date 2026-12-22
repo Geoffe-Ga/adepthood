@@ -3711,6 +3711,30 @@
     "coveredBy": "frontend/e2e/journal-stat-tiles-wrap.browser.e2e.test.ts"
   },
   {
+    "id": "journal.readings-and-target-tiles",
+    "description": "A writer sees, beside the habits and practices tiles on the Journal home and in Prompts, how many of the current stage's readings they have read ('1/12 read', from GET /stages/program-calendar and GET /course/stages/{stage_number}/progress) and how today's writing compares with the clear tier of the habit linked to the writing timer ('12 of 20 min today'), which stays absent until a habit is linked (#3144). Uncovered by a browser spec, which is drafted in the linked issue. Pinned meanwhile by Jest beside the tiles: both counts, the return refresh, and that a linked habit's row is needed before the target shows. The locked-stage and failed-read variants, weekly goals, the account's own day and the account switch are pinned there too.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/StatTileRow.tsx",
+      "client": ["stages", "course", "uiFlags", "habits"],
+      "routes": [
+        "GET /stages/program-calendar",
+        "GET /course/stages/{stage_number}/progress",
+        "GET /ui-flags",
+        "GET /habits/"
+      ],
+      "tables": [
+        "stageprogress",
+        "stagecontent",
+        "contentcompletion",
+        "useruiflags",
+        "habit",
+        "goalcompletion"
+      ]
+    },
+    "status": "uncovered",
+    "issue": 4081
+  },
+  {
     "id": "journal.write-from-a-past-prompt",
     "description": "A writer scrolls below current Prompts to answered and unanswered past weekly questions. A week-24 account with only one answer sees skipped questions, loads a second page and writes a new plain entry from an unanswered prompt without changing weekly response history. Only weeks that have passed in a recorded calendar supply unanswered cards. After a real API begin-again resets the calendar, a fresh browser read still shows all 36 questions from the recorded prior cycle and its single original answer, across both pages. The early-review explanation remains visible above the history.",
     "crosses": {
