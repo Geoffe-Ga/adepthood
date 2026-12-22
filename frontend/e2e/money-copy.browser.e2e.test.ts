@@ -432,7 +432,7 @@ for (const width of WIDTHS) {
 }
 
 for (const width of WIDTHS) {
-  test(`controlled production app-provider keyless reading and letter open Settings without an ask at ${width}`, async ({
+  test(`controlled production app-provider keyless reading and letter open Settings without a chargeable ask at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -456,14 +456,18 @@ for (const width of WIDTHS) {
         json: { ...usage, resonance_demo_available: false },
       });
     });
+    // The press may ask the server for its free answers (#3427), and only that.
     let asks = 0;
     page.on('request', (request) => {
+      const url = new URL(request.url());
       if (
         request.method() === 'POST' &&
-        /\/resonance$|\/essay$/u.test(new URL(request.url()).pathname)
+        /\/resonance$|\/essay$/u.test(url.pathname) &&
+        url.searchParams.get('free_only') !== 'true'
       )
         asks += 1;
     });
+    const readingAsks = recordResonanceAsks(page, id);
     await openPage(page, id);
     await page.getByRole('button', { name: 'Get resonance' }).click();
     const refill = page.getByTestId('resonance-explainer');
@@ -475,6 +479,9 @@ for (const width of WIDTHS) {
     await reachable(addKey);
     await capture(page, `app-keyless-reading-${width}-200-percent`);
     expect(asks).toBe(0);
+    // The lane's armed demo seam could answer this page, so its real server
+    // refuses the free ask as unconfirmed; production answers llm_key_required.
+    await expectOneFreeExitsAsk(readingAsks, 409);
     await addKey.focus();
     await expect(addKey).toBeFocused();
     await addKey.press('Enter');
