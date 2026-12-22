@@ -220,3 +220,28 @@ updates:
           - "patch"
           - "minor"
     open-pull-requests-limit: 15
+
+  # Base images. No lockfile names them, so nothing else here watches them: the
+  # web image sat on nginx 1.27 for twenty months after its last patch release.
+  # The tags float within their line, so rebuilds take patch releases without a
+  # PR; what arrives here is a move to a new line.
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 15
+    ignore:
+      # The interpreter and the Node toolchain move with CI, not on their own:
+      # backend-ci.yml tests the image's Python 3.12, and frontend/.nvmrc pins
+      # the Node major the build stage uses.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "node"
+        update-types:
+          - "version-update:semver-major"
