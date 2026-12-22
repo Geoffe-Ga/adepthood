@@ -134,15 +134,18 @@ async def _start_stage(
 ) -> RunNowRefusal | StageNowState:
     """Queue ``stage`` for a vault that can take a pass, or say why not.
 
-    Only classification may spend ``relay_key``: it is admitted with the key
-    inside this request and relayed without being retained (#3815). A linker
-    never carries one, until Creek advertises keyed links
-    (Geoffe-Ga/Creek-Vault#2154).
+    Only classification and the voice pass may spend ``relay_key``: each is
+    admitted with the key inside this request and relayed without being retained
+    (#3815; voice by ADR 0009's amendment of 2026-12-22). A linker never carries
+    one, until Creek advertises keyed links (Geoffe-Ga/Creek-Vault#2154).
     """
     if await _stage_going(session, user_id, stage):
         return StageNowState.ALREADY_RUNNING
     if await pipeline_pass_in_flight(session, user_id):
         return RunNowRefusal.ALREADY_RUNNING
+    if stage is VaultPipelineStage.VOICE:
+        with forwarding_provider_key(relay_key, retain=False):
+            return await _start_linker(session, client, user_id, stage)
     if stage is not VaultPipelineStage.CLASSIFY:
         return await _start_linker(session, client, user_id, stage)
     with forwarding_provider_key(relay_key, retain=False):
@@ -163,8 +166,9 @@ async def run_vault_stage_now(
 
     A :class:`StageNowState` means the stage is going -- queued by this press
     or already. ``relay_key`` is the owner's key, when they agreed to it for
-    this press (#3815): a classification is admitted with it here, and only
-    its job id outlives the request. No key rides into the background.
+    this press (#3815): a classification or a voice pass is admitted with it
+    here, and only its job id outlives the request. No key rides into the
+    background.
     """
     async with hold_account(session, user_id):
         await ensure_account_live(session, user_id)

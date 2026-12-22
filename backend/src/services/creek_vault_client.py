@@ -1657,10 +1657,11 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         ``read`` phase to the standing whole-request one rather than racing
         Creek's lock wait, and a stage's longer budget is kept.
 
-        ``forwards_provider_key`` is the classification pass's alone: it is the
-        one pipeline route that calls a model, so the only one that may carry a
-        writer's key (#3437). ``contract_minor`` departs from the pin only for
-        the scoped classification (#3859), whose body field 0.40 published.
+        ``forwards_provider_key`` is the classification and voice passes' alone:
+        they are the pipeline routes that spend a writer's key (#3437; the voice
+        pass from Creek 0.50, ADR 0009 amendment 2026-12-22). ``contract_minor``
+        departs from the pin for the scoped classification (#3859), whose body
+        field 0.40 published, and for the voice pass, declared at 0.50.
         """
         try:
             return await self._authorized_request(
@@ -1828,11 +1829,20 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         return self._last_handshake.serves_minor(LINK_JOBS_SINCE_MINOR)
 
     async def voice_corpus(self) -> VaultPipelineJob:
-        """Ask for one voice pass, declared at 0.50 with no body and no writer key (#3816)."""
+        """Ask for one voice pass, declared at 0.50 with no body (#3816).
+
+        It may carry the writer's own key, as the classification pass does (ADR
+        0009, amendment 2026-12-22): Creek honours a relayed key on this route
+        from 0.50, the minor declared here.
+        """
 
         async def post() -> httpx.Response:
             return await self._post_pipeline(
-                VOICE_PROFILES_PATH, None, None, contract_minor=VOICE_PROFILES_SINCE_MINOR
+                VOICE_PROFILES_PATH,
+                None,
+                None,
+                forwards_provider_key=True,
+                contract_minor=VOICE_PROFILES_SINCE_MINOR,
             )
 
         with _CountingOutcome(CreekCapability.PIPELINE):

@@ -59,6 +59,7 @@ LINKS: Final = 7
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 _BUNDLE = _FIXTURES / "creek_v1"
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
+_PROVIDER_KEY_HEADER: Final = "X-Creek-Provider-Key"
 _NO_MINOR: Final = (0, 0)
 #: Creek's gates, as literals: clustering stages answered as jobs (0.55), and
 #: the ``interrupted`` code served only to a read declaring 0.56.
@@ -137,6 +138,8 @@ class TickVault:
             example("capabilities", "success") if capabilities is None else capabilities
         )
         self.declared: list[tuple[str, str | None]] = []
+        #: The writer key each request carried, by path; ``None`` for a keyless send.
+        self.keys: list[tuple[str, str | None]] = []
         self.script = {job: list(states) for job, states in (script or {}).items()}
         self.refuse_classifications = refuse_classifications
         self.failure_code = failure_code
@@ -152,6 +155,7 @@ class TickVault:
         self.paths.append(path)
         self.bodies.append(body)
         self.declared.append((path, request.headers.get(_CONTRACT_HEADER)))
+        self.keys.append((path, request.headers.get(_PROVIDER_KEY_HEADER)))
         if path == CAPABILITIES_PATH:
             return httpx.Response(_OK, json=self.capabilities)
         if path == CLASSIFICATIONS_PATH:
@@ -213,6 +217,10 @@ class TickVault:
         if job_id == VOICE_JOB:
             return voice_result()
         return _link_body(_JOB_METHODS[job_id])
+
+    def keys_sent_to(self, path: str) -> list[str | None]:
+        """The writer key each request to ``path`` carried, in order."""
+        return [key for sent, key in self.keys if sent == path]
 
     def count(self, path: str) -> int:
         """How many requests reached ``path``."""

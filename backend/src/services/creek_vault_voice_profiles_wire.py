@@ -11,9 +11,14 @@ samples by keyword (Creek-Vault#2161 removed that), so a vault that does not
 offer the model-judged pass (:func:`domain.vault_voice_profiles.voice_profiles_offered`)
 is refused here and sent nothing.
 
-**No writer key.** The retained-key rule covers classification alone (ADR
-0009), so the pass departs without one: the vault judges it on its own routes
-or fails the job ``inference_unavailable``.
+**The writer's own key, as classification spends it.** Creek honours a
+relayed key on this route from 0.50 (``VOICE_REQUEST_KEY_SINCE_MINOR``), and ADR
+0009's amendment of 2026-12-22 lets the voice pass relay it exactly as the
+classification pass does: the request's own key, or the account's stored copy
+on a background submit, and only to a vault advertising that vendor. Without
+one the vault judges the pass on its own routes or fails the job
+``inference_unavailable``, and the dashboard asks the owner for a key; nothing
+stands in for the model.
 
 **Nothing here logs, and nothing a vault sent reaches an exception.**
 """

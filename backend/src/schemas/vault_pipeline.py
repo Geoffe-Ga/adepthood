@@ -236,6 +236,13 @@ class VaultPipelineResponse(BaseModel):
     #: reads the outage it always did); a dashboard that knows this field says
     #: the vault is waking up and reads again on its own.
     vault_waking: bool
+    #: Whether the vault, as heard on this read, offers Creek's model-judged
+    #: voice pass: ``voice-profiles`` advertised *and* contract 0.50 listed
+    #: (#3816). ``false`` for a vault that does not -- or no longer does -- and
+    #: for an account with no vault, so the dashboard shows no Voice line even
+    #: where an earlier pass was recorded. ``null`` when the vault could not be
+    #: heard: an outage says nothing about what it offers.
+    voice_offered: bool | None
 
 
 class VaultPipelineRunState(enum.StrEnum):

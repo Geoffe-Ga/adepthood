@@ -8,10 +8,16 @@ import {
   PRAXIS_STAGE,
   type PassSummary,
 } from '../vaultDashboardCopy';
-import { isLadderStage, passSummary, passTableRows, praxisPass } from '../vaultDashboardModel';
+import {
+  isLadderStage,
+  passSummary,
+  passTableRows,
+  praxisPass,
+  stageRunsShown,
+} from '../vaultDashboardModel';
 
 import { VAULT_PIPELINE_STAGES } from '@/api/schemas';
-import { stageRun } from '@/testing/vaultPipelineFixtures';
+import { pipelineAnswer, stageRun } from '@/testing/vaultPipelineFixtures';
 
 /**
  * The Voice line on "Your vault" (#3816): what the vault's voice pass did,
@@ -96,9 +102,10 @@ describe('where the Voice line sits', () => {
 });
 
 describe('a voice pass that did not land', () => {
-  // No key of the owner's is spent on the voice pass, so one no model could
-  // run is something the Corpus cannot do yet: no button, no key to add.
-  test('for want of a model reads as something the Corpus cannot do yet', () => {
+  // The voice pass spends the owner's own key, as classification does (ADR
+  // 0009, amendment 2026-12-22), so one no model could run asks for that key:
+  // never "can't do this yet", never a stand-in.
+  test('for want of a model asks for the owner’s AI key, with a Retry that can use it', () => {
     const [failed] = passSummary(
       [voiced('failed', { failure_code: 'inference_unavailable', emitted: 0 })],
       [],
@@ -106,12 +113,28 @@ describe('a voice pass that did not land', () => {
 
     expect(failed).toEqual({
       stage: 'voice',
-      state: 'cannotYet',
+      state: 'waitingForAi',
       emitted: 0,
       failureCode: 'inference_unavailable',
     });
-    expect(passLine(failed as PassSummary)).toBe("Voice — your Corpus can't do this yet");
-    expect(passAction('cannotYet')).toBeNull();
+    expect(passLine(failed as PassSummary)).toBe(
+      'Voice — Waiting for AI: add your own AI key in Settings, or use it when you press Retry.',
+    );
+    expect(passStatusLabel(failed as PassSummary)).toBe('Awaiting AI');
+    expect(passAction('waitingForAi')).toBe('retry');
+  });
+
+  test('with its key turned down says so and asks for a new one', () => {
+    const [failed] = passSummary(
+      [voiced('failed', { failure_code: 'request_key_rejected', emitted: 0 })],
+      [],
+    );
+
+    expect(failed?.state).toBe('unfinished');
+    expect(passLine(failed as PassSummary)).toBe(
+      "Voice — didn't finish: your AI provider turned down your key, so add a new one in Settings.",
+    );
+    expect(passAction('unfinished')).toBe('retry');
   });
 
   test('for any other reason offers a Retry and says why', () => {
@@ -122,5 +145,26 @@ describe('a voice pass that did not land', () => {
     expect(passLine(failed as PassSummary)).toBe(
       "Voice — didn't finish: your Corpus was busy, so it will try again.",
     );
+  });
+});
+
+describe('a vault that no longer offers voice', () => {
+  const runs = [voiced(), stageRun({ stage: 'classify', outcome: 'completed' })];
+
+  test('has its recorded Voice line hidden', () => {
+    const shown = stageRunsShown(pipelineAnswer({ stage_runs: runs, voice_offered: false }));
+
+    expect(shown.map((run) => run.stage)).toEqual(['classify']);
+    expect(passTableRows(passSummary(shown, [])).some((each) => each.stage === 'voice')).toBe(
+      false,
+    );
+  });
+
+  test('keeps it while the vault offers voice, or could not be heard', () => {
+    for (const offered of [true, null]) {
+      const shown = stageRunsShown(pipelineAnswer({ stage_runs: runs, voice_offered: offered }));
+
+      expect(shown).toEqual(runs);
+    }
   });
 });

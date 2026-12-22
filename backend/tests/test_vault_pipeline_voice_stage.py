@@ -14,30 +14,38 @@ pass, and nothing on a managed vault has a shell. Creek-Vault#2153 publishes
 * that a voice pass no model could run fails with its reason and does not stop
   the linkers;
 * that a bulk import does not wait on a voice rung its vault never ran;
-* and that the dashboard's single press runs voice alone, or says the vault
-  cannot.
+* that the dashboard's single press runs voice alone, or says the vault
+  cannot;
+* and that the pass spends the writer's own key exactly as classification does
+  (ADR 0009, amendment 2026-12-22): the stored copy on a background submit, the
+  press's own key on a press, and a key its vendor refused is forgotten.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import (
     VaultJobFailureCode,
+    VaultKeyProvider,
     VaultLinkPass,
     VaultLinkStage,
     VaultPipelineStage,
+    VaultProviderKey,
     VaultVoicePass,
 )
+from models.vault_classification_key import VaultClassificationKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from services import journal_encryption
 from services.creek_vault_pipeline_results import StageCounts, counts_from_result
 from services.creek_vault_pipeline_retry_state import admits_job
 from services.creek_vault_pipeline_scope import (
@@ -52,6 +60,8 @@ from services.vault_pass_start import drive_vault_pipeline
 from services.vault_pipeline_run_now import RunNowRefusal
 from services.vault_pipeline_stage_now import StageNowState, run_vault_stage_now
 from tests.support.tick_vault import (
+    CLASSIFICATIONS_PATH,
+    LINKS_PATH,
     VOICE_JOB,
     VOICE_PATH,
     TickVault,
@@ -67,6 +77,10 @@ _PROFILES = 4
 _SAMPLES_WRITTEN = 37
 _SAMPLES_REMOVED = 2
 _INFERENCE_UNAVAILABLE = VaultJobFailureCode.INFERENCE_UNAVAILABLE.value
+_KEY_REJECTED = VaultJobFailureCode.REQUEST_KEY_REJECTED.value
+#: The writer's own key, stored for background passes or agreed to for one press.
+_STORED_SECRET = "sk-ant-api03-VOICEstoredKEYcanaryAAAA"  # pragma: allowlist secret
+_PRESS_SECRET = "sk-proj-VOICEpressKEYcanaryBBBB"  # pragma: allowlist secret
 _CLUSTERING_WINDOW = timedelta(hours=6)
 _JUST_UNDER = timedelta(minutes=1)
 #: A classification that landed well before any press.
@@ -75,6 +89,32 @@ _LONG_AGO = timedelta(days=1)
 #: The ladder a vault offering voice climbs, and the one any other vault does.
 _WITH_VOICE = ["classify", "voice", "embeddings", "eddies", "threads"]
 _WITHOUT_VOICE = ["classify", "embeddings", "eddies", "threads"]
+
+
+@pytest.fixture
+def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A throwaway at-rest key: a stored provider key is never written without one."""
+    monkeypatch.setenv(journal_encryption.KEYS_ENV_VAR, Fernet.generate_key().decode())
+    journal_encryption.reset_cache()
+    yield
+    journal_encryption.reset_cache()
+
+
+async def _store_key(session: AsyncSession) -> None:
+    """Seed the owner's stored key, as an earlier keyed classification would have kept it."""
+    session.add(
+        VaultClassificationKey(
+            user_id=_OWNER, provider=VaultKeyProvider.ANTHROPIC.value, api_key=_STORED_SECRET
+        )
+    )
+    await session.commit()
+
+
+async def _stored_keys(session: AsyncSession) -> list[int]:
+    """The accounts with a stored key, as committed."""
+    session.expire_all()
+    result = await session.execute(select(VaultClassificationKey))
+    return [row.user_id for row in result.scalars().all()]
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -385,3 +425,85 @@ async def test_pressing_voice_before_any_classification_landed_waits_on_it(
 
     assert state is RunNowRefusal.WAITING_ON_EARLIER
     assert await _rows(db_session) == []
+
+
+# -- The writer's own key (ADR 0009, amendment 2026-12-22) -----------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted")
+async def test_a_background_voice_pass_relays_the_writers_stored_key(
+    db_session: AsyncSession,
+) -> None:
+    """Voice reads the stored copy at its submit, as classification does; linkers carry none."""
+    await _store_key(db_session)
+    vault = TickVault(capabilities=voice_capabilities())
+
+    await _drive(vault, db_session, VaultPipelineTrigger.DOCUMENT_IMPORT)
+
+    assert vault.keys_sent_to(VOICE_PATH) == [_STORED_SECRET]
+    assert vault.keys_sent_to(CLASSIFICATIONS_PATH) == [_STORED_SECRET]
+    assert set(vault.keys_sent_to(LINKS_PATH)) == {None}
+    assert {path for path, key in vault.keys if key is not None} == {
+        CLASSIFICATIONS_PATH,
+        VOICE_PATH,
+    }
+
+
+@pytest.mark.asyncio
+async def test_with_no_key_on_file_the_voice_pass_departs_keyless(
+    db_session: AsyncSession,
+) -> None:
+    """Nothing stands in for a key nobody gave: the vault judges it on its own or says it cannot."""
+    vault = TickVault(capabilities=voice_capabilities())
+
+    await _drive(vault, db_session, VaultPipelineTrigger.DOCUMENT_IMPORT)
+
+    assert vault.keys_sent_to(VOICE_PATH) == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted")
+async def test_a_voice_key_its_vendor_refused_is_final_and_forgotten(
+    db_session: AsyncSession,
+) -> None:
+    """``request_key_rejected`` lands once, keeps its reason, and deletes the stored copy."""
+    await _store_key(db_session)
+    vault = TickVault(
+        capabilities=voice_capabilities(),
+        script={VOICE_JOB: ["failed"]},
+        failure_code=_KEY_REJECTED,
+    )
+
+    await _drive(vault, db_session, VaultPipelineTrigger.DOCUMENT_IMPORT)
+
+    voice = next(row for row in await _rows(db_session) if row.stage == "voice")
+    assert (voice.outcome, voice.failure_code, voice.attempt_count) == (
+        VaultPipelineOutcome.FAILED.value,
+        _KEY_REJECTED,
+        1,
+    )
+    assert vault.count(VOICE_PATH) == 1
+    assert await _stored_keys(db_session) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted")
+async def test_pressing_voice_with_the_owners_key_spends_it_without_keeping_it(
+    db_session: AsyncSession,
+) -> None:
+    """The press's key rides the in-request submit only, as a pressed classification's does."""
+    db_session.add(_completed(VaultPipelineStage.CLASSIFY, at=datetime.now(UTC) - _LONG_AGO))
+    await db_session.commit()
+    vault = TickVault(capabilities=voice_capabilities())
+    pressed = VaultProviderKey(provider=VaultKeyProvider.OPENAI, _secret=_PRESS_SECRET)
+
+    async with tick_vault_client(vault) as client:
+        state = await run_vault_stage_now(
+            db_session, client, _OWNER, VaultPipelineStage.VOICE, pressed
+        )
+        await settle_on_ticks(db_session, client)
+
+    assert state is StageNowState.STARTED
+    assert vault.keys_sent_to(VOICE_PATH) == [_PRESS_SECRET]
+    assert await _stored_keys(db_session) == []

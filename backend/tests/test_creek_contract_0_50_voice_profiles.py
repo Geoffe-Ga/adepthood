@@ -6,7 +6,9 @@ and ``GET /v1/jobs/{job_id}`` serves the counts-only ``VoiceProfilesResponse``.
 0.50 (Creek-Vault#2161) makes the pass a model's judgment and deletes the
 keyword ranking 0.45 still ran. So adepthood offers the voice rung only to a
 vault that advertises ``voice-profiles`` *and* lists 0.50, declares 0.50 on the
-submit, and relays no provider key on it.
+submit, and relays the writer's own provider key on it exactly as the
+classification pass does (ADR 0009, amendment 2026-12-22): Creek honours a
+relayed key on this route from 0.50 (``VOICE_REQUEST_KEY_SINCE_MINOR``).
 
 These tests drive the real adapter against a ``MockTransport`` vault and pin:
 the snapshot is the producer's; the gate needs both halves of the handshake; the
@@ -53,13 +55,12 @@ _FIXTURES: Final = Path(__file__).parent / "fixtures"
 _ROOT: Final = _FIXTURES / "creek_voice_profiles_v050"
 _VAULT_URL: Final = "https://vault.example.test"
 _API_KEY: Final = "contract-050-voice-test-key"  # pragma: allowlist secret
-#: A writer key in the request context, which the voice submit must not carry.
-_WRITER_KEY: Final = VaultProviderKey(
-    provider=VaultKeyProvider.OPENAI,
-    _secret="sk-voice-never-relayed",  # pragma: allowlist secret
-)
+#: A writer key in the request context, which the voice submit relays (ADR 0009, 2026-12-22).
+_WRITER_SECRET: Final = "sk-voice-relayed"  # pragma: allowlist secret
+_WRITER_KEY: Final = VaultProviderKey(provider=VaultKeyProvider.OPENAI, _secret=_WRITER_SECRET)
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
 _CEILING_HEADER: Final = "X-Creek-Tier-Ceiling"
+_PROVIDER_HEADER: Final = "X-Creek-Provider"
 _PROVIDER_KEY_HEADER: Final = "X-Creek-Provider-Key"
 _VOICE_MINOR: Final = "0.50"
 _VOICE_PATH: Final = "/v1/voice-profiles"
@@ -174,7 +175,7 @@ def _without(capabilities: dict[str, Any], *, name: str | None = None) -> dict[s
 
 @pytest.mark.asyncio
 async def test_a_0_50_vault_offering_voice_is_sent_the_published_submit() -> None:
-    """No body, 0.50 declared, the pipeline ceiling, no writer key; the job lands the counts."""
+    """No body, 0.50 declared, the pipeline ceiling, the writer's key; the job lands the counts."""
     vault = _VoiceVault(_capabilities())
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = await _handshaken(http)
@@ -190,7 +191,8 @@ async def test_a_0_50_vault_offering_voice_is_sent_the_published_submit() -> Non
     assert submit.content == b""
     assert submit.headers[_CONTRACT_HEADER] == _VOICE_MINOR
     assert submit.headers[_CEILING_HEADER] == "personal"
-    assert _PROVIDER_KEY_HEADER not in submit.headers
+    assert submit.headers[_PROVIDER_HEADER] == "openai"
+    assert submit.headers[_PROVIDER_KEY_HEADER] == _WRITER_SECRET
     assert admitted == VaultPipelineJob(
         job_id=UUID(_JOB_ID), stage=VaultPipelineStage.VOICE, state=VaultPipelineJobState.QUEUED
     )
@@ -223,6 +225,34 @@ async def test_a_vault_not_offering_the_model_judged_pass_is_sent_nothing(
             await client.voice_corpus()
 
     assert vault.paths() == [_CAPABILITIES_PATH]
+
+
+@pytest.mark.asyncio
+async def test_a_vault_that_does_not_spend_the_writers_vendor_is_sent_no_key() -> None:
+    """The relay's own gate holds here too: a vendor the handshake omits never leaves."""
+    capabilities = _capabilities()
+    capabilities["request_key_providers"] = ["anthropic"]
+    vault = _VoiceVault(capabilities)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
+        client = await _handshaken(http)
+        with forwarding_provider_key(_WRITER_KEY):
+            await client.voice_corpus()
+
+    submit = vault.requests[1]
+    assert submit.url.path == _VOICE_PATH
+    assert _PROVIDER_HEADER not in submit.headers
+    assert _PROVIDER_KEY_HEADER not in submit.headers
+
+
+@pytest.mark.asyncio
+async def test_a_voice_submit_outside_any_relay_carries_no_key() -> None:
+    """With no key in the request context, the submit departs keyless."""
+    vault = _VoiceVault(_capabilities())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
+        client = await _handshaken(http)
+        await client.voice_corpus()
+
+    assert _PROVIDER_KEY_HEADER not in vault.requests[1].headers
 
 
 @pytest.mark.asyncio

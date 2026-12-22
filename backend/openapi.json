@@ -13591,6 +13591,17 @@
           "vault_waking": {
             "title": "Vault Waking",
             "type": "boolean"
+          },
+          "voice_offered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Offered"
           }
         },
         "required": [
@@ -13601,7 +13612,8 @@
           "vault",
           "vault_status",
           "vault_unreachable",
-          "vault_waking"
+          "vault_waking",
+          "voice_offered"
         ],
         "title": "VaultPipelineResponse",
         "type": "object"
@@ -43436,7 +43448,7 @@
     },
     "/vault/pipeline/stages/{stage}/run": {
       "post": {
-        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification spends it,\ninside this request, and it is never retained.",
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification or a voice\npass spends it, inside this request, and it is never retained.",
         "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
         "parameters": [
           {
