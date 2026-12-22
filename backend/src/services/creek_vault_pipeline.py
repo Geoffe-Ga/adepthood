@@ -749,7 +749,7 @@ async def _start_queued_run(
     if run.id is None:
         raise RuntimeError("persisted vault pipeline run has no id")
     await _lock_classification_scheduler(session, run.user_id)
-    pending = await _intent_for_queued_stage(session, run.user_id, stage)
+    pending = await _intent_for_queued_stage(session, run.user_id, stage, run.trigger)
     trigger = _strongest_trigger(
         run.trigger,
         None if pending is None else pending.trigger,
@@ -1101,13 +1101,16 @@ async def _bulk_pipeline_plan(
     ``trigger`` is one of :data:`WINDOW_FREE_TRIGGERS`: a drained upload's
     ``bulk_import``, the ``on_demand`` pass an owner pressed, or the
     ``on_demand_stage`` classification pressed from its own row, which queues
-    the same way and climbs nothing after it.
+    the same way, climbs nothing after it, and leaves another write's intent
+    standing for that write's own pass (#3874).
     """
     joined = await _join_active_classification(session, user_id, trigger)
     if joined.joined:
         return _PipelinePlan(queued=joined.queued)
     await _lock_classification_scheduler(session, user_id)
-    pending = await _pending_follow_up(session, user_id, for_update=True)
+    pending = await _intent_for_queued_stage(
+        session, user_id, VaultPipelineStage.CLASSIFY, trigger.value
+    )
     queued = _record(
         session,
         _StageContext(user_id=user_id, stage=VaultPipelineStage.CLASSIFY, trigger=trigger),
