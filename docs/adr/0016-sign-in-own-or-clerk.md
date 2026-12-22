@@ -61,22 +61,47 @@ account app's code. Nothing here was changed.
   are checked by asking Clerk on every call
   (`creekmasons-auth/app/api/internal/pilot/[product]/authorize/route.ts`).
 
-### What could not be checked
+### What phase 0 confirmed
+
+Tested on 2026-12-22 against the Workshop's Clerk **Development** instance
+(#4053), with four made-up accounts that were deleted afterwards. Accounts were
+created through Clerk's Backend API and signed in through its Frontend API.
+Development and Production were read on the same day and have the same password
+rules, device-trust setting and session length, so the results should carry
+over; they were not repeated on Production.
+
+| Question | Result |
+| --- | --- |
+| Does a bcrypt hash at 12 rounds import as a password? | Yes. Three imported hashes verified, and the account with a long password signed in. |
+| Does an imported 8-character password work under the 15-character rule? | It signs in. The rule applies only when a password is set: a change or a reset to fewer than 15 characters is refused. |
+| Does the breach check stop an imported password? | Yes, at sign-in. An account whose password is in a known breach is refused and told to reset. The reset worked and required 15 characters. |
+| What is asked at first sign-in on a device? | A code sent by email, after the password, because device trust is on. Every imported account met this once. |
+| What can an account imported with no password do? | Password sign-in is refused. It can sign in with a code sent by email. |
+| Is the external id kept? | Yes. It can be searched exactly, and a second user with the same id is refused. It is not in the session token. |
+| Can an email be imported as unverified? | An added address, yes. A user's first address was marked verified when the user was created; creating that one unverified was not tried. |
+| What does a native session token carry? | RS256, a key id, `iss` equal to the instance, `sub` equal to the Clerk user id, `sid`, `exp`, `nbf`, `iat`, and a 60-second life. **No `azp` (permitted origin).** A browser token for the same account carries `azp`. |
+| How long does a session last? | 7 days, as configured, on both instances. |
+
+"Native" here means a session requested the way a native client requests one,
+with no browser cookie and no origin. It was not run through Clerk's Expo SDK
+on a device.
+
+### What is still unchecked
 
 Clerk's documentation and pricing pages are not reachable from the build
-environment, and listing Clerk's users was not permitted in the session that
-wrote this. So these are stated from general knowledge and **must be confirmed
-before any phase that depends on them** (#4053 for the tests, #4054 for what
-only the owner can look up):
+environment. These remain stated from general knowledge and **must be confirmed
+before any phase that depends on them**:
 
-- that Clerk imports a standard bcrypt hash as a user's password;
 - that a Google or Apple account is joined to an imported user by its verified
-  email on first sign-in, since such accounts cannot be imported directly;
+  email on first sign-in. It needs a real Google or Apple login, so it is
+  checked when the owner sets those up (#4059);
 - that Clerk's Expo SDK signs in natively with Apple and Google and runs on
-  Expo web;
+  Expo web (#4062);
+- how fast accounts may be imported. Four create calls returned no rate-limit
+  headers (#4060);
 - what Clerk costs at Adepthood's size, and whether a session longer than 7
-  days or removing the branding needs a paid plan;
-- how many Adepthood accounts exist, and how many are social-only.
+  days or removing the branding needs a paid plan (#4054);
+- how many Adepthood accounts exist, and how many are social-only (#4054).
 
 ## Options
 
@@ -96,7 +121,7 @@ only the owner can look up):
 ### Existing users and their passwords
 
 Adepthood's hashes are plain bcrypt at 12 rounds with nothing added, which is
-the form an identity service is most likely to import (to confirm, above). The
+the form Clerk imports (confirmed in phase 0, above). The
 import would create each Clerk user with Adepthood's `user.id` as its external
 id, its email marked verified only where `user.email_verified` is true, and its
 hash where the account has a real password.
@@ -106,14 +131,15 @@ Three things make this less clean than it sounds:
 - **Social-only accounts must be imported with no password.** Their stored hash
   is of a random string. Importing it would give them a password nobody knows.
 - **The password rules differ.** Adepthood allows 8 characters; the Workshop
-  requires 15 and refuses breached passwords at sign-in. An imported short
-  password may work until the person next changes it, or may be refused on
-  first sign-in. Either the Workshop's rule is relaxed for every product, or
-  some Adepthood people are made to reset. This needs a test on the Development
-  instance and a choice by the owner.
+  requires 15 and refuses breached passwords at sign-in. Phase 0 found that an
+  imported short password keeps working until the person next changes it, and
+  that only a breached password is refused at first sign-in. So nobody has to
+  reset because of length alone, and the Workshop's rule need not be relaxed.
+  How many people hold a breached password cannot be known before they try.
 - **Nobody can be moved silently.** A person's first sign-in after the switch
-  goes through Clerk's screens. Anyone the import missed needs a working
-  "reset your password" path on day one.
+  goes through Clerk's screens, and on each new device it asks for a code sent
+  by email after the password. Anyone the import missed, and anyone refused for
+  a breached password, needs a working "reset your password" path on day one.
 
 ### Google and Apple
 
@@ -122,7 +148,9 @@ today. To keep each person attached to their existing account, Clerk must use
 the **same Google project** and the **same Apple developer team** as Adepthood
 does now: Apple's user id and its private relay addresses are issued per team,
 and a different team would make every Apple user look new. Joining is then by
-verified email at first sign-in (to confirm). A person whose Apple account
+verified email at first sign-in (still unchecked, above). Until a person has
+signed in with Google or Apple, an account imported with no password can sign
+in only with a code sent by email. A person whose Apple account
 hides their email, and whose relay address changed, would land in a new empty
 account. That case needs a planned recovery path before the switch.
 
@@ -139,10 +167,14 @@ while Clerk is unreachable, where today a 30-day token keeps working.
 ### The FastAPI token check
 
 Small in principle. `get_current_user` verifies a Clerk session token against
-Clerk's published keys, checks the issuer and the permitted origin as the
-account app's runbook lists, and maps Clerk's user id to the local `user` row
-through `auth_identity` (a new provider value). The 44 modules that depend on
-it do not change.
+Clerk's published keys, checks the issuer, and maps Clerk's user id to the
+local `user` row through `auth_identity` (a new provider value). The 44 modules
+that depend on it do not change.
+
+The account app's runbook also lists a check of the permitted origin. Phase 0
+found that a native session token has no `azp` claim, so that check can apply
+only to a token that carries one, which is the web build. For the app on a
+phone, the signature, the issuer and the expiry are all there is to check.
 
 The cost is in the tests. No test here may depend on the network, yet about 70
 end-to-end specs and the authorization matrix sign in through `/auth/login`.
@@ -224,9 +256,9 @@ billing one.
 shipped.** Clerk takes over proving who a person is. Adepthood keeps the
 account and its agent OAuth server.
 
-The owner accepted this on 2026-12-21. What phase 0 has still to confirm is
-unchanged by that: acceptance is of the direction and the order, and the facts
-in "What could not be checked" are tested before any phase that rests on them.
+The owner accepted this on 2026-12-21. Acceptance is of the direction and the
+order. The facts in "What is still unchecked" are confirmed before any phase
+that rests on them.
 
 The reasoning:
 
@@ -253,15 +285,16 @@ owner's yes.
 ## Plan
 
 Each line is an issue of under about 700 changed lines, filed under epic #4052;
-its number follows the line. None is marked ready for an agent until phase 0 is
-recorded here. Both sign-ins run side by side from phase 1 to phase 5, so every
-phase before the last can be undone.
+its number follows the line. Phase 0's tests were recorded here on 2026-12-22;
+the owner's checks (#4054) are still open. Both sign-ins run side by side from
+phase 1 to phase 5, so every phase before the last can be undone.
 
 **Phase 0. Confirm, before committing to anything.**
 1. On Clerk Development: import one real-format bcrypt account and sign in;
    test a short password against the 15-character rule; test Apple and Google
    joining by email; read a native session token's claims. Record the results
-   here. (#4053)
+   here. (#4053, done except for Apple and Google joining, which moved to
+   #4059)
 2. Owner: look up cost, session length and branding on the plan; count
    Adepthood accounts and social-only accounts; decide whether Adepthood shares
    the Workshop's Clerk application or gets its own (its own loses the shared
@@ -270,9 +303,9 @@ phase before the last can be undone.
 **Phase 1. Adepthood can recognise a Workshop account (this is option D).**
 3. `auth_identity` accepts the provider `clerk`; migration and model tests.
    (#4055)
-4. A verifier for Clerk session tokens (keys, issuer, permitted origin), off
-   unless configured, with a local stand-in issuer for test lanes that cannot
-   be enabled in production. (#4056)
+4. A verifier for Clerk session tokens (keys, issuer, and the permitted origin
+   where the token carries one), off unless configured, with a local stand-in
+   issuer for test lanes that cannot be enabled in production. (#4056)
 5. `get_current_user` accepts either token. A signed-in person can link a
    Workshop account in Settings, and unlink it. (#4057 for the server, #4058
    for Settings)
@@ -332,7 +365,8 @@ Tracked on #4054.
 1. Shared Clerk application, or a separate one for Adepthood? Suggested:
    shared, since one account is the point.
 2. Relax the Workshop's 15-character rule, or make some Adepthood people reset?
-   Suggested: decide after the phase 0 test shows what Clerk actually does.
+   Suggested, now that phase 0 has shown short passwords keep working: leave
+   the rule as it is. Only people with a breached password must reset.
 3. Is a 7-day sign-out acceptable for a journal? Suggested: no; raise it if
    the plan allows.
 4. Is depending on Clerk for every sign-in acceptable for this product?
