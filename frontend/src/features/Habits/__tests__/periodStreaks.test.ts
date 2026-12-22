@@ -215,6 +215,54 @@ describe('period streak target', () => {
   });
 });
 
+/**
+ * With two Low Grit rows, the most forgiving one is picked by the amount the
+ * streak compares (#3690): a day is held to `target`, a week to
+ * `target × frequency`. `6 × 1` and `4 × 2` rank in opposite orders by those
+ * two amounts. Mirrors the backend's `test_period_streaks.py` pair.
+ */
+describe('duplicate Low Grit rows rank by the amount their streak compares (#3690)', () => {
+  const orders = [
+    ['loaded first', false],
+    ['loaded last', true],
+  ] as const;
+  const laddered = (prefix: string, flip: boolean): { habit: Habit; base: ParityCase } => {
+    const base = cases.find((c) => c.name.startsWith(prefix))!;
+    const habit = habitFor(base);
+    const [low, ...rest] = habit.goals;
+    const lows: Goal[] = [
+      { ...low!, id: 8, target: 6, frequency: 1 },
+      { ...low!, id: 9, target: 4, frequency: 2 },
+    ];
+    return { base, habit: { ...habit, goals: [...(flip ? lows.reverse() : lows), ...rest] } };
+  };
+
+  it.each(orders)('holds a day to the larger raw target, %s', (_name, flip) => {
+    const { habit, base } = laddered('daily subtractive keeps', flip);
+    freezeToday(base);
+    const logged = (units: number): Habit['completions'] => [
+      {
+        id: 'today',
+        timestamp: dayKeyToInstant(base.today, base.timezone),
+        local_day: base.today,
+        completed_units: units,
+      },
+    ];
+    const streakAt = (units: number): number =>
+      computeCurrentStreak(habit, logged(units) ?? [], base.timezone);
+
+    // Six is within the kept limit, so the day counts like a clean one; seven breaks it.
+    expect(streakAt(6)).toBe(streakAt(0));
+    expect(streakAt(6)).toBeGreaterThan(0);
+    expect(streakAt(7)).toBe(0);
+  });
+
+  it.each(orders)('holds a week to the larger target × frequency, %s', (_name, flip) => {
+    const { habit } = laddered('weekly subtractive: abstention', flip);
+    expect(periodStreakCadence(habit, 'UTC')?.periodTarget).toBe(8);
+  });
+});
+
 describe('streak copy', () => {
   it('keeps the daily copy and pluralises weeks and months', () => {
     expect(formatStreakCount(1, 'day')).toBe('1 days');

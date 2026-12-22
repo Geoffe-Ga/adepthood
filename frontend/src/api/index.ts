@@ -1751,6 +1751,12 @@ export interface HabitCreatePayload {
   revealed?: boolean;
   // Carryover flag (negative-lap habits); sent on PUTs too so edits preserve it.
   is_carryover?: boolean;
+  /**
+   * Write-only, PUT only: let the program open this habit once more on its new
+   * day, though it was unlocked before (#4079). Energy Scaffolding's to send;
+   * a lock the person sets in habit settings leaves it out and stays a lock.
+   */
+  offer_again?: true;
 }
 
 /**
