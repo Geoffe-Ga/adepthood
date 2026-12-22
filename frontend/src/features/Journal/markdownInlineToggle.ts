@@ -1,5 +1,7 @@
 /**
- * Bold / italic / underline as editor actions over the journal's source.
+ * The paired inline styles -- bold, italic, underline, strikethrough, highlight
+ * and code -- as editor actions over the journal's source. A link is not one
+ * pair around its text; ``markdownLinkToggle.ts`` builds it from the same parts.
  *
  * Every action rewrites the canonical source and nothing else: it inserts or
  * removes the delimiters the parser reads (``INLINE_DELIMITERS``), and it
@@ -11,6 +13,11 @@
  * escaped by a backslash, a mid-word underscore, an unmatched ``<u>`` earlier
  * on the line capturing the new closer -- is refused (``null``) instead of
  * being written as corrupt source.
+ *
+ * Code is the one style that changes how its content is read: a ``#tag`` or a
+ * bare address inside backticks is plain text, and taking the backticks off
+ * `` `*x*` `` leaves ``*x*`` to be read as bold. Those are the only liberties an
+ * action takes, and only on the characters it acts on.
  *
  * The web textarea holds the raw source, so a caret or a selection edge can
  * sit inside a hidden delimiter run. A caret on or inside a same-style span's
@@ -24,26 +31,30 @@
  */
 import {
   INLINE_DELIMITERS,
+  INLINE_STYLES,
   isWordChar,
   parseJournalMarkdown,
+  sameStyling,
   sourceToUtf16,
   utf16ToSource,
   type CharacterFormat,
+  type DelimitedStyle,
   type InlineSpan,
   type InlineStyle,
   type JournalMarkdownDocument,
 } from './journalMarkdown';
+import { spellsAt } from './journalMarkdownScan';
 import type { MarkdownEdit, MarkdownSelection } from './markdownEditing';
 
 /** One replacement in source positions: drop ``remove`` points at ``at``, then insert. */
-interface SourceEdit {
+export interface SourceEdit {
   at: number;
   remove: number;
   insert: string;
 }
 
 /** A half-open source range. */
-interface SourceRange {
+export interface SourceRange {
   start: number;
   end: number;
 }
@@ -54,31 +65,33 @@ interface Cell {
   origin: number | null;
 }
 
-const STYLES: readonly InlineStyle[] = ['bold', 'italic', 'underline'];
-
 /** What the postcondition expects of one toggle. */
-interface Expectation {
+export interface Expectation {
   style: InlineStyle;
-  /** The value ``style`` must take on the visible characters acted on. */
-  wanted: boolean;
+  /** The value ``style`` must take on the visible characters acted on; null when either is right. */
+  wanted: boolean | null;
   /** Whether a source index is one the action acts on. */
   acts: (index: number) => boolean;
   /** The format each inserted character must have (by position among the inserted). */
   inserted: (position: number, format: CharacterFormat) => boolean;
+  /** Styles besides ``style`` that the characters acted on may lose or gain. */
+  yields?: ReadonlySet<InlineStyle>;
+  /** Set when the characters acted on are read afresh, so only ``wanted`` is asked of them. */
+  rereads?: boolean;
 }
 
 function isBlank(char: string | undefined): boolean {
   return char == null || /\s/u.test(char);
 }
 
-function sourceRange(body: string, selection: MarkdownSelection): SourceRange {
+export function sourceRange(body: string, selection: MarkdownSelection): SourceRange {
   const start = utf16ToSource(body, Math.min(selection.start, selection.end));
   const end = utf16ToSource(body, Math.max(selection.start, selection.end));
   return { start, end };
 }
 
 /** Apply non-overlapping edits right to left, removal before insertion at a tie. */
-function applyEdits(chars: string[], edits: SourceEdit[]): Cell[] {
+export function applyEdits(chars: string[], edits: SourceEdit[]): Cell[] {
   const next: Cell[] = chars.map((char, origin) => ({ char, origin }));
   const ordered = [...edits].sort((a, b) => b.at - a.at || b.remove - a.remove);
   for (const edit of ordered) {
@@ -88,7 +101,7 @@ function applyEdits(chars: string[], edits: SourceEdit[]): Cell[] {
   return next;
 }
 
-function textOf(cells: Cell[]): string {
+export function textOf(cells: Cell[]): string {
   return cells.map((cell) => cell.char).join('');
 }
 
@@ -103,8 +116,34 @@ function remapPosition(edits: SourceEdit[], position: number): number {
   return shifted;
 }
 
+/** Whether a character the action acts on came out as the action promised. */
+function actedHolds(
+  old: CharacterFormat,
+  format: CharacterFormat,
+  { style, wanted, yields, rereads }: Expectation,
+): boolean {
+  const styled = wanted == null || format[style] === wanted;
+  if (rereads === true) return styled;
+  const mayChange = (other: InlineStyle): boolean => other === style || yields?.has(other) === true;
+  return (
+    format.visible === old.visible &&
+    (mayChange('link') || format.href === old.href) &&
+    INLINE_STYLES.every((other) => mayChange(other) || format[other] === old[other]) &&
+    (!old.visible || styled)
+  );
+}
+
+/** Whether a character the action leaves alone came out exactly as it was. */
+function untouched(old: CharacterFormat, format: CharacterFormat): boolean {
+  return format.visible === old.visible && sameStyling(format, old);
+}
+
 /** Whether the re-parsed result keeps every promise listed in ``expectation``. */
-function holds(before: JournalMarkdownDocument, cells: Cell[], expectation: Expectation): boolean {
+export function holds(
+  before: JournalMarkdownDocument,
+  cells: Cell[],
+  expectation: Expectation,
+): boolean {
   const after = parseJournalMarkdown(textOf(cells));
   let insertedSeen = 0;
   return cells.every((cell, index) => {
@@ -114,16 +153,14 @@ function holds(before: JournalMarkdownDocument, cells: Cell[], expectation: Expe
       return expectation.inserted(insertedSeen - 1, format);
     }
     const old = before.formats[cell.origin]!;
-    if (format.visible !== old.visible) return false;
-    const { style } = expectation;
-    if (STYLES.some((other) => other !== style && format[other] !== old[other])) return false;
-    if (!expectation.acts(cell.origin)) return format[style] === old[style];
-    return !old.visible || format[style] === expectation.wanted;
+    return expectation.acts(cell.origin)
+      ? actedHolds(old, format, expectation)
+      : untouched(old, format);
   });
 }
 
 /** Every inserted character is a delimiter the parser read. */
-function insertedHidden(_position: number, format: CharacterFormat): boolean {
+export function insertedHidden(_position: number, format: CharacterFormat): boolean {
   return !format.visible;
 }
 
@@ -139,7 +176,7 @@ function spansAround(
 }
 
 /** Both delimiter runs of a span, as removals. */
-function unwrapSpan(span: InlineSpan): SourceEdit[] {
+export function unwrapSpan(span: InlineSpan): SourceEdit[] {
   return [
     { at: span.start, remove: span.contentStart - span.start, insert: '' },
     { at: span.contentEnd, remove: span.end - span.contentEnd, insert: '' },
@@ -170,7 +207,7 @@ function snapToWords(chars: string[], range: SourceRange, bounds: SourceRange): 
  * ignores inside a word -- snapped outward to whole words. Empty slices are
  * dropped.
  */
-function lineSegments(
+export function lineSegments(
   document: JournalMarkdownDocument,
   range: SourceRange,
   style: InlineStyle,
@@ -190,7 +227,10 @@ function lineSegments(
 }
 
 /** The visible source positions a set of segments selects. */
-function contentPoints(document: JournalMarkdownDocument, segments: SourceRange[]): number[] {
+export function contentPoints(
+  document: JournalMarkdownDocument,
+  segments: SourceRange[],
+): number[] {
   return segments.flatMap((segment) => {
     const points: number[] = [];
     for (let index = segment.start; index < segment.end; index += 1) {
@@ -222,15 +262,29 @@ function absorbOverlaps(
   return grown;
 }
 
-function inAny(ranges: SourceRange[], index: number): boolean {
+export function inAny(ranges: SourceRange[], index: number): boolean {
   return ranges.some((range) => index >= range.start && index < range.end);
+}
+
+/** What a code span takes from the text it covers: it is no longer read for these. */
+const CODE_YIELDS: ReadonlySet<InlineStyle> = new Set<InlineStyle>(['link', 'tag']);
+
+/** What wrapping promises of the characters it covers. */
+function wrapExpectation(style: DelimitedStyle, acts: Expectation['acts']): Expectation {
+  const expectation = { style, wanted: true, acts, inserted: insertedHidden };
+  return style === 'code' ? { ...expectation, yields: CODE_YIELDS } : expectation;
+}
+
+/** What unwrapping promises of the content it uncovers. */
+function unwrapExpectation(style: DelimitedStyle, acts: Expectation['acts']): Expectation {
+  return { style, wanted: false, acts, inserted: insertedHidden, rereads: style === 'code' };
 }
 
 /** Wrap each segment in a new pair, absorbing the same-style spans it overlaps. */
 function wrapRange(
   document: JournalMarkdownDocument,
   segments: SourceRange[],
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): { edits: SourceEdit[]; expectation: Expectation } {
   const { open, close } = INLINE_DELIMITERS[style];
   const absorbed = new Set<InlineSpan>();
@@ -243,14 +297,14 @@ function wrapRange(
     ]),
   ];
   const acts = (index: number): boolean => inAny(grown, index);
-  return { edits, expectation: { style, wanted: true, acts, inserted: insertedHidden } };
+  return { edits, expectation: wrapExpectation(style, acts) };
 }
 
 /** Remove every span of the style that holds a selected content point. */
 function unwrapRange(
   document: JournalMarkdownDocument,
   points: number[],
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): { edits: SourceEdit[]; expectation: Expectation } {
   const spans = document.inlineSpans.filter(
     (span) =>
@@ -259,17 +313,14 @@ function unwrapRange(
   );
   const contents = spans.map((span) => ({ start: span.contentStart, end: span.contentEnd }));
   const acts = (index: number): boolean => inAny(contents, index);
-  return {
-    edits: spans.flatMap(unwrapSpan),
-    expectation: { style, wanted: false, acts, inserted: insertedHidden },
-  };
+  return { edits: spans.flatMap(unwrapSpan), expectation: unwrapExpectation(style, acts) };
 }
 
 /** Whether every selected content point carries ``style`` (a range), or the caret belongs to a span of it. */
-function styleActiveAt(
+export function styleActiveAt(
   document: JournalMarkdownDocument,
   range: SourceRange,
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): boolean {
   if (range.start === range.end) return spansAround(document, range.start, style).length > 0;
   const points = contentPoints(document, lineSegments(document, range, style));
@@ -285,21 +336,17 @@ function styleActiveAt(
 export function inlineStyleActive(
   body: string,
   selection: MarkdownSelection,
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): boolean {
   return styleActiveAt(parseJournalMarkdown(body), sourceRange(body, selection), style);
 }
 
-function spellsAt(chars: string[], index: number, text: string): boolean {
-  return index >= 0 && Array.from(text).every((char, offset) => chars[index + offset] === char);
-}
-
-function edit(text: string, start: number, end: number): MarkdownEdit {
+export function edit(text: string, start: number, end: number): MarkdownEdit {
   return { text, selection: { start: sourceToUtf16(text, start), end: sourceToUtf16(text, end) } };
 }
 
 /** Commit ``edits`` if the postcondition holds, with the caret remapped. */
-function commit(
+export function commit(
   document: JournalMarkdownDocument,
   edits: SourceEdit[],
   expectation: Expectation,
@@ -312,7 +359,7 @@ function commit(
 }
 
 /** A caret inside another span's delimiter run steps out of it, to the span's outer edge. */
-function stepOutOfDelimiters(document: JournalMarkdownDocument, caret: number): number {
+export function stepOutOfDelimiters(document: JournalMarkdownDocument, caret: number): number {
   let at = caret;
   let moved = true;
   while (moved) {
@@ -327,13 +374,13 @@ function stepOutOfDelimiters(document: JournalMarkdownDocument, caret: number): 
   return at;
 }
 
-const NOTHING_ACTS = (): boolean => false;
+export const NOTHING_ACTS = (): boolean => false;
 
 /** A collapsed caret: remove an empty pair, unwrap the span it belongs to, or open a pair. */
 function toggleAtCaret(
   document: JournalMarkdownDocument,
   caret: number,
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): MarkdownEdit | null {
   const { chars } = document;
   const { open, close } = INLINE_DELIMITERS[style];
@@ -352,8 +399,7 @@ function toggleAtCaret(
     const innermost = owners.reduce((chosen, span) => (span.start > chosen.start ? span : chosen));
     const content = { start: innermost.contentStart, end: innermost.contentEnd };
     const acts = (index: number): boolean => inAny([content], index);
-    const expectation = { style, wanted: false, acts, inserted: insertedHidden };
-    return commit(document, unwrapSpan(innermost), expectation, caret);
+    return commit(document, unwrapSpan(innermost), unwrapExpectation(style, acts), caret);
   }
   const at = stepOutOfDelimiters(document, caret);
   // Judged with a probe typed between the new delimiters: the pair is only
@@ -372,8 +418,12 @@ function toggleAtCaret(
   return edit(text, at + openLength, at + openLength);
 }
 
+function selectsLineFeed({ chars }: JournalMarkdownDocument, range: SourceRange): boolean {
+  return chars.slice(range.start, range.end).includes('\n');
+}
+
 /**
- * Toggle an inline style over a UTF-16 selection, or return null when the
+ * Toggle a paired inline style over a UTF-16 selection, or return null when the
  * action cannot produce source the dialect reads without disturbing the rest.
  *
  * A range whose content already carries the style is unwrapped (exactly the
@@ -386,7 +436,7 @@ function toggleAtCaret(
 export function toggleInlineStyle(
   body: string,
   selection: MarkdownSelection,
-  style: InlineStyle,
+  style: DelimitedStyle,
 ): MarkdownEdit | null {
   const document = parseJournalMarkdown(body);
   const range = sourceRange(body, selection);
@@ -396,6 +446,8 @@ export function toggleInlineStyle(
   const points = contentPoints(document, segments);
   if (points.length === 0) return null;
   const alreadyStyled = points.every((index) => document.formats[index]![style]);
+  // A code span is one line of code: wrapping each line apart would not be what was selected.
+  if (style === 'code' && !alreadyStyled && selectsLineFeed(document, range)) return null;
   const { edits, expectation } = alreadyStyled
     ? unwrapRange(document, points, style)
     : wrapRange(document, segments, style);

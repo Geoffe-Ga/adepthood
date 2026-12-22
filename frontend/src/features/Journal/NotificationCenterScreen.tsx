@@ -54,20 +54,25 @@ export const NOTIFICATION_CENTER_EMPTY = 'Nothing waiting.';
  * show. Every section starts empty while its read is in flight, so without a
  * pause the note would greet a writer with items on the way and then vanish
  * under them. Long enough for the shelf's ordinary reads; a slower network
- * still sees the note only once it has been true for this long.
+ * still sees the note only once it has been true for this long. Returning to
+ * the screen starts the wait again, because the sections load again.
  */
 export const EMPTY_SETTLE_MS = 1500;
 
 type CenterNavigation = NativeStackNavigationProp<RootStackParamList>;
 
-/** False until ``ms`` has passed since mount. */
-function useSettled(ms: number): boolean {
-  const [settled, setSettled] = useState(false);
+/**
+ * False until ``ms`` has passed since this ``visit`` began. Each return re-reads
+ * the sections, which start empty again, so it gets a window of its own (#3488);
+ * comparing visits drops the last one's answer in the same render the new one starts.
+ */
+function useSettled(ms: number, visit: number): boolean {
+  const [settledVisit, setSettledVisit] = useState<number | null>(null);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(true), ms);
+    const timer = setTimeout(() => setSettledVisit(visit), ms);
     return () => clearTimeout(timer);
-  }, [ms]);
-  return settled;
+  }, [ms, visit]);
+  return settledVisit === visit;
 }
 
 /** A section heading, rendered only while its section has something to show. */
@@ -211,7 +216,7 @@ function NotificationCenterScreen(): React.JSX.Element {
   const openPrompt = useOpenStagePrompt(navigation, week);
   const tally = usePresenceTally();
   const waiting = tally.count + visibleStagePromptCount(stagePrompts);
-  const settled = useSettled(EMPTY_SETTLE_MS);
+  const settled = useSettled(EMPTY_SETTLE_MS, refreshKey);
 
   return (
     <>
@@ -232,7 +237,7 @@ function NotificationCenterScreen(): React.JSX.Element {
         ) : null}
         <View testID="journal-notification-section-past-prompts">
           <SectionHeading shown title="Past prompts" />
-          <PromptHistoryList key={refreshKey} onWrite={writePast} />
+          <PromptHistoryList refreshKey={refreshKey} onWrite={writePast} />
         </View>
       </ScreenScaffold>
       <ScreenDrawer visible={drawer.isOpen} onClose={drawer.close} screenName="Prompts">

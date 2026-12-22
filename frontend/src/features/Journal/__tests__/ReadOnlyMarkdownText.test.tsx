@@ -1,11 +1,11 @@
-import { describe, expect, it } from '@jest/globals';
-import { render, within } from '@testing-library/react-native';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import ReadOnlyMarkdownText, { splitTextStyle } from '../ReadOnlyMarkdownText';
 
-import { colors, editorialType } from '@/design/tokens';
+import { accent, colors, editorialType, fonts } from '@/design/tokens';
 
 type RenderedNode = ReturnType<ReturnType<typeof render>['getByTestId']>;
 
@@ -113,6 +113,89 @@ describe('ReadOnlyMarkdownText -- block dialect (#3251)', () => {
     const { getByTestId } = render(<ReadOnlyMarkdownText body="___" testID="flat" />);
     expect(renderedText(getByTestId('flat'))).toBe('');
     expect(getByTestId('journal-markdown-rule-0')).toBeTruthy();
+  });
+});
+
+describe('ReadOnlyMarkdownText -- the inline dialect (#3253)', () => {
+  const BODY = 'I ~~hated~~ ==loved== the `quiet` at [the lake](https://example.org/lake) #rest';
+  const Platform = require('react-native').Platform as { OS: string };
+  let originalOS: string;
+  beforeEach(() => {
+    originalOS = Platform.OS;
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    jest.restoreAllMocks();
+  });
+
+  const styleOf = (node: RenderedNode) => StyleSheet.flatten(node.props.style);
+
+  it.each([
+    ['strike', 4, 'hated', { textDecorationLine: 'line-through' }],
+    ['highlight', 14, 'loved', { backgroundColor: colors.paper.textHighlight }],
+    ['code', 27, 'quiet', { fontFamily: fonts.mono, backgroundColor: colors.paper.backgroundAlt }],
+    ['link', 38, 'the lake', { color: accent.strong, textDecorationLine: 'underline' }],
+    ['tag', 74, '#rest', { color: accent.strong }],
+  ])('draws %s at its source offset, its delimiters hidden', (style, start, text, drawn) => {
+    const { getByTestId } = render(<ReadOnlyMarkdownText body={BODY} testID="flat" />);
+    const node = getByTestId(`journal-markdown-${style}-${start}`);
+    expect(renderedText(node)).toBe(text);
+    expect(styleOf(node)).toEqual(drawn);
+    expect(renderedText(getByTestId('flat'))).toBe('I hated loved the quiet at the lake #rest');
+  });
+
+  it('gives a highlight a wash of its own, told from the two anchor washes and a quote', () => {
+    const { textHighlight, anchorHighlight, quoteHighlight, backgroundAlt } = colors.paper;
+    expect(new Set([textHighlight, anchorHighlight, quoteHighlight, backgroundAlt]).size).toBe(4);
+  });
+
+  it.each(['<u>~~a~~</u>', '[~~a~~](https://x.org)'])(
+    'draws both lines on the innermost text of %j, since native drops the outer one',
+    (body) => {
+      const { getByText } = render(<ReadOnlyMarkdownText body={body} />);
+      expect(styleOf(getByText('a')).textDecorationLine).toBe('underline line-through');
+    },
+  );
+
+  it('opens a link in the system browser and says where it goes', () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const { getByTestId } = render(<ReadOnlyMarkdownText body={BODY} />);
+    const link = getByTestId('journal-markdown-link-38');
+    expect(link.props.accessibilityRole).toBe('link');
+    expect(link.props.accessibilityHint).toBe('Opens example.org');
+    expect(link.props.href).toBeUndefined();
+    fireEvent.press(link);
+    expect(openURL).toHaveBeenCalledTimes(1);
+    expect(openURL).toHaveBeenCalledWith('https://example.org/lake');
+  });
+
+  it('is a real anchor on web, whose own navigation gives way to the new tab', () => {
+    Platform.OS = 'web';
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const { getByTestId } = render(<ReadOnlyMarkdownText body="https://x.org." />);
+    const link = getByTestId('journal-markdown-link-0');
+    expect(link.props.href).toBe('https://x.org');
+    expect(link.props.hrefAttrs).toEqual({ rel: 'noopener noreferrer', target: '_blank' });
+    const event = { preventDefault: jest.fn(), stopPropagation: jest.fn() };
+    fireEvent.press(link, event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(event.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(openURL).toHaveBeenCalledWith('https://x.org');
+  });
+
+  it('uses the matching elements on web for code and struck text', () => {
+    Platform.OS = 'web';
+    const { getByTestId } = render(<ReadOnlyMarkdownText body="`a` ~~b~~" />);
+    expect(getByTestId('journal-markdown-code-1').props.role).toBe('code');
+    expect(getByTestId('journal-markdown-strike-6').props.role).toBe('deletion');
+  });
+
+  it('draws a javascript: link as the prose it is, with nothing to press', () => {
+    const { getByTestId, queryByTestId } = render(
+      <ReadOnlyMarkdownText body="[x](javascript:alert(1))" testID="flat" />,
+    );
+    expect(renderedText(getByTestId('flat'))).toBe('[x](javascript:alert(1))');
+    expect(queryByTestId(/journal-markdown-link/u)).toBeNull();
   });
 });
 

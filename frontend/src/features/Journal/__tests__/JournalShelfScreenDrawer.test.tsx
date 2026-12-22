@@ -11,6 +11,7 @@ import { useSyncExternalStore, type ReactElement } from 'react';
 import type { JournalListResponse, JournalMessage, PromptDetail } from '@/api';
 import type { VoiceReadinessT } from '@/api/schemas';
 import { setActiveUser } from '@/storage/userScope';
+import { settle } from '@/testing/asyncSettle';
 
 const mockList = jest.fn() as jest.MockedFunction<
   (_p?: { search?: string; limit?: number; offset?: number }) => Promise<JournalListResponse>
@@ -174,10 +175,12 @@ beforeEach(() => {
 describe('Journal header drawer from JournalShelfScreen', () => {
   it('installs a header-left drawer toggle and opens the drawer on press', async () => {
     const { getByTestId, getByLabelText } = render(<ShelfScreenWithHeader />);
-    await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-shelf-card-1')).toBeTruthy();
     expect(mockSetOptions).toHaveBeenCalled();
 
     fireEvent.press(getByLabelText('Open Journal menu'));
+    await settle();
     expect(getByTestId('screen-drawer')).toBeTruthy();
   });
 
@@ -189,10 +192,12 @@ describe('Journal header drawer from JournalShelfScreen', () => {
 
   it('fetches entries once when the drawer first opens', async () => {
     const { getByTestId, getByLabelText } = render(<ShelfScreenWithHeader />);
-    await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-shelf-card-1')).toBeTruthy();
 
     fireEvent.press(getByLabelText('Open Journal menu'));
-    await waitFor(() => expect(getByTestId('journal-drawer-entry-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-drawer-entry-1')).toBeTruthy();
 
     expect(mockList).toHaveBeenCalledTimes(2); // 1 shelf load + 1 drawer open
   });

@@ -581,6 +581,37 @@ if command -v jq >/dev/null 2>&1; then
     "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
        COMMENTS_JSON="$(cj '{"author":null,"createdAt":"'"$FRESH"'","body":"## Verdict: LGTM\n"}')" \
        run 100)"
+
+  # --- a placeholder is not a review (#3551) ---------------------------------
+  # The comment a review run really published, on the right PR and from the right
+  # account. Only its text says nothing. test_review_substance.py pins the rule;
+  # these pin that this gate applies it.
+  check "placeholder: the observed 'test' LGTM → awaiting-review" "awaiting-review" \
+    "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
+       COMMENTS_JSON="$(cj "$(ga Geoffe-Ga "$FRESH" 'test\n\n## Verdict: LGTM\n\ntest')")" \
+       run 100)"
+
+  check "placeholder: an unfilled COMMENTS → awaiting-review, never ready-comments" "awaiting-review" \
+    "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
+       COMMENTS_JSON="$(cj "$(ga Geoffe-Ga "$FRESH" '## Summary\nTODO\n\n## Verdict: COMMENTS\n')")" \
+       run 100)"
+
+  check "placeholder: a short real review still → ready" "ready" \
+    "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
+       COMMENTS_JSON="$(cj "$(ga Geoffe-Ga "$FRESH" 'Docs-only typo fix.\n\n## Verdict: LGTM\n\nNothing blocks it.')")" \
+       run 100)"
+
+  # The re-run on the same HEAD is what supersedes a placeholder...
+  check "placeholder: a genuine review posted after one → ready" "ready" \
+    "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
+       COMMENTS_JSON="$(cj "$(ga Geoffe-Ga "$FRESH" 'test\n\n## Verdict: LGTM\n\ntest'),$(ga Geoffe-Ga "$FRESH" 'Checked both arms.\n\n## Verdict: LGTM\n')")" \
+       run 100)"
+
+  # ...and a placeholder never revives the verdict it came after.
+  check "placeholder: one posted after a genuine LGTM → awaiting-review" "awaiting-review" \
+    "$(CHECKS_EC=0 MERGE_STATE=CLEAN HEAD_DATE=$H \
+       COMMENTS_JSON="$(cj "$(ga Geoffe-Ga "$FRESH" 'Checked both arms.\n\n## Verdict: LGTM\n'),$(ga Geoffe-Ga "$FRESH" 'test\n\n## Verdict: CHANGES_REQUESTED\n\ntest')")" \
+       run 100)"
 else
   echo "  skip - real-jq verdict-regex cases (jq not installed)"
 fi

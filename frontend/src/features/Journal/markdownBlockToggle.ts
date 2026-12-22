@@ -43,6 +43,9 @@ export type BlockStyle = 'bullet' | 'ordered' | 'task' | 'quote' | 'heading';
 /** The three kinds of list item, in the order the List control steps through them. */
 export type ListKind = 'bullet' | 'ordered' | 'task';
 
+/** The heading levels the keyboard names directly, each one the Heading control steps through. */
+export type HeadingLevel = 1 | 2 | 3;
+
 /** Whether each line-level style is in force across the selection. */
 export type BlockStyleState = Record<BlockStyle, boolean>;
 
@@ -279,6 +282,17 @@ function headingChanges(reading: Reading, targets: Target[]): PrefixChange[] {
     : applyChanges(reading, targets, 'heading', level);
 }
 
+/** The changes a named heading level makes: off where every target is at it, on otherwise. */
+function headingLevelChanges(
+  reading: Reading,
+  targets: Target[],
+  level: HeadingLevel,
+): PrefixChange[] {
+  return targets.every(({ line }) => line.headingLevel === level)
+    ? removeChanges(reading.chars, targets)
+    : applyChanges(reading, targets, 'heading', level);
+}
+
 /** The changes a style's own control makes: on where any target lacks it, off where all have it. */
 function toggleChanges(reading: Reading, targets: Target[], style: BlockStyle): PrefixChange[] {
   if (style === 'heading') return headingChanges(reading, targets);
@@ -354,6 +368,20 @@ export function toggleBlockStyle(
 }
 
 /**
+ * Make the lines a UTF-16 selection touches headings of ``level``, or prose
+ * again where all of them already are.
+ *
+ * Null when there is no line to act on, as for {@link toggleBlockStyle}.
+ */
+export function toggleHeadingLevel(
+  body: string,
+  selection: MarkdownSelection,
+  level: HeadingLevel,
+): MarkdownEdit | null {
+  return edit(body, selection, (reading, targets) => headingLevelChanges(reading, targets, level));
+}
+
+/**
  * Step the lines a UTF-16 selection touches one place along the list cycle:
  * prose, bullet, number, checkbox, prose.
  *
@@ -371,6 +399,14 @@ export function cycleListStyle(body: string, selection: MarkdownSelection): Mark
 export function listKindAt(body: string, selection: MarkdownSelection): ListKind | null {
   const first = targetItems(read(body, selection))[0];
   return first == null ? null : listKindOf(first.line);
+}
+
+/**
+ * The heading level the Heading control shows at a UTF-16 selection: the first
+ * touched line's, which is the level the next press steps from. Null off a heading.
+ */
+export function headingLevelAt(body: string, selection: MarkdownSelection): number | null {
+  return targetItems(read(body, selection))[0]?.line.headingLevel ?? null;
 }
 
 /** Which line-level styles every non-blank line under a UTF-16 selection carries. */
