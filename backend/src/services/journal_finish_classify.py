@@ -25,11 +25,12 @@ pass that is.
 scoped ``POST /v1/classifications`` until the same consumer's active pipeline
 job ends (its ``OWN_JOB_WAIT_SECONDS``, ten seconds), and every account's vault
 sees adepthood as one consumer. After a bulk upload queues its ladder, every
-Finish therefore waited out the whole :data:`FINISH_CLASSIFY_SECONDS` for an
+Finish therefore waited out its whole submit bound, then five seconds, for an
 answer nobody reads. So :func:`classify_finished_entry` now only checks the
 entry and starts :func:`_classify_off_request`, which takes the account barrier
 itself, re-reads the entry (one deleted or moved to Intimate meanwhile is left
-alone) and submits under the same bound. The task runs in a copy of the
+alone) and submits under :data:`FINISH_CLASSIFY_SECONDS`, which outlasts
+Creek's hold (#4040). The task runs in a copy of the
 request's context, so a key the Finish relayed reaches this one pass and is
 retained exactly as before; it is spent on nothing else and ends with the task,
 which :data:`FINISH_PASS_DEADLINE_SECONDS` bounds end to end.
@@ -63,10 +64,13 @@ from services.vault_classification_key import classification_submit_key, relayin
 
 logger = logging.getLogger(__name__)
 
-#: How long a Finish waits for the vault to accept its scoped pass. The answer is
-#: a ``202`` with a durable job id, so a healthy vault answers at once; this
-#: bounds only a struggling one, the same five seconds a save gives replication.
-FINISH_CLASSIFY_SECONDS: Final = 5.0
+#: How long the off-request pass waits for the vault to accept its submit. The
+#: answer is a ``202`` with a durable job id, so a healthy vault answers at once.
+#: One running this consumer's own pipeline job holds the submit for up to ten
+#: seconds (Creek's ``OWN_JOB_WAIT_SECONDS``) before it admits the pass or
+#: refuses it, so the bound sits past that hold: at five seconds a Finish during
+#: a bulk upload's ladder always gave up first (#4040). No reply waits on it.
+FINISH_CLASSIFY_SECONDS: Final = 15.0
 
 #: The longest a Finish's off-request pass may live, the wait for the account
 #: barrier included (#4038). A key the Finish relayed rides in that task's
