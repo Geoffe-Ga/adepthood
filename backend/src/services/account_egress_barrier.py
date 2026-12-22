@@ -172,8 +172,8 @@ async def account_is_live(session: AsyncSession, user_id: int) -> bool:
     :func:`routers.journal._record_corpus_fragment`'s is: the read autobegins a
     transaction either way, and an open transaction is a checked-out connection
     that would then be held for the length of a Creek round trip. Every caller
-    takes this barrier with its own work already committed, so what this ends is
-    only the transaction this read opened.
+    reads this inside :func:`hold_account`, which ended the caller's transaction
+    on the way in, so what this ends is only the transaction this read opened.
     """
     live = await session.execute(
         select(col(User.id)).where(
@@ -205,6 +205,52 @@ async def ensure_account_live(session: AsyncSession, user_id: int) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=UNAUTHORIZED_DETAIL)
 
 
+async def _release_request_connection(session: AsyncSession) -> None:
+    """Give the request's pooled connection back before waiting on the barrier.
+
+    **Why.** A session inside a transaction holds a checked-out pool connection,
+    and a commit returns it (SQLAlchemy, *Session Basics -- Managing
+    Transactions*: the ``Session`` releases its connection resources when its
+    transaction ends, and the next statement checks one out afresh; measured
+    for this codebase's factory settings in
+    ``tests/integration/test_account_egress_barrier_pool.py``). The barrier's own
+    lock connection is outside the pool, but a caller that arrived here with its
+    transaction open -- the common case, since the auth dependency's read opens
+    one on every authenticated request -- held a pooled connection for as long
+    as it waited. One account's waiters could therefore fill the pool, and then
+    a request for any *other* account could not even authenticate until one of
+    them let go (#2914). Ending the transaction here makes waiting free for the
+    pool at every site, present and future, rather than at the ones that
+    remembered to commit first.
+
+    **Why this is safe for what the barrier protects.** Three properties, each
+    checked rather than assumed:
+
+    * *Nothing a caller wrote is committed early.* Every site enters with no
+      write in flight -- no pending object and no flushed or executed DML in its
+      transaction -- so this commit ends a read-only transaction and changes no
+      row. That was surveyed across all ``hold_account`` sites when this was
+      added; a site that wants its writes to share a transaction with barriered
+      work must take the barrier first and write inside it.
+    * *Nothing read before the barrier becomes more trusted after it.* The
+      database runs at PostgreSQL's default ``READ COMMITTED``, where each
+      statement takes its own snapshot, so an open read-only transaction never
+      kept an earlier read current: it was exactly as stale across the wait
+      with the transaction open as it is with it closed. The rule stays what it
+      was -- whatever a dial's legitimacy rests on is re-read *inside* the hold
+      (:func:`ensure_account_live` first, then each site's own re-reads) -- and
+      no site holds a row lock (``FOR UPDATE``) taken before entering that this
+      commit could release.
+    * *Loaded objects stay usable.* Every application session is built with
+      ``expire_on_commit=False``, so this commit expires nothing a caller holds.
+
+    A session with no transaction is left untouched, so the sites that already
+    commit immediately before the barrier pay nothing extra.
+    """
+    if session.in_transaction():
+        await session.commit()
+
+
 @asynccontextmanager
 async def hold_account(
     session: AsyncSession,
@@ -219,7 +265,11 @@ async def hold_account(
     the vault's whole-request deadline. Where a journal site also takes the
     per-entry serializer, the account barrier is the **outer** of the two, and
     that ordering is fixed: account outermost, entry innermost, everywhere.
+
+    **Entering ends the caller's transaction** (#2914), before the wait. See
+    :func:`_release_request_connection` for why, and for why that is safe.
     """
+    await _release_request_connection(session)
     async with account_egress_barrier.hold(
         session,
         user_id,

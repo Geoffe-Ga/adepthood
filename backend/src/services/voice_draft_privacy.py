@@ -200,16 +200,16 @@ class VoiceDraftPrivacySerializer:
         # work inside the critical section cannot be starved by the lock it is
         # holding.
         #
-        # What that does **not** say, and must not be read as saying: a caller
-        # that enters this context manager with its own transaction still open
-        # is holding a pooled request connection while it waits here, and on
-        # an authenticated request that is the common case: the auth
-        # dependency's read opens the transaction (#2914, measured in
-        # tests/integration/test_account_egress_barrier_pool.py). That costs
-        # the holder nothing -- each commit inside its critical section gives
-        # its connection back and takes one again, so it never needs a second
-        # -- but waiters on one account pin a connection each, and once they
-        # fill the pool a request for any other account waits on the pool.
+        # What that does **not** say, and must not be read as saying: this
+        # engine does nothing about the caller's *own* request connection. A
+        # caller that enters with its transaction still open holds a pooled
+        # connection for as long as it waits here; one account's waiters could
+        # then fill the pool and stall every other account's requests (#2914,
+        # measured in tests/integration/test_account_egress_barrier_pool.py).
+        # The account barrier closes that by ending the caller's transaction
+        # before it waits -- services.account_egress_barrier.hold_account --
+        # and a caller of this serializer that may wait while holding a
+        # transaction must do the same.
         lock_engine = create_async_engine(engine.url, poolclass=NullPool)
         try:
             connection = await _locked_connection(lock_engine, parameters)
