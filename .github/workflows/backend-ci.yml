@@ -22,6 +22,7 @@ on:
       - ".pre-commit-config.yaml"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/_affected.yml"
+      - ".github/workflows/claude-code-review.yml"
       # The Expo SDK and Dependabot guards (#2918) read these; without them a
       # PR reverting EXPO_OFFLINE or loosening an SDK pin never runs them.
       # tests/scripts/test_sdk_alignment_gate.py pins this list.
@@ -49,6 +50,7 @@ on:
       - ".pre-commit-config.yaml"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/_affected.yml"
+      - ".github/workflows/claude-code-review.yml"
       - ".github/workflows/frontend-ci.yml"
       - ".github/workflows/e2e.yml"
       - ".github/dependabot.yml"
