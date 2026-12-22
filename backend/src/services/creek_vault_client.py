@@ -84,6 +84,14 @@ Every attempt made through either adapter is counted exactly once by
 :mod:`services.creek_vault_telemetry`, which is the only place an operator can
 see a seam that degrades in silence.
 
+This module holds the two adapters, the shared pool and the factories. What a
+call needs around it was split out (#3513): :mod:`services.creek_vault_departures`
+(budgets and declared minors), :mod:`services.creek_vault_failures` (what a
+non-success answer means), :mod:`services.creek_vault_configured_url` (URLs this
+server refuses) and :mod:`services.creek_vault_pipeline_answers`. If the
+maintainability gate fails here, removing code or prose from this file fixes it
+and adding comments does not: see ``docs/maintainability-index.md``.
+
 Cross-references ``docs/creek-vault-mcp-contract.md`` for the shipped
 per-capability fallback rules; Creek's published contract owns the wire shapes.
 """
@@ -91,11 +99,10 @@ per-capability fallback rules; Creek's published contract owns the wire shapes.
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
 from types import TracebackType
@@ -106,23 +113,17 @@ from uuid import UUID
 import httpx
 
 from domain.creek_vault import (
-    CONTRACT_VERSION,
-    JOB_FAILURE_CODE_SINCE_MINOR,
     CreekCapability,
     CreekCapabilityUnsupportedError,
-    CreekVaultAuthError,
     CreekVaultCareEscalationError,
-    CreekVaultContractError,
     CreekVaultError,
     CreekVaultPayloadError,
     CreekVaultPipelineClient,
-    CreekVaultRateLimitedError,
     CreekVaultUnavailableError,
     HandshakeResult,
     VaultAgentActivity,
     VaultClassification,
     VaultClassificationPass,
-    VaultErrorCode,
     VaultIngestRequest,
     VaultIngestResult,
     VaultJournalWithdrawResult,
@@ -143,52 +144,90 @@ from domain.creek_vault import (
     VaultVoiceDraftResult,
     VaultWheelBalance,
     WireTierCeiling,
-    signals_rate_limit,
     wire_ceiling_for,
 )
-from domain.reading_recommendations import (
-    ReadingRecommendation,
-    ReadingRequest,
-)
-from domain.vault_access_log import (
-    ACCESS_LOG_SINCE_MINOR,
-    OPERATOR_GRANT_SINCE_MINOR,
-    VaultAccessPage,
-)
+from domain.reading_recommendations import ReadingRecommendation, ReadingRequest
+from domain.vault_access_log import VaultAccessPage
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
-from domain.vault_export import VAULT_EXPORT_SINCE_MINOR, VaultExportPage
-from domain.vault_job_failure import (
-    BUSY_FAILURE_CODE_SINCE_MINOR,
-    INFERENCE_UNAVAILABLE_SINCE_MINOR,
-    INTERRUPTED_SINCE_MINOR,
-)
-from domain.vault_journal_revision import JOURNAL_REVISIONS_SINCE_MINOR
+from domain.vault_export import VaultExportPage
 from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_pipeline_status import VaultPipelineStatus
-from domain.vault_praxis import PRAXIS_PAGES_SINCE_MINOR, VaultPraxisList, VaultPraxisRead
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from domain.vault_upload_bundle import (
-    UPLOAD_BUNDLE_SINCE_MINOR,
     VaultUploadBundleRequest,
     VaultUploadBundleResult,
     upload_bundle_offered,
 )
-from domain.vault_upload_conflict import UPLOAD_IF_EXISTS_SINCE_MINOR
-from domain.vault_upload_staged import (
-    UPLOAD_STAGED_SINCE_MINOR,
-    VaultUploadJob,
-    serves_staged_uploads,
-)
+from domain.vault_upload_staged import VaultUploadJob, serves_staged_uploads
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
 from services.creek_vault_call_errors import (
     HTTP_CALL_TIMED_OUT_ERRORS as _HTTP_CALL_TIMED_OUT_ERRORS,
 )
-from services.creek_vault_export_wire import (
-    EXPORT_DEADLINE_SECONDS,
-    export_offered,
-    read_export_page,
+from services.creek_vault_configured_url import (
+    _FORBIDDEN_STORED_DESTINATION_EVENT,
+    _PROTOCOL_ENV_VAR,
+    _PROTOCOL_HTTP,
+    _PROTOCOL_RETIRED_MCP,
+    _RETIRED_PROTOCOL_EVENT,
+    _UNKNOWN_PROTOCOL_EVENT,
+    _UNUSABLE_STORED_URL_EVENT,
+    _UNUSABLE_URL_EVENT,
+    CREEK_VAULT_URL_ENV_VAR,
+    _protocol_fields,
+    _require_secure_vault_url,
+    _stored_destination_fields,
+    _stored_url_defect_fields,
+    _url_defect_fields,
+    unusable_creek_vault_url,
+)
+from services.creek_vault_departures import (
+    _ACCESS_LOG_CALLS,
+    _CONTRACT_MINOR_COMPONENTS,
+    _EXPORT_CALL,
+    _LETTER_CALL,
+    _LOCK_PARTICIPANT_CALL,
+    _PIPELINE_STATUS_CALLS,
+    _PRAXIS_CALL,
+    _READING_CALL,
+    _REFLECTION_CALL,
+    _STANDING_CALL,
+    _UNVERSIONED_CALL,
+    _UPLOAD_BUNDLE_CALL,
+    _UPLOAD_DEADLINE_SECONDS,
+    _UPLOAD_JOB_POLL,
+    _VAULT_HTTP_TIMEOUT,
+    _VAULT_TIMEOUT_SECONDS,
+    _VAULT_TOTAL_DEADLINE_SECONDS,
+    CONTRACT_MINOR,
+    _CallDepartures,
+    _job_status_departures,
+    _revisioned,
+    _upload_departures,
+    _widened_phase_budgets,
+)
+from services.creek_vault_export_wire import export_offered, read_export_page
+from services.creek_vault_failures import (
+    _INGEST_FAILED_MESSAGE,
+    _JOURNAL_WITHDRAW_FAILED_MESSAGE,
+    _JOURNAL_WITHDRAW_REJECTED_MESSAGE,
+    _LETTER_FAILED_MESSAGE,
+    _PIPELINE_FAILED_MESSAGE,
+    _REFLECT_FAILED_MESSAGE,
+    _UPLOAD_FAILED_MESSAGE,
+    _VOICE_DRAFT_FAILED_MESSAGE,
+    _WHEEL_FAILED_MESSAGE,
+    HandshakeDegradeReason,
+    _failure_degrade_reason,
+    _ingest_failure,
+    _journal_withdraw_failure,
+    _letter_failure,
+    _read_failure,
+    _upload_bundle_failure,
+    _upload_failure,
+    _voice_draft_failure,
 )
 from services.creek_vault_handshake_parse import IncompatibleContractVersionError, parse_handshake
 from services.creek_vault_journal_revision import (
@@ -202,28 +241,19 @@ from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_
 from services.creek_vault_lock_wait import call_budget
 from services.creek_vault_on_behalf_of import on_behalf_of_headers
 from services.creek_vault_payload import (
-    _CALL_FAILED,
-    _CREDENTIAL_REJECTED,
     _LETTER_UNREADABLE_MESSAGE,
     _REFLECT_UNREADABLE_MESSAGE,
-    _REQUEST_REJECTED,
-    _RESPONSE_UNREADABLE,
     _WHEEL_UNREADABLE_MESSAGE,
     _WHEEL_WIRE_CEILING,
-    _capability_message,
     _classification_request_body,
     _journal_entry_body,
     _letter_body,
     _link_request_body,
-    _parse_classification_pass,
     _parse_http_ingest_result,
     _parse_http_journal_withdraw_result,
     _parse_http_letter_result,
     _parse_http_voice_draft_delete_result,
     _parse_http_voice_draft_result,
-    _parse_link_pass,
-    _parse_pipeline_job_accepted,
-    _parse_pipeline_job_status,
     _parse_reflection_result,
     _reflection_request_body,
     _upload_document_body,
@@ -231,15 +261,19 @@ from services.creek_vault_payload import (
     _wheel_balance_from,
 )
 from services.creek_vault_pinned_transport import build_pinned_destination_transport
-from services.creek_vault_pipeline_status_wire import (
-    PIPELINE_STATUS_MINORS,
-    pipeline_status_minor,
-    read_pipeline_status,
+from services.creek_vault_pipeline_answers import (
+    _PIPELINE_WIRE_CEILING,
+    _accepted_pipeline_job,
+    _classification_answer,
+    _decoded_object,
+    _durable_pipeline_result,
+    _link_pipeline_result,
+    _pipeline_payload,
 )
+from services.creek_vault_pipeline_status_wire import pipeline_status_minor, read_pipeline_status
 from services.creek_vault_praxis_wire import praxis_offered, read_praxis_list, read_praxis_page
 from services.creek_vault_readings import recommend_from_vault
 from services.creek_vault_relay import relay_headers
-from services.creek_vault_retry_after import read_retry_after_seconds
 from services.creek_vault_telemetry import (
     VaultCallDroppedError,
     VaultCallTimedOutError,
@@ -262,49 +296,45 @@ from services.creek_vault_url import (
     classify_vault_url,
     vault_base_url,
 )
-from services.creek_vault_url_user import (
-    UserVaultUrlFinding,
-    classify_user_vault_url_host,
-    vault_url_host,
-)
+from services.creek_vault_url_user import classify_user_vault_url_host, vault_url_host
 from services.privacy_suspension import vault_send_suspended
 
+# Every name another module or a test imports from this one. Listing the names
+# the split moved out is what keeps those importers unchanged.
+__all__ = [
+    "CONTRACT_MINOR",
+    "CREEK_VAULT_URL_ENV_VAR",
+    "_CEILING_HEADER",
+    "_COLD_EMBEDDING_DEADLINE_SECONDS",
+    "_CONTRACT_MINOR_COMPONENTS",
+    "_CONTRACT_VERSION_HEADER",
+    "_HANDSHAKE_OUTCOME_BY_DEGRADE_REASON",
+    "_HTTP_CALL_FAILED_ERRORS",
+    "_LETTER_CALL",
+    "_REFLECTION_CALL",
+    "_RETIRED_PROTOCOL_EVENT",
+    "_UNKNOWN_PROTOCOL_EVENT",
+    "_UPLOAD_DEADLINE_SECONDS",
+    "_VAULT_HTTP_TIMEOUT",
+    "_VAULT_TIMEOUT_SECONDS",
+    "_VAULT_TOTAL_DEADLINE_SECONDS",
+    "HandshakeDegradeReason",
+    "HttpCreekVaultClient",
+    "LocalFallbackCreekVaultClient",
+    "VaultUrlDefect",
+    "VaultUrlFinding",
+    "_VaultHttpPool",
+    "_build_pinned_vault_client",
+    "_build_pooled_vault_client",
+    "_entry_path_segment",
+    "build_connected_vault_client",
+    "build_creek_vault_client",
+    "carries_content",
+    "close_creek_vault_http_pool",
+    "unusable_creek_vault_url",
+]
+
 _LOGGER = logging.getLogger(__name__)
-
-# Timeout (seconds) for a single HTTP call to the vault. Bounds how long a slow
-# or hung vault can block a request before adepthood degrades to local.
-_VAULT_TIMEOUT_SECONDS = 10.0
-
-# The same budget applied to each phase of an HTTP call separately -- connect,
-# read, write, and pool acquisition -- rather than as httpx's bare scalar. Naming
-# every phase means none can silently inherit an unbounded default: a vault that
-# accepts the connection and then goes quiet is bounded by the read phase, and a
-# starved connection pool is bounded by the pool phase. These are per-phase
-# budgets, *not* a request deadline -- httpx restarts the read budget on every
-# socket read, so a vault that trickles stays inside all four indefinitely.
-# Bounding the call as a whole is :data:`_VAULT_TOTAL_DEADLINE_SECONDS`'s job.
-_VAULT_HTTP_TIMEOUT = httpx.Timeout(
-    connect=_VAULT_TIMEOUT_SECONDS,
-    read=_VAULT_TIMEOUT_SECONDS,
-    write=_VAULT_TIMEOUT_SECONDS,
-    pool=_VAULT_TIMEOUT_SECONDS,
-)
-
-# How many per-phase budgets one whole capability fetch may span. Three is the
-# count a single GET traverses when the first address answers -- pool
-# acquisition, connect, and read, its write phase carrying only headers. A dial
-# falling over to another approved address spends one more connect budget each
-# time, so this bounds the deadline and the deadline bounds the walk: a vault
-# whose every address blackholes ends in a timeout degrade rather than in a
-# request nobody bounded.
-_VAULT_DEADLINE_PHASE_BUDGETS = 3
-
-# Wall-clock ceiling (seconds) on one whole capability fetch. Necessary because
-# httpx's phase budgets are not a request deadline: the ``read`` timeout is
-# restarted by every socket read, so a vault trickling one byte just inside it
-# stays within all four budgets forever while holding a pooled connection and a
-# worker -- and the journal write path handshakes on every write.
-_VAULT_TOTAL_DEADLINE_SECONDS = _VAULT_TIMEOUT_SECONDS * _VAULT_DEADLINE_PHASE_BUDGETS
 
 # Creek requires an ``X-Creek-Contract-Version: <major.minor>`` header on every
 # ``/v1`` *capability* call and refuses a missing or mismatched one with
@@ -331,12 +361,6 @@ _CEILING_HEADER = "X-Creek-Tier-Ceiling"
 # this adapter relying on a server-side default to be what we assumed.
 _CONTENT_FREE_CEILING = WireTierCeiling.OPEN
 
-# The header carries ``major.minor`` wherever the contract sits relative to 1.0,
-# so this is its own width rather than a reuse of the pre-1.0 match width above,
-# which shares the value but not the meaning.
-_CONTRACT_MINOR_COMPONENTS = 2
-CONTRACT_MINOR = ".".join(CONTRACT_VERSION.split(".")[:_CONTRACT_MINOR_COMPONENTS])
-
 # Payload-parsing failures. A malformed or wrong-typed handshake response should
 # degrade to unavailable exactly like a transport error, never propagate.
 _PARSE_ERROR_TYPES: tuple[type[Exception], ...] = (KeyError, TypeError, AttributeError, ValueError)
@@ -358,245 +382,6 @@ def carries_content(method: str, json_body: Mapping[str, object] | None) -> bool
     which only ever reduce what the vault holds.
     """
     return json_body is not None or method.upper() in _CONTENT_BEARING_METHODS
-
-
-# Where the vault lives. Public, and the only one of this seam's variable names
-# that is, because :mod:`main` names it in the boot record it emits about it --
-# exactly as ``client_ip`` publishes the throttle-prefix variable name, and for
-# the same reason: one spelling, so a check and the record announcing it can
-# never name different variables.
-CREEK_VAULT_URL_ENV_VAR = "CREEK_VAULT_URL"
-
-# Which transport a *configured* vault is reached over, and the one value that
-# selector still admits. It survives as a selector at all so a stale setting left
-# in a deployment's environment is never silently reinterpreted as the transport
-# it is not: whatever else adepthood does about one, it does not guess.
-_PROTOCOL_ENV_VAR = "CREEK_VAULT_PROTOCOL"
-_PROTOCOL_HTTP = "http"
-
-# The one selector adepthood used to honour and no longer does. Named as its own
-# constant because it is the one stale value whose *intent* is knowable -- this
-# repository's own env template prescribed it until the MCP application transport
-# was retired -- which is what lets :func:`build_creek_vault_client` treat it
-# differently from a value it never supported.
-_PROTOCOL_RETIRED_MCP = "mcp"
-
-# The one static log event this module emits, and the fields that travel with it.
-# Static for the same reason every record in this seam is: a message assembled
-# from configuration is a message that can carry the vault URL or the bearer
-# credential into a log. Both field values are this module's own constants rather
-# than anything read from the environment, so there is nothing here to scrub. The
-# message carries the remedy because a record naming only the fault would leave an
-# operator to rediscover which selector is still honoured.
-_RETIRED_PROTOCOL_EVENT = (
-    "creek vault protocol selector is retired; using the local fallback -- "
-    "unset CREEK_VAULT_PROTOCOL or set it to http"
-)
-# The same shape for a selector adepthood never supported. A second message
-# rather than one shared with the retired value, because the two are different
-# news: "the transport you asked for is gone" tells an operator their deployment
-# has drifted, while "nobody has heard of this" almost always means a typo, and a
-# record that conflated them would send half its readers looking for the wrong
-# thing. The offending value travels as a structured field rather than in the
-# message so the message stays the static, greppable constant every record in
-# this seam is -- the value is the operator's own configuration, never a
-# credential and never anything a user or a vault chose.
-_UNKNOWN_PROTOCOL_EVENT = (
-    "creek vault protocol selector is not recognized; using the local fallback -- "
-    "unset CREEK_VAULT_PROTOCOL or set it to http"
-)
-# The third way a deployment lands on the local fallback with something wrong in
-# its environment: the selector is honoured, but the URL it points at is one no
-# transport can be built for. A third message rather than a share of either
-# protocol one, because an operator reading a degrade needs to know *which
-# variable* to go and look at, and a record that named the selector for a typo in
-# the URL would send them to the wrong file. Static and value-free like its
-# siblings: what was configured travels as structured fields, and the one field
-# that could carry a value carries a component name instead -- see
-# :func:`~services.creek_vault_url.classify_vault_url`. One message for all four
-# defects, with the defect itself as a field, on the same reasoning
-# :mod:`dependencies.creek_vault`'s
-# ``binding`` field follows: a dashboard should be able to count "the vault URL
-# is unusable" without unioning four filters, and still break it down when it
-# wants to.
-_UNUSABLE_URL_EVENT = (
-    "creek vault URL is unusable; using the local fallback -- "
-    "fix CREEK_VAULT_URL or unset it to run without a vault"
-)
-# The same defect on the per-user path, and a separate message because the
-# remedy is a different person's. The deployment-wide record tells an operator
-# which variable to edit; this one is about a vault somebody connected for
-# themselves, which no operator can fix by editing an environment. Neither the
-# URL nor the account is named: the URL is the field most likely to have a
-# credential in it, and the account did nothing wrong -- an ordinary user whose
-# vault moved is not an incident, and filing them in a warning stream by id
-# would read as one.
-_UNUSABLE_STORED_URL_EVENT = (
-    "a connected creek vault URL is unusable; that user gets the local fallback -- "
-    "they can reconnect their vault to fix it"
-)
-# The same degrade for a different reason: the URL is shaped fine and points
-# somewhere this server must not dial. A separate message because it is separate
-# news -- the first is a vault that cannot be described, this is one that can be
-# described and must not be reached, and only the second is ever the shape of an
-# attempt on the deployment's own network.
-_FORBIDDEN_STORED_DESTINATION_EVENT = (
-    "a connected creek vault URL names a destination this server must not dial; "
-    "that user gets the local fallback -- they can reconnect their vault to fix it"
-)
-
-# What the per-user degrade record says the configuration came from, in place of
-# the environment variable name its deployment-wide sibling carries. A field
-# rather than prose so the two records stay countable together on ``url_defect``
-# while still being separable by where the bad value was stored.
-_STORED_VAULT_SOURCE = "user_vault_connection"
-
-
-def _protocol_fields(protocol: str) -> Mapping[str, str]:
-    """Build the structured fields both unhonoured-selector records carry.
-
-    One builder rather than two literals so the two branches cannot drift apart
-    on a key name: a dashboard filtering on ``protocol`` should find the retired
-    selector and the unrecognized one in the same query, since to an operator
-    they are the same question ("what did my deployment ask for, and what will it
-    actually do?") asked of two different answers.
-    """
-    return {"protocol": protocol, "supported_protocol": _PROTOCOL_HTTP}
-
-
-# What the constructor says about each defect, keyed rather than branched so the
-# refusal is a lookup and the four wordings sit where they can be read together.
-# The environment variable's name is prefixed at the raise site rather than
-# written into each clause, so no future member can be added that forgets to name
-# the variable an operator has to go and fix. The forbidden-components and
-# insecure-transport wordings are the ones this seam has always used and are
-# preserved verbatim: they are in runbooks.
-_REFUSAL_CLAUSES: Mapping[VaultUrlDefect, str] = {
-    VaultUrlDefect.UNPARSEABLE: "is unusable: {detail}",
-    VaultUrlDefect.FORBIDDEN_COMPONENTS: "must not carry these URL components: {detail}",
-    VaultUrlDefect.MALFORMED: "is missing required URL components: {detail}",
-    VaultUrlDefect.INSECURE_TRANSPORT: "must use https for a non-loopback host ({detail})",
-}
-
-
-def unusable_creek_vault_url() -> VaultUrlFinding | None:
-    """Return what the runtime cannot use about the configured vault URL, else ``None``.
-
-    Exists so a caller that *can* log once -- boot -- can say what the
-    per-request path would otherwise only ever say at request rate, mirroring
-    :func:`client_ip.unusable_throttle_prefix_config` for the same kind of
-    setting.
-
-    Unset and blank both answer ``None``. ``backend/.env.example`` ships
-    ``CREEK_VAULT_URL`` present and empty, so treating blank as a fault would
-    fire on every stock boot and teach operators to scroll past the finding that
-    matters -- and running with no vault is this product's supported floor, not a
-    misconfiguration. :func:`build_creek_vault_client` asks the same question the
-    same way, deliberately: a variable holding nothing but a stray space would
-    otherwise be unset to this check and configured-but-broken to the factory,
-    which is the worst pairing available -- silence at boot, where an operator is
-    actually looking, and a WARNING on every request, where it costs the most.
-    """
-    raw = os.getenv(CREEK_VAULT_URL_ENV_VAR)
-    if raw is None or not raw.strip():
-        return None
-    return classify_vault_url(raw)
-
-
-def _require_secure_vault_url(url: str) -> None:
-    """Reject a vault URL that is unsafe to bind a credential to, failing closed.
-
-    Guards the configured transport, :class:`HttpCreekVaultClient`, which sends
-    the ``CREEK_VAULT_API_KEY`` bearer credential over the wire on every request
-    -- so any future transport must keep calling it too. It is a free function
-    rather than a method for exactly that reason: the rule belongs to the
-    credential, not to whichever adapter happens to be carrying it today.
-
-    It raises where :func:`build_creek_vault_client` degrades, and the asymmetry
-    is the design rather than an oversight. The factory sits behind a per-request
-    dependency, so a raise there costs the writer their entry over an optional
-    capability. This constructor does not: a caller reaching it with a URL nobody
-    classified is a programming error, and letting that through would bind the
-    bearer credential to an endpoint no check approved. So it stays loud.
-
-    The message names the variable an operator has to go and fix, repeats the
-    finding's detail, and carries nothing else -- never the API key, never
-    userinfo, never the configured value.
-
-    ``from None`` is not decoration. The classifier
-    (:func:`~services.creek_vault_url.classify_vault_url`) has already
-    discarded the parser's exception, so nothing is being suppressed here today;
-    the clause states the invariant at the boundary that must never regress,
-    because the object it keeps out is the one guaranteed to quote a netloc --
-    userinfo included -- into whatever traceback a 500 handler renders.
-    :func:`_refuse_unratified` cuts its chain for the same reason.
-    """
-    finding = classify_vault_url(url)
-    if finding is None:
-        return
-    clause = _REFUSAL_CLAUSES[finding.defect].format(detail=finding.detail)
-    raise ValueError(f"{CREEK_VAULT_URL_ENV_VAR} {clause}") from None
-
-
-def _url_defect_fields(finding: VaultUrlFinding) -> Mapping[str, str]:
-    """Build the structured fields the unusable-URL degrade record carries.
-
-    A builder rather than a literal at the call site, for the reason
-    :func:`_protocol_fields` is one: the key names are what a dashboard groups
-    on, so they belong in one place. Three fields and no fourth -- the variable,
-    the defect, and the defect's value-free detail. What is deliberately absent
-    is the configured URL itself: it is the one setting most likely to have a
-    credential pasted into it, and this record is emitted on the writer's request
-    path, at request rate, into whatever aggregator the deployment ships to.
-    """
-    return {
-        "env_var": CREEK_VAULT_URL_ENV_VAR,
-        "url_defect": finding.defect.value,
-        "url_detail": finding.detail,
-    }
-
-
-def _stored_url_defect_fields(finding: VaultUrlFinding) -> Mapping[str, str]:
-    """Build the structured fields the per-user unusable-URL degrade carries.
-
-    The same two defect fields as :func:`_url_defect_fields`, so one dashboard
-    filter counts "the vault URL is unusable" across both paths, and
-    ``config_source`` in place of ``env_var`` because there is no variable to
-    name -- the value came out of a row. What is absent is the same in both:
-    the configured URL, which is the setting most likely to have a credential
-    pasted into it, and here also the account, which is nobody an operator
-    should be reading about in a warning stream for having a vault that moved.
-    """
-    return {
-        "config_source": _STORED_VAULT_SOURCE,
-        "url_defect": finding.defect.value,
-        "url_detail": finding.detail,
-    }
-
-
-def _stored_destination_fields(finding: UserVaultUrlFinding) -> Mapping[str, str]:
-    """Build the structured fields the per-user forbidden-destination degrade carries.
-
-    The same three keys :func:`_stored_url_defect_fields` uses, deliberately, so
-    one dashboard filter still counts "this user's vault could not be dialled"
-    across both reasons while ``url_defect`` keeps them separable. Only the
-    vocabulary behind ``url_defect`` differs, because the two questions have
-    different answers: :class:`~services.creek_vault_url.VaultUrlDefect` says
-    what is wrong with the URL's shape, and
-    :class:`~services.creek_vault_url_user.UserVaultUrlDefect` says what is wrong
-    with where it points.
-
-    Absent here is what is absent there and one thing more: not the URL, which is
-    the value most likely to have a credential in it; not the account, which is
-    nobody an operator should read about for having a vault that moved; and not
-    the host, which is the part of the URL this record would be most tempted to
-    quote and is exactly the part a stranger chose.
-    """
-    return {
-        "config_source": _STORED_VAULT_SOURCE,
-        "url_defect": finding.defect.value,
-        "url_detail": finding.detail,
-    }
 
 
 def _unsupported_message(capability: CreekCapability) -> str:
@@ -661,48 +446,6 @@ class _CountingOutcome:
             record_vault_outcome(
                 outcome_for_error(error), self._capability, code=code_for_error(error)
             )
-
-
-class HandshakeDegradeReason(enum.StrEnum):
-    """Why a handshake degraded to :meth:`HandshakeResult.unavailable`.
-
-    Callers still see exactly one degraded state -- that is the whole point of
-    the unavailable result -- but operators need these apart: a contract-version
-    skew is a coordination problem with a specific remedy (align the two pins),
-    while an unreachable vault is an infrastructure problem, and a malformed
-    payload is a vault bug. Values are the wire strings telemetry counts by, so
-    they are part of this module's contract and must not be reworded casually.
-
-    ``UNREACHABLE`` is the widest of these and its name still slightly
-    overstates it: a 500 (a vault-side fault) lands there too, so telemetry
-    should read it as "the call did not complete", not strictly as "the network
-    is down".
-
-    ``TIMED_OUT`` and ``AUTH`` are each carved out of exactly that width, and
-    both sit after the members that predate them because these values are
-    appended, never inserted or reordered -- they are the strings telemetry
-    counts by, so moving one silently re-labels a historical series.
-
-    A refused connection and a probe that ran out of time are both "no usable
-    vault" to a caller, but they are not the same problem: a refusal says nothing
-    answered, while a timeout says something did answer and then could not
-    finish, so one remedy is to restore the vault and the other is to give it
-    capacity. Collapsed together, the second reads as the first and sends an
-    operator hunting a network that is perfectly fine.
-
-    ``AUTH`` splits off for the same shape of reason. A refused credential and an
-    unreachable vault are both "no usable vault" too, but their remedies are
-    opposite: rotate a key, or go and see whether the vault is up. Collapsed
-    together -- as they were -- an operator whose key was rotated out from under
-    them spends the incident checking a network that is perfectly healthy.
-    """
-
-    UNREACHABLE = "unreachable"
-    MALFORMED_PAYLOAD = "malformed_payload"
-    INCOMPATIBLE_VERSION = "incompatible_version"
-    VAULT_REPORTED_UNAVAILABLE = "vault_reported_unavailable"
-    TIMED_OUT = "timed_out"
-    AUTH = "auth"
 
 
 # Which outcome each handshake result is counted as. A table rather than a branch
@@ -786,106 +529,6 @@ _JOBS_PATH = "/v1/jobs"
 # uppercase hex the normal form for percent-encoding.
 _ENCODED_DOT = "%2E"
 
-# Statuses that mean "your credential was refused" rather than "the vault is
-# missing". Checked before any body parsing, since a gateway rejecting the
-# bearer will not answer in the vault's error vocabulary at all.
-_CREDENTIAL_REJECTED_STATUSES: frozenset[int] = frozenset(
-    {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}
-)
-
-# The two 4xx statuses that are *not* a statement about the request we sent.
-# The rest of the 4xx range faults our payload, but 408 says the vault's own
-# clock ran out waiting and 429 says it is shedding load: both are "come back
-# later" -- an availability story identical to a 5xx, and both are cured by
-# waiting rather than by changing anything in adepthood. Classifying them as
-# contract defects would send an operator hunting a bug that is not there.
-_RETRYABLE_CLIENT_STATUSES: frozenset[int] = frozenset(
-    {HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS}
-)
-
-# Vault error codes that mean adepthood got the call wrong -- a bad payload, a
-# capability we should not have claimed, a version we should not have pinned, a
-# path this server does not serve, or a request for material above the ceiling
-# that was declared. Every one of them is fixed by changing adepthood, so they
-# map to a contract error, and Creek's own ``retry-policy.json`` marks all five
-# terminal: retrying without changing the request cannot help.
-#
-# ``UNSUPPORTED_SOURCE`` (#3771) joins them on the same rule: a ``415`` refusing
-# the file's type is answered the same way however often it is sent.
-#
-# ``NOT_FOUND`` is a *routing* code in Creek's vocabulary -- no such endpoint --
-# and is never emitted for a vault object, so it faults our URL rather than
-# reporting an absent vault. ``PRIVACY_REFUSED`` means we asked for material
-# above the declared ceiling, which is likewise ours to correct.
-#
-# ``TEMPORARILY_UNAVAILABLE`` and ``UNAVAILABLE`` are deliberately absent: both
-# are the vault reporting on *itself*, which is an availability fault, and that
-# is the same rule that kept the first of them out from the start.
-_CONTRACT_ERROR_CODES: frozenset[VaultErrorCode] = frozenset(
-    {
-        VaultErrorCode.INVALID_REQUEST,
-        VaultErrorCode.UNSUPPORTED_CAPABILITY,
-        VaultErrorCode.INCOMPATIBLE_VERSION,
-        VaultErrorCode.PRIVACY_REFUSED,
-        VaultErrorCode.NOT_FOUND,
-        VaultErrorCode.UNSUPPORTED_SOURCE,
-    }
-)
-
-
-# The static, capability-named messages the ingest, wheel, and reflection paths
-# may raise with, interned so each is value-identical wherever it is used.
-_INGEST_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.JOURNAL)
-_INGEST_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.JOURNAL)
-_CREDENTIAL_REJECTED_MESSAGE = _capability_message(_CREDENTIAL_REJECTED, CreekCapability.JOURNAL)
-_JOURNAL_WITHDRAW_FAILED_MESSAGE = _capability_message(
-    _CALL_FAILED, CreekCapability.JOURNAL_WITHDRAW
-)
-_JOURNAL_WITHDRAW_REJECTED_MESSAGE = _capability_message(
-    _REQUEST_REJECTED, CreekCapability.JOURNAL_WITHDRAW
-)
-_JOURNAL_WITHDRAW_CREDENTIAL_MESSAGE = _capability_message(
-    _CREDENTIAL_REJECTED, CreekCapability.JOURNAL_WITHDRAW
-)
-_UPLOAD_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.UPLOAD)
-_UPLOAD_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.UPLOAD)
-_UPLOAD_CREDENTIAL_MESSAGE = _capability_message(_CREDENTIAL_REJECTED, CreekCapability.UPLOAD)
-_UPLOAD_BUNDLE_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.UPLOAD_BUNDLE)
-_UPLOAD_BUNDLE_REJECTED_MESSAGE = _capability_message(
-    _REQUEST_REJECTED, CreekCapability.UPLOAD_BUNDLE
-)
-_UPLOAD_BUNDLE_CREDENTIAL_MESSAGE = _capability_message(
-    _CREDENTIAL_REJECTED, CreekCapability.UPLOAD_BUNDLE
-)
-_VOICE_DRAFT_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.VOICE_DRAFTS)
-_VOICE_DRAFT_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.VOICE_DRAFTS)
-_VOICE_DRAFT_CREDENTIAL_MESSAGE = _capability_message(
-    _CREDENTIAL_REJECTED, CreekCapability.VOICE_DRAFTS
-)
-_LETTER_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.LETTERS)
-_LETTER_REJECTED_MESSAGE = _capability_message(_REQUEST_REJECTED, CreekCapability.LETTERS)
-_LETTER_CREDENTIAL_MESSAGE = _capability_message(_CREDENTIAL_REJECTED, CreekCapability.LETTERS)
-_WHEEL_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.WHEEL)
-_REFLECT_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.REFLECT)
-_PIPELINE_FAILED_MESSAGE = _capability_message(_CALL_FAILED, CreekCapability.PIPELINE)
-_PIPELINE_UNREADABLE_MESSAGE = _capability_message(_RESPONSE_UNREADABLE, CreekCapability.PIPELINE)
-
-# The privacy ceiling adepthood presents when it drives the batch pipeline, and
-# the same value in the vocabulary the header speaks. ``personal`` for the reason
-# :data:`_WHEEL_TIER_CEILING` gives at length and one more besides: creek ranks
-# unclassified content with personal, and a pass that ran at ``open`` would
-# silently decline to classify every not-yet-classified fragment -- which is the
-# entire population this pass exists for, so an ``open`` ceiling here would make
-# the call a no-op that looked like work. Nothing above personal is reachable:
-# intimate content never crosses this seam in either direction, and Creek caps a
-# network consumer below it independently.
-#
-# Read twice for one reason, as the wheel's is: outbound it is *declared*, in
-# :data:`_CEILING_HEADER`; inbound it is the widest ceiling adepthood is willing
-# to **accept**, which the parsers verify the vault's echo against.
-_PIPELINE_TIER_CEILING = VaultTierCeiling.PERSONAL
-_PIPELINE_WIRE_CEILING = wire_ceiling_for(_PIPELINE_TIER_CEILING)
-
 # Withdrawal carries no prose and returns no identity, but it must be admitted
 # to remove either network-storable journal tier. ``personal`` is therefore the
 # narrowest ceiling that can retract every copy this adapter could have created;
@@ -923,242 +566,6 @@ _LINK_STAGE_DEADLINE_SECONDS: Mapping[VaultLinkStage, float] = {
     VaultLinkStage.EDDIES: _COLD_EMBEDDING_DEADLINE_SECONDS,
     VaultLinkStage.THREADS: _COLD_EMBEDDING_DEADLINE_SECONDS,
 }
-
-
-@dataclass(frozen=True)
-class _CallDepartures:
-    """The two ways one vault call may depart from the standing request defaults.
-
-    A value rather than two more keyword parameters, because the sender already
-    takes a verb, a URL, a body and a ceiling, and a signature that keeps growing
-    a flag per capability is one nobody reads before adding the next. Both fields
-    default to the standing behaviour, so a call that departs from neither says
-    nothing at all -- which is most calls.
-
-    Attributes:
-        contract_versioned: Whether to carry :data:`_CONTRACT_VERSION_HEADER`.
-            ``True`` by default so a capability added later carries it without
-            anyone remembering; the capability document fetch is the sole opt-out,
-            because the negotiation endpoint must never itself fail to negotiate.
-        deadline: A whole-request budget in place of
-            :data:`_VAULT_TOTAL_DEADLINE_SECONDS`, for the one class of call that
-            genuinely cannot fit inside it. ``None`` is not "no deadline" but
-            "the standing one".
-        forwards_provider_key: Whether this route spends a writer's
-            request-scoped key (reflections, letters, the classification pass).
-            ``False`` by default, so a capability added later never carries a
-            key unless it says so.
-        waits_on_content_lock: Whether the route is one of Creek's content-lock
-            participants, whose busy answer arrives after the standing ``read``
-            phase (:mod:`services.creek_vault_lock_wait`, #3860).
-    """
-
-    contract_minor: str = CONTRACT_MINOR
-    contract_versioned: bool = True
-    deadline: float | None = None
-    forwards_provider_key: bool = False
-    waits_on_content_lock: bool = False
-
-
-#: The departures of a call that departs from nothing, and of the one call that
-#: opts out of the contract header. Module constants rather than constructions at
-#: each site, so the common case allocates nothing and reads as the default it is.
-_STANDING_CALL = _CallDepartures()
-_UNVERSIONED_CALL = _CallDepartures(contract_versioned=False)
-_READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
-# A call onto a content-lock participant (#3860): the journal write and
-# withdrawal, the Voice Draft write and delete, and every pipeline admission.
-_LOCK_PARTICIPANT_CALL = _CallDepartures(waits_on_content_lock=True)
-
-# A journal write or withdrawal that carries a revision declares the minor that
-# published it (#3917); one that carries none keeps the pin. Both wait on the
-# content lock.
-_REVISIONED_CALL = _CallDepartures(
-    contract_minor=JOURNAL_REVISIONS_SINCE_MINOR, waits_on_content_lock=True
-)
-
-# The owner export (#3579): 0.27 and a longer deadline, both explained in
-# :mod:`services.creek_vault_export_wire`.
-_EXPORT_CALL = _CallDepartures(
-    contract_minor=VAULT_EXPORT_SINCE_MINOR, deadline=EXPORT_DEADLINE_SECONDS
-)
-
-# The two praxis reads (#3908): 0.49, on those calls alone.
-_PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
-
-# The access-log read (#3886), by the minor it declares: 0.54, whose grant rows
-# carry their reason, to a vault listing it, else 0.53.
-_ACCESS_LOG_CALLS: Final = {
-    minor: _CallDepartures(contract_minor=minor)
-    for minor in (OPERATOR_GRANT_SINCE_MINOR, ACCESS_LOG_SINCE_MINOR)
-}
-
-
-def _revisioned(revision: int | None) -> _CallDepartures:
-    """A journal call's departures: 0.52 when it carries a revision, else the pin.
-
-    Both wait on the content lock (#3860); the minor is the only thing a
-    revision changes.
-    """
-    return _LOCK_PARTICIPANT_CALL if revision is None else _REVISIONED_CALL
-
-
-# The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
-# answer carries whole-corpus totals, to a vault listing it, else 0.34.
-_PIPELINE_STATUS_CALLS: Final = {
-    minor: _CallDepartures(contract_minor=minor) for minor in PIPELINE_STATUS_MINORS
-}
-
-# The job-status poll against a vault that serves contract 0.26, which is the
-# minor whose failed job says *why* it failed (Creek-Vault#1877). Only this read
-# departs: the body it changes is the status document, and every other call --
-# the admission that carries the writer's key included -- stays on the pin.
-_FAILURE_CODE_POLL = _CallDepartures(contract_minor=JOB_FAILURE_CODE_SINCE_MINOR)
-
-# The same poll against a 0.29 vault, whose failed job can also say ``busy``.
-_BUSY_CODE_POLL = _CallDepartures(contract_minor=BUSY_FAILURE_CODE_SINCE_MINOR)
-
-# The same poll against a vault that can say no model ran the pass
-# (``inference_unavailable``, Creek-Vault#2152, #3817).
-_INFERENCE_CODE_POLL = _CallDepartures(contract_minor=INFERENCE_UNAVAILABLE_SINCE_MINOR)
-
-# The poll's departures by the minor that earns them, newest first: the first
-# one a vault's handshake lists is the one declared to it.
-_JOB_POLLS_NEWEST_FIRST: Final = (
-    (INTERRUPTED_SINCE_MINOR, _CallDepartures(contract_minor=INTERRUPTED_SINCE_MINOR)),
-    (INFERENCE_UNAVAILABLE_SINCE_MINOR, _INFERENCE_CODE_POLL),
-    (BUSY_FAILURE_CODE_SINCE_MINOR, _BUSY_CODE_POLL),
-    (JOB_FAILURE_CODE_SINCE_MINOR, _FAILURE_CODE_POLL),
-)
-
-
-def _job_status_departures(handshake: HandshakeResult) -> _CallDepartures:
-    """Declare the newest failure-code minor a vault listed on a job poll, else the pin.
-
-    Creek refuses any minor its ``supported_contract_minors`` does not name, and
-    the deployed managed vaults run older images, so an older vault keeps
-    hearing a minor it serves and answers its own body, whose failed job carries
-    fewer codes or none. Read on every poll from the last handshake the vault
-    answered (#3865), so a probe that timed out does not narrow the declaration.
-    """
-    for minor, departures in _JOB_POLLS_NEWEST_FIRST:
-        if handshake.serves_minor(minor):
-            return departures
-    return _STANDING_CALL
-
-
-# The departures one reflection runs under: keyed, like the letter route beside
-# it, and one of the two calls that ask for the standing deadline *explicitly*.
-# Its deadline is :data:`_VAULT_TOTAL_DEADLINE_SECONDS` rather than a longer
-# one, so
-# nothing about how long a reflection may take changes here -- what changes is
-# that the deadline becomes *reachable*. Naming it is the only way to say so,
-# because the standing path leaves the pooled client's per-phase budgets in
-# place and that client's ``read`` phase is :data:`_VAULT_TIMEOUT_SECONDS`: a
-# phase budget is checked long before a whole-request deadline is, so a
-# reflection asked for without a named deadline died ten seconds from request
-# to first byte -- the vault's model wake included -- however generous the
-# ``asyncio.timeout`` around it looked. Creek-Vault's ADR 0016 R2 holds a
-# reflection to a p95 of 25 s measured from the vault's receipt of the request,
-# and a promise the transport cuts off at 10 s is not a promise anybody can
-# measure, which is why the warm-pool latency harness names this widening as
-# its prerequisite.
-_REFLECTION_CALL = _CallDepartures(
-    deadline=_VAULT_TOTAL_DEADLINE_SECONDS, forwards_provider_key=True
-)
-
-# The departures one letter runs under: the reflection's values, for the
-# reflection's reason (#3493) -- a letter wakes the same model on the same
-# ``generation`` chokepoint, and this call site had simply not been given the
-# named deadline. Its own constant rather than an alias of
-# :data:`_REFLECTION_CALL`, so the two agree on a value and not an identity;
-# ``test_a_letter_runs_under_the_widened_phase_budgets`` holds both halves.
-_LETTER_CALL = _CallDepartures(deadline=_VAULT_TOTAL_DEADLINE_SECONDS, forwards_provider_key=True)
-
-# The whole-request budget for one ``POST /v1/uploads`` (#3858). Five minutes,
-# because the upload is a write the vault runs to completion. Creek dispatches it
-# through ``write_off_loop``, which its own 30 s server deadline deliberately
-# does not bind: the caller is meant to wait and hear the true answer, not be
-# told it timed out about a write that landed. Under the standing departures
-# the pooled client's ``read`` phase cut every upload at
-# :data:`_VAULT_TIMEOUT_SECONDS`, from request to first byte. On 2026-11-29 that
-# had two effects. A split part still ingesting minutes later on a throttled
-# vault read as unresponsive. So did the vault's own answer to the resend, a
-# ``503 temporarily_unavailable`` with ``Retry-After`` that arrived 11.2 s in,
-# after waiting about 11 s for the content lock. A run that never hears the
-# busy answer never takes the wait it names, and so cycled forever.
-#
-# Why 300 s. The largest body this call sends is bounded:
-# :data:`~services.creek_vault_upload_limits.MANAGED_UPLOAD_BODY_BYTES` (1 MiB)
-# on a managed vault, and ``splitSeedExport.ts`` keeps each part under 700 KiB
-# zipped, about 2 MiB of conversation JSON. On a shared-cpu-1x Machine at its
-# 6.25% baseline, a part a full core ingests in 15-20 s takes about 16 times
-# longer, roughly 240-320 s. The live part had written 457 fragments and was
-# still going minutes in. Five minutes covers that, and it is the bound the
-# frontend's own request timeout is set above. It is still a bound. An upload
-# past it is answered ``vault_unresponsive``, and the resend is safe because
-# ``external_id`` is Creek's idempotency key. It also stays under Railway's
-# documented 15-minute request ceiling. It costs a waiting coroutine and one
-# pooled connection, never CPU, and the Seed run sends one document at a time.
-_UPLOAD_DEADLINE_SECONDS = 300.0
-
-# The departures one upload runs under. Not keyed: an upload spends no
-# provider key, and that is unchanged here.
-_UPLOAD_CALL = _CallDepartures(deadline=_UPLOAD_DEADLINE_SECONDS)
-
-# An upload that carries ``if_exists`` declares the minor that published it,
-# 0.57 (#3869), on the same budget; one that carries none keeps the call above.
-_IF_EXISTS_UPLOAD_CALL = _CallDepartures(
-    contract_minor=UPLOAD_IF_EXISTS_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
-)
-
-# A single-file upload to a vault that stages a busy upload declares 0.59
-# (#4006), with or without ``if_exists``, on the same budget: 0.59 serves every
-# field 0.57 does, and a busy vault then answers ``202 staged`` rather than
-# making the call wait out its lock.
-_STAGED_UPLOAD_CALL = _CallDepartures(
-    contract_minor=UPLOAD_STAGED_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
-)
-
-# The poll of a staged upload's job, declared at 0.59 so its upload codes are
-# served (#4006). A status read, so the standing deadline.
-_UPLOAD_JOB_POLL = _CallDepartures(contract_minor=UPLOAD_STAGED_SINCE_MINOR)
-
-
-def _upload_departures(handshake: HandshakeResult, request: VaultUploadRequest) -> _CallDepartures:
-    """The minor a single-file upload declares: 0.59, else 0.57 with ``if_exists``, else the pin."""
-    if serves_staged_uploads(handshake):
-        return _STAGED_UPLOAD_CALL
-    return _UPLOAD_CALL if request.if_exists is None else _IF_EXISTS_UPLOAD_CALL
-
-
-# The departures one bundle upload runs under (#3884): 0.58, on this call
-# alone, and the upload's own budget. A bundle is held to the upload's managed
-# body ceiling, so it is no larger than one upload, and Creek answers it within
-# its own 45 s soft budget by deferring any member that budget did not reach.
-_UPLOAD_BUNDLE_CALL = _CallDepartures(
-    contract_minor=UPLOAD_BUNDLE_SINCE_MINOR, deadline=_UPLOAD_DEADLINE_SECONDS
-)
-
-
-def _widened_phase_budgets(deadline: float) -> httpx.Timeout:
-    """The per-phase budgets one over-long call runs under.
-
-    Only ``read`` moves. Connecting, writing the request and acquiring a pooled
-    connection are no slower against a vault that is busy computing than against
-    an idle one, so widening them would buy nothing and would blunt the two
-    budgets that catch a genuinely unreachable host. ``read`` is the phase that
-    has to move, because it is the one a vault spends its embedding pass inside
-    -- and because it is restarted on every socket read, it is a floor on how
-    long the call may take rather than a ceiling, which is why the whole-request
-    deadline is still applied around it.
-    """
-    return httpx.Timeout(
-        connect=_VAULT_TIMEOUT_SECONDS,
-        read=deadline,
-        write=_VAULT_TIMEOUT_SECONDS,
-        pool=_VAULT_TIMEOUT_SECONDS,
-    )
 
 
 def _build_pooled_vault_client(
@@ -1270,25 +677,6 @@ def _journal_external_id(entry_id: int) -> str:
     return str(entry_id)
 
 
-def _classification_answer(
-    response: httpx.Response,
-) -> VaultClassificationPass | VaultPipelineJob:
-    """Read one classification answer: a durable job, counts, or a normalized failure.
-
-    Shared by the whole-corpus and the scoped pass, which differ only in their
-    body, so the two cannot drift into two ideas of what Creek answered.
-    """
-    if not response.is_success:
-        raise _read_failure(CreekCapability.PIPELINE, response) from None
-    payload = _pipeline_payload(response)
-    if response.status_code == HTTPStatus.ACCEPTED:
-        record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-        return _accepted_pipeline_job(payload, VaultPipelineStage.CLASSIFY)
-    result = _classification_pipeline_result(payload)
-    record_vault_outcome(VaultTelemetryOutcome.SUCCESS, CreekCapability.PIPELINE)
-    return result
-
-
 def _entry_path_segment(entry_id: int) -> str:
     """Encode an entry id into exactly one path segment that cannot climb out of it.
 
@@ -1321,385 +709,6 @@ def _voice_draft_path_segment(external_id: str) -> str:
     to another resource.
     """
     return quote(external_id, safe="").replace(".", _ENCODED_DOT)
-
-
-def _vault_error_code(response: httpx.Response) -> VaultErrorCode | None:
-    """Read the vault's own error code from an error body, parsing only what we know.
-
-    Four narrowing steps, each of which fails to ``None`` rather than raising: a
-    body that is not JSON, JSON that is not an object, a ``code`` that is not a
-    string, and a string that is not one of :class:`VaultErrorCode`'s members.
-    The last step is the security-relevant one -- an unrecognized code is
-    *dropped*, never stored or echoed, so a compromised vault cannot inject text
-    (control characters and all) into an exception message or a log record.
-    """
-    try:
-        payload = response.json()
-    except ValueError:
-        return None
-    if not isinstance(payload, Mapping):
-        return None
-    return _coerce_error_code(payload.get("code"))
-
-
-def _coerce_error_code(raw: object) -> VaultErrorCode | None:
-    """Map a wire ``code`` string onto our enum, dropping anything unrecognized."""
-    if not isinstance(raw, str):
-        return None
-    try:
-        return VaultErrorCode(raw)
-    except ValueError:
-        return None
-
-
-def _availability_failure(
-    response: httpx.Response, message: str, code: VaultErrorCode | None = None
-) -> CreekVaultError:
-    """Return the availability failure *response* reports: a wait, or an absence.
-
-    The single place that distinction is made -- every ``/v1`` route, coded
-    and uncoded path alike -- which is what keeps the two model-backed routes
-    from telling a writer two stories about one cap (Creek-Vault#1903 step 6).
-
-    A wait on the vault's own ``rate_limited`` code, whatever status carried
-    it (code first, as its callers document), or on a bare ``429`` -- an
-    intermediary's shed carries no code to misattribute. Since the 0.21 pin
-    both routes send the code. The full argument is in
-    :mod:`tests.test_creek_vault_rate_limited`.
-
-    Args:
-        response: The non-2xx answer being classified.
-        message: The static, capability-named message to raise with.
-        code: The vault's own reason, when it named one we recognize.
-
-    Returns:
-        :class:`CreekVaultRateLimitedError` for a 429 or a ``rate_limited`` code, else
-        :class:`CreekVaultUnavailableError` -- the same degrade for every
-        existing caller, since the first is a subclass of the second.
-    """
-    kind = (
-        CreekVaultRateLimitedError
-        if signals_rate_limit(response.status_code, code)
-        else CreekVaultUnavailableError
-    )
-    return kind(message, code=code, retry_after_seconds=read_retry_after_seconds(response.headers))
-
-
-def _faults_our_request(response: httpx.Response) -> bool:
-    """Return whether an uncoded status blames the request adepthood sent.
-
-    True for the 4xx range, minus :data:`_RETRYABLE_CLIENT_STATUSES` -- a
-    throttled or timed-out call says nothing about the payload, so treating it
-    as a contract defect would be a false accusation an operator then has to
-    disprove.
-    """
-    return response.is_client_error and response.status_code not in _RETRYABLE_CLIENT_STATUSES
-
-
-def _write_failure(
-    response: httpx.Response,
-    *,
-    call_failed: str,
-    request_rejected: str,
-    credential_rejected: str,
-) -> CreekVaultError:
-    """Classify a non-2xx write response into the failure it actually is.
-
-    Shared by both write capabilities -- journal ingest and document upload --
-    because the *classification* is a property of the answer rather than of what
-    was being written. Only the three static messages differ, and they are
-    parameters precisely so each capability names itself in what it raises.
-
-    The order encodes what each answer tells an operator to do:
-
-    1. A code we recognize is authoritative over the status class. Creek
-       publishes ``privacy_refused`` at 403, and 403 is also a
-       credential-rejected status -- so deciding on status first reported a
-       privacy refusal as a rejected credential, sending an operator to rotate
-       a key that was never refused while the actual remedy (ask for less
-       material) went unmentioned. The read paths consulted the code first for
-       exactly this reason; this path now matches them.
-    2. With no readable code, a credential-rejected status is a configuration
-       fault with its own remedy. This is where the status-first rule was
-       genuinely right and is kept: a gateway that rejects our bearer never
-       reaches the vault's error vocabulary, so an uncoded 401 or 403 really is
-       a credential problem.
-    3. Otherwise the status class decides: a 4xx means the vault faulted the
-       request we sent (ours to fix), and everything else -- 5xx, a redirect we
-       refuse to follow -- means the call did not land (not ours).
-       :data:`_RETRYABLE_CLIENT_STATUSES` is the documented exception to that
-       rule: two 4xx statuses describe the vault's own state rather than our
-       request, so they answer to the availability story instead.
-    """
-    code = _vault_error_code(response)
-    if code is not None:
-        return (
-            CreekVaultContractError(request_rejected, code=code)
-            if code in _CONTRACT_ERROR_CODES
-            else _availability_failure(response, call_failed, code)
-        )
-    return _uncoded_write_failure(
-        response,
-        call_failed=call_failed,
-        request_rejected=request_rejected,
-        credential_rejected=credential_rejected,
-    )
-
-
-def _failure_degrade_reason(exc: Exception) -> HandshakeDegradeReason:
-    """Attribute a handshake call failure to AUTH or to the availability story.
-
-    Folded into the existing catch-all rather than added as its own ``except``:
-    ``httpx.HTTPStatusError`` is an ``httpx.HTTPError`` and so already inside
-    :data:`_HTTP_CALL_FAILED_ERRORS`, and a separate clause only added a branch
-    that put the caller over the repo's complexity budget.
-    """
-    if isinstance(exc, httpx.HTTPStatusError):
-        return _status_degrade_reason(exc.response)
-    return HandshakeDegradeReason.UNREACHABLE
-
-
-def _status_degrade_reason(response: httpx.Response) -> HandshakeDegradeReason:
-    """Attribute a non-2xx handshake status to AUTH or to the availability story.
-
-    Code first, then status -- the same rule the read and write paths follow,
-    and for the same reason. Creek publishes ``privacy_refused`` at 403, which
-    is also a credential-rejected status, so deciding on status alone would
-    report a refusal as a bad key here exactly as it used to on the write path.
-    Only an *uncoded* 401 or 403 is a credential problem: a gateway that rejects
-    our bearer never reaches the vault's error vocabulary.
-    """
-    if (
-        _vault_error_code(response) is None
-        and response.status_code in _CREDENTIAL_REJECTED_STATUSES
-    ):
-        return HandshakeDegradeReason.AUTH
-    return HandshakeDegradeReason.UNREACHABLE
-
-
-def _uncoded_write_failure(
-    response: httpx.Response,
-    *,
-    call_failed: str,
-    request_rejected: str,
-    credential_rejected: str,
-) -> CreekVaultError:
-    """Classify a write error from its status class, having read no usable code.
-
-    The sibling of :func:`_uncoded_read_failure`, and split out for the same
-    reason it was: "which code is this" and "what does this status mean" fail
-    for unrelated reasons, and keeping them in one function put it over the
-    repo's complexity budget.
-    """
-    if response.status_code in _CREDENTIAL_REJECTED_STATUSES:
-        return CreekVaultAuthError(credential_rejected)
-    if _faults_our_request(response):
-        return CreekVaultContractError(request_rejected)
-    return _availability_failure(response, call_failed)
-
-
-def _ingest_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a failed journal ingest, naming the JOURNAL capability."""
-    return _write_failure(
-        response,
-        call_failed=_INGEST_FAILED_MESSAGE,
-        request_rejected=_INGEST_REJECTED_MESSAGE,
-        credential_rejected=_CREDENTIAL_REJECTED_MESSAGE,
-    )
-
-
-def _upload_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a failed document upload, naming the UPLOAD capability.
-
-    Shares :func:`_write_failure` with journal ingest rather than reimplementing
-    the ordering, because how an answer is classified is a property of the answer
-    and not of what was being written. Only the three static messages differ, so
-    an operator still learns which capability failed from the message alone.
-    """
-    return _write_failure(
-        response,
-        call_failed=_UPLOAD_FAILED_MESSAGE,
-        request_rejected=_UPLOAD_REJECTED_MESSAGE,
-        credential_rejected=_UPLOAD_CREDENTIAL_MESSAGE,
-    )
-
-
-def _upload_bundle_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a failed bundle upload as a document upload's, under its own capability."""
-    return _write_failure(
-        response,
-        call_failed=_UPLOAD_BUNDLE_FAILED_MESSAGE,
-        request_rejected=_UPLOAD_BUNDLE_REJECTED_MESSAGE,
-        credential_rejected=_UPLOAD_BUNDLE_CREDENTIAL_MESSAGE,
-    )
-
-
-def _journal_withdraw_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a journal withdrawal failure under its own capability."""
-    return _write_failure(
-        response,
-        call_failed=_JOURNAL_WITHDRAW_FAILED_MESSAGE,
-        request_rejected=_JOURNAL_WITHDRAW_REJECTED_MESSAGE,
-        credential_rejected=_JOURNAL_WITHDRAW_CREDENTIAL_MESSAGE,
-    )
-
-
-def _voice_draft_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a failed Voice Draft PUT or DELETE under its own capability."""
-    return _write_failure(
-        response,
-        call_failed=_VOICE_DRAFT_FAILED_MESSAGE,
-        request_rejected=_VOICE_DRAFT_REJECTED_MESSAGE,
-        credential_rejected=_VOICE_DRAFT_CREDENTIAL_MESSAGE,
-    )
-
-
-def _letter_failure(response: httpx.Response) -> CreekVaultError:
-    """Classify a failed letter under its own capability.
-
-    A write: the vault stores the letter it writes, so the write classifier
-    applies -- ``privacy_refused`` at 403 is a refusal, not a rejected key.
-    """
-    return _write_failure(
-        response,
-        call_failed=_LETTER_FAILED_MESSAGE,
-        request_rejected=_LETTER_REJECTED_MESSAGE,
-        credential_rejected=_LETTER_CREDENTIAL_MESSAGE,
-    )
-
-
-def _coded_read_failure(
-    capability: CreekCapability, code: VaultErrorCode, response: httpx.Response
-) -> CreekVaultError:
-    """Classify a read error from the code the vault itself named.
-
-    Total by construction: :data:`_CONTRACT_ERROR_CODES` names the codes that
-    fault adepthood's own call, and everything else falls through to the
-    availability story -- which today is exactly ``unavailable`` and
-    ``temporarily_unavailable``, the two codes with which a vault reports on
-    itself. Fall-through rather than a second membership test for the reason
-    :func:`_ingest_failure` already gives: a code this module has not classified
-    is far more likely a vault naming its own condition than a defect in our
-    request, and guessing "contract" sends someone hunting a bug that is not
-    there. The code travels on the error either way, since it is one of our own
-    members by the time it gets here.
-
-    *response* is carried through only so :func:`_availability_failure` can see
-    the status, which is what tells a cap from an absence.
-    """
-    if code in _CONTRACT_ERROR_CODES:
-        return CreekVaultContractError(
-            _capability_message(_REQUEST_REJECTED, capability), code=code
-        )
-    return _availability_failure(response, _capability_message(_CALL_FAILED, capability), code)
-
-
-def _uncoded_read_failure(capability: CreekCapability, response: httpx.Response) -> CreekVaultError:
-    """Classify a read error from its status class, having read no usable code.
-
-    A refused credential is still a credential to rotate; a 4xx that is not one
-    of :data:`_RETRYABLE_CLIENT_STATUSES` still faults the request adepthood
-    sent; everything else -- a 5xx, a redirect we refuse to follow -- means the
-    call did not land.
-    """
-    if response.status_code in _CREDENTIAL_REJECTED_STATUSES:
-        return CreekVaultAuthError(_capability_message(_CREDENTIAL_REJECTED, capability))
-    if _faults_our_request(response):
-        return CreekVaultContractError(_capability_message(_REQUEST_REJECTED, capability))
-    return _availability_failure(response, _capability_message(_CALL_FAILED, capability))
-
-
-def _read_failure(capability: CreekCapability, response: httpx.Response) -> CreekVaultError:
-    """Classify a non-2xx response on any ``/v1`` read into the failure it actually is.
-
-    One classifier parameterized by capability rather than one per read: the rule
-    below is a property of Creek's error envelope, which every read answers in,
-    so a per-capability copy would only be a second place for it to drift. The
-    capability enters solely through the static message each branch names.
-
-    The error **code** is consulted first and the status class only after. Creek
-    publishes ``privacy_refused`` at 403, and 403 is in
-    :data:`_CREDENTIAL_REJECTED_STATUSES`, so a status-first rule would report a
-    privacy refusal as a rejected credential -- sending an operator to rotate a
-    key that was never refused, while the actual remedy (ask for less material)
-    goes unmentioned. Reading the code first is what makes the two answers
-    distinguishable at all.
-
-    Code first, status second is now the rule on **every** ``/v1`` path rather
-    than a read-path convention: the reads held that order first, and
-    :func:`_write_failure` and :func:`_status_degrade_reason` were aligned to it,
-    so the same misreport is no longer reachable from a write or from the
-    handshake either. What survives of the status-first rule, on all three paths,
-    is its one sound case -- an *uncoded* credential status really is a credential
-    to rotate, because a gateway that rejects our bearer never reaches the vault's
-    error vocabulary.
-    """
-    code = _vault_error_code(response)
-    if code is not None:
-        return _coded_read_failure(capability, code, response)
-    return _uncoded_read_failure(capability, response)
-
-
-def _decoded_object(response: httpx.Response) -> Mapping[str, object] | None:
-    """Return a response body decoded as a JSON object, or ``None`` if it is neither.
-
-    Answers ``None`` rather than raising, so the caller's refusal is raised
-    *outside* this ``except``. An exception raised inside it would carry the JSON
-    decoder's own message -- which quotes the vault's bytes -- as its
-    ``__context__`` into every traceback that renders it, which is exactly the
-    leak the static messages elsewhere exist to prevent.
-    """
-    try:
-        decoded = response.json()
-    except ValueError:
-        return None
-    return decoded if isinstance(decoded, Mapping) else None
-
-
-def _pipeline_payload(response: httpx.Response) -> Mapping[str, object]:
-    """Return one successful pipeline document or raise the static schema fault."""
-    payload = _decoded_object(response)
-    if payload is None:
-        raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
-    return payload
-
-
-def _accepted_pipeline_job(
-    payload: Mapping[str, object], stage: VaultPipelineStage
-) -> VaultPipelineJob:
-    """Read one 202 admission as the stage-correlated opaque handle it is."""
-    job = _parse_pipeline_job_accepted(payload, stage)
-    if job is None:
-        raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
-    return job
-
-
-def _classification_pipeline_result(
-    payload: Mapping[str, object],
-) -> VaultClassificationPass:
-    """Read one synchronous semantic classification result."""
-    result = _parse_classification_pass(payload, _PIPELINE_TIER_CEILING)
-    if result is None:
-        raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
-    return result
-
-
-def _link_pipeline_result(payload: Mapping[str, object], stage: VaultLinkStage) -> VaultLinkPass:
-    """Read one synchronous linker result correlated to ``stage``."""
-    result = _parse_link_pass(payload, stage, _PIPELINE_TIER_CEILING)
-    if result is None:
-        raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
-    return result
-
-
-def _durable_pipeline_result(
-    payload: Mapping[str, object], job: VaultPipelineJob
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
-    """Read one status response correlated to its opaque job and accepted ceiling."""
-    result = _parse_pipeline_job_status(payload, job, _PIPELINE_TIER_CEILING)
-    if result is None:
-        raise CreekVaultPayloadError(_PIPELINE_UNREADABLE_MESSAGE)
-    return result
 
 
 class HttpCreekVaultClient:
