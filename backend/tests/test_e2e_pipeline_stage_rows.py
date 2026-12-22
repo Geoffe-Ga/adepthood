@@ -8,7 +8,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from domain.creek_vault import CreekVaultClient, VaultPipelineStage, VaultUploadStatus
+from domain.creek_vault import (
+    CreekVaultClient,
+    VaultJobFailureCode,
+    VaultPipelineStage,
+    VaultUploadStatus,
+)
 from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
@@ -19,6 +24,7 @@ from services.seed_run_activity import seed_run_sending
 from services.upload_run_sweep import UPLOAD_RUN_IDLE_WINDOW, finish_quiet_upload_runs
 from tests.e2e.pipeline_stage_rows import (
     ARRANGED_ROWS,
+    VOICE_ROW,
     StageRowsError,
     arrange,
     clear,
@@ -119,6 +125,26 @@ async def test_arrange_writes_the_unfinished_ladder_for_the_named_account_only(
         "eddies": {"outcome": "ambiguous", "trigger": "bulk_import"},
         "threads": {"outcome": "completed", "trigger": "bulk_import"},
     }
+
+
+@pytest.mark.asyncio
+async def test_arrange_with_voice_adds_a_voice_pass_no_model_could_run(
+    db_session: AsyncSession,
+) -> None:
+    """The voice journey's table: the same ladder, and a voice row waiting for AI (#3816)."""
+    owner = await make_account(db_session, _OWNER)
+
+    await arrange(db_session, _OWNER, voice=True)
+
+    assert await _stages(db_session, owner.user_id) == [
+        (stage.value, outcome.value) for stage, outcome, _made, _reason in ARRANGED_ROWS
+    ] + [("voice", "failed")]
+    assert VOICE_ROW[3] is VaultJobFailureCode.INFERENCE_UNAVAILABLE
+    assert (await show(db_session, _OWNER))["voice"] == {
+        "outcome": "failed",
+        "trigger": "bulk_import",
+    }
+    assert await linker_prerequisites_met(db_session, owner.user_id, VaultPipelineStage.VOICE)
 
 
 @pytest.mark.asyncio

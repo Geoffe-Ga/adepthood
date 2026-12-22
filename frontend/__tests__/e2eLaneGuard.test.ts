@@ -215,6 +215,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
+  'vault-dashboard-voice-line.browser.e2e.test.ts',
   'vault-dashboard.browser.e2e.test.ts',
   'vault-deployment-owner.browser.e2e.test.ts',
   'welcome-choose-screens.browser.e2e.test.ts',
@@ -825,6 +826,25 @@ describe('the external Creek Vault boundary stays protocol-shaped and narrowly a
     expect(fake).toContain("publishedAs(JOB_STATUS_SCHEMA, 'JobStatusResponse', status)");
     expect(fake).toContain("'/__lane/withdraw-upload-staged'");
     expect(fake).toContain('if (!uploadStagedServed) contentLockHeld = false;');
+  });
+
+  it("runs a voice pass only when armed, over Creek's own 0.50 voice cell", () => {
+    // A vault that names `voice-profiles` and lists 0.50 has the server climb
+    // a voice rung on every pass, so it is never in the default handshake: only
+    // the Voice line journey (#3816) arms it and puts it back after each test.
+    // The job's result is Creek's vendored 0.50 cell read verbatim, a submit
+    // declaring any other minor is refused, and a writer key it carries lands
+    // on the keyed ledger by digest like every keyed call's.
+    const fake = read(FAKE_VAULT, 'The Voice line journey needs a vault that learns a voice.');
+
+    expect(fake).toContain("const VOICE_PROFILES_MINOR = '0.50';");
+    expect(fake).toContain('let voiceProfilesServed = false;');
+    expect(fake).toContain('.concat(voiceProfilesServed ? [VOICE_PROFILES_MINOR] : [])');
+    expect(fake).toContain(".concat(voiceProfilesServed ? ['voice-profiles'] : [])");
+    expect(fake).toContain('creek_voice_profiles_v050/examples/voice-profiles/success.json');
+    expect(fake).toContain('if (!voiceProfilesServed || declared !== VOICE_PROFILES_MINOR) {');
+    expect(fake).toContain('pipelineJobs.set(handle, VOICE_PROFILES_SUCCESS);');
+    expect(fake).toContain("'/__lane/withdraw-voice-profiles'");
   });
 
   it('serves reflections on the published request shape and an admitted ceiling only', () => {
