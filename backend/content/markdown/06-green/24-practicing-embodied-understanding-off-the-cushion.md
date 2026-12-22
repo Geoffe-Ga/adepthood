@@ -2,7 +2,7 @@
 id: green-24
 stage: 6
 chapter: 24
-order: 25
+order: 27
 slug: practicing-embodied-understanding-off-the-cushion
 title: "Practicing Embodied Understanding Off the Cushion"
 content_type: chapter

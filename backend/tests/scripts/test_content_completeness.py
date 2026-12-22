@@ -63,8 +63,9 @@ _REAL_THIN = {"teal-7", "orange-7"}
 #: Beige 8 moved to the site resources and Orange 26-28 were removed upstream
 #: (aptitude-course#76); ids are never reused, so their numbers stay vacant.
 _REAL_NUMBERING = {"1:8", "1:12", "5:26", "5:27", "5:28"}
-#: Green 25 ("... Find a Group to Practice Belonging With") arrived at the 1dda3e7 pin.
-_REAL_PRACTICE_COUNT = 38
+#: Green 25 ("... Find a Group to Practice Belonging With") arrived at the 1dda3e7 pin;
+#: Green 26 ("Belonging in Practice: ...") was split out of it at the 14c5f40 pin.
+_REAL_PRACTICE_COUNT = 39
 
 
 # --- fixture trees ------------------------------------------------------------
