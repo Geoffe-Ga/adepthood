@@ -114,7 +114,24 @@ def _unlocked_on(habit: Habit, timezone: str) -> date | None:
 def joined_on(
     habit: Habit, *, first_log: date | None, pass_start: date, timezone: str
 ) -> date | None:
-    """The day ``habit`` entered the person's practice in a pass, or None while locked."""
+    """The day ``habit`` entered the person's practice in a pass, or None while locked.
+
+    The cycle comparison asks this once per retained cycle, so which inputs
+    belong to that cycle and which are the habit's state today matters (issue
+    #3625):
+
+    * **Per cycle:** ``pass_start`` is that cycle's own anchor, so the day the
+      habit's stage opens is counted from it.
+    * **Live:** ``revealed``, ``auto_revealed_at``, ``start_date`` and
+      ``stage`` are read as they stand today, and ``first_log`` is the earliest
+      log of any cycle. None of them has a per-cycle history.
+
+    So a cycle counts a habit from its stage opening there, or sooner when the
+    person had already unlocked or logged it: a habit first logged in cycle 1
+    is counted from cycle 2's first day, since it was already part of the
+    practice. And a habit locked today is counted in no cycle, past ones
+    included: a lock says "not mine to be measured on", for the whole record.
+    """
     if not habit.revealed:
         return None
     stage = _ladder_stage(habit)
