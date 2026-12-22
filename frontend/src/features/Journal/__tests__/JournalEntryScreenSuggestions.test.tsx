@@ -10,6 +10,7 @@ import type { AcceptSuggestionResult, CompletionSuggestion, JournalMessage } fro
 // happily returned another row's unit.
 import type { Habit } from '@/features/Habits/Habits.types';
 import { useHabitStore } from '@/store/useHabitStore';
+import { settle } from '@/testing/asyncSettle';
 import { addDaysInTZ, todayInUserTZ } from '@/utils/dateUtils';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
@@ -274,11 +275,15 @@ describe('JournalEntryScreen — completion-suggestion margin cards', () => {
     mockAccept.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
 
     const view = renderScreen({ entryId: 7 });
-    fireEvent.press(await view.findByTestId('suggestion-90-accept'));
-    await view.findByTestId('journal-resonance-error');
+    await settle();
     fireEvent.press(view.getByTestId('suggestion-90-accept'));
+    await settle();
+    expect(view.getByTestId('journal-resonance-error')).toBeTruthy();
+    expect(mockAccept).toHaveBeenCalledTimes(1);
 
-    await waitFor(() => expect(mockAccept).toHaveBeenCalledTimes(2));
+    fireEvent.press(view.getByTestId('suggestion-90-accept'));
+    await settle();
+    expect(mockAccept).toHaveBeenCalledTimes(2);
   });
 
   it('settles a successful accept to the checked card, with no error and a habit refresh', async () => {

@@ -27,14 +27,18 @@ jest.mock('@/storage/reflectionDismissalStorage', () => ({
   loadReflectionDismissed: async () => false,
   saveReflectionDismissed: (key: string, value: boolean) => mockSaveDismissed(key, value),
 }));
+/** Bumped (with a rerender) to leave the screen and come back to it. */
+let mockFocusVisit = 0;
 jest.mock('@react-navigation/native', () => {
   const react = jest.requireActual<typeof React>('react');
   return {
-    useFocusEffect: (callback: () => void | (() => void)) => react.useEffect(callback, [callback]),
+    useFocusEffect: (callback: () => void | (() => void)) =>
+      react.useEffect(callback, [callback, mockFocusVisit]),
   };
 });
 
 beforeEach(() => {
+  mockFocusVisit = 0;
   mockToken = A;
   setActiveUser(1);
   mockDue.mockReset();
@@ -180,5 +184,78 @@ it('keeps a review offered when persisting its decline is refused', async () => 
   await waitFor(() => expect(result.current.review).not.toBeNull());
   mockSaveDismissed.mockRejectedValue(new Error('storage refused'));
   await act(async () => result.current.dismiss());
+  expect(result.current.review?.scope.scope_key).toBe(DUE.scope_key);
+});
+
+const NEXT_DUE: ReflectionDue = { ...DUE, scope_key: 'c1:w2', existing_entry_id: 42 };
+
+/** Load DUE, then come back to the screen with the next due lookup held open. */
+async function refocusWithHeldLookup() {
+  const view = renderHook(() => useDueReview());
+  await waitFor(() => expect(view.result.current.review).not.toBeNull());
+  let finish!: (_value: { due: ReflectionDue | null }) => void;
+  mockDue.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  mockFocusVisit += 1;
+  view.rerender({});
+  expect(mockDue).toHaveBeenCalledTimes(2);
+  const land = (due: ReflectionDue | null) => act(async () => finish({ due }));
+  return { ...view, land };
+}
+
+it('shows a newly due review although the previous one was set aside mid-lookup (#3487)', async () => {
+  const { result, land } = await refocusWithHeldLookup();
+  await act(async () => result.current.dismiss());
+  await land(NEXT_DUE);
+  expect(result.current.review?.scope.scope_key).toBe(NEXT_DUE.scope_key);
+  expect(mockSaveDismissed).toHaveBeenCalledWith(DUE.scope_key, true);
+});
+
+it('shows a newly due review although the previous one was restored mid-lookup (#3487)', async () => {
+  const { result, land } = await refocusWithHeldLookup();
+  await act(async () => result.current.dismiss());
+  await act(async () => result.current.restore());
+  await land(NEXT_DUE);
+  expect(result.current.review?.scope.scope_key).toBe(NEXT_DUE.scope_key);
+  expect(mockSaveDismissed).toHaveBeenLastCalledWith(DUE.scope_key, false);
+});
+
+it('does not let the old review’s late save replace the newly due one', async () => {
+  const { result, land } = await refocusWithHeldLookup();
+  let finishSave!: () => void;
+  mockSaveDismissed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishSave = resolve;
+    }),
+  );
+  act(() => result.current.dismiss());
+  await land(NEXT_DUE);
+  await act(async () => finishSave());
+  expect(result.current.review?.scope.scope_key).toBe(NEXT_DUE.scope_key);
+  expect(result.current.setAsideReview).toBeNull();
+});
+
+it.each([
+  ['the same review', DUE],
+  ['nothing', null],
+])('keeps a mid-lookup dismissal when the lookup answers with %s', async (_label, due) => {
+  const { result, land } = await refocusWithHeldLookup();
+  await act(async () => result.current.dismiss());
+  await land(due);
+  expect(result.current.review).toBeNull();
+  expect(result.current.setAsideReview?.scope.scope_key).toBe(DUE.scope_key);
+});
+
+it('drops a held refocus lookup for the outgoing account after a switch', async () => {
+  const { result, rerender, land } = await refocusWithHeldLookup();
+  await act(async () => {
+    setActiveUser(2);
+    mockToken = B;
+    rerender({});
+  });
+  await land(NEXT_DUE);
   expect(result.current.review?.scope.scope_key).toBe(DUE.scope_key);
 });

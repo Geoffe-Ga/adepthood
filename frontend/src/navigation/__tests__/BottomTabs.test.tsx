@@ -96,6 +96,7 @@ import BottomTabs, { type RootTabParamList } from '../BottomTabs';
 import { NAV_DESTINATIONS } from '../destinations';
 
 import { touchTarget } from '@/design/tokens';
+import { settle } from '@/testing/asyncSettle';
 
 // ---------------------------------------------------------------------------
 // Reset mutable state between tests.
@@ -337,33 +338,28 @@ describe('BottomTabs — conditional ring tabs: focus-redirect on disable', () =
     );
 
     // Navigate to Habits so it is the focused route.
-    await waitFor(() => {
-      expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal');
-    });
+    await settle();
+    expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal');
 
-    act(() => {
+    await act(async () => {
       navRef.current?.navigate('Habits');
     });
-
-    await waitFor(() => {
-      expect(navRef.current?.getCurrentRoute()?.name).toBe('Habits');
-    });
+    expect(navRef.current?.getCurrentRoute()?.name).toBe('Habits');
 
     // Now disable Habits in the store and re-render to trigger the redirect effect.
-    act(() => {
+    await act(async () => {
       setMockState({ enable_habits: false });
+      rerender(
+        <NavigationContainer ref={navRef}>
+          <BottomTabs />
+        </NavigationContainer>,
+      );
     });
 
-    rerender(
-      <NavigationContainer ref={navRef}>
-        <BottomTabs />
-      </NavigationContainer>,
-    );
-
-    // The component must redirect focus back to Journal.
-    await waitFor(() => {
-      expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal');
-    });
+    // The component must redirect focus back to Journal, and drop the closed tab.
+    expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal');
+    const names = navRef.current?.getRootState()?.routes.map((route) => route.name);
+    expect(names).not.toContain('Habits');
   });
 });
 

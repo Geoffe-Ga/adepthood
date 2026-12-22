@@ -1,11 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 
+import browserGlobalTeardown from './browserGlobalTeardown';
 import { clearBrowserLaneState, writeBrowserLaneState } from './browserState';
 import { scriptUrls, warmBundles } from './bundleWarmup';
 import { DEFAULT_FRONTEND_PORT, frontendServerEnv } from './frontendEnv';
 import apiGlobalSetup from './globalSetup';
 import apiGlobalTeardown from './globalTeardown';
+import { claimBrowserLane } from './laneClaim';
 import { readLaneState } from './laneState';
 
 export const BOOT_TIMEOUT_MS = 180_000;
@@ -95,7 +97,18 @@ export async function waitForFrontend(child: ChildProcess, frontendUrl: string):
   }
 }
 
-export default async function browserGlobalSetup(): Promise<void> {
+/**
+ * Bring the lane up and return its teardown.
+ *
+ * Returned rather than configured as `globalTeardown`: Playwright runs that one
+ * even after a setup that threw, and a run refused by the claim below would then
+ * stop the servers of the run it was refused for. Every failure past the claim
+ * cleans up after itself.
+ */
+export default async function browserGlobalSetup(): Promise<() => Promise<void>> {
+  // First, so a run that may not start never touches the state files or servers
+  // of the run that is already using them.
+  await claimBrowserLane();
   clearBrowserLaneState();
   await apiGlobalSetup();
   const apiState = readLaneState();
@@ -115,4 +128,5 @@ export default async function browserGlobalSetup(): Promise<void> {
     await apiGlobalTeardown();
     throw error;
   }
+  return browserGlobalTeardown;
 }

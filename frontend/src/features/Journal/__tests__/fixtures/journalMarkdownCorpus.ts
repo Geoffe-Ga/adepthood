@@ -35,7 +35,7 @@ export const CORPUS: readonly string[] = Object.freeze([
   'line\n',
   '  padded  ',
   'a <u>underlined</u> b',
-  'a ==not underline== b',
+  'a ==washed== b',
   'Intro\n- one\n- two\n> quoted\nplain',
   '- a **b** _c_ <u>d</u>\n> e *f*',
   'snake_case and for_ward_',
@@ -44,4 +44,9 @@ export const CORPUS: readonly string[] = Object.freeze([
   '9. nine\n10) ten\n3.14 prose',
   '  - [X] nested **done**\n\t- [ ]',
   '---\n***\n___\n- - -\n  ***  ',
+  '~~a~~ ==b== `*c*` #d',
+  '- ==a== `b\n> ~~c',
+  '[a *b*](https://x.org/c_d_) e',
+  '**https://x.org/a_b** #t_a/g',
+  '[x](javascript:y) 3#n',
 ]);

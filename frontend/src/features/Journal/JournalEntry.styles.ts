@@ -138,6 +138,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.paper.desk,
   },
   /**
+   * The care notes above the page: as tall as they need, up to a share of the
+   * screen that leaves the page in sight, and scrolling past that (#3480).
+   */
+  careSurfaces: {
+    flexGrow: 0,
+    flexShrink: 0,
+    maxHeight: '60%',
+  },
+  /**
    * The writing desk, and the dock for the sources panel (#2883). The panel
    * draws in its own Modal at every width (#3133), so the row holds the desk
    * alone and the page lays out exactly as before.

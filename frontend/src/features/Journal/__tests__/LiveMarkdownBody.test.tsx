@@ -5,7 +5,7 @@ import React, { useRef, useState } from 'react';
 import { StyleSheet, type TextInput } from 'react-native';
 
 import HighlightedBody from '../HighlightedBody';
-import { BULLET_MARKERS, parseJournalMarkdown } from '../journalMarkdown';
+import { BULLET_MARKERS, INLINE_STYLES, parseJournalMarkdown } from '../journalMarkdown';
 import LiveMarkdownBody from '../LiveMarkdownBody';
 import { LIVE_TAB_STYLE } from '../LiveMarkdownStyles';
 import { liveSelectionCss } from '../liveSelectionStyle';
@@ -13,7 +13,7 @@ import { buildMirrorModel, visibleMirrorRuns } from '../markdownMirror';
 
 import { CORPUS } from './fixtures/journalMarkdownCorpus';
 
-import { colors, writingField } from '@/design/tokens';
+import { accent, colors, writingField } from '@/design/tokens';
 
 const Platform = require('react-native').Platform as { OS: string };
 
@@ -113,6 +113,10 @@ describe('LiveMarkdownBody on web', () => {
     ['__a__', 'bold', 2],
     ['_a_', 'italic', 1],
     ['<u>a</u>', 'underline', 3],
+    ['~~a~~', 'strike', 2],
+    ['==a==', 'highlight', 2],
+    ['`a`', 'code', 1],
+    ['[a](https://x.org)', 'link', 1],
   ])('renders %j as %s in the mirror', (body, style, start) => {
     const { getByTestId } = render(<Harness initial={body} />);
     expect(renderedText(getByTestId(`journal-live-${style}-${start}`))).toBe('a');
@@ -128,10 +132,26 @@ describe('LiveMarkdownBody on web', () => {
     });
   });
 
-  it('renders a retired ==x== as literal prose, not underline', () => {
-    const { getByTestId } = render(<Harness initial="a ==u== b" />);
-    const ids = testIDsUnder(getByTestId('journal-body-mirror'));
-    expect(ids.some((id) => id.startsWith('journal-live-underline'))).toBe(false);
+  it('draws a link and a tag in accent ink, keeps the address dimmed, and offers no press', () => {
+    const { getByTestId } = render(<Harness initial="[a](https://x.org) #tag" />);
+    select(getByTestId('journal-body-input'), 23);
+    const link = getByTestId('journal-live-link-1');
+    expect(StyleSheet.flatten(link.props.style)).toMatchObject({
+      color: accent.strong,
+      textDecorationLine: 'underline',
+    });
+    expect(link.props.onPress).toBeUndefined();
+    const address = getByTestId('journal-live-delimiter-2');
+    expect(renderedText(address)).toBe('](https://x.org)');
+    expect(StyleSheet.flatten(address.props.style).color).toBe(colors.paper.inkSoft);
+    const tag = getByTestId('journal-live-tag-19');
+    expect(StyleSheet.flatten(tag.props.style).color).toBe(accent.strong);
+
+    // The caret in the text brings the whole address up to full ink.
+    select(getByTestId('journal-body-input'), 2);
+    expect(StyleSheet.flatten(getByTestId('journal-live-delimiter-2').props.style).color).toBe(
+      colors.paper.ink,
+    );
   });
 
   it.each(CORPUS)('draws every character of %j and styles exactly the model runs', (body) => {
@@ -145,13 +165,13 @@ describe('LiveMarkdownBody on web', () => {
     })
       .flatMap(visibleMirrorRuns)
       .flatMap((run) =>
-        (['bold', 'italic', 'underline'] as const)
-          .filter((style) => run[style])
-          .map((style) => `journal-live-${style}-${run.start}`),
+        INLINE_STYLES.filter((style) => run[style]).map(
+          (style) => `journal-live-${style}-${run.start}`,
+        ),
       )
       .sort();
     const rendered = testIDsUnder(mirror)
-      .filter((id) => /^journal-live-(?:bold|italic|underline)-\d+$/u.test(id))
+      .filter((id) => INLINE_STYLES.some((style) => id.startsWith(`journal-live-${style}-`)))
       .sort();
     expect(rendered).toEqual(expected);
     for (const id of rendered) {
@@ -497,6 +517,101 @@ describe('LiveMarkdownBody keyboard commands', () => {
     expect(getByTestId('journal-body-input').props.selection).toEqual(selection);
   });
 
+  it.each<[string, string, Record<string, boolean>, string]>([
+    ['Ctrl+Shift+X', 'X', { shiftKey: true }, 'a ~~word~~'],
+    ['Ctrl+Shift+H', 'H', { shiftKey: true }, 'a ==word=='],
+    ['Ctrl+E', 'e', {}, 'a `word`'],
+    ['Ctrl+K', 'k', {}, 'a [word]()'],
+    ['Ctrl+Shift+7', '7', { shiftKey: true }, '1. a word'],
+    ['Ctrl+Shift+8', '8', { shiftKey: true }, '- a word'],
+    ['Ctrl+Shift+9', '9', { shiftKey: true }, '- [ ] a word'],
+    ['Ctrl+Alt+2', '2', { altKey: true }, '## a word'],
+  ])('%s formats the selection and claims the key (#3255)', (_chord, key, held, expected) => {
+    const onChangeBody = jest.fn();
+    const { getByTestId } = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
+    const input = getByTestId('journal-body-input');
+    select(input, 2, 6);
+    const { event, preventDefault } = keyPress(key, { ctrlKey: true, ...held });
+    fireEvent(input, 'keyPress', event);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(onChangeBody).toHaveBeenCalledWith(expected);
+  });
+
+  describe('Link with an address on the clipboard (#3255)', () => {
+    function withClipboard(text: string) {
+      const readText = jest.fn(() => Promise.resolve(text));
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          platform: 'Linux x86_64',
+          clipboard: { readText },
+          permissions: { query: () => Promise.resolve({ state: 'granted' }) },
+        },
+        configurable: true,
+      });
+      return readText;
+    }
+
+    it('writes the link at once and then fills in its address', async () => {
+      withClipboard(' https://x.org/a\n');
+      const onChangeBody = jest.fn();
+      const { getByTestId } = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
+      const input = getByTestId('journal-body-input');
+      select(input, 2, 6);
+      fireEvent(input, 'keyPress', keyPress('k', { ctrlKey: true }).event);
+      expect(onChangeBody.mock.calls).toEqual([['a [word]()']]);
+      await act(async () => {});
+      expect(onChangeBody).toHaveBeenLastCalledWith('a [word](https://x.org/a)');
+      expect(getByTestId('journal-body-input').props.selection).toEqual({ start: 25, end: 25 });
+    });
+
+    it('leaves the link waiting when the writer has already typed on', async () => {
+      withClipboard('https://x.org');
+      const onChangeBody = jest.fn();
+      const { getByTestId } = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
+      const input = getByTestId('journal-body-input');
+      select(input, 2, 6);
+      fireEvent(input, 'keyPress', keyPress('k', { ctrlKey: true }).event);
+      fireEvent.changeText(input, 'a [word](h)');
+      await act(async () => {});
+      expect(onChangeBody).toHaveBeenLastCalledWith('a [word](h)');
+    });
+
+    it('leaves the link waiting when the caret has moved, or the page is gone', async () => {
+      withClipboard('https://x.org');
+      const onChangeBody = jest.fn();
+      const view = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
+      const input = view.getByTestId('journal-body-input');
+      select(input, 2, 6);
+      fireEvent(input, 'keyPress', keyPress('k', { ctrlKey: true }).event);
+      select(input, 0);
+      await act(async () => {});
+      expect(onChangeBody).toHaveBeenLastCalledWith('a [word]()');
+
+      view.unmount();
+      const second = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
+      select(second.getByTestId('journal-body-input'), 2, 6);
+      fireEvent(
+        second.getByTestId('journal-body-input'),
+        'keyPress',
+        keyPress('k', { ctrlKey: true }).event,
+      );
+      second.unmount();
+      await act(async () => {});
+      expect(onChangeBody).toHaveBeenLastCalledWith('a [word]()');
+    });
+
+    it('reads the clipboard for nothing else: not to unlink, nor for another style', async () => {
+      const readText = withClipboard('https://x.org');
+      const { getByTestId } = render(<Harness initial="[a](https://y.org) word" />);
+      const input = getByTestId('journal-body-input');
+      select(input, 2);
+      fireEvent(input, 'keyPress', keyPress('k', { ctrlKey: true }).event);
+      fireEvent(input, 'keyPress', keyPress('b', { ctrlKey: true }).event);
+      await act(async () => {});
+      expect(readText).not.toHaveBeenCalled();
+    });
+  });
+
   it('toggles the same span back off on a second press', () => {
     const onChangeBody = jest.fn();
     const { getByTestId } = render(<Harness initial="a word" onChangeBody={onChangeBody} />);
@@ -721,6 +836,40 @@ describe('LiveMarkdownBody formatting toolbar', () => {
 
     expect(focus).toHaveBeenCalledTimes(1);
     expect(onChangeBody).toHaveBeenCalledWith('a <u>word</u>');
+  });
+
+  it.each([
+    ['Strikethrough', 'a ~~word~~'],
+    ['Highlight', 'a ==word=='],
+    ['Code', 'a `word`'],
+    ['Link', 'a [word]()'],
+    ['Heading', '# a word'],
+  ])('%s runs the same command from the toolbar (#3255)', (name, expected) => {
+    const onChangeBody = jest.fn();
+    const { getByTestId, getByRole } = render(
+      <Harness initial="a word" onChangeBody={onChangeBody} />,
+    );
+    select(getByTestId('journal-body-input'), 2, 6);
+    fireEvent.press(getByRole('button', { name }));
+    expect(onChangeBody).toHaveBeenLastCalledWith(expected);
+  });
+
+  it('cycles the heading level, the button naming where the line is', () => {
+    const onChangeBody = jest.fn();
+    const { getByTestId } = render(<Harness initial="wrote" onChangeBody={onChangeBody} />);
+    select(getByTestId('journal-body-input'), 5);
+    const labels: string[] = [];
+    for (let press = 0; press < 4; press += 1) {
+      fireEvent.press(getByTestId('journal-format-heading'));
+      labels.push(getByTestId('journal-format-heading').props.accessibilityLabel as string);
+    }
+    expect(onChangeBody.mock.calls.flat()).toEqual(['# wrote', '## wrote', '### wrote', 'wrote']);
+    expect(labels.map((label) => label.split('.')[0])).toEqual([
+      'Heading: level 1',
+      'Heading: level 2',
+      'Heading: level 3',
+      'Heading',
+    ]);
   });
 
   it('shows the style at the caret as the pressed action', () => {

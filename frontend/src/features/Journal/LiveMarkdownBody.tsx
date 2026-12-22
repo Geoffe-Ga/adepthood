@@ -38,6 +38,7 @@ import {
   type MarkdownSelection,
 } from './markdownEditing';
 import MarkdownFormatToolbar from './MarkdownFormatToolbar';
+import { useClipboardHref } from './useClipboardHref';
 import { useGrowingFieldHeight } from './useGrowingFieldHeight';
 import { useLiveMirrorEnabled } from './useLiveMirrorEnabled';
 import { useWebSelectionListener } from './webSelectionListener';
@@ -201,7 +202,15 @@ function useMarkdownBodyBindings(
   };
 }
 
-type BodyBindings = ReturnType<typeof useMarkdownBodyBindings>;
+/** The field's bindings, with the edit a command makes: applied, then offered the clipboard. */
+function useCommandBindings(...args: Parameters<typeof useMarkdownBodyBindings>) {
+  const bindings = useMarkdownBodyBindings(...args);
+  const { applyEdit, nativeSelectionRef } = bindings;
+  const applyCommandEdit = useClipboardHref(args[0], applyEdit, nativeSelectionRef);
+  return { ...bindings, applyCommandEdit };
+}
+
+type BodyBindings = ReturnType<typeof useCommandBindings>;
 
 /** The key a TextInput reports, with the modifiers react-native-web passes through on web. */
 type BodyKeyPressEvent = NativeSyntheticEvent<TextInputKeyPressEventData & MarkdownKeyEvent>;
@@ -213,7 +222,7 @@ type BodyKeyPressEvent = NativeSyntheticEvent<TextInputKeyPressEventData & Markd
  * the browser untouched.
  */
 function useMarkdownKeyCommands(body: string, bindings: BodyBindings) {
-  const { applyEdit, nativeSelectionRef, lastKeyRef } = bindings;
+  const { applyCommandEdit, nativeSelectionRef, lastKeyRef } = bindings;
   const primary = useMemo(editorPrimaryModifier, []);
   return useCallback(
     (event: BodyKeyPressEvent) => {
@@ -224,9 +233,9 @@ function useMarkdownKeyCommands(body: string, bindings: BodyBindings) {
       const result = applyMarkdownCommand(body, nativeSelectionRef.current, command);
       if (result.kind === 'pass') return;
       event.preventDefault();
-      if (result.kind === 'edit') applyEdit(result.edit);
+      if (result.kind === 'edit') applyCommandEdit(command, result.edit);
     },
-    [applyEdit, body, lastKeyRef, nativeSelectionRef, primary],
+    [applyCommandEdit, body, lastKeyRef, nativeSelectionRef, primary],
   );
 }
 
@@ -241,15 +250,15 @@ function useToolbarCommands(
   bindings: BodyBindings,
   inputRef: LiveMarkdownBodyProps['inputRef'],
 ) {
-  const { applyEdit, nativeSelectionRef, caret } = bindings;
+  const { applyCommandEdit, nativeSelectionRef, caret } = bindings;
   const toolbarState = useMemo(() => markdownCommandState(body, caret), [body, caret]);
   const runCommand = useCallback(
     (command: MarkdownCommand) => {
       inputRef.current?.focus();
       const result = applyMarkdownCommand(body, nativeSelectionRef.current, command);
-      if (result.kind === 'edit') applyEdit(result.edit);
+      if (result.kind === 'edit') applyCommandEdit(command, result.edit);
     },
-    [applyEdit, body, inputRef, nativeSelectionRef],
+    [applyCommandEdit, body, inputRef, nativeSelectionRef],
   );
   return { toolbarState, runCommand };
 }
@@ -298,7 +307,7 @@ export default function LiveMarkdownBody({
   const viewportHeight = useWindowDimensions().height;
   const minimumBodyHeight = Math.max(BODY_MIN_HEIGHT, viewportHeight * BODY_VIEWPORT_FRACTION);
   const growth = useGrowingFieldHeight(minimumBodyHeight, { value: body, inputRef });
-  const markdown = useMarkdownBodyBindings(body, onChangeBody, onBodySelectionChange, inputRef);
+  const markdown = useCommandBindings(body, onChangeBody, onBodySelectionChange, inputRef);
   const onKeyPress = useMarkdownKeyCommands(body, markdown);
   const { toolbarState, runCommand } = useToolbarCommands(body, markdown, inputRef);
   const mirrored = useLiveMirrorEnabled();

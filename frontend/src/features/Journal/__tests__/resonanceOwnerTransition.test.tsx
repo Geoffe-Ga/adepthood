@@ -219,3 +219,34 @@ it('drops an owner A free-exits refusal that settles after owner B takes the ses
   expect(result.current.visible).toBe(false);
   expect(run).not.toHaveBeenCalled();
 });
+
+it.each([{ owners: [2] }, { owners: [2, 1] }])(
+  'drops a press still waiting on owner A’s stored dismissal after $owners (#3320)',
+  async ({ owners }) => {
+    let settle = (_dismissed: boolean): void => undefined;
+    mockLoadDismissed.mockReset().mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    mockLoadDismissed.mockReturnValue(new Promise(() => undefined));
+    const run = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useResonanceExplainer(run, freeExits));
+    let pending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.onPress();
+    });
+    await act(async () => {
+      for (const owner of owners) setActiveUser(owner);
+    });
+    await act(async () => {
+      settle(false);
+      await pending;
+    });
+    expect(result.current.visible).toBe(false);
+    expect(result.current.refillVisible).toBe(false);
+    expect(mockUsage).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(freeExits).not.toHaveBeenCalled();
+  },
+);
