@@ -35,15 +35,24 @@ const READABLE_PAGE =
   'The willow bent all night and did not break. I slept badly and woke grateful, ' +
   'which is not the trade I would have chosen.';
 
-/** Every pass this browser sends for `entryId`, in order. */
-function recordPasses(page: Page, entryId: number): { readonly length: number } {
-  const sent: string[] = [];
+interface SentPasses {
+  /** Every pass that could be charged or answered by a model, in order. */
+  passes: readonly string[];
+  /** Every ask for the server's free answers alone (#3427), which never can be. */
+  freeAsks: readonly string[];
+}
+
+/** What this browser sends to the resonance route for `entryId`. */
+function recordPasses(page: Page, entryId: number): SentPasses {
+  const passes: string[] = [];
+  const freeAsks: string[] = [];
   const route = `/journal/${String(entryId)}/resonance`;
   page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === route)
-      sent.push(request.url());
+    const url = new URL(request.url());
+    if (request.method() !== 'POST' || url.pathname !== route) return;
+    (url.searchParams.get('free_only') === 'true' ? freeAsks : passes).push(request.url());
   });
-  return sent;
+  return { passes, freeAsks };
 }
 
 /** The margin notes the server is actually holding for `entryId`. */
@@ -108,7 +117,7 @@ test('the payer is disclosed before a resonance pass is ever sent', async ({ pag
       json: { ...served, resonance_demo_available: false },
     });
   });
-  const passes = recordPasses(page, entryId);
+  const { passes, freeAsks } = recordPasses(page, entryId);
   await page.reload();
   await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
 
@@ -119,6 +128,7 @@ test('the payer is disclosed before a resonance pass is ever sent', async ({ pag
   await expect(keyRequired).toContainText('This needs your own API key');
   await expect(keyRequired).not.toContainText('BotMason');
   expect(passes.length).toBe(0);
+  expect(freeAsks.length).toBe(1);
   await expect(page.getByTestId('resonance-explainer-open-settings')).toBeVisible();
   await expect(page.getByTestId('resonance-explainer-continue')).toHaveCount(0);
   await page.getByTestId('resonance-explainer-cancel').click();

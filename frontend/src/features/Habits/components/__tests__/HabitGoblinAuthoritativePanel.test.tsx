@@ -34,6 +34,9 @@ const mockDrain = jest.mocked(drainHabitGoblinQueue);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Clearing keeps replies queued with ``Once``: a test that fails before using
+  // its own would hand them to the next one.
+  mockList.mockReset();
   setActiveUser(1);
   mockNetwork.mockReturnValue({ isOnline: true });
   mockList.mockResolvedValue([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]);
@@ -230,9 +233,12 @@ it('does not let an older list response undo a confirmed lifecycle transition', 
   });
   render(<HabitGoblinAuthoritativePanel />);
 
-  fireEvent.press(await screen.findByLabelText('Refresh authoritative habits'));
+  // Refresh is drawn at once but stays disabled until the first read lands, so
+  // wait for that read's habit: a press before it does nothing.
+  const pause = await screen.findByLabelText('Pause Morning walk');
+  fireEvent.press(screen.getByLabelText('Refresh authoritative habits'));
   await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
-  fireEvent.press(screen.getByLabelText('Pause Morning walk'));
+  fireEvent.press(pause);
   expect(await screen.findByLabelText('Resume Morning walk')).toBeTruthy();
 
   await act(async () => resolveRefresh([{ id: 'habit-1', name: 'Morning walk', state: 'active' }]));

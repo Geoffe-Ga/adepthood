@@ -13,12 +13,13 @@
  * unchanged, guarded — there is still exactly one charge path in the screen, and
  * ``useResonance``'s own in-flight latch still owns "one pass at a time".
  *
- * An exhausted wallet does not end the press on the client (#3389). Only the
- * server knows that it holds the entry as intimate, or what its care screen
- * reads, and both of those answers are free. So the press sends
- * ``requestFreeExits``, which the server never admits as a charge: a privacy
- * answer or care renders as usual, the payer refusal opens the refill remedy,
- * and a payer that could pay after all gets the price disclosed first.
+ * A press nobody can pay for does not end on the client, whether the wallet is
+ * empty (#3389) or no key is saved (#3427). Only the server knows that it holds
+ * the entry as intimate, or what its care screen reads, and both of those
+ * answers are free. So the press sends ``requestFreeExits``, which the server
+ * never admits as a charge: a privacy answer or care renders as usual, the payer
+ * refusal opens the remedy for what is missing (the key-required note, or the
+ * refill), and a payer that could pay after all gets the price disclosed first.
  *
  * Continue is bound to the route it disclosed (#3385). The pass carries the
  * ``resonance_route`` the price was read for, and the server refuses it with
@@ -159,6 +160,13 @@ type RequestResonance = (
   _route: ResonanceRoute,
 ) => Promise<ResonanceRequestOutcome | void>;
 
+/**
+ * Ask the server for its free answers when nobody can pay (#3389, #3427).
+ * ``onKeyRequired`` replaces the refill remedy when the answer is that a key is
+ * needed: the press that already knew it shows the key-required note.
+ */
+type RunFreeExits = (_onKeyRequired?: () => void) => Promise<void>;
+
 interface DisclosureDecisionInput {
   cost: ReturnType<typeof useResonanceCost>;
   scopeIsCurrent: () => boolean;
@@ -166,14 +174,8 @@ interface DisclosureDecisionInput {
   payerRef: PayerRef;
   flag: DismissedFlag;
   runRequest: RunRequest;
-  /** An exhausted wallet asks the server for its free answers instead (#3389). */
-  runFreeExits: () => Promise<void>;
+  runFreeExits: RunFreeExits;
   show: () => void;
-  showRefill: (
-    _monthlyResetDate: string | null,
-    _monthlyCap: number | null,
-    _reason: ResonanceRefillReason,
-  ) => number;
 }
 
 function readyPayer(payerRef: DisclosureDecisionInput['payerRef']): string | null | undefined {
@@ -186,19 +188,9 @@ async function publishDecision(
   dismissed: boolean,
   input: DisclosureDecisionInput,
 ): Promise<void> {
-  if (resolvedCost.keyNeeded) {
-    input.disclosedKeyRef.current = payerKey;
-    input.show();
-  } else if (resolvedCost.fundingRequired === 'wallet_exhausted') {
+  if (resolvedCost.fundingRequired !== null) {
     input.disclosedKeyRef.current = null;
-    await input.runFreeExits();
-  } else if (resolvedCost.fundingRequired !== null) {
-    input.disclosedKeyRef.current = null;
-    input.showRefill(
-      resolvedCost.monthlyResetDate,
-      resolvedCost.monthlyCap,
-      resolvedCost.fundingRequired,
-    );
+    await input.runFreeExits(resolvedCost.keyNeeded ? input.show : undefined);
   } else if (dismissed && resolvedCost.canContinue) {
     await input.runRequest(payerKey, resolvedCost.route);
   } else {
@@ -359,13 +351,18 @@ function useFundingAwareRequest(input: FundingAwareInput) {
   const { requestResonance, requestFreeExits, showRefillFor, redisclose, scopeIsCurrent } = input;
   const generationRef = useRef(0);
   const settle = useCallback(
-    async (request: () => Promise<ResonanceRequestOutcome | void>): Promise<void> => {
+    async (
+      request: () => Promise<ResonanceRequestOutcome | void>,
+      onKeyRequired?: () => void,
+    ): Promise<void> => {
       if (!scopeIsCurrent()) return;
       const requestGeneration = ++generationRef.current;
       const outcome = await request();
       if (!scopeIsCurrent() || generationRef.current !== requestGeneration) return;
       if (outcome === 'payment_unconfirmed') {
         await redisclose();
+      } else if (outcome === 'key_required' && onKeyRequired !== undefined) {
+        onKeyRequired();
       } else if (outcome === 'funding_required' || outcome === 'key_required') {
         await showRefillFor(outcome === 'key_required' ? 'key_required' : 'wallet_exhausted');
       }
@@ -378,8 +375,8 @@ function useFundingAwareRequest(input: FundingAwareInput) {
       route === null ? Promise.resolve() : settle(() => requestResonance(payerKey, route)),
     [requestResonance, settle],
   );
-  const runFreeExits = useCallback(
-    (): Promise<void> => settle(requestFreeExits),
+  const runFreeExits = useCallback<RunFreeExits>(
+    (onKeyRequired) => settle(requestFreeExits, onKeyRequired),
     [requestFreeExits, settle],
   );
   const cancel = useCallback(() => {
@@ -397,52 +394,34 @@ interface ContinueInput {
   /** Hide the disclosure without honouring its tick: no price was accepted. */
   hide: () => void;
   runRequest: RunRequest;
-  runFreeExits: () => Promise<void>;
-  showRefill: (
-    _monthlyResetDate: string | null,
-    _monthlyCap: number | null,
-    _reason: ResonanceRefillReason,
-  ) => number;
+  runFreeExits: RunFreeExits;
 }
 
-/** Route a reread that found no payer: free answers for an empty wallet, else refill. */
+/** A reread that found no payer asks for the free answers; the remedy follows a refusal. */
 function routeUnfunded(
   latest: ResonanceCostState,
-  route: Pick<ContinueInput, 'hide' | 'runFreeExits' | 'showRefill'>,
+  route: Pick<ContinueInput, 'hide' | 'runFreeExits'>,
 ): void {
-  if (latest.fundingRequired === 'wallet_exhausted') {
-    route.hide();
-    void route.runFreeExits();
-  } else if (latest.fundingRequired !== null) {
-    route.showRefill(latest.monthlyResetDate, latest.monthlyCap, latest.fundingRequired);
-  }
+  if (latest.fundingRequired === null) return;
+  route.hide();
+  void route.runFreeExits();
 }
 
 function useContinue(input: ContinueInput): () => void {
   const { apiKey, keyIsLoading, disclosedKeyRef, cost, close, hide, runRequest } = input;
-  const { runFreeExits, showRefill } = input;
+  const { runFreeExits } = input;
   return useCallback((): void => {
     if (keyIsLoading || apiKey !== disclosedKeyRef.current) {
       disclosedKeyRef.current = apiKey;
       void cost.refresh(apiKey).then((latest) => {
-        if (latest !== null) routeUnfunded(latest, { hide, runFreeExits, showRefill });
+        if (latest !== null) routeUnfunded(latest, { hide, runFreeExits });
       });
       return;
     }
     if (cost.current.loading || !cost.current.canContinue) return;
     close();
     void runRequest(disclosedKeyRef.current, cost.current.route);
-  }, [
-    apiKey,
-    close,
-    cost,
-    disclosedKeyRef,
-    hide,
-    keyIsLoading,
-    runFreeExits,
-    runRequest,
-    showRefill,
-  ]);
+  }, [apiKey, close, cost, disclosedKeyRef, hide, keyIsLoading, runFreeExits, runRequest]);
 }
 
 function useRefillSurface() {
@@ -645,7 +624,6 @@ function usePayerParts(
     runRequest: funding.run,
     runFreeExits: funding.runFreeExits,
     show: surfaces.show,
-    showRefill: surfaces.showRefill,
   });
   return {
     apiKey,
@@ -685,7 +663,6 @@ export function useResonanceExplainer(
     hide: surfaces.reset,
     runRequest: funding.run,
     runFreeExits: funding.runFreeExits,
-    showRefill: surfaces.showRefill,
   });
   const cancelPending = useCancelPayerWork(
     apiKey,
