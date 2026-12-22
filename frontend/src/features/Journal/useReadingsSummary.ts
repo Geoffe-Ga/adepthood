@@ -17,17 +17,27 @@ import { useRefetchOnReturn } from '@/hooks/useRefetchOnReturn';
 
 export type ReadingsSummary =
   | { status: 'loading' }
+  /** No program yet. Counting would begin one, so the tile does not ask. */
+  | { status: 'notStarted' }
   /** The stage is locked, or either read failed: there is no count to show. */
   | { status: 'unavailable' }
   | { status: 'ready'; stageNumber: number; readItems: number; totalItems: number };
 
 const LOADING: ReadingsSummary = { status: 'loading' };
 
-/** The stage's counts, or null once the session that asked is over. */
+/**
+ * The stage's counts, or null once the session that asked is over.
+ *
+ * The Course router starts a person's program on their first Course read, so a
+ * tile on the Journal home must not send one for them: beginning is theirs to
+ * choose, by opening Course. The calendar only looks, and says whether they have.
+ */
 async function fetchReadings(session: CourseSession): Promise<ReadingsSummary | null> {
   try {
-    const { current_stage: stageNumber } = await stages.programCalendar(session.token);
+    const calendar = await stages.programCalendar(session.token);
     if (!session.current()) return null;
+    if (calendar.program_started_at === null) return { status: 'notStarted' };
+    const stageNumber = calendar.current_stage;
     const progress = await course.stageProgress(stageNumber, session.token);
     return {
       status: 'ready',

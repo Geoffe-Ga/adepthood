@@ -32,6 +32,13 @@ function describeReadings(summary: ReadingsSummary): ReadingsDescriptor {
   if (summary.status === 'unavailable') {
     return { loading: false, accessibilityLabel: `${TITLE}, count unavailable. ${CUE}` };
   }
+  if (summary.status === 'notStarted') {
+    return {
+      loading: false,
+      stat: 'Not started yet',
+      accessibilityLabel: `${TITLE}, not started yet. ${CUE}`,
+    };
+  }
   const { readItems, totalItems } = summary;
   if (totalItems === 0) {
     return {

@@ -7,7 +7,12 @@ import React from 'react';
 const ACCOUNT_A = 'x.eyJzdWIiOiIxIiwiZXhwIjo0MDAwMDAwMDAwfQ.y';
 const ACCOUNT_B = 'x.eyJzdWIiOiIyIiwiZXhwIjo0MDAwMDAwMDAwfQ.y';
 let mockToken: string = ACCOUNT_A;
-const mockCalendar = jest.fn<(_token?: string) => Promise<{ current_stage: number }>>();
+interface Calendar {
+  current_stage: number;
+  program_started_at: string | null;
+}
+const STARTED: Calendar = { current_stage: 3, program_started_at: '2026-10-01T00:00:00Z' };
+const mockCalendar = jest.fn<(_token?: string) => Promise<Calendar>>();
 const mockProgress = jest.fn<(_stage: number, _token?: string) => Promise<CourseProgress>>();
 
 jest.mock('@/api', () => ({
@@ -53,7 +58,7 @@ function fakeScreen() {
 beforeEach(() => {
   mockToken = ACCOUNT_A;
   setActiveUser(1);
-  mockCalendar.mockReset().mockResolvedValue({ current_stage: 3 });
+  mockCalendar.mockReset().mockResolvedValue(STARTED);
   mockProgress.mockReset().mockResolvedValue(progress(3, 12));
 });
 afterEach(() => {
@@ -73,6 +78,14 @@ describe('useReadingsSummary', () => {
       readItems: 3,
       totalItems: 12,
     });
+  });
+
+  it('never sends the Course read that would start a program nobody began', async () => {
+    mockCalendar.mockResolvedValue({ current_stage: 1, program_started_at: null });
+    const { result } = renderHook(() => useReadingsSummary());
+    await settle();
+    expect(result.current).toEqual({ status: 'notStarted' });
+    expect(mockProgress).not.toHaveBeenCalled();
   });
 
   it('is unavailable when the stage is locked', async () => {

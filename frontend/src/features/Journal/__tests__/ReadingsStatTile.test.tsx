@@ -48,6 +48,16 @@ describe('ReadingsStatTile', () => {
     expect(mockNavigate).toHaveBeenCalledWith('Course', undefined);
   });
 
+  it('says so before the program has begun, and leaves beginning to the Course tab', () => {
+    mockSummary = { status: 'notStarted' };
+    const { getByTestId, getByText } = render(<ReadingsStatTile />);
+    expect(getByText('Not started yet')).toBeTruthy();
+    const tile = getByTestId(TILE);
+    expect(tile.props.accessibilityLabel).toBe('Readings, not started yet. Open course');
+    fireEvent.press(tile);
+    expect(mockNavigate).toHaveBeenCalledWith('Course', undefined);
+  });
+
   it('says a stage has no readings rather than counting to zero', () => {
     mockSummary = { status: 'ready', stageNumber: 1, readItems: 0, totalItems: 0 };
     const { getByText, queryByText } = render(<ReadingsStatTile />);
