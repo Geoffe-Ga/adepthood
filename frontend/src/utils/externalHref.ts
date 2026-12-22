@@ -28,7 +28,12 @@ export function externalHrefOrNull(href: string): string | null {
   return trimmed.length > MAILTO_PREFIX.length ? trimmed : null;
 }
 
-/** Hand an address to the platform. Never rejects, so a press can fire and forget it. */
+/**
+ * Hand an address to the platform: a mail address to the mail app, anything
+ * else to ``openExternalUrl``, which is ``https:`` only and is the one to call
+ * when a page is all the address can be. Never rejects, so a press can fire and
+ * forget it.
+ */
 export async function openExternalHref(href: string): Promise<void> {
   try {
     if (isMailHref(href)) await Linking.openURL(href);

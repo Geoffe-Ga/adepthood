@@ -37,7 +37,11 @@ type LinkTarget = { href: string; onPress?: never } | { href?: never; onPress: (
 
 export type AppLinkProps = LinkBox & LinkTarget;
 
-/** The way out of the app. An address outside the allowed schemes is drawn as words, not a link. */
+/**
+ * The way out of the app. An address outside the allowed schemes is drawn as
+ * words, with no label, test id or hit area: those name a control, and there
+ * is none.
+ */
 function ExternalLink({ href, ...box }: LinkBox & { href: string }): React.JSX.Element {
   const address = externalHrefOrNull(href);
   if (address === null) return <View style={box.style}>{box.children}</View>;
