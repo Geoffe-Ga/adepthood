@@ -45,6 +45,7 @@ from domain.creek_vault import (
     CreekVaultPipelineClient,
 )
 from domain.vault_pass_waits import CLAIM_HOLD, CLAIM_STALE_AFTER
+from domain.vault_voice_profiles import offers_voice_profiles
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
 from services.creek_vault_pipeline import (
@@ -57,7 +58,7 @@ from services.creek_vault_pipeline_join import (
     lock_classification_scheduler,
     record,
 )
-from services.creek_vault_pipeline_scope import VaultPipelineTrigger
+from services.creek_vault_pipeline_scope import VaultPipelineTrigger, offered_rungs
 from services.vault_pass_step import PassStep
 from services.vault_pass_tick import VAULT_PASS_STEP_BUDGET_SECONDS
 from services.vault_pass_tick import _step_or_stand_down as step_or_stand_down
@@ -97,7 +98,7 @@ async def drive_vault_pipeline(
     # advertising it implements the narrower polling protocol.
     pipeline_client = cast("CreekVaultPipelineClient", client)
     try:
-        run = await _first_rung(session, user_id, trigger)
+        run = await _first_rung(session, user_id, trigger, voice=offers_voice_profiles(client))
     except SQLAlchemyError:
         # The deliberate loser path when two schedulers race real inserts: the
         # partial active-run index accepts one, and this one joins the winner.
@@ -107,13 +108,18 @@ async def drive_vault_pipeline(
 
 
 async def _first_rung(
-    session: AsyncSession, user_id: int, trigger: VaultPipelineTrigger
+    session: AsyncSession, user_id: int, trigger: VaultPipelineTrigger, *, voice: bool
 ) -> VaultPipelineRun | None:
-    """The queued row this request should step: one it joined, or the first rung it records."""
+    """The queued row this request should step: one it joined, or the first rung it records.
+
+    ``voice`` is whether the vault offers the voice pass: a vault that does not
+    never has a voice rung recorded, first or later (#3816).
+    """
     plan = await _plan_for(session, user_id, trigger)
-    if plan.queued is not None or not plan.stages:
+    stages = offered_rungs(plan.stages, voice=voice)
+    if plan.queued is not None or not stages:
         return plan.queued
-    return await queue_rung(session, StageContext(user_id, plan.stages[0], trigger))
+    return await queue_rung(session, StageContext(user_id, stages[0], trigger))
 
 
 async def queue_rung(session: AsyncSession, context: StageContext) -> VaultPipelineRun:

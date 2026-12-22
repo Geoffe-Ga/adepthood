@@ -31,8 +31,10 @@ already holds a rung back for, and says which:
 * another rung of this account going, or a pass the vault itself reports
   going -- a linker sent beside one is answered ``busy`` -- is
   ``pipeline_already_running``, single-flight as for the whole-ladder press;
-* a linker before any classification landed, or eddies and threads before a
-  finished embeddings pass, is ``stage_waiting_on_earlier``.
+* a linker or the voice pass before any classification landed, or eddies and
+  threads before a finished embeddings pass, is ``stage_waiting_on_earlier``;
+* the voice pass on a vault that does not offer the model-judged one (#3816) is
+  ``pipeline_unsupported``, and no row is written.
 
 Every read is of the caller's own rows. The request names a stage from a
 closed vocabulary and no id.
@@ -48,10 +50,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage, VaultProviderKey
+from domain.vault_voice_profiles import offers_voice_profiles
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
 from services.creek_vault_pipeline_hold import vault_reports_a_pass_going
+from services.creek_vault_pipeline_scope import CAPABILITY_GATED_RUNGS
 from services.creek_vault_pipeline_single import linker_prerequisites_met, queue_linker_alone
 from services.creek_vault_relay import forwarding_provider_key
 from services.vault_pass_start import drive_vault_pipeline
@@ -89,13 +93,24 @@ async def _stage_going(session: AsyncSession, user_id: int, stage: VaultPipeline
     return found
 
 
+def _rung_offered(client: CreekVaultPipelineClient, stage: VaultPipelineStage) -> bool:
+    """Whether ``client``'s vault runs ``stage``: every rung but voice needs only the pipeline."""
+    return stage not in CAPABILITY_GATED_RUNGS or offers_voice_profiles(client)
+
+
 async def _start_linker(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
     user_id: int,
     stage: VaultPipelineStage,
 ) -> RunNowRefusal | StageNowState:
-    """Queue one linker alone, or say what it is waiting on."""
+    """Queue one linker -- or the voice pass -- alone, or say what it is waiting on.
+
+    The voice pass waits on classification as a linker does, and is refused
+    outright on a vault that does not offer the model-judged one (#3816).
+    """
+    if not _rung_offered(client, stage):
+        return RunNowRefusal.PIPELINE_UNSUPPORTED
     if not await linker_prerequisites_met(session, user_id, stage):
         return RunNowRefusal.WAITING_ON_EARLIER
     if await vault_reports_a_pass_going(client, nullcontext):

@@ -267,6 +267,7 @@ export const PRAXIS_STAGE = 'praxis';
 const PASS_STAGE_LABELS: Readonly<Record<string, string>> = {
   classify: 'Classified',
   [PRAXIS_STAGE]: 'Read for praxis',
+  voice: 'Voice',
   embeddings: 'Linked by meaning',
   eddies: 'Eddies',
   threads: 'Threads',
@@ -313,9 +314,10 @@ function praxisMarked(count: number): string {
 /**
  * What one stage's count counts (#3812), so no two counts read as one share:
  * classification's is the fragments it sorted that pass, Linked by meaning's
- * the links it made, the clusterers' the eddies or threads they found. Each
- * has its singular, its plural, and a short form for the table's status
- * column. A stage this app has no words for shows its count bare.
+ * the links it made, the clusterers' the eddies or threads they found, Voice's
+ * the register samples it wrote (#3816). Each has its singular, its plural,
+ * and a short form for the table's status column. A stage this app has no
+ * words for shows its count bare.
  */
 interface PassUnit {
   one: string;
@@ -330,6 +332,14 @@ const PASS_UNITS: Readonly<Record<string, PassUnit>> = {
     many: 'newly sorted this pass',
     shortOne: 'sorted',
     shortMany: 'sorted',
+  },
+  // What the voice pass wrote: copies of passages that sound like the owner,
+  // one register at a time (#3816).
+  voice: {
+    one: 'register sample',
+    many: 'register samples',
+    shortOne: 'sample',
+    shortMany: 'samples',
   },
   embeddings: { one: 'link', many: 'links', shortOne: 'link', shortMany: 'links' },
   eddies: { one: 'eddy', many: 'eddies', shortOne: 'eddy', shortMany: 'eddies' },

@@ -39,7 +39,6 @@ from sqlmodel import col, select
 from domain.creek_vault import VaultPipelineStage
 from domain.vault_pass_waits import PassCondition, WaitRule
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services import vault_pass_step
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import (
@@ -48,8 +47,9 @@ from services.creek_vault_pipeline import (
 from services.creek_vault_pipeline import (
     _evaluate_pipeline_stages as evaluate_pipeline_stages,
 )
+from services.creek_vault_pipeline_scope import offered_rungs
 from services.vault_pass_start import drive_vault_pipeline
-from tests.support.tick_vault import settle_on_ticks
+from tests.support.tick_vault import UNGATED_LADDER, settle_on_ticks
 from tests.test_creek_vault_pipeline import (
     _OWNER,
     _example,
@@ -239,8 +239,8 @@ async def _drive(
 
 
 async def _stamp_every_stage_now(session: AsyncSession) -> None:
-    """Close every stage window: each rung completed a moment ago."""
-    for stage in pipeline.LADDER:
+    """Close every stage window: each rung this vault climbs completed a moment ago."""
+    for stage in UNGATED_LADDER:
         session.add(
             VaultPipelineRun(
                 user_id=_OWNER,
@@ -269,10 +269,10 @@ async def test_an_on_demand_pass_climbs_the_whole_ladder_past_every_window(
     await _drive(db_session, client, VaultPipelineTrigger.ON_DEMAND)
 
     assert vault.pipeline_bodies == _WHOLE_LADDER
-    pressed = (await _rows(db_session))[len(pipeline.LADDER) :]
+    pressed = (await _rows(db_session))[len(UNGATED_LADDER) :]
     assert [(row.stage, row.trigger, row.outcome) for row in pressed] == [
         (stage.value, VaultPipelineTrigger.ON_DEMAND.value, VaultPipelineOutcome.COMPLETED.value)
-        for stage in pipeline.LADDER
+        for stage in UNGATED_LADDER
     ]
 
 
@@ -329,7 +329,13 @@ async def test_a_deferred_stage_closes_no_window(
         db_session, _OWNER, VaultPipelineTrigger.DOCUMENT_IMPORT
     )
 
-    assert due == (VaultPipelineStage.EDDIES, VaultPipelineStage.THREADS)
+    # Voice is due by its window, which never opened; this vault does not offer
+    # it, so no plan over it climbs it (#3816).
+    assert offered_rungs(due, voice=False) == (
+        VaultPipelineStage.EDDIES,
+        VaultPipelineStage.THREADS,
+    )
+    assert VaultPipelineStage.VOICE in due
 
 
 @pytest.mark.asyncio

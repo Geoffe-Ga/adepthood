@@ -91,7 +91,14 @@ export function groupReceipts(
 }
 
 /** The order Creek runs its stages in; a stage this app does not know goes last. */
-const STAGE_ORDER: readonly string[] = ['classify', 'embeddings', 'eddies', 'threads'];
+const STAGE_ORDER: readonly string[] = ['classify', 'voice', 'embeddings', 'eddies', 'threads'];
+
+/**
+ * The voice pass (#3816) runs only on a vault offering Creek's model-judged
+ * one, and Creek's pipeline status lists no voice job. Its row is shown only
+ * once a voice pass is recorded, so a vault without it has no Voice line.
+ */
+const VOICE_STAGE = 'voice';
 
 /**
  * A stage older servers recorded that is no longer one: it scored pairs by
@@ -103,10 +110,16 @@ const RETIRED_JOB_METHODS: ReadonlySet<string> = new Set(['rules', 'temporal']);
 /** The published reason a pass failed because no model could run it. */
 const NO_MODEL_CODE = 'inference_unavailable';
 /**
- * The stages that link by meaning. None spends the owner's key (#3813), so one
- * no model could run is something the Corpus cannot do yet, not a wait for AI.
+ * The stages that spend no key of the owner's: the three that link by meaning
+ * (#3813) and the voice pass (#3816). One no model could run is something the
+ * Corpus cannot do yet, not a wait for AI.
  */
-const LINKING_STAGES: ReadonlySet<string> = new Set(['embeddings', 'eddies', 'threads']);
+const KEYLESS_STAGES: ReadonlySet<string> = new Set([
+  VOICE_STAGE,
+  'embeddings',
+  'eddies',
+  'threads',
+]);
 /** The clustering stages, which read what Linked by meaning makes. */
 const EMBEDDING_READERS: ReadonlySet<string> = new Set(['eddies', 'threads']);
 /** A clustering row's states that stand as they are whatever Linked by meaning says. */
@@ -145,7 +158,7 @@ function jobStage(job: VaultJob): string {
 /** Where a recorded pass stands: a failure for want of a model is its own state. */
 function runState(run: StageRun): PassState {
   if (run.outcome === 'failed' && run.failure_code === NO_MODEL_CODE) {
-    return LINKING_STAGES.has(run.stage) ? 'cannotYet' : 'waitingForAi';
+    return KEYLESS_STAGES.has(run.stage) ? 'cannotYet' : 'waitingForAi';
   }
   return RUN_STATES[run.outcome] ?? 'unconfirmed';
 }
@@ -203,6 +216,7 @@ export function passSummary(runs: readonly StageRun[], jobs: readonly VaultJob[]
 /** The ladder's own stages, in order: the rows the stage table always has once a pass ran. */
 const LADDER_STAGES: readonly VaultPipelineStage[] = [
   'classify',
+  'voice',
   'embeddings',
   'eddies',
   'threads',
@@ -229,9 +243,10 @@ export function praxisPass(runs: readonly StageRun[]): PassSummary | null {
 /**
  * The stage table's rows: every stage of the ladder in order, a stage no pass
  * is recorded for standing as ``unrun``, then any stage this app has no name
- * for. ``praxis``, when there is one, follows Classified. Empty while no pass is
- * recorded at all -- the screen says that in a sentence rather than as five
- * rows of nothing.
+ * for. ``praxis``, when there is one, follows Classified. Voice is the one rung
+ * with no ``unrun`` row: it is a row only once a voice pass is recorded
+ * (#3816). Empty while no pass is recorded at all -- the screen says that in a
+ * sentence rather than as rows of nothing.
  */
 export function passTableRows(
   passes: readonly PassSummary[],
@@ -240,6 +255,7 @@ export function passTableRows(
   if (passes.length === 0) return [];
   const recorded = new Map(passes.map((pass) => [pass.stage, pass]));
   const ladder = LADDER_STAGES.flatMap((stage): PassSummary[] => {
+    if (stage === VOICE_STAGE && !recorded.has(stage)) return [];
     const row = recorded.get(stage) ?? { stage, state: 'unrun', emitted: 0, failureCode: null };
     return stage === 'classify' && praxis !== null ? [row, praxis] : [row];
   });

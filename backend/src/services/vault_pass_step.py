@@ -55,6 +55,7 @@ from sqlmodel import col
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineJob, VaultPipelineStage
 from domain.dates import ensure_aware
 from domain.vault_pass_waits import PassCondition, attempts_spent, pass_wait, retry_delay
+from domain.vault_voice_profiles import offers_voice_profiles
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import (
     _ADMISSION_ONLY_BUDGET_SECONDS,
@@ -96,6 +97,7 @@ from services.creek_vault_pipeline_retry_state import (
 from services.creek_vault_pipeline_scope import (
     VaultPipelineTrigger,
     due_stages,
+    offered_rungs,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -429,8 +431,13 @@ async def _make_due(step: PassStep, run: VaultPipelineRun) -> None:
 async def _due_successors(
     step: PassStep, user_id: int, stage: VaultPipelineStage, trigger: VaultPipelineTrigger
 ) -> tuple[VaultPipelineStage, ...]:
-    """The rungs above ``stage`` this scope permits whose own windows are open, in order."""
+    """The rungs above ``stage`` this scope permits whose own windows are open, in order.
+
+    A rung the step's vault does not offer -- the voice pass, on a vault without
+    the model-judged ``voice-profiles`` (#3816) -- is never queued.
+    """
     stamps = _stamps_by_stage(await _latest_attempt_per_stage(step.session, user_id))
     await step.session.commit()
     due = due_stages(trigger, stamps, step.now)
-    return tuple(rung for rung in _rungs_after(stage, trigger) if rung in due)
+    rungs = offered_rungs(_rungs_after(stage, trigger), voice=offers_voice_profiles(step.client))
+    return tuple(rung for rung in rungs if rung in due)

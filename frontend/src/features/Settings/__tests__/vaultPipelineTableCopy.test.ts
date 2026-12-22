@@ -30,6 +30,12 @@ import { stageRun } from '@/testing/vaultPipelineFixtures';
  * where a stage is short of done, and one short line for each refusal.
  */
 
+/**
+ * The rows a ladder shows before any voice pass is recorded: every rung but
+ * voice, which is a row only once it ran (#3816).
+ */
+const ROWS_WITHOUT_VOICE = VAULT_PIPELINE_STAGES.filter((stage) => stage !== 'voice');
+
 const STATES: readonly PassState[] = [
   'done',
   'partly',
@@ -310,7 +316,7 @@ describe('what is never shown', () => {
       ),
     );
 
-    expect(rows.map((row) => row.stage)).toEqual([...VAULT_PIPELINE_STAGES]);
+    expect(rows.map((row) => row.stage)).toEqual(ROWS_WITHOUT_VOICE);
     expect(VAULT_PIPELINE_STAGES).not.toContain('temporal');
     expect(isLadderStage('temporal')).toBe(false);
   });
@@ -335,7 +341,7 @@ describe('what is never shown', () => {
 });
 
 describe('the table’s rows', () => {
-  test('are every stage of the ladder, in pipeline order, once any pass is recorded', () => {
+  test('are every stage of the ladder but an unrun voice, in order, once any pass is recorded', () => {
     const rows = passTableRows(
       passSummary(
         [
@@ -352,7 +358,7 @@ describe('the table’s rows', () => {
       ['eddies', 'unconfirmed'],
       ['threads', 'unrun'],
     ]);
-    expect(rows.map((row) => row.stage)).toEqual([...VAULT_PIPELINE_STAGES]);
+    expect(rows.map((row) => row.stage)).toEqual(ROWS_WITHOUT_VOICE);
   });
 
   test('are none at all while no pass is recorded, so the screen says so in a sentence', () => {
@@ -362,7 +368,7 @@ describe('the table’s rows', () => {
   test('keep a stage this app has no name for, after the ladder', () => {
     const rows = passTableRows(passSummary([stageRun({ stage: 'brand_new' })], []));
 
-    expect(rows.map((row) => row.stage)).toEqual([...VAULT_PIPELINE_STAGES, 'brand_new']);
+    expect(rows.map((row) => row.stage)).toEqual([...ROWS_WITHOUT_VOICE, 'brand_new']);
     expect(isLadderStage('brand_new')).toBe(false);
     expect(isLadderStage('threads')).toBe(true);
   });

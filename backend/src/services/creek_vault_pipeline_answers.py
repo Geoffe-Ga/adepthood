@@ -22,6 +22,7 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineStage,
     VaultTierCeiling,
+    VaultVoicePass,
     wire_ceiling_for,
 )
 from services.creek_vault_failures import _PIPELINE_UNREADABLE_MESSAGE, _read_failure
@@ -93,6 +94,11 @@ def _pipeline_payload(response: httpx.Response) -> Mapping[str, object]:
     return payload
 
 
+def _admitted_voice_job(response: httpx.Response) -> VaultPipelineJob:
+    """Read a voice submit's admission: always a job, the voice stage's own."""
+    return _accepted_pipeline_job(_pipeline_payload(response), VaultPipelineStage.VOICE)
+
+
 def _accepted_pipeline_job(
     payload: Mapping[str, object], stage: VaultPipelineStage
 ) -> VaultPipelineJob:
@@ -123,7 +129,7 @@ def _link_pipeline_result(payload: Mapping[str, object], stage: VaultLinkStage) 
 
 def _durable_pipeline_result(
     payload: Mapping[str, object], job: VaultPipelineJob
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
     """Read one status response correlated to its opaque job and accepted ceiling."""
     result = _parse_pipeline_job_status(payload, job, _PIPELINE_TIER_CEILING)
     if result is None:
