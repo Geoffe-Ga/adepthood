@@ -8,6 +8,7 @@ import { usePromptHistory } from '../usePromptHistory';
 
 import type { PromptDetail, PromptListResponse } from '@/api';
 import { setActiveUser, getActiveUser } from '@/storage/userScope';
+import { settle } from '@/testing/asyncSettle';
 
 const ACCOUNT_A = 'x.eyJzdWIiOiIxIiwiZXhwIjo0MDAwMDAwMDAwfQ.y';
 const ACCOUNT_B = 'x.eyJzdWIiOiIyIiwiZXhwIjo0MDAwMDAwMDAwfQ.y';
@@ -240,4 +241,129 @@ it('renders historical Markdown as readable text while keeping the original ques
   expect(view.getByText('A quiet morning.')).toBeTruthy();
   fireEvent.press(view.getByTestId('prompt-history-write-3'));
   expect(onWrite).toHaveBeenCalledWith(item);
+});
+
+describe('coming back to a history that stayed mounted (#3489)', () => {
+  const PAGE_SIZE = 20;
+  const weeks = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => answered(from - i));
+  /** Serves limit/offset pages over ``rows``, newest first, as the route does. */
+  const serve = (rows: () => PromptDetail[]) =>
+    jest.fn<Fetch>(async ({ limit = PAGE_SIZE, offset = 0 } = {}) =>
+      page(rows().slice(offset, offset + limit), offset + limit < rows().length),
+    );
+  const at = (fetchHistory: Fetch, refreshKey: number) => (
+    <PromptHistoryList
+      onWrite={jest.fn()}
+      fetchHistory={fetchHistory as never}
+      refreshKey={refreshKey}
+    />
+  );
+  const shown = (view: ReturnType<typeof render>) =>
+    view
+      .getAllByTestId(/^prompt-history-row-/)
+      .map((row) => Number(String(row.props.testID).replace('prompt-history-row-', '')));
+
+  async function openSecondPage(fetchHistory: Fetch) {
+    const view = render(at(fetchHistory, 0));
+    await settle();
+    await act(async () => {
+      fireEvent.press(view.getByTestId('prompt-history-more'));
+    });
+    return view;
+  }
+
+  async function comeBack(view: ReturnType<typeof render>, fetchHistory: Fetch) {
+    await act(async () => view.rerender(at(fetchHistory, 1)));
+  }
+
+  it('keeps every loaded page on screen while it re-reads them in one request', async () => {
+    let rows = weeks(23, 23);
+    const fetchHistory = serve(() => rows);
+    const view = await openSecondPage(fetchHistory);
+    expect(shown(view)).toHaveLength(23);
+
+    rows = rows.map((row) => (row.week_number === 1 ? answered(1, { response: 'Edited.' }) : row));
+    view.rerender(at(fetchHistory, 1));
+    expect(view.getByTestId('prompt-history-row-1')).toBeTruthy();
+    expect(view.queryByTestId('prompt-history-loading')).toBeNull();
+    await settle();
+
+    expect(fetchHistory).toHaveBeenLastCalledWith(
+      { limit: 23, offset: 0, include_unanswered: true },
+      ACCOUNT_A,
+    );
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    expect(shown(view)).toHaveLength(23);
+    expect(view.getByText('Edited.')).toBeTruthy();
+  });
+
+  it('keeps the oldest card when a week passed while the writer was away', async () => {
+    let rows = weeks(23, 23);
+    const fetchHistory = serve(() => rows);
+    const view = await openSecondPage(fetchHistory);
+    rows = weeks(24, 24);
+    await comeBack(view, fetchHistory);
+    expect(shown(view)).toEqual(rows.map((row) => row.week_number));
+    expect(view.queryByTestId('prompt-history-more')).toBeNull();
+  });
+
+  it('drops what the server no longer has once the whole history came back', async () => {
+    let rows = weeks(23, 23);
+    const fetchHistory = serve(() => rows);
+    const view = await openSecondPage(fetchHistory);
+    rows = weeks(5, 5);
+    await comeBack(view, fetchHistory);
+    expect(shown(view)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it('still offers earlier prompts after a return to the first page alone', async () => {
+    const fetchHistory = serve(() => weeks(23, 23));
+    const view = render(at(fetchHistory, 0));
+    await settle();
+    await comeBack(view, fetchHistory);
+    expect(shown(view)).toHaveLength(PAGE_SIZE);
+    expect(view.getByTestId('prompt-history-more')).toBeTruthy();
+  });
+
+  it('keeps the loaded pages, quietly, when the re-read fails', async () => {
+    const fetchHistory = serve(() => weeks(23, 23));
+    const view = await openSecondPage(fetchHistory);
+    fetchHistory.mockRejectedValueOnce(new Error('offline'));
+    await comeBack(view, fetchHistory);
+    expect(shown(view)).toHaveLength(23);
+    expect(view.queryByTestId('prompt-history-error')).toBeNull();
+  });
+
+  it('starts over on return when the first page never loaded', async () => {
+    const fetchHistory = serve(() => weeks(3, 3));
+    fetchHistory.mockRejectedValueOnce(new Error('offline'));
+    const view = render(at(fetchHistory, 0));
+    await settle();
+    expect(view.getByTestId('prompt-history-error')).toBeTruthy();
+    await comeBack(view, fetchHistory);
+    expect(shown(view)).toEqual([3, 2, 1]);
+    expect(view.queryByTestId('prompt-history-error')).toBeNull();
+  });
+
+  it('drops a re-read that lands after the account changed', async () => {
+    const fetchHistory = serve(() => weeks(3, 3));
+    const view = render(at(fetchHistory, 0));
+    await settle();
+    let finish!: (_page: PromptListResponse) => void;
+    fetchHistory.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await comeBack(view, fetchHistory);
+    await act(async () => {
+      setActiveUser(2);
+      mockToken = ACCOUNT_B;
+      view.rerender(at(fetchHistory, 1));
+    });
+    await act(async () => finish(page([answered(9, { question: 'The outgoing question' })])));
+    expect(view.queryByText('The outgoing question')).toBeNull();
+    expect(shown(view)).toEqual([3, 2, 1]);
+  });
 });

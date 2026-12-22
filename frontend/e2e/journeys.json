@@ -402,7 +402,7 @@
   },
   {
     "id": "journal.write-markdown-read-reload",
-    "description": "A writer enters the journal's lightweight Markdown dialect, finishes the page, and sees asterisk-delimited bold text, underscore-delimited italics, <u>tag-delimited</u> underline (a retired ==equals== spelling stays literal prose), adjacent -/*/+ lines as one list block, consecutive > lines as one quote block, # to ###### headings on the read-mode type ramp (an <h1>-<h6> on web; #tag and seven hashes stay prose), 1. / 1) items numbered exactly as typed, - [ ] / - [x] task items drawn as checkboxes with a checked item dimmed, and a ---, *** or ___ line as a hairline rule (*** is never a bullet). Every bullet, numbered and task line hangs: its marker sits in a column of its own, as wide as the widest marker in its block (so 9. and 10. share a text column, and a nested item's text sits its indent to the right of its parent's), and a line that wraps starts each later visual line on the left edge of its first line's text (#3252). The same rendering survives a cold reload while the exact source remains stored for editing and for code-point-based marginalia and promoted-quote anchors. The browser spec crosses the real editor, create/read routes, semantic web elements, and durable journal row, entering one heading, numbered item, task and rule and reading each back after a cold reload, and at 390px and 1280px measures a wrapped bullet, number and task at three nesting levels for an identical left edge on every visual line, and a note anchored on a wrapped item's second line with its margin note beside it; component coverage separately pins malformed text, literal HTML-looking prose, Unicode offsets, and anchors that cross hidden markers, including a hidden ## and - [x] prefix.",
+    "description": "A writer enters the journal's lightweight Markdown dialect, finishes the page, and sees asterisk-delimited bold text, underscore-delimited italics, <u>tag-delimited</u> underline, adjacent -/*/+ lines as one list block, consecutive > lines as one quote block, # to ###### headings on the read-mode type ramp (an <h1>-<h6> on web; seven hashes stay prose), 1. / 1) items numbered exactly as typed, - [ ] / - [x] task items drawn as checkboxes with a checked item dimmed, and a ---, *** or ___ line as a hairline rule (*** is never a bullet). Every bullet, numbered and task line hangs: its marker sits in a column of its own, as wide as the widest marker in its block (so 9. and 10. share a text column, and a nested item's text sits its indent to the right of its parent's), and a line that wraps starts each later visual line on the left edge of its first line's text (#3252). The same rendering survives a cold reload while the exact source remains stored for editing and for code-point-based marginalia and promoted-quote anchors. The browser spec crosses the real editor, create/read routes, semantic web elements, and durable journal row, entering one heading, numbered item, task and rule and reading each back after a cold reload, and at 390px and 1280px measures a wrapped bullet, number and task at three nesting levels for an identical left edge on every visual line, and a note anchored on a wrapped item's second line with its margin note beside it; component coverage separately pins malformed text, literal HTML-looking prose, Unicode offsets, and anchors that cross hidden markers, including a hidden ## and - [x] prefix.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["journal"],
@@ -473,8 +473,20 @@
     "coveredBy": "frontend/e2e/journal-checklist-button.browser.e2e.test.ts"
   },
   {
+    "id": "journal.inline-marks-and-links",
+    "description": "A writer marks a phrase with ~~strikethrough~~, ==highlight== or `code`, links it with [text](url), drops in a bare https:// address or a #tag, and sees each styled in the live mirror while typing and in read mode after a reload (#3253). Strikethrough (Cmd/Ctrl+Shift+X), highlight (+Shift+H), code (+E), link (+K, which leaves the caret where the address goes, or fills it from a clipboard that holds one) and heading levels 1-3 (+Alt+1/2/3) run the same commands from the keyboard and the toolbar (#3255). Only http, https and mailto addresses become links, so a javascript: address stays prose, and pressing a link opens it outside the entry. Uncovered because the browser specs were drafted in a workspace with no browser to run them; the linked issue carries the drafts. Pinned meanwhile by journalMarkdownInline.test.ts (grammar, scheme allow-list, anchors across hidden addresses), markdownInlineToggle.test.ts, markdownLinkToggle.test.ts and markdownCommands.test.ts (every toggle and chord), LiveMarkdownBody.test.tsx and LiveMarkdownStyles.test.ts (mirror, commands, clipboard, advance-neutral styles), ReadOnlyMarkdownText.test.tsx, HighlightedBody.test.tsx and entryLink.test.ts (read mode and link opening).",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["journal"],
+      "routes": ["POST /journal/", "PATCH /journal/{entry_id}", "GET /journal/{entry_id}"],
+      "tables": ["journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4080
+  },
+  {
     "id": "journal.format-toolbar-scroll",
-    "description": "A writer sees every formatting action the journal offers -- Bold, Italic, Underline, Heading, List, Quote, Indent and Outdent -- on show at once in the toolbar above the body, on mobile and web alike, with Indent and Outdent disabled on prose and enabled on a list line. At phone width (390px) Bold, Italic, Underline, Heading, List and Quote are all in reach without a swipe, each at least 44px; only Indent and Outdent may sit behind one. The actions sit on a single line that never wraps; when they outgrow its width the strip scrolls sideways, by a finger swipe on mobile and by a mouse click-and-drag on web. The click that ends a drag never presses the button it is released over, while an ordinary click still formats the selection. The line-style buttons turn the lines a selection touches into a heading (each press steps # to ### and back to prose), a list (the one List button steps them to bullets, then to numbers 1, 2, 3 continuing an item just above, then to checkboxes, then back to prose) or a quote, replacing any other block marker; pressing Heading or Quote again turns them back into prose; the stored body is exactly that Markdown and read mode draws the heading, the numbered items and the blockquote.",
+    "description": "A writer sees every formatting action the journal offers -- Bold, Italic, Underline, Heading, List, Quote, Strikethrough, Highlight, Code, Link, Indent and Outdent -- on show at once in the toolbar above the body, on mobile and web alike, with Indent and Outdent disabled on prose and enabled on a list line. At phone width (390px) Bold, Italic, Underline, Heading, List and Quote are all in reach without a swipe, each at least 44px; the marks added after them (#3255), Indent and Outdent may sit behind one. The actions sit on a single line that never wraps; when they outgrow its width the strip scrolls sideways, by a finger swipe on mobile and by a mouse click-and-drag on web. The click that ends a drag never presses the button it is released over, while an ordinary click still formats the selection. The line-style buttons turn the lines a selection touches into a heading (each press steps # to ### and back to prose, and the button shows the level), a list (the one List button steps them to bullets, then to numbers 1, 2, 3 continuing an item just above, then to checkboxes, then back to prose) or a quote, replacing any other block marker; pressing Heading or Quote again turns them back into prose; the stored body is exactly that Markdown and read mode draws the heading, the numbered items and the blockquote.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["journal"],
@@ -3200,7 +3212,7 @@
   },
   {
     "id": "habits.reveal-without-course",
-    "description": "A person who takes the habits without the Course still moves through the program cadence (#3071). Before the fix the Course router was the only thing that ever gave an account a calendar anchor, so a habits-only account had no stage-progress row, the server read it as standing on stage 1 forever, and the Purple habit and every ring after it never opened. The habits list read now provisions the anchor itself, with the same ensure_user_progress the Course uses, but only when a laddered habit is still waiting on its ring. The covering Playwright spec pins the browser to UTC, signs up through the UI, seeds a locked Beige and a locked Purple habit over POST /habits/, and opens Habits: Beige is open, Purple shows its locked tile, and a read of the lane database finds a stage-1 row the habits read created. It then rewinds that anchor by Beige's 21-day window through tests.e2e.program_anchor, reloads, and Purple's tile is open. A request guard fails the run on any /course/ call, and the database read runs before the rewind because the rewind arrange provisions a row itself and would otherwise mask the bug. Pinned in process by backend/tests/test_habits_api.py (provisioning, the no-row guards for an unladdered or empty list, and a concurrent first read that leaves one row), by backend/tests/integration/test_habit_reveal_stamp_race.py (two reads forced to race the locked re-read on PostgreSQL, counting every write so each invitation is stamped exactly once; SQLite cannot prove this because FOR UPDATE is a no-op there) and by backend/tests/services/test_habit_auto_reveal_cadence.py (every stage boundary in UTC and America/Los_Angeles across DST, with literal expected stages).",
+    "description": "A person who takes the habits without the Course still moves through the program cadence (#3071). Before the fix the Course router was the only thing that ever gave an account a calendar anchor, so a habits-only account had no stage-progress row, the server read it as standing on stage 1 forever, and the Purple habit and every ring after it never opened. The habits list read now provisions the anchor itself, with the same ensure_user_progress the Course uses, but only when a laddered habit is still waiting on its ring. The covering Playwright spec pins the browser to UTC, signs up through the UI, seeds a locked Beige and a locked Purple habit over POST /habits/, and opens Habits: Beige is open, Purple shows its locked tile, and a read of the lane database finds a stage-1 row the habits read created. It then rewinds that anchor by Beige's 21-day window through tests.e2e.program_anchor, reloads, and Purple's tile is open. Every /course/ call is cut off in the browser, and any beyond the Readings tile's own count (#3144) fails the run, and the database read runs before the rewind because the rewind arrange provisions a row itself and would otherwise mask the bug. Pinned in process by backend/tests/test_habits_api.py (provisioning, the no-row guards for an unladdered or empty list, and a concurrent first read that leaves one row), by backend/tests/integration/test_habit_reveal_stamp_race.py (two reads forced to race the locked re-read on PostgreSQL, counting every write so each invitation is stamped exactly once; SQLite cannot prove this because FOR UPDATE is a no-op there) and by backend/tests/services/test_habit_auto_reveal_cadence.py (every stage boundary in UTC and America/Los_Angeles across DST, with literal expected stages).",
     "crosses": {
       "screen": "frontend/src/features/Habits/HabitsScreen.tsx",
       "client": ["auth", "habits"],
@@ -3641,6 +3653,47 @@
     "coveredBy": "frontend/e2e/journal-running-timer-passthrough.browser.e2e.test.ts"
   },
   {
+    "id": "journal.running-timer-can-be-dragged",
+    "description": "A writer at 1280x720 starts the writing timer and a grip appears on the running pill, which the idle one does not have (#3132). Dragging the grip 300px moves the pill exactly that far without scrolling or selecting the page beneath; the entry body is still typed into and Finish is still hit-testable. A pull past every edge stops the pill at the edges of the screen, below the navigation header; the arrow keys move it too; narrowing the window brings it back into view; and the next session starts on the default rail. Native keeps the fixed rail and draws no grip, which WritingTimerDrag.test.tsx pins with the responder arithmetic. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": ["POST /auth/signup", "GET /journal/"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
+    "id": "journal.header-keeps-the-page-theme-on-a-dark-system",
+    "description": "With the browser reporting prefers-color-scheme: dark, a writer opens a journal entry and then Settings at 390x844 and 1280x720 (#3834). The app ships one light palette, so the navigation header stays on it with the page: the painted title clears WCAG AA against the bar actually behind it, and the bar and the page's own ground are both light. It used to go dark alone, under a title still in dark ink. Uncovered because its browser spec has not been run yet; #4082 holds it. Pinned meanwhile by ThemeContext.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": ["POST /auth/signup", "GET /journal/"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
+    "id": "journal.writing-offer-belongs-to-the-signed-in-account",
+    "description": "Account A runs out a timed writing session and declines the offer to keep it (#3319). A's credential is really revoked on the server, A's next autosave is refused, and account B signs in through the re-auth sheet over the still-mounted page. The same standing note then makes B an offer of B's own, with A's stored answer untouched and nothing stored for B until B declines, which adds B's own account-scoped record. Late A callbacks, including across A to B to A, are pinned by WritingSessionOfferOwnership.test.tsx. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /auth/login",
+        "POST /auth/refresh",
+        "PATCH /journal/{entry_id}"
+      ],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4082
+  },
+  {
     "id": "journal.minimized-writing-timer-waits-in-the-header",
     "description": "A writer opens a draft at 390x844 and meets the idle writing timer's tray below the paper with at least 12px of page between the two, so the tray never butts against the sheet. Minimizing it removes the tray entirely: no pill is left in the writing column, a timer icon named 'Open the writing timer' appears in the page's top-right exit row, and the sheet grows into the height the tray held. Tapping the icon brings the full setter back (every preset in reach, the gap restored) and a session starts from it. Below the 1020px desk-side rail a finished session also puts the resting timer away into that icon rather than leaving a compact clock; at the rail the established docked clock is unchanged (journal.writing-timer-elevation-through-its-lifecycle exercises both).",
     "crosses": {
@@ -3739,6 +3792,30 @@
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/journal-stat-tiles-wrap.browser.e2e.test.ts"
+  },
+  {
+    "id": "journal.readings-and-target-tiles",
+    "description": "A writer sees, beside the habits and practices tiles on the Journal home and in Prompts, how many of the current stage's readings they have read ('1/12 read', from GET /stages/program-calendar and GET /course/stages/{stage_number}/progress) and how today's writing compares with the clear tier of the habit linked to the writing timer ('12 of 20 min today'), which stays absent until a habit is linked (#3144). Before a program exists the Readings tile says 'Not started yet' and sends no Course read, because the Course router would start the program. Uncovered by a browser spec, which is drafted in the linked issue. Pinned meanwhile by Jest beside the tiles: both counts, the return refresh, and that a linked habit's row is needed before the target shows. The locked-stage and failed-read variants, weekly goals, the account's own day and the account switch are pinned there too.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/StatTileRow.tsx",
+      "client": ["stages", "course", "uiFlags", "habits"],
+      "routes": [
+        "GET /stages/program-calendar",
+        "GET /course/stages/{stage_number}/progress",
+        "GET /ui-flags",
+        "GET /habits/"
+      ],
+      "tables": [
+        "stageprogress",
+        "stagecontent",
+        "contentcompletion",
+        "useruiflags",
+        "habit",
+        "goalcompletion"
+      ]
+    },
+    "status": "uncovered",
+    "issue": 4081
   },
   {
     "id": "journal.write-from-a-past-prompt",

@@ -17,9 +17,17 @@
  * state and throws the elapsed time away, and a writer who stops early still
  * wrote for however long they wrote.
  */
-import { Minus, Pause, Play, Square } from 'lucide-react-native';
+import { GripVertical, Minus, Pause, Play, Square } from 'lucide-react-native';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import {
+  Animated,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  type ViewStyle,
+} from 'react-native';
 
 import {
   RESONANCE_BUTTON_CLEARANCE,
@@ -27,6 +35,8 @@ import {
   WRITING_TIMER_ROW_GAP,
   WRITING_TIMER_ROW_HEIGHT,
 } from './JournalEntry.styles';
+import { useTimerDrag, type TimerDrag } from './useTimerDrag';
+import type { Box } from './webBox';
 import type { WritingSessionResult } from './writingSession';
 import {
   DEFAULT_WRITING_MINUTES,
@@ -37,6 +47,7 @@ import {
   WRITING_TIMER_A11Y_LABEL,
   WRITING_TIMER_MINIMIZE,
   WRITING_TIMER_MINIMIZE_A11Y,
+  WRITING_TIMER_MOVE_A11Y,
   WRITING_TIMER_PAUSE,
   WRITING_TIMER_PAUSE_A11Y,
   WRITING_TIMER_PRESET_GROUP_LABEL,
@@ -86,6 +97,21 @@ const PRESET_GAP = SPACING.sm;
  */
 const PRESET_GAP_RAIL = SPACING.xs;
 
+/** A running timer stacks above every in-page surface, none of which passes 1 (#3132). */
+const RUNNING_TIMER_LAYER = 2;
+
+/**
+ * The handle owns every pointer that lands on it: without ``touch-action`` a
+ * finger drag scrolls the page underneath (#2657), and without ``user-select``
+ * a mouse drag selects the writing it passes over. CSS passthrough that
+ * ``ViewStyle`` does not name; the handle is only ever drawn on web.
+ */
+const DRAG_HANDLE_WEB_STYLE = {
+  touchAction: 'none',
+  userSelect: 'none',
+  cursor: 'grab',
+} as unknown as ViewStyle;
+
 /**
  * A parent-held place to put the resting timer away (the journal's header icon).
  *
@@ -119,6 +145,8 @@ export interface WritingTimerProps {
   withinBand?: boolean;
   /** Put a resting, minimized timer away instead of leaving a pill (phone only). */
   stow?: WritingTimerStow;
+  /** The area a running timer may be dragged within on web; the window without it. */
+  dragBounds?: () => Box | null;
   /** The engine's clock and adapter seam; tests inject it, production does not. */
   deps?: EngineDeps;
 }
@@ -484,6 +512,30 @@ function useWritingConfig(minutes: number): MeditationTimerConfig {
   );
 }
 
+/**
+ * The grip that drags a running timer aside (#3132).
+ *
+ * The handle is the drag surface, not the pill, so Pause and Stop keep their
+ * single-tap meaning. A tap on it does nothing: a running pill is already
+ * collapsed, and has no setter to open until the session ends. The arrow keys
+ * move the pill too, for a writer who cannot drag.
+ */
+function TimerDragHandle({ handlers }: { handlers: TimerDrag['handlers'] }): React.JSX.Element {
+  return (
+    <View
+      {...handlers}
+      style={[styles.dragHandle, DRAG_HANDLE_WEB_STYLE]}
+      tabIndex={0}
+      accessibilityRole="button"
+      accessibilityLabel={WRITING_TIMER_MOVE_A11Y}
+      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+      testID="writing-timer-drag-handle"
+    >
+      <GripVertical color={colors.paper.inkSoft} size={20} {...decorativeHidden()} />
+    </View>
+  );
+}
+
 interface TimerPillProps {
   expandedRail: boolean;
   compact: boolean;
@@ -495,6 +547,7 @@ interface TimerPillProps {
   onStart: () => void;
   onMinimize: () => void;
   onChooseMinutes: (_minutes: number) => void;
+  drag: TimerDrag;
 }
 
 function TimerReadout({
@@ -529,6 +582,26 @@ function dockedPillStyles(docked: boolean, idle: boolean) {
   return [styles.pillDocked, idle && styles.intrinsicReadout];
 }
 
+/** The pill's shape for the mount it is drawn in. */
+function pillStyles({
+  compact,
+  expandedRail,
+  docked,
+  idle,
+}: Pick<TimerPillProps, 'compact' | 'expandedRail' | 'docked' | 'idle'>) {
+  return [
+    styles.pill,
+    compact ? styles.pillCompact : styles.pillExpanded,
+    !compact && expandedRail && styles.pillExpandedRail,
+    dockedPillStyles(docked, idle),
+  ];
+}
+
+/** Where the writer has dragged the pill to, as an offset from its rail. */
+function draggedStyle(drag: TimerDrag) {
+  return drag.enabled ? { transform: drag.offset.getTranslateTransform() } : null;
+}
+
 /** The paper pill itself, shared by its expanded and desk-side mounts. */
 function TimerPill({
   expandedRail,
@@ -541,15 +614,12 @@ function TimerPill({
   onStart,
   onMinimize,
   onChooseMinutes,
+  drag,
 }: TimerPillProps): React.JSX.Element {
   return (
-    <View
-      style={[
-        styles.pill,
-        compact ? styles.pillCompact : styles.pillExpanded,
-        !compact && expandedRail && styles.pillExpandedRail,
-        dockedPillStyles(docked, idle),
-      ]}
+    <Animated.View
+      ref={drag.pillRef}
+      style={[pillStyles({ compact, expandedRail, docked, idle }), draggedStyle(drag)]}
       pointerEvents="auto"
       testID="writing-timer-pill"
     >
@@ -557,6 +627,7 @@ function TimerPill({
         style={[styles.row, docked ? styles.rowDocked : null]}
         testID="writing-timer-row-readout"
       >
+        {drag.enabled ? <TimerDragHandle handlers={drag.handlers} /> : null}
         <TimerReadout view={view} docked={docked} idle={idle} />
         {compact && idle ? null : (
           <TimerControls
@@ -572,7 +643,7 @@ function TimerPill({
       {!compact && view.showPresets ? (
         <PresetRow minutes={minutes} onChoose={onChooseMinutes} rail={expandedRail} />
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -650,6 +721,7 @@ function TimerMount({
         withinBand && styles.bandWrapper,
         compact ? styles.floatingWrapperCompact : null,
         docked ? styles.floatingWrapperDocked : null,
+        idle ? null : styles.floatingWrapperRunning,
       ]}
       pointerEvents="box-none"
       testID="writing-timer-wrapper"
@@ -687,6 +759,18 @@ function useTimerMountLayout(compact: boolean): { desktopRail: boolean; docked: 
   return { desktopRail, docked: compact && desktopRail };
 }
 
+/** One session's engine, what it reads as, and its single report when it ends. */
+function useWritingSession(
+  minutes: number,
+  deps: EngineDeps,
+  onComplete: WritingTimerProps['onComplete'],
+) {
+  const [state, controls] = useRitualEngine(useWritingConfig(minutes), deps);
+  const { status, elapsedMs, remainingMs } = state;
+  useSessionReport({ status, elapsedMs, minutes, controls, onComplete });
+  return { state, controls, view: describeTimer({ status, remainingMs, minutes }) };
+}
+
 function WritingTimer({
   initialMinutes = DEFAULT_WRITING_MINUTES,
   autoStart = false,
@@ -694,23 +778,17 @@ function WritingTimer({
   onStart,
   withinBand = false,
   stow,
+  dragBounds,
   deps = NO_DEPS,
 }: WritingTimerProps): React.JSX.Element | null {
   const [minutes, setMinutes] = useState(initialMinutes);
-  const [state, controls] = useRitualEngine(useWritingConfig(minutes), deps);
+  const { state, controls, view } = useWritingSession(minutes, deps, onComplete);
   const { compact, collapse, expand } = useCompactPill(state.status);
   const { desktopRail, docked } = useTimerMountLayout(compact);
-  const view = describeTimer({ status: state.status, remainingMs: state.remainingMs, minutes });
-  useSessionReport({
-    status: state.status,
-    elapsedMs: state.elapsedMs,
-    minutes,
-    controls,
-    onComplete,
-  });
   const actions = useTimerActions(state.status, controls, collapse, setMinutes, onStart);
   useAutoStart(autoStart, actions.start);
   const idle = state.status === 'idle';
+  const drag = useTimerDrag(!idle, dragBounds);
   const putAway = useStowRestingPill(stow, !desktopRail, idle, compact, expand);
   if (putAway) return null;
   return (
@@ -733,6 +811,7 @@ function WritingTimer({
         onStart={actions.start}
         onMinimize={collapse}
         onChooseMinutes={actions.chooseMinutes}
+        drag={drag}
       />
     </TimerMount>
   );
@@ -764,6 +843,9 @@ const styles = StyleSheet.create({
     left: 0,
     alignItems: 'stretch',
     paddingRight: 0,
+  },
+  floatingWrapperRunning: {
+    zIndex: RUNNING_TIMER_LAYER,
   },
   dockTrack: {
     width: '100%',
@@ -933,6 +1015,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
+  },
+  /** One touch target, on the readout's row or, in the desk-side rail, above it. */
+  dragHandle: {
+    width: touchTarget.minimum,
+    height: touchTarget.minimum,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   controlDocked: {
     width: touchTarget.minimum,

@@ -101,15 +101,26 @@ export interface JournalMarkdownBlock {
  * source stream at its own offset and presentation may dim or erase its glyph.
  * It never means the character was removed.
  */
-export interface CharacterFormat {
+export interface CharacterFormat extends InlineStyling {
   visible: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
-/** The style one delimiter pair carries. */
-export type InlineStyle = 'bold' | 'italic' | 'underline';
+/**
+ * An inline style. ``link`` covers both ``[text](url)`` and a bare web address,
+ * and ``tag`` a ``#word``; those two and a bare address are the styles that are
+ * not a pair of delimiters around their content.
+ */
+export type InlineStyle =
+  'bold' | 'italic' | 'underline' | 'strike' | 'highlight' | 'code' | 'link' | 'tag';
+
+/** Which inline styles are in force. */
+export type InlineStyleFlags = Record<InlineStyle, boolean>;
+
+/** The inline styles a character or a run is drawn with. */
+export interface InlineStyling extends InlineStyleFlags {
+  /** Where the text leads when it is a link's, else null. */
+  href: string | null;
+}
 
 /**
  * One matched delimiter pair and the source range it owns.
@@ -134,6 +145,13 @@ export interface InlineSpan {
   contentStart: number;
   contentEnd: number;
   style: InlineStyle;
+  /**
+   * Where a link leads, present on every ``link`` span and on no other. For
+   * ``[text](url)`` it is the ``url`` inside the closing ``](url)``; a bare
+   * address is its own ``href``, and neither it nor a tag has delimiters
+   * (``contentStart === start`` and ``contentEnd === end``).
+   */
+  href?: string;
 }
 
 /** A parsed body: the source stream plus the views derived from it. */
@@ -161,16 +179,13 @@ export interface JournalMarkdownDocument {
 }
 
 /** A stretch of equally formatted characters inside one source interval. */
-export interface JournalMarkdownRun {
+export interface JournalMarkdownRun extends InlineStyling {
   /** Code-point range in the original journal body. */
   start: number;
   end: number;
   text: string;
   /** False only in a ``sourceRuns`` stream; ``markdownRuns`` yields visible runs. */
   visible: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
 /** A line's source range, before it is classified. */

@@ -146,6 +146,10 @@ export const colors = {
     // golden ``anchorHighlight`` so a promoted span reads as a distinct gesture
     // from a margin-note anchor. Ink (#2b2620) on it clears WCAG AA (~11.5:1).
     quoteHighlight: '#f7ddcb',
+    // The writer's own ``==highlight==`` mark -- candle yellow, so it is not
+    // mistaken for either anchor wash above, nor lost on a quote block's
+    // ``backgroundAlt``. Ink 12.2:1, inkSoft 6.4:1, accent.strong 5.4:1 on it.
+    textHighlight: '#f6e9a8',
   },
 
   /**
@@ -553,6 +557,15 @@ const sansByPlatform: Record<string, string> = {
 const sansStack =
   sansByPlatform[Platform.OS] ?? '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 
+// The platform's fixed-width face, for text a writer marked as code. Resolved
+// the same way as the two stacks above.
+const monoByPlatform: Record<string, string> = {
+  ios: 'Menlo',
+  android: 'monospace',
+};
+const monoStack =
+  monoByPlatform[Platform.OS] ?? 'ui-monospace, Menlo, Consolas, "Liberation Mono", monospace';
+
 /**
  * Shared font stacks — the single source of truth for the app's faces. Only
  * platform-system fonts are used; no proprietary/commercial font files are
@@ -562,6 +575,7 @@ const sansStack =
 export const fonts = {
   serif: serifStack,
   sans: sansStack,
+  mono: monoStack,
 } as const;
 
 /**

@@ -59,7 +59,9 @@ jest.mock('../JournalPrimaryInvitation', () => {
   };
 });
 jest.mock('../PromptHistoryList', () => ({ __esModule: true, default: () => null }));
-jest.mock('@/hooks/useFocusRefreshKey', () => ({ useFocusRefreshKey: () => 0 }));
+/** The visit the screen is on; a test moves it and rerenders to come back. */
+let mockRefreshKey = 0;
+jest.mock('@/hooks/useFocusRefreshKey', () => ({ useFocusRefreshKey: () => mockRefreshKey }));
 
 jest.mock('../StatTileRow', () => ({
   __esModule: true,
@@ -135,6 +137,7 @@ function setSlots(next: Record<string, { visible: boolean; count: number }>): vo
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRefreshKey = 0;
   setSlots({});
   mockBand.mockReturnValue({ stage: null });
   useDepthPreferencesStore.setState({ enable_habits: true, enable_practices: true });
@@ -256,6 +259,39 @@ describe('NotificationCenterScreen', () => {
     const { queryByTestId } = renderSettled();
     expect(queryByTestId('journal-notification-center-empty')).toBeNull();
   });
+
+  it.each(['return', 'invitations', 'voice'])(
+    'gives a return its own settle window while %s, the only waiting section, reloads (#3488)',
+    (slot) => {
+      jest.useFakeTimers();
+      try {
+        setSlots({ [slot]: { visible: true, count: 1 } });
+        const view = render(<NotificationCenterScreen />);
+        act(() => {
+          jest.advanceTimersByTime(EMPTY_SETTLE_MS * 2);
+        });
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+
+        // Back on the screen: the remounted section reports nothing while it reads.
+        setSlots({});
+        mockRefreshKey = 1;
+        view.rerender(<NotificationCenterScreen />);
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+        act(() => {
+          jest.advanceTimersByTime(EMPTY_SETTLE_MS - 1);
+        });
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+
+        // Genuinely empty after its window: the note is honest again.
+        act(() => {
+          jest.advanceTimersByTime(1);
+        });
+        assertEmptyNote(view.getByTestId('journal-notification-center-empty'));
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('keeps the empty note away while a stage prompt is still offered', () => {
     mockBand.mockReturnValue({ stage: RED_PROMPTS });

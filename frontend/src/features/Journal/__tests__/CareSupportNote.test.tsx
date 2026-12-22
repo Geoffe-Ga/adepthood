@@ -6,8 +6,8 @@ import { StyleSheet } from 'react-native';
 
 /**
  * Specs for ``CareSupportNote`` — the crisis-care surface. It:
- * - Renders a short ``title`` as the header-role heading (heading size, #2862)
- *   and the warm ``message`` beneath it as soft body text.
+ * - Renders a short ``title`` as the header-role heading (heading size, #2862),
+ *   the first crisis line, then the warm ``message`` as soft body text (#3480).
  * - Lists every resource in compact rows: name · contact, then what it is.
  * - Gives each resource a descriptive accessibilityLabel (not just the kind slug).
  * - An icon-only X removes the whole card, leaving one "Support options" line
@@ -235,7 +235,7 @@ describe('CareSupportNote — dismiss and re-open', () => {
     expect(flat.right).toBe(0);
   });
 
-  it('reads title, message, the resources, then the X (focus order)', () => {
+  it('reads title, the first crisis line, message, the other resources, then the X (#3480)', () => {
     const care = carePayload();
     const { getByTestId } = render(<CareSupportNote care={care} />);
     const order: string[] = [];
@@ -258,8 +258,8 @@ describe('CareSupportNote — dismiss and re-open', () => {
     walk(getByTestId('care-support-card') as unknown as RenderedTreeNode);
     expect(order).toEqual([
       'title',
-      'message',
       'care-resource-hotline',
+      'message',
       'care-resource-text_line',
       'care-resource-human',
       'care-resource-professional',

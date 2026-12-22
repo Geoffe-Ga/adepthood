@@ -6,11 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { fireEvent, render, within } from '@testing-library/react-native';
 import {
   Bold,
+  Code,
   Heading,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading5,
+  Highlighter,
   Italic,
+  Link,
   List,
   ListChecks,
   ListOrdered,
+  Strikethrough,
   TextQuote,
   Underline,
   type LucideIcon,
@@ -31,6 +39,10 @@ const GLYPHS: Partial<Record<MarkdownCommand, LucideIcon>> = {
   underline: Underline,
   heading: Heading,
   quote: TextQuote,
+  strike: Strikethrough,
+  highlight: Highlighter,
+  code: Code,
+  link: Link,
 };
 
 /** WCAG 1.4.11: a state indicator is a non-text UI component. */
@@ -49,15 +61,20 @@ function contrast(a: string, b: string): number {
   return (high! + 0.05) / (low! + 0.05);
 }
 
-const PLAIN = {
+const PLAIN: MarkdownCommandState = {
   bold: false,
   italic: false,
   underline: false,
+  strike: false,
+  highlight: false,
+  code: false,
+  link: false,
   bullet: false,
   ordered: false,
   task: false,
   quote: false,
   heading: false,
+  headingLevel: null,
   list: null,
   listLevel: null,
 };
@@ -70,12 +87,26 @@ const ACTION_ORDER: MarkdownCommand[] = [
   'heading',
   'list',
   'quote',
+  'strike',
+  'highlight',
+  'code',
+  'link',
   'indent',
   'outdent',
 ];
 
 /** The style toggles read straight from the editor state, pressed on web when on. */
-const TOGGLES = ['bold', 'italic', 'underline', 'heading', 'quote'] as const;
+const TOGGLES = [
+  'bold',
+  'italic',
+  'underline',
+  'heading',
+  'quote',
+  'strike',
+  'highlight',
+  'code',
+  'link',
+] as const;
 
 /** Every control with a pressed state: the toggles and the List control. */
 const PRESSABLE = [...TOGGLES, 'list'] as const;
@@ -87,6 +118,10 @@ describe('MarkdownFormatToolbar -- inline styles', () => {
     ['Underline', 'underline'],
     ['Heading', 'heading'],
     ['Quote', 'quote'],
+    ['Strikethrough', 'strike'],
+    ['Highlight', 'highlight'],
+    ['Code', 'code'],
+    ['Link', 'link'],
   ];
   it.each(LABELLED)('offers %s as a labelled button that runs the %s command', (label, command) => {
     const onCommand = jest.fn();
@@ -199,6 +234,32 @@ describe('MarkdownFormatToolbar -- the one List control (#3826)', () => {
     // Indent and Outdent stay on offer on a list line.
     expect(getByTestId('journal-format-indent').props.accessibilityState.disabled).toBe(false);
   });
+});
+
+describe('MarkdownFormatToolbar -- the Heading control (#3255)', () => {
+  const LEVELS: [level: number, Glyph: LucideIcon, label: string][] = [
+    [1, Heading1, 'Heading: level 1. Press for level 2.'],
+    [2, Heading2, 'Heading: level 2. Press for level 3.'],
+    [3, Heading3, 'Heading: level 3. Press for plain text.'],
+    [5, Heading5, 'Heading: level 5. Press for plain text.'],
+  ];
+  it.each(LEVELS)(
+    'on a level %i line shows its glyph and names the next press',
+    (level, Glyph, label) => {
+      const onCommand = jest.fn();
+      const { getByTestId } = render(
+        <MarkdownFormatToolbar
+          state={{ ...PLAIN, heading: true, headingLevel: level }}
+          onCommand={onCommand}
+        />,
+      );
+      const button = getByTestId('journal-format-heading');
+      expect(button.props.accessibilityLabel).toBe(label);
+      expect(within(button).UNSAFE_queryAllByType(Glyph)).toHaveLength(1);
+      fireEvent.press(button);
+      expect(onCommand).toHaveBeenCalledWith('heading');
+    },
+  );
 });
 
 describe('MarkdownFormatToolbar -- list nesting', () => {
