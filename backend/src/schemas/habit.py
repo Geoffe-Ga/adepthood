@@ -124,6 +124,13 @@ class HabitCreate(BaseModel):
     # with 422 ``habit_goals_create_only``; tiers are edited through the goals
     # endpoints instead.
     goals: HabitGoalsCreate | None = None
+    # Write-only (#4079): the program should open this habit again on its new
+    # day. Energy Scaffolding sends it with a program habit it lays again and
+    # locks. The program opens a habit on its own only once, so without this a
+    # habit unlocked in an earlier pass would never open by itself; a lock the
+    # person sets leaves it out and holds. It means nothing for an unlocked or
+    # carryover habit.
+    offer_again: bool = False
 
     @field_validator("name", mode="before")
     @classmethod

@@ -62,6 +62,19 @@ def _is_open(habit: Habit, *, local_today: date, open_stage: int) -> bool:
     return stage <= open_stage
 
 
+def _waits_for_pending_pass(habit: Habit, pending_on: date | None) -> bool:
+    """Whether ``habit`` was laid for the pass still pending, not the one running.
+
+    An Energy Scaffolding save for a future day dates its program habits from
+    that day on. The open stage belongs to the pass still running, so it cannot
+    invite them: they stay locked until their own pass begins, and so keep
+    moving with it when it is rescheduled (issues #3762, #3767). Once the day
+    comes the pass is settled, nothing is pending, and the ladder decides again.
+    A habit off the ladder already waits for its own start date.
+    """
+    return pending_on is not None and habit.start_date >= pending_on
+
+
 async def _unconsumed_candidates(session: AsyncSession, user_id: int) -> list[Habit]:
     """Read regular habits whose automatic invitation is still unconsumed."""
     result = await session.execute(
@@ -123,12 +136,14 @@ def _newly_open(
     *,
     local_today: date,
     open_stage: int,
+    pending_on: date | None,
 ) -> list[Habit]:
     """Filter locked candidates to invitations that may be consumed now."""
     return [
         habit
         for habit in candidates
         if habit.id not in released_ids
+        and not _waits_for_pending_pass(habit, pending_on)
         and _is_open(habit, local_today=local_today, open_stage=open_stage)
     ]
 
@@ -211,6 +226,7 @@ async def _open_candidates(
         released_ids,
         local_today=to_user_date(user_tz, moment),
         open_stage=open_stage,
+        pending_on=None if progress is None else progress.pending_pass_starts_on,
     )
 
 
@@ -256,7 +272,8 @@ async def reconcile_habit_auto_reveals(
     explicit pause and wins over eligibility until the user recommits.
     Already-revealed eligible rows are stamped too: the marker
     records that their automatic invitation has been consumed, allowing a
-    future manual re-lock to remain locked.
+    future manual re-lock to remain locked. Only Energy Scaffolding laying a
+    habit again clears the marker (``offer_again``, issue #4079).
 
     The first read may provision the calendar anchor (see
     :func:`_anchored_candidates`) or open a pending pass whose day has come

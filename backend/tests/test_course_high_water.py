@@ -33,6 +33,9 @@ from domain.course import (
     unlocked_chapter_count,
 )
 from domain.dates import day_bounds_in_tz, ensure_aware, today_in_tz
+from domain.metta_return import is_return_eligible
+from domain.pass_rescaffold import loop_to_next_cycle
+from domain.stage_authority import course_mark
 from domain.stage_progress import is_stage_unlocked
 from models.course_stage import CourseStage
 from models.program_pass import ProgramPass
@@ -44,6 +47,7 @@ _TZ = "America/Los_Angeles"
 _CALENDAR = "/stages/program-calendar"
 _PASSES = "/stages/passes"
 _BEGIN_AGAIN = "/stages/begin-again"
+_RESTART = "/stages/restart"
 _METTA_START = "/metta-return/arc"
 _METTA_LEAVE = "/metta-return/arc/leave"
 _CHAPTERS_PER_STAGE = 6
@@ -64,6 +68,13 @@ _SECOND_STAGE = 2
 _PAST_STAGE_SEVEN = 150
 _STAGE_EIGHT = 8
 _STAGE_EIGHT_DAY = 4
+# Someone last seen on stage 3, day 4 (day 45), who comes back on day 110: stage 6, day 6.
+_THIRD_STAGE = 3
+_DAYS_INTO_STAGE_THREE = 45
+_DAYS_AWAY = 65
+_CALENDAR_ONLY_DAYS = _DAYS_INTO_STAGE_THREE + _DAYS_AWAY
+_STAGE_SIX = 6
+_STAGE_SIX_DAY = 6
 
 
 # -- Helpers -------------------------------------------------------------------
@@ -413,6 +424,166 @@ async def test_a_later_re_pick_below_the_mark_keeps_the_mark_open(
     assert await _standing(async_client, headers) == (_SECOND_STAGE, _SECOND_STAGE)
     assert await _course_map(async_client, headers) == _held_map(
         _STAGE_SEVEN, _dripped(_STAGE_SEVEN, _STAGE_SEVEN_DAY)
+    )
+
+
+# -- Stages only the calendar opened (issue #3753) ---------------------------------
+#
+# The calendar opens stages whether or not the person turns up. What the Course
+# had open is what a reset holds, so those stages stay open too -- without
+# counting as reached, which Return eligibility and the contraction invitation read.
+
+
+async def _away_since_stage_three(
+    client: AsyncClient, session: AsyncSession, headers: dict[str, str], user_id: int
+) -> None:
+    """The record waits on stage 3 while the calendar has moved to stage 6, day 6."""
+    await _pick(client, headers, _today() - timedelta(days=_DAYS_INTO_STAGE_THREE))
+    await _shift_back(session, user_id, _DAYS_AWAY)
+    progress = await _progress(session, user_id)
+    assert (progress.current_stage, progress.highest_stage_reached) == (_THIRD_STAGE,) * 2
+
+
+def _calendar_only_map() -> list[int]:
+    return _held_map(_STAGE_SIX, _dripped(_STAGE_SIX, _STAGE_SIX_DAY))
+
+
+async def _assert_held_without_being_reached(session: AsyncSession, user_id: int) -> None:
+    progress = await _progress(session, user_id)
+    assert (progress.course_held_through, progress.highest_drip_day) == (
+        _STAGE_SIX,
+        _STAGE_SIX_DAY,
+    )
+    assert progress.highest_stage_reached == _THIRD_STAGE
+    assert not is_return_eligible(progress)
+
+
+def test_the_loop_holds_the_stages_the_calendar_opened_and_the_record_never_entered() -> None:
+    row = _row(
+        current=_THIRD_STAGE, mark=_THIRD_STAGE, held=0, started_days_ago=_CALENDAR_ONLY_DAYS
+    )
+    now = datetime.now(UTC)
+
+    loop_to_next_cycle(row, now, now=now, tz=_TZ)
+
+    assert row.current_stage == 1
+    assert row.highest_stage_reached == _THIRD_STAGE
+    assert course_mark(row) == course_open_through(row, now, tz=_TZ) == _STAGE_SIX
+    days = {
+        stage: drip_day_in_stage(
+            row, stage, duration_days=stage_duration_days(stage), tz=_TZ, now=now
+        )
+        for stage in range(1, _STAGE_SEVEN + 1)
+    }
+    assert days == {
+        **{stage: stage_duration_days(stage) for stage in range(1, _STAGE_SIX)},
+        _STAGE_SIX: _STAGE_SIX_DAY,
+        _STAGE_SEVEN: NOT_BEGUN_DAY,
+    }
+
+
+def test_a_second_reset_never_shrinks_what_the_first_one_held() -> None:
+    row = _row(
+        current=_THIRD_STAGE, mark=_THIRD_STAGE, held=0, started_days_ago=_CALENDAR_ONLY_DAYS
+    )
+    now = datetime.now(UTC)
+
+    loop_to_next_cycle(row, now, now=now, tz=_TZ)
+    loop_to_next_cycle(row, now, now=now, tz=_TZ)
+
+    assert (row.course_held_through, row.highest_drip_day) == (_STAGE_SIX, _STAGE_SIX_DAY)
+
+
+@pytest.mark.asyncio
+async def test_a_rescaffold_after_time_away_keeps_the_stages_the_calendar_opened(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, user_id = await _signup(async_client, "hw_away_rescaffold")
+    await _seed_course(db_session)
+    await _away_since_stage_three(async_client, db_session, headers, user_id)
+
+    await _open_pass(async_client, headers, _today())
+
+    assert await _course_map(async_client, headers) == _calendar_only_map()
+    assert await _standing(async_client, headers) == (1, 1)
+    await _assert_held_without_being_reached(db_session, user_id)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_after_time_away_keeps_the_stages_the_calendar_opened(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, user_id = await _signup(async_client, "hw_away_restart")
+    await _seed_course(db_session)
+    await _away_since_stage_three(async_client, db_session, headers, user_id)
+
+    assert (await async_client.post(_RESTART, headers=headers)).status_code == HTTPStatus.OK
+
+    assert await _course_map(async_client, headers) == _calendar_only_map()
+    await _assert_held_without_being_reached(db_session, user_id)
+
+
+@pytest.mark.asyncio
+async def test_a_pending_pass_arriving_during_time_away_keeps_the_calendars_stages(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Held as of the last day the outgoing pass ran, which is stage 6, day 6."""
+    headers, user_id = await _signup(async_client, "hw_away_pending")
+    await _seed_course(db_session)
+    await _pick(async_client, headers, _today() - timedelta(days=_DAYS_INTO_STAGE_THREE))
+    # The pending day is the day AFTER day 110 of the running pass.
+    await _open_pass(async_client, headers, _today() + timedelta(days=_DAYS_AWAY + 1))
+    await _shift_back(db_session, user_id, _DAYS_AWAY + 1)
+
+    assert await _standing(async_client, headers) == (1, 1)
+
+    assert await _course_map(async_client, headers) == _calendar_only_map()
+    await _assert_held_without_being_reached(db_session, user_id)
+
+
+@pytest.mark.asyncio
+async def test_a_first_cycle_re_pick_after_time_away_keeps_the_calendars_stages(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, user_id = await _signup(async_client, "hw_away_re_pick")
+    await _seed_course(db_session)
+    await _away_since_stage_three(async_client, db_session, headers, user_id)
+
+    await _pick(async_client, headers, _today() - timedelta(days=_THIRTY_DAYS))
+
+    assert await _standing(async_client, headers) == (_SECOND_STAGE, _SECOND_STAGE)
+    assert await _course_map(async_client, headers) == _calendar_only_map()
+    await _assert_held_without_being_reached(db_session, user_id)
+
+
+@pytest.mark.asyncio
+async def test_entering_a_held_stage_keeps_its_day_and_passing_it_resumes_pacing(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The entered mark climbs through held stages without dropping what is held."""
+    headers, user_id = await _signup(async_client, "hw_away_climb")
+    await _seed_course(db_session)
+    await _away_since_stage_three(async_client, db_session, headers, user_id)
+    await _open_pass(async_client, headers, _today())
+
+    # 105 days on is stage 6, day 1: entered now, with five more days still held.
+    await _shift_back(db_session, user_id, 105)
+    assert await _course_map(async_client, headers) == _calendar_only_map()
+    progress = await _progress(db_session, user_id)
+    assert (progress.highest_stage_reached, progress.highest_drip_day) == (
+        _STAGE_SIX,
+        _STAGE_SIX_DAY,
+    )
+
+    # 25 more is day 130: stage 7, day 5, past everything held.
+    await _shift_back(db_session, user_id, _DAYS_INTO_STAGE_SEVEN - 105)
+    assert await _course_map(async_client, headers) == _held_map(
+        _STAGE_SEVEN, _dripped(_STAGE_SEVEN, _STAGE_SEVEN_DAY)
+    )
+    progress = await _progress(db_session, user_id)
+    assert (progress.highest_stage_reached, progress.highest_drip_day) == (
+        _STAGE_SEVEN,
+        NOT_BEGUN_DAY,
     )
 
 

@@ -111,8 +111,9 @@ export interface OnboardingHabit {
  * - `new` is the only kind that mints ids on this device, and the only one that
  *   POSTs. It carries no `habitId` because there is no row to carry.
  * - `re-rated` adopts the pick's energy ratings, icon, stage and staggered
- *   start date onto the existing row, keeping its id, goals, completions,
- *   streak and unlock state.
+ *   start date onto the existing row, keeping its id, goals, completions and
+ *   streak. One that has begun keeps its stage, start date and unlock state
+ *   too; one that never began is locked again, to wait for its new day (#3768).
  * - `brought-along` is `re-rated` for a habit the user carries from before the
  *   program: it takes the new ratings and icon but keeps its own start date and
  *   stage, because that date is when the habit began in the user's life rather
