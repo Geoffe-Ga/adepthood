@@ -316,6 +316,28 @@ def period_streak_before_and_after(
     return before, period_current_streak(day_totals, today, cadence)
 
 
+async def completions_by_habit(
+    session: AsyncSession, habit_ids: list[int], user_id: int
+) -> dict[int, list[GoalCompletion]]:
+    """Full-history completions grouped by habit, for streak math only.
+
+    One query for a whole list of habits (issue #294). Shared by ``GET /habits``
+    and the agent habit API (ADR 0015 D6) so both read one history and report
+    one streak.
+    """
+    if not habit_ids:
+        return {}
+    result = await session.execute(
+        select(Goal.habit_id, GoalCompletion)
+        .join(Goal, col(GoalCompletion.goal_id) == col(Goal.id))
+        .where(col(Goal.habit_id).in_(habit_ids), GoalCompletion.user_id == user_id)
+    )
+    by_habit: dict[int, list[GoalCompletion]] = {habit_id: [] for habit_id in habit_ids}
+    for habit_id, completion in result.all():
+        by_habit[habit_id].append(completion)
+    return by_habit
+
+
 def compute_habit_streak(
     completions: Sequence[GoalCompletion],
     user_timezone: str = "UTC",

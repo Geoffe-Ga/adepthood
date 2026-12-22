@@ -47,6 +47,7 @@ from services.checkin import lock_habit_for_completion_mutation
 from services.habit_auto_reveal import reconcile_habit_auto_reveals
 from services.habit_story import read_habit_story
 from services.streaks import (
+    completions_by_habit,
     compute_habit_streak,
     period_cadence_for_goals,
     subtractive_context_for_goals,
@@ -191,7 +192,7 @@ def _populate_streak(habit: Habit, completions: list[GoalCompletion], user_timez
     Deliberately not computed from the embedded (transport-windowed)
     rows: the streak is the program's primary motivational KPI, and a
     chain longer than the window would silently clip. Callers fetch the
-    history via :func:`_streak_completions_by_habit` — server-side only,
+    history via :func:`services.streaks.completions_by_habit` — server-side only,
     so the response payload stays bounded.
     """
     subtractive = subtractive_context_for_goals(habit.goals, habit.start_date)
@@ -203,28 +204,11 @@ async def _populate_streaks_for(
     session: AsyncSession, habits: list[Habit], current_user: int, user_tz: str
 ) -> None:
     """Set streaks for a page of habits from ONE full-history query (issue #294)."""
-    history = await _streak_completions_by_habit(
+    history = await completions_by_habit(
         session, [h.id for h in habits if h.id is not None], current_user
     )
     for habit in habits:
         _populate_streak(habit, history.get(habit.id or -1, []), user_tz)
-
-
-async def _streak_completions_by_habit(
-    session: AsyncSession, habit_ids: list[int], user_id: int
-) -> dict[int, list[GoalCompletion]]:
-    """Full-history completions grouped by habit, for streak math only."""
-    if not habit_ids:
-        return {}
-    result = await session.execute(
-        select(Goal.habit_id, GoalCompletion)
-        .join(Goal, col(GoalCompletion.goal_id) == col(Goal.id))
-        .where(col(Goal.habit_id).in_(habit_ids), GoalCompletion.user_id == user_id)
-    )
-    by_habit: dict[int, list[GoalCompletion]] = {habit_id: [] for habit_id in habit_ids}
-    for habit_id, completion in result.all():
-        by_habit[habit_id].append(completion)
-    return by_habit
 
 
 def _build_goals(habit_id: int, habit_name: str, spec: HabitGoalsCreate) -> list[Goal]:

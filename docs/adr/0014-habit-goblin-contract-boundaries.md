@@ -1,6 +1,8 @@
 # ADR 0014: Habit Goblin shares Adepthood's ownership and data boundaries
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0015](0015-habit-goblin-fronts-adepthood-habits.md),
+  proposed on 2026-12-18, replaces D4: the MCP transport lives in Habit Goblin.
+  The other decisions stand.
 - **Date:** 2026-12-09
 - **Issue:** [#3982](https://github.com/Geoffe-Ga/adepthood/issues/3982)
 - **Related:** [#3983](https://github.com/Geoffe-Ga/adepthood/issues/3983)

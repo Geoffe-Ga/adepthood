@@ -1,9 +1,13 @@
-"""What one person has let one agent do with their vault.
+"""What one person has let one agent do with their vault, or with their habits.
 
-One row per (account, client): the standing answer a person gave on the consent
-page (#3532). Settings lists these rows and its Revoke control sets
-``revoked_at`` (#3534); the token endpoint refuses a revoked grant at code
-exchange and at refresh (#3533) and stamps ``last_used_at`` on each issuance.
+One row per (account, client, kind of address): the standing answer a person
+gave on the consent page (#3532). An agent's relationship with a person's vault
+and its relationship with their habits through Habit Goblin are separate rows
+(ADR 0015 D5), because Claude presents one client id for every connector and a
+person must be able to stop one without ending the other. Settings lists these
+rows and its Revoke control sets ``revoked_at`` (#3534); the token endpoint
+refuses a revoked grant at code exchange and at refresh (#3533) and stamps
+``last_used_at`` on each issuance.
 
 **One row, not one per approval.** A person approving the same agent again --
 a reinstall, a second laptop running the same client -- is restating one
@@ -33,7 +37,11 @@ class AgentGrant(SQLModel, table=True):
     """One account's standing approval of one agent: its grants, and whether it holds."""
 
     __tablename__ = "agent_grant"
-    __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_agent_grant_user_client"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "client_id", "resource", name="uq_agent_grant_user_client_resource"
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="user.id", ondelete="CASCADE", index=True)

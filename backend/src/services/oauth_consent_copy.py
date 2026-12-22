@@ -42,6 +42,9 @@ SIGN_IN_REFUSED: Final = "That email and password did not match. Check them and 
 #: Follows the agent's name: "Claude Code would like to work with your Corpus".
 CONSENT_HEADING_SUFFIX: Final = "would like to work with your Corpus"
 
+#: The same heading when what is asked for is a person's habits (ADR 0015).
+HABITS_HEADING_SUFFIX: Final = "would like to work with your habits"
+
 #: Stands in for the name of an agent that registered without one.
 CONSENT_UNNAMED_AGENT: Final = "An agent that did not give its name"
 
@@ -58,12 +61,17 @@ GRANT_DESCRIPTIONS: Final = MappingProxyType(
         "vault:desk": "Draft and reflect from your Open and Personal writing",
         "vault:journal": "Add journal entries",
         "vault:pipeline": "Re-sort your Corpus",
+        "habits:read": "See your habits and what you logged",
+        "habits:write": "Log what you did for a habit",
         "offline_access": "Stay connected without asking you again",
     }
 )
 
 #: The floor, on every consent page whatever was asked for.
 CONSENT_FLOOR: Final = "Intimate entries are never included."
+
+#: What a habits approval leaves out, said as plainly as the floor above.
+HABITS_FLOOR: Final = "Your journal and your writing are not included."
 
 #: Precedes the host approval sends the person back to.
 CONSENT_RETURN_PREFIX: Final = "Choosing either way sends you back to"
@@ -103,6 +111,10 @@ ERROR_BODIES: Final = MappingProxyType(
         "no_vault": (
             "Nothing is connected to keep your Corpus yet, so there is nothing for an agent to "
             "work with. You can set that up in Settings, under Where your writing lives."
+        ),
+        "habits_not_open": (
+            "Connecting an agent to your habits is not open for this account yet. "
+            "Nothing was shared."
         ),
         "expired": (
             "This page was open for a while, so it stopped waiting. Go back to the agent and "

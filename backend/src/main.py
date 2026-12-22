@@ -56,6 +56,7 @@ from request_host import ALLOWED_HOSTS_ENV_VAR, allowed_hosts, unusable_host_ent
 from routers.admin import router as admin_router
 from routers.admin_feedback import router as admin_feedback_router
 from routers.admin_vault_operator_grants import router as admin_vault_operator_grants_router
+from routers.agent_habits import router as agent_habits_router
 from routers.auth import router as auth_router
 from routers.botmason import router as botmason_router
 from routers.corpus import router as corpus_router
@@ -1412,6 +1413,7 @@ app.include_router(practice_sessions_router)
 app.include_router(progress_router)
 app.include_router(habits_router)
 app.include_router(habit_goblin_router)
+app.include_router(agent_habits_router)
 app.include_router(journal_router)
 app.include_router(transcription_router)
 app.include_router(reflections_router)

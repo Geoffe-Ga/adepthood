@@ -48,8 +48,9 @@ from typing import Final
 from urllib.parse import SplitResult, urlencode, urlsplit, urlunsplit
 
 import jwt
+from sqlalchemy import ColumnElement, true
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 from models.agent_grant import AgentGrant
 from models.oauth_authorization_code import OAuthAuthorizationCode
@@ -73,19 +74,30 @@ DEV_ISSUER: Final = "http://localhost:8000"
 
 _PRODUCTION: Final = "production"
 
-#: Every grant an agent may ask for. The four ``vault:`` grants are Creek's tool
-#: profiles (Creek-Vault#1964), spelled identically there; ``offline_access`` is
-#: the OIDC convention for "may hold a refresh token" (#3533). Order is the
-#: order the consent page lists them and the order a stored scope is written in.
-SUPPORTED_SCOPES: Final = (
-    "vault:read",
-    "vault:desk",
-    "vault:journal",
-    "vault:pipeline",
-    "offline_access",
-)
+#: Where Habit Goblin's Adepthood-facing MCP address is configured (ADR 0015
+#: D3). Unset, or unusable, is the whole feature switched off: no habit grant
+#: can be asked for at any address, and this server behaves as it did before.
+HABIT_GOBLIN_RESOURCE_ENV_VAR: Final = "HABIT_GOBLIN_MCP_RESOURCE_URL"
+
+#: The four ``vault:`` grants are Creek's tool profiles (Creek-Vault#1964),
+#: spelled identically there. They fit a person's own vault and nothing else.
+VAULT_SCOPES: Final = ("vault:read", "vault:desk", "vault:journal", "vault:pipeline")
+
+#: What Habit Goblin may be let do with a person's habits (ADR 0015 D2). They
+#: fit the Habit Goblin address and nothing else, so no token carries a grant
+#: over habits and a grant over writing together.
+HABIT_SCOPES: Final = ("habits:read", "habits:write")
+
+#: The OIDC convention for "may hold a refresh token" (#3533).
+OFFLINE_ACCESS: Final = "offline_access"
+
+#: Every grant an agent may ask for. Order is the order the consent page lists
+#: them and the order a stored scope is written in.
+SUPPORTED_SCOPES: Final = (*VAULT_SCOPES, *HABIT_SCOPES, OFFLINE_ACCESS)
 
 _SUPPORTED_SCOPE_SET: Final = frozenset(SUPPORTED_SCOPES)
+_VAULT_SCOPE_SET: Final = frozenset(VAULT_SCOPES)
+_HABIT_SCOPE_SET: Final = frozenset(HABIT_SCOPES)
 
 RESPONSE_TYPE_CODE: Final = "code"
 PKCE_METHOD_S256: Final = "S256"
@@ -214,7 +226,7 @@ def authorization_server_metadata(issuer: str) -> dict[str, object]:
         "code_challenge_methods_supported": [PKCE_METHOD_S256],
         "token_endpoint_auth_methods_supported": [PUBLIC_CLIENT_AUTH_METHOD],
         "client_id_metadata_document_supported": True,
-        "scopes_supported": list(SUPPORTED_SCOPES),
+        "scopes_supported": advertised_scopes(),
         "authorization_response_iss_parameter_supported": True,
     }
 
@@ -380,6 +392,36 @@ def normalize_resource(resource: str) -> str | None:
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", ""))
 
 
+def habit_goblin_resource() -> str | None:
+    """Return Habit Goblin's configured address, or ``None`` when it has none.
+
+    Read per call, like the issuer. Held to the same shape rules as a resource
+    an agent presents and compared in the same spelling, so a value that could
+    never equal a presented resource is the feature switched off, not half on.
+    """
+    return normalize_resource(os.getenv(HABIT_GOBLIN_RESOURCE_ENV_VAR, "").strip())
+
+
+def advertised_scopes() -> list[str]:
+    """The grants the metadata names: habit grants only while their address exists."""
+    if habit_goblin_resource() is not None:
+        return list(SUPPORTED_SCOPES)
+    return [scope for scope in SUPPORTED_SCOPES if scope not in _HABIT_SCOPE_SET]
+
+
+def scopes_fit_resource(scopes: Sequence[str], resource: str) -> bool:
+    """Whether ``scopes`` are the kind ``resource`` takes (ADR 0015 D2).
+
+    The Habit Goblin address takes at least one habit grant and no vault grant;
+    every other address takes no habit grant. With no address configured,
+    nothing equals it, so a habit grant fits nowhere.
+    """
+    asks_for_habits = not _HABIT_SCOPE_SET.isdisjoint(scopes)
+    if resource == habit_goblin_resource():
+        return asks_for_habits and _VAULT_SCOPE_SET.isdisjoint(scopes)
+    return not asks_for_habits
+
+
 def vault_mcp_url(vault_url: str) -> str:
     """Return the MCP URL of the vault whose ``/v1`` address is ``vault_url``."""
     return f"{vault_base_url(vault_url).rstrip('/')}{MCP_PATH}"
@@ -488,6 +530,8 @@ def read_authorization_request(
     resource = normalize_resource(params.get("resource", ""))
     if resource is None:
         return AuthorizationError.INVALID_TARGET
+    if not scopes_fit_resource(scopes, resource):
+        return AuthorizationError.INVALID_SCOPE
     return AuthorizationRequest(
         client_id=params.get("client_id", ""),
         redirect_uri=params.get("redirect_uri", ""),
@@ -606,13 +650,32 @@ def hash_code(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def same_kind_of_grant(resource: str) -> ColumnElement[bool]:
+    """Match the grants of the kind ``resource`` belongs to (ADR 0015 D5).
+
+    One agent can stand in two relationships with one account: with its vault,
+    and with its habits through Habit Goblin. Claude presents one client id for
+    every connector, so the client alone cannot tell them apart; the address
+    does. A vault grant keeps following the account's vault when that address
+    changes, which is why this matches a kind and not one exact address.
+    """
+    habit_resource = habit_goblin_resource()
+    if habit_resource is None:
+        return true()
+    if resource == habit_resource:
+        return col(AgentGrant.resource) == habit_resource
+    return col(AgentGrant.resource) != habit_resource
+
+
 async def _record_grant(
     session: AsyncSession, request: AuthorizationRequest, user_id: int, now: datetime
 ) -> None:
-    """Create or restate the account's standing grant for this agent."""
+    """Create or restate the account's standing grant for this agent at this kind of address."""
     result = await session.execute(
         select(AgentGrant).where(
-            AgentGrant.user_id == user_id, AgentGrant.client_id == request.client_id
+            AgentGrant.user_id == user_id,
+            AgentGrant.client_id == request.client_id,
+            same_kind_of_grant(request.resource),
         )
     )
     grant = result.scalars().first()

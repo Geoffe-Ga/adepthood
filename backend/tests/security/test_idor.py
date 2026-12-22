@@ -4254,3 +4254,72 @@ async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
     denials = _denial_records(caplog)
     assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
     assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_agent_habit_api_refuses_another_accounts_habit_and_writes_no_completion(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's Habit Goblin token cannot log against, or list, Alice's habit (ADR 0015, #4027).
+
+    ``POST /agents/habits/{habit_id}/completions`` carries a habit id and is
+    reached with an agent token, not the app's session, so the ownership check
+    has a second front door to hold. Both accounts are on the pilot list and
+    both approved Habit Goblin with the same agent, which is the real shape:
+    Claude presents one client id for everyone. Bob's token naming Alice's
+    habit is the 403 the app's own route gives, audited, with no completion
+    written; Alice's habit is absent from Bob's list; and Alice's own token
+    still records (the control).
+    """
+    monkeypatch.setenv(OAUTH_ISSUER_ENV_VAR, oauth_flow.ISSUER)
+    oauth_flow.install_signing_keys(monkeypatch)
+    alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_goblin")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_goblin")
+    oauth_flow.enable_habit_goblin(monkeypatch, alice_id, bob_id)
+    client_id = await oauth_flow.register_agent(async_client, name="Claude")
+    alice = oauth_flow.agent_bearer(
+        await oauth_flow.habit_tokens(async_client, alice_headers, client_id)
+    )
+    bob = oauth_flow.agent_bearer(
+        await oauth_flow.habit_tokens(async_client, bob_headers, client_id)
+    )
+    habit = Habit(user_id=alice_id, **{**_HABIT_PAYLOAD, "start_date": date(2024, 1, 1)})
+    habit.revealed = True
+    db_session.add(habit)
+    await db_session.flush()
+    habit_id = habit.id
+    db_session.add(
+        Goal(
+            habit_id=habit_id,
+            title="Water",
+            tier="clear",
+            target=8,
+            target_unit="cups",
+            frequency=1,
+            frequency_unit="per_day",
+        )
+    )
+    await db_session.commit()
+    path = f"/agents/habits/{habit_id}/completions"
+    key = {"Idempotency-Key": "idor-op-1"}
+
+    with caplog.at_level(logging.WARNING):
+        attack = await async_client.post(path, json={}, headers={**bob, **key})
+    bobs_list = await async_client.get("/agents/habits/today", headers=bob)
+
+    assert attack.status_code == HTTPStatus.FORBIDDEN, attack.text
+    assert attack.json() == {"detail": "forbidden"}
+    assert bobs_list.json()["habits"] == []
+    assert (await db_session.execute(select(GoalCompletion))).scalars().all() == []
+    denials = [r for r in caplog.records if r.message == "resource_access_denied"]
+    assert [(getattr(r, "resource", None), getattr(r, "user_id", None)) for r in denials] == [
+        ("habit", bob_id)
+    ]
+
+    control = await async_client.post(path, json={}, headers={**alice, **key})
+    assert control.status_code == HTTPStatus.OK, control.text
+    owners = (await db_session.execute(select(GoalCompletion.user_id))).scalars().all()
+    assert owners == [alice_id]
