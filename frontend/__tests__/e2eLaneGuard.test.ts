@@ -202,6 +202,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'seed-skip-unsupported.browser.e2e.test.ts',
   'seed-upload-offline-pause.browser.e2e.test.ts',
   'seed-upload-own-key.browser.e2e.test.ts',
+  'seed-upload-staged.browser.e2e.test.ts',
   'seed-upload-unconfirmed.browser.e2e.test.ts',
   'seed-upload-vault-busy.browser.e2e.test.ts',
   'settings-corpus-sharing.browser.e2e.test.ts',
@@ -802,6 +803,27 @@ describe('the external Creek Vault boundary stays protocol-shaped and narrowly a
     expect(fake).toContain('shapedLike(EXPORT_SUCCESS.documents[0], {');
     expect(fake).toContain('shapedLike(EXPORT_SUCCESS.fragments[0], {');
     expect(fake).toContain("['/__lane/withdraw-export', 'absent']");
+  });
+
+  it("stages a busy upload only when armed, over Creek's own 0.59 schemas", () => {
+    // A vault that lists 0.59 is declared 0.59 on every single-file upload
+    // (#4006), so listing it by default would change every seed journey's
+    // wire. Off by default: only the staged-upload journey (#4074) lists it,
+    // holds the content lock, and puts both back after each test. Every
+    // staged answer and job status is checked against the vendored 0.59
+    // schemas, so contract drift fails the journey rather than serving a
+    // shape Creek never published.
+    const fake = read(FAKE_VAULT, 'The staged-upload journey needs a vault that stages.');
+
+    expect(fake).toContain("const UPLOAD_STAGED_MINOR = '0.59';");
+    expect(fake).toContain('let uploadStagedServed = false;');
+    expect(fake).toContain('let contentLockHeld = false;');
+    expect(fake).toContain('.concat(uploadStagedServed ? [UPLOAD_STAGED_MINOR] : [])');
+    expect(fake).toContain('creek_upload_staged_v059/schemas/${model}.schema.json');
+    expect(fake).toContain("publishedAs(STAGED_SCHEMA, 'UploadStagedResponse', staged)");
+    expect(fake).toContain("publishedAs(JOB_STATUS_SCHEMA, 'JobStatusResponse', status)");
+    expect(fake).toContain("'/__lane/withdraw-upload-staged'");
+    expect(fake).toContain('if (!uploadStagedServed) contentLockHeld = false;');
   });
 
   it('serves reflections on the published request shape and an admitted ceiling only', () => {
