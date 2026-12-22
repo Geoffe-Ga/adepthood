@@ -67,6 +67,12 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # request helpers release the injected database session first.
         "services.creek_provisioning_client",
         "services.creek_vault_client",
+        # Split out of the client (#3513). The budgets import httpx for its
+        # ``Timeout`` type; the failure classifier and the pipeline answers read
+        # an ``httpx.Response`` they are handed. None of the three sends.
+        "services.creek_vault_departures",
+        "services.creek_vault_failures",
+        "services.creek_vault_pipeline_answers",
         # Optional recommendation operation delegates to the same authorized sender.
         "services.creek_vault_readings",
         # The agent-activity read (#3535) and the transport exception sets it
