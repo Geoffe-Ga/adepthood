@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthScreenContainer } from './AuthScreenContainer';
@@ -10,6 +10,7 @@ import { REQUIRED_FIELD_HINT } from './requiredFieldValidation';
 import { useAuthSubmit } from './useAuthSubmit';
 
 import { auth as authApi } from '@/api';
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 
 /** The one field this screen refuses to send empty. */
@@ -73,15 +74,11 @@ function ForgotActions({
         testID="forgot-submit"
         label={submitting ? 'Sending...' : 'Send Reset Link'}
       />
-      <TouchableOpacity
-        accessibilityLabel="Back to log in"
-        accessibilityRole="link"
-        onPress={onBackToLogin}
-      >
+      <AppLink accessibilityLabel="Back to log in" onPress={onBackToLogin}>
         <Text style={styles.link}>
           Remembered it? <Text style={styles.linkBold}>Log In</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </>
   );
 }

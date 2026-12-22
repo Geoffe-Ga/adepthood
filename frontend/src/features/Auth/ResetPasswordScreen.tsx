@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthScreenContainer } from './AuthScreenContainer';
@@ -9,6 +9,7 @@ import { validatePasswordPair } from './passwordValidation';
 import { MIN_TOKEN_LENGTH } from './resetToken';
 import { useAuthSubmit } from './useAuthSubmit';
 
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { useAuth } from '@/context/AuthContext';
 
@@ -85,15 +86,11 @@ function ResetActions({
         testID="reset-submit"
         label={submitting ? 'Setting password...' : 'Set Password'}
       />
-      <TouchableOpacity
-        accessibilityLabel="Back to log in"
-        accessibilityRole="link"
-        onPress={onBackToLogin}
-      >
+      <AppLink accessibilityLabel="Back to log in" onPress={onBackToLogin}>
         <Text style={styles.link}>
           Changed your mind? <Text style={styles.linkBold}>Log In</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </>
   );
 }
