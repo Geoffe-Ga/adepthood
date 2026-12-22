@@ -375,6 +375,7 @@ describe('a multi-document run', () => {
       skipped: 0,
       stopped: 0,
       awaitingAnswer: 0,
+      staged: 0,
       unconfirmed: 0,
     });
   });
@@ -400,6 +401,7 @@ describe('a multi-document run', () => {
       skipped: 0,
       stopped: 0,
       awaitingAnswer: 0,
+      staged: 0,
       unconfirmed: 0,
     });
     expect(mockFetch.mock.calls[0][0]).toBe('http://test/corpus/import');

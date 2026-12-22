@@ -86,11 +86,11 @@ from domain.creek_vault import (
     VaultRelatedEddy,
     VaultRelatedPraxis,
     VaultTierCeiling,
-    spent_request_key,
     tier_ceiling_for,
 )
 from domain.privacy_tier import admits_egress
 from domain.resonance import ResonanceLLM
+from domain.vault_inference_route import spent_request_key
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
 from domain.vault_related import VaultRelatedThread
 from services.botmason import LLMResponse

@@ -25,6 +25,7 @@ from domain.creek_vault import (
 )
 from domain.vault_access_log import ACCESS_LOG_SINCE_MINOR, OPERATOR_GRANT_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR
+from domain.vault_inference_route import SPLIT_ROUTE_SINCE_MINOR
 from domain.vault_job_failure import (
     BUSY_FAILURE_CODE_SINCE_MINOR,
     INFERENCE_UNAVAILABLE_SINCE_MINOR,
@@ -180,6 +181,7 @@ _INFERENCE_CODE_POLL = _CallDepartures(contract_minor=INFERENCE_UNAVAILABLE_SINC
 # The poll's departures by the minor that earns them, newest first: the first
 # one a vault's handshake lists is the one declared to it.
 _JOB_POLLS_NEWEST_FIRST: Final = (
+    (SPLIT_ROUTE_SINCE_MINOR, _CallDepartures(contract_minor=SPLIT_ROUTE_SINCE_MINOR)),
     (INTERRUPTED_SINCE_MINOR, _CallDepartures(contract_minor=INTERRUPTED_SINCE_MINOR)),
     (INFERENCE_UNAVAILABLE_SINCE_MINOR, _INFERENCE_CODE_POLL),
     (BUSY_FAILURE_CODE_SINCE_MINOR, _BUSY_CODE_POLL),
@@ -188,13 +190,15 @@ _JOB_POLLS_NEWEST_FIRST: Final = (
 
 
 def _job_status_departures(handshake: HandshakeResult) -> _CallDepartures:
-    """Declare the newest failure-code minor a vault listed on a job poll, else the pin.
+    """Declare the newest job-status minor a vault listed on a job poll, else the pin.
 
     Creek refuses any minor its ``supported_contract_minors`` does not name, and
     the deployed managed vaults run older images, so an older vault keeps
     hearing a minor it serves and answers its own body, whose failed job carries
-    fewer codes or none. Read on every poll from the last handshake the vault
-    answered (#3865), so a probe that timed out does not narrow the declaration.
+    fewer codes or none and whose finished classification may not say whether it
+    split its route (0.61, Creek-Vault#1921). Read on every poll from the last
+    handshake the vault answered (#3865), so a probe that timed out does not
+    narrow the declaration.
     """
     for minor, departures in _JOB_POLLS_NEWEST_FIRST:
         if handshake.serves_minor(minor):

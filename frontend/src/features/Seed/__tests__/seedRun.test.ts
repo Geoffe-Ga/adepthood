@@ -11,6 +11,8 @@ import {
   type SeedItemStatus,
   type SeedRunState,
   isSkippedSeedStatus,
+  seedGroupCounts,
+  tallyOfCounts,
   tallySeedItems,
   type SeedRunTally,
   type SettledSeedStatus,
@@ -26,6 +28,7 @@ function counts(named: Partial<SeedRunTally>): SeedRunTally {
     skipped: 0,
     stopped: 0,
     awaitingAnswer: 0,
+    staged: 0,
     unconfirmed: 0,
     ...named,
   };
@@ -157,18 +160,16 @@ describe('what the run reports', () => {
     expect(seedRunTally(state)).toEqual(counts({ total: 3, landed: 2, failed: 1 }));
   });
 
-  test('counts a staged document as unconfirmed, never as landed, and never resends it', () => {
-    // #4006. A busy vault kept it to file later: nobody can say it landed yet,
-    // and Creek orders a resend behind the kept copy, so there is none.
+  test('counts a staged document on its own: never landed, failed or unconfirmed, and never resent', () => {
+    // #4006, #4073. A busy vault kept it to file later: nobody can say it landed
+    // yet, nothing went wrong, and Creek orders a resend behind the kept copy.
     let state = withThreeQueued();
     state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'staged' });
 
     expect(isLandedSeedStatus('staged')).toBe(false);
     expect(isSettledSeedStatus('staged')).toBe(true);
     expect(isRetryableSeedStatus('staged')).toBe(false);
-    expect(seedRunTally(state)).toEqual(
-      counts({ total: 3, remaining: 2, failed: 1, unconfirmed: 1 }),
-    );
+    expect(seedRunTally(state)).toEqual(counts({ total: 3, remaining: 2, staged: 1 }));
   });
 
   test('counts an upload nobody could confirm as failed, and again as unconfirmed', () => {
@@ -568,5 +569,63 @@ describe('a bundle of documents going over as one request (#3993)', () => {
   test('a defer naming nothing in flight changes nothing', () => {
     const state = withThreeQueued();
     expect(seedRunReducer(state, { type: 'defer', ids: ['a', 'missing'] })).toBe(state);
+  });
+});
+
+describe('a staged document whose job has settled (#4073)', () => {
+  /** Three documents, one batch: `a` and `b` staged, `c` landed. */
+  function stagedBatch(): SeedRunState {
+    let state = seedRunReducer(EMPTY_SEED_RUN, {
+      type: 'add',
+      group: 'batch-1',
+      entries: [
+        { id: 'a', name: 'first.md', status: 'queued' },
+        { id: 'b', name: 'second.md', status: 'queued' },
+        { id: 'c', name: 'third.md', status: 'queued' },
+      ],
+    });
+    state = seedRunReducer(state, { type: 'settle', id: 'a', status: 'staged' });
+    state = seedRunReducer(state, { type: 'settle', id: 'b', status: 'staged' });
+    return seedRunReducer(state, { type: 'settle', id: 'c', status: 'ingested' });
+  }
+
+  test('the row takes the outcome its job came to, and the counts follow it', () => {
+    const followed = seedRunReducer(stagedBatch(), {
+      type: 'follow_staged',
+      outcomes: [{ id: 'a', status: 'ingested' }],
+    });
+
+    expect(followed.items.a?.status).toBe('ingested');
+    expect(seedRunTally(followed)).toEqual(counts({ total: 3, landed: 2, staged: 1 }));
+    expect(tallyOfCounts(seedGroupCounts(followed, 'batch-1'))).toEqual(
+      counts({ total: 3, landed: 2, staged: 1 }),
+    );
+  });
+
+  test('a failed job counts as its synchronous twin does', () => {
+    const followed = seedRunReducer(stagedBatch(), {
+      type: 'follow_staged',
+      outcomes: [
+        { id: 'a', status: 'degraded' },
+        { id: 'b', status: 'unsupported_source' },
+      ],
+    });
+
+    expect(seedRunTally(followed)).toEqual(
+      counts({ total: 3, landed: 1, failed: 1, unconfirmed: 1, skipped: 1 }),
+    );
+  });
+
+  test('moves only a document that is still staged', () => {
+    const state = stagedBatch();
+    const followed = seedRunReducer(state, {
+      type: 'follow_staged',
+      outcomes: [
+        { id: 'c', status: 'degraded' },
+        { id: 'missing', status: 'ingested' },
+      ],
+    });
+
+    expect(followed).toBe(state);
   });
 });

@@ -48,11 +48,11 @@ from domain.creek_vault import (
     VaultLetter,
     VaultLetterRequest,
     VaultSendSuspendedError,
-    spent_request_key,
     tier_ceiling_for,
 )
 from domain.privacy_tier import admits_egress
 from domain.resonance import accept_vault_letter
+from domain.vault_inference_route import spent_request_key
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
 from errors import service_unavailable
 from models.journal_entry import JournalEntry

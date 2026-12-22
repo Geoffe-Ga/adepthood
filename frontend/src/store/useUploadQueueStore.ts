@@ -247,6 +247,12 @@ export interface UploadQueueState {
   cancelBatch: (_batchId: string) => void;
   /** Stop the whole queue. The document already with the server finishes. */
   cancelAll: () => void;
+  /**
+   * Settle documents a busy vault kept to file later (#4006) at the outcome
+   * their job came to, once the receipt it earned says so (#4073). A document
+   * no longer staged is left as it is.
+   */
+  followStaged: (_outcomes: readonly SeedOutcome[]) => void;
   /** Empty the queue and take back the request in flight (sign-out, tests). */
   reset: () => void;
 }
@@ -924,6 +930,9 @@ export const useUploadQueueStore = create<UploadQueueState>(() => ({
   },
   cancelAll: () => {
     cancelIds(get().run.order);
+  },
+  followStaged: (outcomes) => {
+    if (outcomes.length > 0) dispatchFor(runtime)({ type: 'follow_staged', outcomes });
   },
   reset: resetQueue,
 }));
