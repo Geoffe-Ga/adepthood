@@ -70,6 +70,12 @@ with Playwright. A local machine that already has Google Chrome can avoid the
 separate Chromium download with `PLAYWRIGHT_BROWSER_CHANNEL=chrome`; CI always
 installs and runs the package-pinned Chromium build.
 
+Only one browser lane can run on a machine at a time, because the frontend ports
+(3000 and 8080) are the ones development CORS allows. A second run stops before
+it boots anything and names the process and checkout holding the lane, so start
+it again once the first ends. Any other program on either port stops the lane
+the same way.
+
 CI splits browser specs across four isolated runners using Playwright's
 `--shard=N/4`. Each runner boots its own backend, database, fakes and Expo server,
 and runs one worker with file-level sharding. Keep `fullyParallel: false` and
