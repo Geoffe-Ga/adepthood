@@ -4687,6 +4687,11 @@
             ],
             "title": "Notification Times"
           },
+          "offer_again": {
+            "default": false,
+            "title": "Offer Again",
+            "type": "boolean"
+          },
           "revealed": {
             "default": false,
             "title": "Revealed",
@@ -26294,7 +26299,7 @@
         ]
       },
       "put": {
-        "description": "Replace a habit; 422 invisible name or a goals block, 409 on rename collision.\n\nA change of ``revealed`` on a program habit appends to the unlock log (#3724).",
+        "description": "Replace a habit; 422 invisible name or a goals block, 409 on rename collision.\n\nA change of ``revealed`` on a program habit appends to the unlock log (#3724).\nA locked program habit sent with ``offer_again`` opens by itself on its new\nday even if it was unlocked before (#4079); any other lock holds.",
         "operationId": "update_habit_habits__habit_id__put",
         "parameters": [
           {
