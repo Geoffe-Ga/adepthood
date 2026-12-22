@@ -3744,9 +3744,13 @@ describe('habitManager', () => {
       expect(habitsApi.delete).toHaveBeenCalledWith(48);
       expect(habitsApi.create).toHaveBeenCalledTimes(1);
       const updated = (habitsApi.update as jest.Mock).mock.calls.map((c) => c[0] as number);
-      // 50 is retained: nothing it holds changed and its position did not
-      // move, so the pass has nothing to say to the server about it.
-      expect(updated.sort((a, b) => a - b)).toEqual([KEPT_HABIT_ID, 49]);
+      // 50 is retained, so only its position moves: it held no slot, which the
+      // server sorts first, ahead of the habits this pass laid (#3768).
+      expect(updated.sort((a, b) => a - b)).toEqual([KEPT_HABIT_ID, 49, 50]);
+      expect(habitsApi.update).toHaveBeenCalledWith(
+        50,
+        expect.objectContaining({ name: 'Stretch', start_date: '2025-01-01', sort_order: 2 }),
+      );
       expect(useHabitStore.getState().habits.map((h) => h.name)).toEqual([
         MEDITATE,
         EVENING_READ,
@@ -3808,11 +3812,11 @@ describe('habitManager', () => {
       expect(anchor.getDate()).toBe(1);
     });
 
-    it('a partial re-scaffold does not renumber the habits it never mentioned', async () => {
-      // Entering fewer than ten habits is not an edge case -- the modal offers
-      // "Continue anyway?" for exactly this, and clears its list on every
-      // finish, so a returning user rebuilds from scratch each pass. Habits
-      // they never typed must not have their position rewritten under them.
+    it('a partial re-scaffold seats its picks first and keeps the others in order behind them', async () => {
+      // The picks are laid from their index, so slots 0..2 are theirs (#3768):
+      // stored behind Alpha, Bravo and Charlie they would land three rungs late
+      // when their pass moves. The habits the pass never mentioned keep their
+      // order among themselves.
       useHabitStore.setState({
         habits: [
           makeServerHabit({ id: 1, name: 'Alpha', sort_order: 0 }),
@@ -3833,11 +3837,16 @@ describe('habitManager', () => {
       );
 
       const putIds = (habitsApi.update as jest.Mock).mock.calls.map((c) => c[0] as number);
-      expect(putIds.sort((a, b) => a - b)).toEqual([4, 5]);
-      const byId = new Map(useHabitStore.getState().habits.map((h) => [h.id, h]));
-      expect(byId.get(1)!.sort_order).toBe(0);
-      expect(byId.get(2)!.sort_order).toBe(1);
-      expect(byId.get(3)!.sort_order).toBe(2);
+      expect(putIds.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+      const slots = new Map(useHabitStore.getState().habits.map((h) => [h.name, h.sort_order]));
+      expect(Object.fromEntries(slots)).toEqual({
+        Delta: 0,
+        Echo: 1,
+        NewOne: 2,
+        Alpha: 3,
+        Bravo: 4,
+        Charlie: 5,
+      });
     });
 
     it('a kept habit that has already begun keeps its beginning, ratings and all', async () => {
@@ -3882,6 +3891,42 @@ describe('habitManager', () => {
           stage: 'Purple',
         }),
       );
+    });
+
+    it('locks a habit it lays again and asks for it to open on its new day (#4079)', async () => {
+      useHabitStore.setState({
+        habits: [
+          keptHabit({ streak: 0, completions: [], revealed: true }),
+          makeServerHabit({ id: 48, name: 'Walk', streak: 3, revealed: true }),
+        ],
+      });
+
+      await habitManager.onboardingSave(
+        [pick(), pick({ id: 'b', name: 'Walk', energy_cost: 7 })],
+        jest.fn(),
+      );
+
+      expect(habitsApi.update).toHaveBeenCalledWith(
+        KEPT_HABIT_ID,
+        expect.objectContaining({ revealed: false, offer_again: true }),
+      );
+      const begun = (habitsApi.update as jest.Mock).mock.calls.find((call) => call[0] === 48)!;
+      expect(begun[1]).toEqual(expect.objectContaining({ revealed: true }));
+      expect(begun[1]).not.toHaveProperty('offer_again');
+    });
+
+    it('leaves a lock set in habit settings a lock (#4079)', () => {
+      const unlocked = keptHabit({ streak: 0, completions: [], revealed: true });
+      useHabitStore.setState({ habits: [unlocked] });
+
+      habitManager.updateHabit(
+        { ...unlocked, revealed: false, start_date: new Date('2026-09-01') },
+        'UTC',
+      );
+
+      const [, payload] = (habitsApi.update as jest.Mock).mock.calls[0]!;
+      expect(payload).toEqual(expect.objectContaining({ revealed: false }));
+      expect(payload).not.toHaveProperty('offer_again');
     });
 
     describe('the cache the trailing reload reads back', () => {
@@ -6529,7 +6574,7 @@ describe("the program start date is the server's (#3097)", () => {
         expect(useProgramStore.getState().programStartDay).toBe(RUNNING_DAY);
       });
 
-      it('leaves the kept rows exactly as they were', async () => {
+      it('leaves everything the kept rows hold but their slot as it was', async () => {
         openPass().mockRejectedValueOnce(
           new ApiError(422, 'pass_start_before_current_pass') as never,
         );
@@ -6553,7 +6598,8 @@ describe("the program start date is the server's (#3097)", () => {
           notify: jest.fn(),
         });
 
-        expect(keptAtCreate).toEqual(before);
+        // Only its slot is written: behind the three habits this pass laid (#3768).
+        expect(keptAtCreate).toEqual({ ...before, sort_order: 3 });
         expect(seen.map((entry) => entry.posted)).toEqual([
           'Begun 2026-10-25',
           'Meditate 2026-09-13',

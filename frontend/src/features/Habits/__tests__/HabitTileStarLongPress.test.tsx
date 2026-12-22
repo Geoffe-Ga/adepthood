@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet, TouchableOpacity } from 'react-native';
 
 import type { Goal, Habit } from '../Habits.types';
 import { HabitTile } from '../HabitTile';
@@ -182,6 +182,39 @@ describe('HabitTile star long-press fill', () => {
     expect(getByTestId(MARKER_LOW).props.accessibilityHint).toBe(
       'Hold to walk back to your Low Grit target.',
     );
+  });
+
+  describe('the hold hint on the web, which drops accessibilityHint (#3119)', () => {
+    const originalOS = Platform.OS;
+    const beyondStretch = () =>
+      makeHabit({ completions: [{ id: 't-1', timestamp: new Date(), completed_units: 6 }] });
+
+    /** Read off the element: the native host view drops the web-only prop. */
+    const describedBy = (pressables: Array<{ props: Record<string, unknown> }>) =>
+      pressables.find((node) => node.props.testID === MARKER_LOW)!.props['aria-describedby'];
+
+    afterEach(() => {
+      Platform.OS = originalOS;
+    });
+
+    it('describes the star by the same words, without painting them', () => {
+      Platform.OS = 'web';
+      const { UNSAFE_getAllByType, getByText } = renderTile(beyondStretch());
+
+      const text = getByText('Hold to walk back to your Low Grit target.', {
+        includeHiddenElements: true,
+      });
+      expect(describedBy(UNSAFE_getAllByType(TouchableOpacity))).toBe(text.props.nativeID);
+      expect(StyleSheet.flatten(text.props.style).display).toBe('none');
+    });
+
+    it('adds no extra text on native, where the hint is already read', () => {
+      Platform.OS = 'ios';
+      const { UNSAFE_getAllByType, queryByText } = renderTile(beyondStretch());
+
+      expect(describedBy(UNSAFE_getAllByType(TouchableOpacity))).toBeUndefined();
+      expect(queryByText(/^Hold to walk back/, { includeHiddenElements: true })).toBeNull();
+    });
   });
 
   it('shows the tooltip on a quick tap without arming a fill', () => {
