@@ -28,6 +28,7 @@ import * as accessibilityFocus from '../../../utils/accessibilityFocus';
 import { storyFixture } from '../testSupport/practiceStoryFixture';
 
 import { settle } from '@/testing/asyncSettle';
+import '@/testing/loadReactNative';
 
 // PracticeScreen reads useSafeAreaInsets; stub it with non-zero insets (no
 // SafeAreaProvider in tests) so the safe-area padding is observable.
