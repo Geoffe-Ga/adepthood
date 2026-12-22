@@ -29,10 +29,21 @@ jest.mock('@/navigation/RootStack', () => {
   return { __esModule: true, default: RootStackMock };
 });
 
+// The props the gate last handed the welcome, so a test can read its variant,
+// its starting switches and drive its ``onComplete``.
+let mockWelcomeProps: {
+  variant?: string;
+  initialChoices?: Record<string, boolean>;
+  onComplete: (_choices: Record<string, boolean> | null) => void;
+} | null = null;
+
 jest.mock('@/features/Welcome/WelcomeScreen', () => {
   const React = require('react');
   const { Text } = require('react-native');
-  const WelcomeMock = () => React.createElement(Text, { testID: 'welcome-screen' }, 'Welcome');
+  const WelcomeMock = (props: NonNullable<typeof mockWelcomeProps>) => {
+    mockWelcomeProps = props;
+    return React.createElement(Text, { testID: 'welcome-screen' }, 'Welcome');
+  };
   return { __esModule: true, WelcomeScreen: WelcomeMock, default: WelcomeMock };
 });
 
@@ -86,12 +97,16 @@ jest.mock('@/api', () => ({
     get: jest.fn(() => new Promise(() => undefined)),
     update: jest.fn(() => Promise.resolve()),
   },
+  depthPreferences: {
+    get: jest.fn(() => new Promise(() => undefined)),
+    update: jest.fn(),
+  },
 }));
 
 import { render, act, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
-import { uiFlags } from '@/api';
+import { depthPreferences, uiFlags } from '@/api';
 import { RootNavigator } from '@/App';
 import * as AuthContextModule from '@/context/AuthContext';
 import type { AuthStatus } from '@/context/AuthContext';
@@ -100,6 +115,19 @@ import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import { useWelcomeStore } from '@/store/useWelcomeStore';
 
 const mockUiFlagsGet = jest.mocked(uiFlags.get);
+const mockUiFlagsUpdate = jest.mocked(uiFlags.update);
+const mockDepthGet = jest.mocked(depthPreferences.get);
+const mockDepthUpdate = jest.mocked(depthPreferences.update);
+
+const COURSE_OFF = {
+  enable_habits: true,
+  enable_practices: true,
+  enable_course: false,
+  enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
+};
 
 function mockAuthenticated() {
   jest.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
@@ -122,6 +150,8 @@ beforeEach(() => {
   // The device copy of the screen choices has been read: these tests are about
   // the welcome flag. The cache's own gate is pinned below.
   act(() => useDepthPreferencesStore.setState({ cacheReady: true }));
+  // No chooser is owed unless a test says so.
+  act(() => useWelcomeStore.setState({ screenChooserPending: null }));
 });
 
 describe('WelcomeGate — last-known screen choices (#4047 follow-up)', () => {
@@ -221,6 +251,7 @@ describe('WelcomeGate — server hydration', () => {
       new Promise<{
         has_seen_welcome: boolean;
         energy_scaffolding_archived: boolean;
+        screen_chooser_pending: boolean;
         course_last_stage: null;
         writing_session_habit_id: number | null;
       }>(() => undefined),
@@ -236,6 +267,7 @@ describe('WelcomeGate — server hydration', () => {
     mockUiFlagsGet.mockResolvedValueOnce({
       has_seen_welcome: true,
       energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
       course_last_stage: null,
       writing_session_habit_id: null,
     });
@@ -249,6 +281,7 @@ describe('WelcomeGate — server hydration', () => {
     mockUiFlagsGet.mockResolvedValueOnce({
       has_seen_welcome: false,
       energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
       course_last_stage: null,
       writing_session_habit_id: null,
     });
@@ -260,5 +293,77 @@ describe('WelcomeGate — server hydration', () => {
 
     expect(queryByTestId('welcome-screen')).toBeNull();
     expect(getByTestId('root-stack')).toBeTruthy();
+  });
+});
+
+describe('WelcomeGate — the chooser an older account still owes (#4047 follow-up)', () => {
+  beforeEach(() => {
+    mockWelcomeProps = null;
+    act(() => {
+      useDepthPreferencesStore.getState().reset();
+      useDepthPreferencesStore.setState({ cacheReady: true });
+      useWelcomeStore.setState({ hasSeenWelcome: true, screenChooserPending: true });
+    });
+  });
+
+  it('offers the chooser on its own, its switches where the account has them', async () => {
+    mockDepthGet.mockResolvedValueOnce(COURSE_OFF);
+    const { getByTestId, queryByTestId } = render(<RootNavigator />);
+    expect(getByTestId('screen-choices-loading')).toBeTruthy();
+
+    await waitFor(() => expect(getByTestId('welcome-screen')).toBeTruthy());
+
+    expect(queryByTestId('root-stack')).toBeNull();
+    expect(mockDepthGet).toHaveBeenCalledWith('jwt');
+    expect(mockWelcomeProps?.variant).toBe('returning');
+    expect(mockWelcomeProps?.initialChoices).toEqual({
+      enable_journal: true,
+      enable_prompts: true,
+      enable_habits: true,
+      enable_practices: true,
+      enable_course: false,
+      enable_map: true,
+    });
+  });
+
+  it('saves the choices, records the chooser answered and opens the shell', async () => {
+    mockDepthGet.mockResolvedValueOnce(COURSE_OFF);
+    mockDepthUpdate.mockResolvedValueOnce({ ...COURSE_OFF, enable_map: false });
+    const { getByTestId } = render(<RootNavigator />);
+    await waitFor(() => expect(getByTestId('welcome-screen')).toBeTruthy());
+
+    await act(async () => {
+      mockWelcomeProps?.onComplete({ ...COURSE_OFF, enable_map: false });
+    });
+
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+    expect(mockDepthUpdate).toHaveBeenCalledWith({ ...COURSE_OFF, enable_map: false }, 'jwt');
+    expect(mockUiFlagsUpdate).toHaveBeenCalledWith({ screen_chooser_pending: false }, 'jwt');
+    expect(useWelcomeStore.getState().screenChooserPending).toBe(false);
+  });
+
+  it('a Skip writes no choices but still records the chooser answered', async () => {
+    mockDepthGet.mockResolvedValueOnce(COURSE_OFF);
+    const { getByTestId } = render(<RootNavigator />);
+    await waitFor(() => expect(getByTestId('welcome-screen')).toBeTruthy());
+
+    await act(async () => {
+      mockWelcomeProps?.onComplete(null);
+    });
+
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+    expect(mockDepthUpdate).not.toHaveBeenCalled();
+    expect(mockUiFlagsUpdate).toHaveBeenCalledWith({ screen_chooser_pending: false }, 'jwt');
+  });
+
+  it('opens the shell, leaving the chooser owed, when the choices cannot be read', async () => {
+    mockDepthGet.mockRejectedValueOnce(new Error('offline'));
+    const { getByTestId, queryByTestId } = render(<RootNavigator />);
+
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+
+    expect(queryByTestId('welcome-screen')).toBeNull();
+    expect(mockUiFlagsUpdate).not.toHaveBeenCalled();
+    expect(useWelcomeStore.getState().screenChooserPending).toBe(true);
   });
 });
