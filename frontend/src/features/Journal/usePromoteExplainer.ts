@@ -60,7 +60,8 @@ export function usePromoteExplainer(startSelecting: () => void): PromoteExplaine
       return;
     }
     void flag.read().then((dismissed) => {
-      if (mounted.current) route(dismissed);
+      // ``null``: the account that pressed has gone, and its press with it (#3320).
+      if (mounted.current && dismissed !== null) route(dismissed);
     });
   }, [flag, mounted, show, startSelecting]);
 

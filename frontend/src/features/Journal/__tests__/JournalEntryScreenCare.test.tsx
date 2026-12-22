@@ -2,6 +2,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 /**
  * Covers the JournalEntryScreen care-surface placement:
@@ -278,6 +279,16 @@ describe('JournalEntryScreen — care-support surface placement (issue #891)', (
       // Confirm care-support is NOT inside journal-sheet or journal-page.
       expect(within(getByTestId('journal-sheet')).queryByTestId('care-support')).toBeNull();
       expect(within(getByTestId('journal-page')).queryByTestId('care-support')).toBeNull();
+
+      // The screen cannot scroll, so a card taller than its share must scroll
+      // inside it, or its last resources are cut off at large text (#3480).
+      const surfaces = getByTestId('journal-care-surfaces');
+      expect(within(surfaces).getByTestId('care-support')).toBeTruthy();
+      expect(surfaces.props.scrollEnabled).not.toBe(false);
+      expect(StyleSheet.flatten(surfaces.props.style)).toMatchObject({
+        maxHeight: '60%',
+        flexGrow: 0,
+      });
     } finally {
       jest.useRealTimers();
     }
