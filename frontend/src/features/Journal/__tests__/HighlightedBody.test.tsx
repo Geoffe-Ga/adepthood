@@ -2,7 +2,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Linking, StyleSheet } from 'react-native';
 
 import HighlightedBody from '../HighlightedBody';
 import { JOURNAL_TASK_ICONS } from '../JournalListBlock';
@@ -370,14 +370,92 @@ describe('HighlightedBody -- lightweight Markdown', () => {
     expect(renderedText(getByTestId('journal-body-read'))).toBe('a und b');
   });
 
-  it('renders the retired ==text== spelling as the literal prose it now is', () => {
+  it('renders ==text==, once a spelling of underline, as a highlight (#3253)', () => {
     const { getByTestId, queryByTestId } = render(
       <HighlightedBody body="a ==und== b" notes={[]} onOpen={jest.fn()} />,
     );
 
     expect(queryByTestId('journal-markdown-underline-4')).toBeNull();
-    expect(queryByTestId('journal-markdown-underline-2')).toBeNull();
-    expect(renderedText(getByTestId('journal-body-read'))).toBe('a ==und== b');
+    const highlight = getByTestId('journal-markdown-highlight-4');
+    expect(renderedText(highlight)).toBe('und');
+    expect(StyleSheet.flatten(highlight.props.style).backgroundColor).toBe(
+      colors.paper.textHighlight,
+    );
+    expect(renderedText(getByTestId('journal-body-read'))).toBe('a und b');
+  });
+});
+
+describe('HighlightedBody -- links inside an anchored passage (#3253)', () => {
+  const LINKED = 'see [the lake](https://x.org) now';
+
+  it('opens the link, not the note, when a link in a noted passage is pressed', () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const onOpen = jest.fn();
+    const { getByTestId } = render(
+      <HighlightedBody
+        body={LINKED}
+        notes={[note({ anchor_start: 0, anchor_end: LINKED.length, anchor_text: LINKED })]}
+        onOpen={onOpen}
+      />,
+    );
+    const stopPropagation = jest.fn();
+    fireEvent.press(getByTestId('journal-markdown-link-5'), {
+      stopPropagation,
+      preventDefault: jest.fn(),
+    });
+    expect(openURL).toHaveBeenCalledWith('https://x.org');
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    openURL.mockRestore();
+  });
+
+  it('leaves the press to the note when the passage is only a link, so the note stays reachable', () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const onOpen = jest.fn();
+    const { getByTestId } = render(
+      <HighlightedBody
+        body={LINKED}
+        notes={[note({ anchor_start: 5, anchor_end: 13, anchor_text: 'the lake' })]}
+        onOpen={onOpen}
+      />,
+    );
+    const link = getByTestId('journal-markdown-link-5');
+    expect(renderedText(link)).toBe('the lake');
+    expect(link.props.accessibilityRole).toBeUndefined();
+    fireEvent.press(link, { stopPropagation: jest.fn(), preventDefault: jest.fn() });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(openURL).not.toHaveBeenCalled();
+    openURL.mockRestore();
+  });
+
+  it('draws an anchor that starts in a link’s text and ends past its hidden address', () => {
+    const { getByTestId } = render(
+      <HighlightedBody
+        body={LINKED}
+        notes={[
+          note({
+            anchor_start: 9,
+            anchor_end: LINKED.length,
+            anchor_text: 'lake](https://x.org) now',
+          }),
+        ]}
+        onOpen={jest.fn()}
+      />,
+    );
+    expect(renderedText(getByTestId('highlight-1'))).toBe('lake now');
+    expect(renderedText(getByTestId('journal-body-read'))).toBe('see the lake now');
+  });
+
+  it('draws an anchor inside a code span as code', () => {
+    const { getByTestId } = render(
+      <HighlightedBody
+        body="a `*b* c` d"
+        notes={[note({ anchor_start: 3, anchor_end: 6, anchor_text: '*b*' })]}
+        onOpen={jest.fn()}
+      />,
+    );
+    expect(renderedText(getByTestId('highlight-1'))).toBe('*b*');
+    expect(getByTestId('journal-markdown-code-3')).toBeTruthy();
   });
 });
 

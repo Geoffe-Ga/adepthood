@@ -2,7 +2,7 @@
  * Read-only rendering of a journal-dialect Markdown body, one ``<Text>`` where
  * it can be.
  *
- * The inline run renderer (bold / italic / underline, with the
+ * The inline run renderer (every inline style of the dialect, with the
  * ``journal-markdown-<style>-<start>`` test IDs) lives here and is shared with
  * {@link HighlightedBody}, so bold is styled in exactly one read-mode place.
  * Unlike HighlightedBody this component draws no anchors, no notes and no
@@ -22,17 +22,19 @@ import React from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, TextProps, TextStyle, ViewStyle } from 'react-native';
 
+import { entryLinkProps } from './entryLink';
 import { isListBlock, renderListRows } from './JournalListBlock';
 import {
   markdownRuns,
   parseJournalMarkdown,
+  type InlineStyle,
   type JournalMarkdownBlock,
   type JournalMarkdownDocument,
   type JournalMarkdownLine,
   type JournalMarkdownRun,
 } from './journalMarkdown';
 
-import { SPACING, colors, editorialType } from '@/design/tokens';
+import { SPACING, accent, colors, editorialType, fonts } from '@/design/tokens';
 
 /**
  * The hairline a horizontal rule draws in read mode (its characters stay hidden
@@ -47,49 +49,78 @@ export const JOURNAL_RULE_STYLE: ViewStyle = Object.freeze({
 const HEADING_RUNG_LEVELS = 3;
 
 /** Semantic roles become matching HTML elements on web; native uses the style. */
-export function webRole(role: 'strong' | 'emphasis' | 'blockquote'): never | undefined {
+export function webRole(
+  role: 'strong' | 'emphasis' | 'blockquote' | 'code' | 'deletion',
+): never | undefined {
   return Platform.OS === 'web' ? (role as never) : undefined;
 }
 
-/** Render one visible inline run, composing bold + italic when both apply. */
+/** One styled layer of a run: which style it draws, and how. */
+interface RunLayer {
+  style: InlineStyle;
+  textStyle: TextStyle;
+  props?: TextProps;
+}
+
+/**
+ * The layers a run is drawn in, innermost first.
+ *
+ * Native text takes the innermost element's decoration and drops the outer
+ * ones, so a strikethrough inside an underline or a link draws both lines itself.
+ */
+function runLayers(run: JournalMarkdownRun): RunLayer[] {
+  const underlined = run.underline || run.link;
+  const layers: RunLayer[] = [
+    { style: 'code', textStyle: styles.code, props: { role: webRole('code') } },
+    {
+      style: 'strike',
+      textStyle: underlined ? styles.strikeUnderlined : styles.strike,
+      props: { role: webRole('deletion') },
+    },
+    { style: 'italic', textStyle: styles.italic, props: { role: webRole('emphasis') } },
+    { style: 'tag', textStyle: styles.tag },
+    { style: 'highlight', textStyle: styles.highlight },
+    { style: 'underline', textStyle: styles.underline },
+    { style: 'bold', textStyle: styles.bold, props: { role: webRole('strong') } },
+  ];
+  return layers.filter((layer) => run[layer.style]);
+}
+
+/** A run with its link drawn as ``linkProps`` make it: pressable, or in link ink only. */
+function renderRun(run: JournalMarkdownRun, linkProps: TextProps): React.ReactNode {
+  const layers = runLayers(run);
+  if (run.link) layers.push({ style: 'link', textStyle: styles.link, props: linkProps });
+  return layers.reduce<React.ReactNode>(
+    (node, { style, textStyle, props }) => (
+      <Text
+        key={`${style}-${run.start}`}
+        {...props}
+        style={textStyle}
+        testID={`journal-markdown-${style}-${run.start}`}
+      >
+        {node}
+      </Text>
+    ),
+    run.text,
+  );
+}
+
+/** Render one visible inline run, every style it carries composed and its link pressable. */
 export function renderMarkdownRun(run: JournalMarkdownRun): React.ReactNode {
-  let node: React.ReactNode = run.text;
-  if (run.italic) {
-    node = (
-      <Text
-        key={`italic-${run.start}`}
-        role={webRole('emphasis')}
-        style={styles.italic}
-        testID={`journal-markdown-italic-${run.start}`}
-      >
-        {node}
-      </Text>
-    );
-  }
-  if (run.underline) {
-    node = (
-      <Text
-        key={`underline-${run.start}`}
-        style={styles.underline}
-        testID={`journal-markdown-underline-${run.start}`}
-      >
-        {node}
-      </Text>
-    );
-  }
-  if (run.bold) {
-    node = (
-      <Text
-        key={`bold-${run.start}`}
-        role={webRole('strong')}
-        style={styles.bold}
-        testID={`journal-markdown-bold-${run.start}`}
-      >
-        {node}
-      </Text>
-    );
-  }
-  return node;
+  return renderRun(run, run.href == null ? {} : entryLinkProps(run.href));
+}
+
+/**
+ * Render the runs of a passage that is itself pressable -- a note's anchor or a
+ * promoted quote.
+ *
+ * A link inside it still opens, unless the passage is nothing but links: then
+ * every press would leave the page and the note could never be opened, nor the
+ * promotion removed, so there the passage keeps the press.
+ */
+export function renderAnchoredRuns(runs: JournalMarkdownRun[]): React.ReactNode[] {
+  const onlyLinks = runs.every((run) => run.link);
+  return runs.map((run) => (onlyLinks ? renderRun(run, {}) : renderMarkdownRun(run)));
 }
 
 /** The rung of the read-mode type ramp a heading of ``level`` is drawn at. */
@@ -268,6 +299,26 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
   },
   underline: {
+    textDecorationLine: 'underline',
+  },
+  strike: {
+    textDecorationLine: 'line-through',
+  },
+  strikeUnderlined: {
+    textDecorationLine: 'underline line-through',
+  },
+  highlight: {
+    backgroundColor: colors.paper.textHighlight,
+  },
+  code: {
+    fontFamily: fonts.mono,
+    backgroundColor: colors.paper.backgroundAlt,
+  },
+  tag: {
+    color: accent.strong,
+  },
+  link: {
+    color: accent.strong,
     textDecorationLine: 'underline',
   },
   heading1: {

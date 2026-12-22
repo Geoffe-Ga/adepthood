@@ -16,6 +16,8 @@ describe('keyCommand -- formatting shortcuts', () => {
     ['i', 'italic'],
     ['u', 'underline'],
     ['B', 'bold'],
+    ['e', 'code'],
+    ['k', 'link'],
   ];
   it.each(SHORTCUTS)('maps the primary modifier plus %j to %s', (key, command) => {
     expect(keyCommand({ key, metaKey: true }, 'meta')).toBe(command);
@@ -38,9 +40,56 @@ describe('keyCommand -- formatting shortcuts', () => {
     ['Alt', { key: 'b', metaKey: true, altKey: true }],
     ['Shift', { key: 'b', metaKey: true, shiftKey: true }],
     ['no modifier', { key: 'b' }],
-    ['an unmapped key', { key: 'k', metaKey: true }],
+    ['an unmapped key', { key: 'j', metaKey: true }],
+    ['X without Shift (it cuts)', { key: 'x', metaKey: true }],
+    ['H without Shift', { key: 'h', metaKey: true }],
+    ['K with Shift', { key: 'K', metaKey: true, shiftKey: true }],
+    ['E with Shift', { key: 'E', metaKey: true, shiftKey: true }],
+    ['Shift+X without the primary modifier', { key: 'X', shiftKey: true }],
   ])('ignores %s', (_label, event) => {
     expect(keyCommand(event, 'meta')).toBeNull();
+  });
+
+  it.each<[string, MarkdownKeyEvent, MarkdownCommand]>([
+    ['X', { key: 'X', code: 'KeyX' }, 'strike'],
+    ['x, as Caps Lock reports it', { key: 'x', code: 'KeyX' }, 'strike'],
+    ['X with no code', { key: 'X' }, 'strike'],
+    ['H', { key: 'H', code: 'KeyH' }, 'highlight'],
+    ['the physical X key on a Cyrillic layout', { key: '\u0427', code: 'KeyX' }, 'strike'],
+  ])('maps the primary modifier plus Shift and %s (#3255)', (_label, keys, command) => {
+    expect(keyCommand({ ...keys, metaKey: true, shiftKey: true }, 'meta')).toBe(command);
+    expect(keyCommand({ ...keys, ctrlKey: true, shiftKey: true }, 'ctrl')).toBe(command);
+  });
+
+  describe('heading levels (#3255)', () => {
+    it.each<[string, string, MarkdownCommand]>([
+      ['1', '\u00a1', 'heading1'],
+      ['2', '\u2122', 'heading2'],
+      ['3', '\u00a3', 'heading3'],
+    ])('maps the primary modifier plus Alt and %s', (digit, composed, command) => {
+      const code = `Digit${digit}`;
+      expect(keyCommand({ key: digit, code, ctrlKey: true, altKey: true }, 'ctrl')).toBe(command);
+      // Option composes a character on a Mac; with Command held, none is typed.
+      expect(keyCommand({ key: composed, code, metaKey: true, altKey: true }, 'meta')).toBe(
+        command,
+      );
+      expect(keyCommand({ key: digit, metaKey: true, altKey: true }, 'meta')).toBe(command);
+    });
+
+    it.each<[string, MarkdownKeyEvent]>([
+      // Windows reports AltGr as Ctrl+Alt: a Spanish AltGr+2 is the writer typing "@".
+      ['AltGr typing a character', { key: '@', code: 'Digit2', ctrlKey: true, altKey: true }],
+      ['Alt alone', { key: '1', code: 'Digit1', altKey: true }],
+      ['a fourth level', { key: '4', code: 'Digit4', ctrlKey: true, altKey: true }],
+      ['Shift held too', { key: '1', code: 'Digit1', ctrlKey: true, altKey: true, shiftKey: true }],
+      ['a letter', { key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }],
+      [
+        'an IME composition',
+        { key: '1', code: 'Digit1', ctrlKey: true, altKey: true, isComposing: true },
+      ],
+    ])('leaves %s alone', (_label, event) => {
+      expect(keyCommand(event, 'ctrl')).toBeNull();
+    });
   });
 
   it.each<[string, MarkdownKeyEvent]>([
@@ -132,6 +181,29 @@ describe('applyMarkdownCommand -- inline styles', () => {
   });
 });
 
+describe('applyMarkdownCommand -- every inline command (#3255)', () => {
+  it.each<[MarkdownCommand, string]>([
+    ['bold', 'a **word**'],
+    ['italic', 'a _word_'],
+    ['underline', 'a <u>word</u>'],
+    ['strike', 'a ~~word~~'],
+    ['highlight', 'a ==word=='],
+    ['code', 'a `word`'],
+    ['link', 'a [word]()'],
+  ])('%s marks the selection', (command, text) => {
+    expect(applyMarkdownCommand('a word', { start: 2, end: 6 }, command)).toMatchObject({
+      kind: 'edit',
+      edit: { text },
+    });
+  });
+
+  it('claims Link where there is nothing to link, so the browser does not act instead', () => {
+    expect(applyMarkdownCommand('a\nb', { start: 0, end: 3 }, 'link')).toEqual({
+      kind: 'consumed',
+    });
+  });
+});
+
 describe('applyMarkdownCommand -- line styles', () => {
   it.each<[MarkdownCommand, string]>([
     ['bullet', '- note'],
@@ -139,9 +211,31 @@ describe('applyMarkdownCommand -- line styles', () => {
     ['task', '- [ ] note'],
     ['quote', '> note'],
     ['heading', '# note'],
+    ['heading1', '# note'],
+    ['heading2', '## note'],
+    ['heading3', '### note'],
   ])('turns the caret line into a %s', (command, text) => {
     const result = applyMarkdownCommand('note', { start: 2, end: 2 }, command);
     expect(result).toMatchObject({ kind: 'edit', edit: { text } });
+  });
+
+  it('goes straight from one heading level to another, and off the level it names', () => {
+    const at = { start: 5, end: 5 };
+    expect(applyMarkdownCommand('# note', at, 'heading3')).toMatchObject({
+      edit: { text: '### note' },
+    });
+    expect(applyMarkdownCommand('### note', at, 'heading3')).toMatchObject({
+      edit: { text: 'note' },
+    });
+    expect(applyMarkdownCommand('---', { start: 1, end: 1 }, 'heading1')).toEqual({
+      kind: 'consumed',
+    });
+  });
+
+  it('reports the heading level the Heading control steps from', () => {
+    expect(markdownCommandState('note', { start: 1, end: 1 }).headingLevel).toBeNull();
+    expect(markdownCommandState('## note', { start: 4, end: 4 }).headingLevel).toBe(2);
+    expect(markdownCommandState('##### note', { start: 4, end: 4 }).headingLevel).toBe(5);
   });
 
   it('consumes a press with nothing to style, such as on a rule', () => {
@@ -216,6 +310,23 @@ describe('markdownCommandState', () => {
   });
 });
 
+describe('markdownCommandState -- the widened dialect (#3255)', () => {
+  const INLINE = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const;
+
+  it.each<[(typeof INLINE)[number], string, number]>([
+    ['bold', '**a**', 3],
+    ['italic', '_a_', 2],
+    ['underline', '<u>a</u>', 4],
+    ['strike', '~~a~~', 3],
+    ['highlight', '==a==', 3],
+    ['code', '`a`', 2],
+    ['link', '[a](https://x.org)', 2],
+  ])('reports %s, and only it, at a caret in %j', (style, body, at) => {
+    const state = markdownCommandState(body, { start: at, end: at });
+    expect(INLINE.filter((each) => state[each])).toEqual([style]);
+  });
+});
+
 describe('keyCommand -- list nesting', () => {
   it('maps Tab to indent and Shift+Tab to outdent', () => {
     expect(keyCommand({ key: 'Tab' }, 'meta')).toBe('indent');
@@ -282,7 +393,7 @@ describe('keyCommand -- non-Latin layouts', () => {
   });
 
   it('ignores an unmapped physical key', () => {
-    expect(keyCommand({ key: '\u0438', code: 'KeyK', ctrlKey: true }, 'ctrl')).toBeNull();
+    expect(keyCommand({ key: '\u0438', code: 'KeyJ', ctrlKey: true }, 'ctrl')).toBeNull();
     // A platform that reports no physical key at all (native) leaves it alone too.
     expect(keyCommand({ key: '\u0438', ctrlKey: true }, 'ctrl')).toBeNull();
   });

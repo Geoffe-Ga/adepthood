@@ -12,7 +12,11 @@
  * which text is bold. Both come from the one parsed document.
  */
 import {
+  NO_INLINE_STYLES,
   revealedDelimiters,
+  sameStyling,
+  stylingOf,
+  type InlineStyling,
   type JournalMarkdownDocument,
   type JournalMarkdownRun,
   type LineKind,
@@ -23,21 +27,18 @@ import {
 /**
  * Why a character is in the mirror: a structured line's indent, a block
  * marker (``- ``, ``> ``, ``## ``, ``1. ``, ``- [x] `` or a whole rule), an
- * emphasis delimiter, or the writer's content.
+ * inline delimiter (a link's ``](url)`` is one), or the writer's content.
  */
 export type MirrorRunRole = 'indent' | 'marker' | 'delimiter' | 'content';
 
 /** A stretch of source characters the mirror draws the same way. */
-export interface MirrorRun {
+export interface MirrorRun extends InlineStyling {
   start: number;
   end: number;
   text: string;
   role: MirrorRunRole;
   /** A delimiter the selection reveals at full ink instead of dimmed. */
   revealed: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
 /** One source line of the mirror. */
@@ -68,14 +69,11 @@ function isRevealed(ranges: SourceLine[], index: number): boolean {
 }
 
 function sameKey(a: CharacterKey, b: CharacterKey): boolean {
-  return (
-    a.role === b.role &&
-    a.revealed === b.revealed &&
-    a.bold === b.bold &&
-    a.italic === b.italic &&
-    a.underline === b.underline
-  );
+  return a.role === b.role && a.revealed === b.revealed && sameStyling(a, b);
 }
+
+/** How a dimmed character -- an indent, a marker, a delimiter -- is drawn: with no styling. */
+const UNSTYLED: InlineStyling = Object.freeze({ ...NO_INLINE_STYLES, href: null });
 
 /**
  * Lay out a parsed document for the mirror, revealing the delimiters the
@@ -91,13 +89,10 @@ export function buildMirrorModel(
       const runs: MirrorRun[] = [];
       for (let index = line.start; index < line.end; index += 1) {
         const role = roleAt(document, line, index);
-        const format = document.formats[index]!;
         const key: CharacterKey = {
+          ...(role === 'content' ? stylingOf(document.formats[index]!) : UNSTYLED),
           role,
           revealed: role === 'delimiter' && isRevealed(revealed, index),
-          bold: role === 'content' && format.bold,
-          italic: role === 'content' && format.italic,
-          underline: role === 'content' && format.underline,
         };
         const last = runs.at(-1);
         if (last != null && sameKey(last, key)) {
@@ -122,13 +117,11 @@ export function buildMirrorModel(
 export function visibleMirrorRuns(line: MirrorLine): JournalMarkdownRun[] {
   return line.runs
     .filter((run) => run.role === 'content')
-    .map(({ start, end, text, bold, italic, underline }) => ({
-      start,
-      end,
-      text,
+    .map((run) => ({
+      ...stylingOf(run),
+      start: run.start,
+      end: run.end,
+      text: run.text,
       visible: true,
-      bold,
-      italic,
-      underline,
     }));
 }

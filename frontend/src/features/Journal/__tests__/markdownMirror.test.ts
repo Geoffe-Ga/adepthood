@@ -38,6 +38,29 @@ describe('buildMirrorModel', () => {
     expect(line).toMatchObject({ kind: 'bullet', indentWidth: 2 });
   });
 
+  it('keeps a link’s brackets and address as delimiters, and its text as content (#3253)', () => {
+    const [line] = buildMirrorModel(
+      parseJournalMarkdown('~~a~~ [b](https://x.org) #c'),
+      NO_SELECTION,
+    );
+    expect(line!.runs.map((run) => [run.text, run.role])).toEqual([
+      ['~~', 'delimiter'],
+      ['a', 'content'],
+      ['~~', 'delimiter'],
+      [' ', 'content'],
+      ['[', 'delimiter'],
+      ['b', 'content'],
+      ['](https://x.org)', 'delimiter'],
+      [' ', 'content'],
+      ['#c', 'content'],
+    ]);
+    expect(line!.runs[1]).toMatchObject({ strike: true, link: false });
+    expect(line!.runs[5]).toMatchObject({ link: true, href: 'https://x.org' });
+    expect(line!.runs[8]).toMatchObject({ tag: true });
+    // A dimmed run carries no styling of its own.
+    expect(line!.runs[6]).toMatchObject({ link: false, href: null });
+  });
+
   it('dims a quote marker as a marker, never as content', () => {
     const [line] = buildMirrorModel(parseJournalMarkdown('> said'), NO_SELECTION);
     expect(line!.runs.map((run) => [run.text, run.role])).toEqual([

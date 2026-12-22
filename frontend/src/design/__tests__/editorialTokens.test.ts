@@ -2,6 +2,7 @@
 /* global describe, it, expect */
 import {
   INTERACTIVE_TEXT_MIN,
+  accent,
   colors,
   editorialType,
   journalLayout,
@@ -69,6 +70,17 @@ describe('editorial tokens', () => {
       expect(contrast(colors.paper.ink, colors.paper.quoteHighlight)).toBeGreaterThanOrEqual(
         AA_NORMAL,
       );
+    });
+  });
+
+  describe('colors.paper.textHighlight', () => {
+    it('is a wash of its own that every ink a highlight can hold reads on at AA', () => {
+      const { textHighlight, anchorHighlight, quoteHighlight, ink, inkSoft } = colors.paper;
+      expect(textHighlight).toMatch(/^#[\da-f]{6}$/i);
+      expect([anchorHighlight, quoteHighlight]).not.toContain(textHighlight);
+      for (const text of [ink, inkSoft, accent.strong]) {
+        expect(contrast(text, textHighlight)).toBeGreaterThanOrEqual(AA_NORMAL);
+      }
     });
   });
 
