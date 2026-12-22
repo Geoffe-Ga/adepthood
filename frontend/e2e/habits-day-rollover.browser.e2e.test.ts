@@ -11,6 +11,7 @@ import {
   seedRevealedHabitDoneToday,
   simulateBackgroundAndForeground,
   stubHabitsListReadsNotFound,
+  type RequestTally,
 } from './dayBoundaryBrowserSupport';
 import {
   dayKeyIn,
@@ -90,6 +91,22 @@ async function arrange(page: Page, prefix: string, wall: string): Promise<Arrang
   return { token, habitId, localDay };
 }
 
+/**
+ * Open Habits and wait out the one read that arriving there costs.
+ *
+ * The shelf has already loaded the list, so the tiles are on screen before the
+ * mount effect sends its own read. A tally started once a tile was visible
+ * could still be ahead of that read and count it as the event under test, so
+ * the tally starts before the hop and is marked after its read has gone.
+ */
+async function arriveOnHabits(page: Page): Promise<RequestTally> {
+  const listReads = requestTally(page, isHabitsListRead);
+  await openHabits(page);
+  await listReads.expectSinceMark(1, 'arriving on Habits should read once, on mount');
+  listReads.mark();
+  return listReads;
+}
+
 function habitTile(page: Page) {
   return page.getByTestId('habit-tile').filter({ hasText: HABIT_NAME });
 }
@@ -98,12 +115,11 @@ test('a habit done before local midnight reads not-done-today after it, without 
   page,
 }) => {
   const { token, habitId, localDay } = await arrange(page, 'day-rollover-tile', PRE_MIDNIGHT_WALL);
-  await openHabits(page);
+  const listReads = await arriveOnHabits(page);
   const tile = habitTile(page);
   await expect(tile.getByTestId('habit-streak')).toContainText(ACHIEVED_TODAY);
   expect(await litTierMarkers(tile)).toBeGreaterThan(0);
 
-  const listReads = requestTally(page, isHabitsListRead);
   const completionPosts = requestTally(page, isCompletionPost);
   await stubHabitsListReadsNotFound(page);
   await page.clock.fastForward(PAST_MIDNIGHT_SPAN);
@@ -147,10 +163,9 @@ test('foregrounding the app onto the tab the user never left re-reads it once', 
   page,
 }) => {
   await arrange(page, 'day-rollover-foreground', MIDDAY_WALL);
-  await openHabits(page);
+  const listReads = await arriveOnHabits(page);
   await expect(habitTile(page).getByTestId('habit-streak')).toContainText(ACHIEVED_TODAY);
 
-  const listReads = requestTally(page, isHabitsListRead);
   await listReads.expectSinceMark(0, 'nothing should read while the screen sits still');
   await simulateBackgroundAndForeground(page);
   await listReads.expectSinceMark(1, 'coming back to the foreground should re-read once');
