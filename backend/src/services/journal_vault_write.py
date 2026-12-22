@@ -168,7 +168,8 @@ async def record_vault_outcome(
 
     ``foreground_budget`` bounds how long the vault calls may hold the caller
     (#3856). Past it, the replication carries on off-request and this returns
-    ``None``. ``None``, the default, waits for the vault as before: a sort runs
+    a ``DEGRADED`` outcome: the ingest may have been dialled, and its answer
+    belongs to the continuation. ``None``, the default, waits for the vault as before: a sort runs
     off-request already and wants each answer.
 
     ``finished=True`` is the explicit Finish (#3859): after an ``INGESTED``
@@ -230,7 +231,10 @@ async def record_vault_outcome(
             vault_client,
             _Continuation(finished=finished, cut=outcome, landing=landing),
         )
-        return None
+        # Not ``None`` ("nothing offered"): the ingest may have been dialled and
+        # its answer is not known yet, which is what DEGRADED says. A background
+        # sender reads it as a vault too slow to keep sending to just now.
+        return _UNKNOWN_LANDING
     await _record_answer(session, entry, _Answered(outcome, sent.version, landing=landing), binding)
     await _after_vault_write(session, entry, vault_client, outcome, finished=finished)
     return outcome
