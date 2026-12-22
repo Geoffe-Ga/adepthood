@@ -67,7 +67,7 @@ describe('chart scales preserve the supplied figures', () => {
       ]),
     ).toEqual([
       { label: 'W1', values: [2, 3, 1, 1] },
-      { label: 'W2', values: [4] },
+      { label: 'W2', values: [4, 0, 0] },
     ]);
     expect(
       pointTableRows([
@@ -96,6 +96,34 @@ describe('chart scales preserve the supplied figures', () => {
     expect(barTableRows([{ label: 'Dawn', value: 12 }])).toEqual([{ label: 'Dawn', values: [12] }]);
     expect(ribbonTableRows([{ label: 'Stage', weeks: 3, color: 'unused' }])).toEqual([
       { label: 'Stage', values: ['Weeks 1–3'] },
+    ]);
+  });
+
+  it('fills a sparse column out to the declared series so quiet keeps its own cell (#3559)', () => {
+    expect(columnTableRows([{ label: 'W1', segments: [4], quiet: 2 }], 3)).toEqual([
+      { label: 'W1', values: [4, 0, 0, 2] },
+    ]);
+    expect(columnTableRows([{ label: 'W1', segments: [] }], 2)).toEqual([
+      { label: 'W1', values: [0, 0] },
+    ]);
+    expect(columnTableRows([{ label: 'W1', segments: [-5, 0], quiet: 0 }], 2)).toEqual([
+      { label: 'W1', values: [-5, 0, 0] },
+    ]);
+    expect(columnTableRows([], 3)).toEqual([]);
+  });
+
+  it('keeps every value a column supplies beyond the declared series (#3559)', () => {
+    expect(
+      columnTableRows(
+        [
+          { label: 'W1', segments: [1, 2, 3], quiet: 4 },
+          { label: 'W2', segments: [5], quiet: 6 },
+        ],
+        1,
+      ),
+    ).toEqual([
+      { label: 'W1', values: [1, 2, 3, 4] },
+      { label: 'W2', values: [5, 0, 0, 6] },
     ]);
   });
 });

@@ -10,7 +10,67 @@ import { accent, chart, chartLayout, ink, STAGE_COLORS } from '@/design/tokens';
 
 const summary = 'A factual description of these figures.';
 
+/** The open table twin's cells for a one-column chart, as ``[header, value]`` pairs. */
+const tableCells = (view: ReturnType<typeof render>, rowLabel: string): string[][] => {
+  const texts = view.UNSAFE_getAllByType(Text).map((node) => String(node.props.children));
+  const cells = texts.slice(texts.indexOf(rowLabel) + 1);
+  return Array.from({ length: cells.length / 2 }, (_, i) => cells.slice(i * 2, i * 2 + 2));
+};
+
 describe('chart variants and accessible detail', () => {
+  it.each([
+    [
+      'a sparse column',
+      { segments: [4], quiet: 2 },
+      [
+        ['Low', '4'],
+        ['Clear', '0'],
+        ['Stretch', '0'],
+        ['Quiet', '2'],
+      ],
+    ],
+    [
+      'a full column with no quiet value',
+      { segments: [2, 3, 1] },
+      [
+        ['Low', '2'],
+        ['Clear', '3'],
+        ['Stretch', '1'],
+      ],
+    ],
+    [
+      'a signed column with an explicit zero',
+      { segments: [-5, 0, 1], quiet: 0 },
+      [
+        ['Low', '-5'],
+        ['Clear', '0'],
+        ['Stretch', '1'],
+        ['Quiet', '0'],
+      ],
+    ],
+    [
+      'a column with a series nobody named',
+      { segments: [1, 2, 3, 4], quiet: 5 },
+      [
+        ['Low', '1'],
+        ['Clear', '2'],
+        ['Stretch', '3'],
+        ['Series 4', '4'],
+        ['Quiet', '5'],
+      ],
+    ],
+  ])('tables %s under its own headers (#3559)', (_name, column, expected) => {
+    const view = render(
+      <Columns
+        columns={[{ label: 'This week', ...column }]}
+        seriesLabels={['Low', 'Clear', 'Stretch']}
+        summary={summary}
+      />,
+    );
+    fireEvent.press(view.getByRole('button', { name: 'Show as table' }));
+    expect(tableCells(view, 'This week')).toEqual(expected);
+  });
+
   it('clamps an explicit width to a narrower measured container without shrinking markers', () => {
     const view = render(
       <DotStrip

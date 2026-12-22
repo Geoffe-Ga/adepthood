@@ -126,6 +126,11 @@ jest.mock('@/features/Practice/screens/PracticeDetailScreen', () => {
   const Stub = () => <Text>PracticeDetailScreen</Text>;
   return { PracticeDetailScreen: Stub, default: Stub };
 });
+// #3570: the route around it checks the id in ``route.params`` first; stub it too.
+jest.mock('@/navigation/PracticeDetailRoute', () => {
+  const { Text } = require('react-native');
+  return { PracticeDetailRoute: () => <Text>PracticeDetailRoute</Text> };
+});
 // #3973: the Return's week of Practice details reads ``route.params.week``;
 // stub it like the practice detail screen above.
 jest.mock('@/features/Return/ReturnPracticeDetailScreen', () => {
