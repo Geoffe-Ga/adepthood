@@ -20,7 +20,9 @@ The decision table, by what the row holds:
   next rung of the ladder. Failed: the existing retry, cooldown and attempt
   bound decide, by writing the time of the next attempt.
 * **attempted, no job** -- an admission that went unanswered or a job that
-  failed: its cooldown has passed, so resubmit it under the attempt bound.
+  failed: its cooldown has passed, so resubmit it under the attempt bound. A
+  synchronous linker waits first while the vault reports a pass going, as a
+  row, up to the lock-held ceiling; past it the row ends ``ambiguous`` (#4072).
 
 Every dial goes through the orchestrator's own commit discipline -- ``attempted``
 committed before the dial, the job id committed after it -- so a step cut off
@@ -102,6 +104,10 @@ _LOGGER = logging.getLogger(__name__)
 CEILING_EVENT: Final[str] = "creek vault pipeline job stayed non-terminal through its ceiling"
 #: The line a rung another pass already holds leaves, with ids only.
 RUNG_HELD_EVENT: Final[str] = "creek vault pipeline tick found the next rung already in flight"
+#: The line a resubmit left waiting on a held vault lock past its ceiling leaves (#4072).
+LOCK_CEILING_EVENT: Final[str] = (
+    "creek vault pipeline resubmit waited on a held vault lock through its ceiling"
+)
 
 
 @dataclass(frozen=True)
@@ -181,11 +187,7 @@ async def _check_job(
     """Read the row's job once and act on what it says."""
     going = pass_wait(stage, PassCondition.JOB_GOING)
     if going.outlived(_age(step, run)):
-        _LOGGER.warning(CEILING_EVENT, extra={"stage": stage.value, "run_id": run.id})
-        outcome = await _finish_exhausted_run(
-            step.session, run, Reconciliation(job=None, ambiguous=True)
-        )
-        await _after_terminal(step, run, stage, outcome, submit_next=False)
+        await _end_at_ceiling(step, run, stage, CEILING_EVENT)
         return
     await step.session.commit()
     polled = await _poll_job_once(step.client, job)
@@ -195,6 +197,17 @@ async def _check_job(
     state = Reconciliation(job=job, ambiguous=run.admission_unanswered)
     settled = await _settle_polled_job(step.session, run, polled, state)
     await _after(step, run, stage, settled, submit_next=True)
+
+
+async def _end_at_ceiling(
+    step: PassStep, run: VaultPipelineRun, stage: VaultPipelineStage, event: str
+) -> None:
+    """Close an attempted row that waited past its ceiling ``ambiguous``, and climb on."""
+    _LOGGER.warning(event, extra={"stage": stage.value, "run_id": run.id})
+    outcome = await _finish_exhausted_run(
+        step.session, run, Reconciliation(job=None, ambiguous=True)
+    )
+    await _after_terminal(step, run, stage, outcome, submit_next=False)
 
 
 async def _after(
@@ -237,10 +250,7 @@ async def _after_unsettled(
 async def _resubmit(step: PassStep, run: VaultPipelineRun, stage: VaultPipelineStage) -> None:
     """Send an unanswered or failed rung again, its cooldown already waited out."""
     job = admits_job(step.client, stage)
-    if not job and await vault_reports_a_pass_going(step.client, _ordered_dial):
-        # A linker that timed out may still be running there (#3866): wait it out.
-        held = pass_wait(stage, PassCondition.LOCK_HELD)
-        await _schedule(step, run, step.now + held.delay(age=_age(step, run)))
+    if not job and await _resubmit_held(step, run, stage):
         return
     state = Reconciliation(job=None, ambiguous=run.admission_unanswered)
     resubmit = _resubmit_once(step.session, step.client, run, stage, state)
@@ -249,6 +259,24 @@ async def _resubmit(step: PassStep, run: VaultPipelineRun, stage: VaultPipelineS
         await _after_terminal(step, run, stage, retried, submit_next=False)
         return
     await _after(step, run, stage, continue_after_retry(retried, state), submit_next=False)
+
+
+async def _resubmit_held(step: PassStep, run: VaultPipelineRun, stage: VaultPipelineStage) -> bool:
+    """Wait as a row while the vault reports a pass going, up to the lock-held ceiling.
+
+    A linker that timed out may still be running there (#3866), so it is not
+    sent again while the vault is busy. Past the ceiling, whether that linker
+    ran is past knowing (#4072): the row ends ``ambiguous``. True when the
+    step is done with the row, either way.
+    """
+    if not await vault_reports_a_pass_going(step.client, _ordered_dial):
+        return False
+    held = pass_wait(stage, PassCondition.LOCK_HELD)
+    if held.outlived(_age(step, run)):
+        await _end_at_ceiling(step, run, stage, LOCK_CEILING_EVENT)
+        return True
+    await _schedule(step, run, step.now + held.delay(age=_age(step, run)))
+    return True
 
 
 async def _start_queued(
