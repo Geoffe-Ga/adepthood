@@ -6,6 +6,7 @@ import { settingsFormStyles, settingsFormType } from './shared/settingsFormLayou
 import type { SettingsFormState } from './shared/useSettingsForm';
 import { useSettingsFormState } from './shared/useSettingsForm';
 
+import { AppLink } from '@/components/AppLink';
 import DatePicker, { parseISODate } from '@/components/DatePicker';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
 import { useAuth } from '@/context/AuthContext';
@@ -274,14 +275,9 @@ function usePendingPassForm(form: SettingsFormState, tz: string) {
 
 const BackLink = ({ onBack }: { onBack?: () => void }): React.JSX.Element | null =>
   onBack ? (
-    <TouchableOpacity
-      onPress={onBack}
-      style={settingsFormStyles.linkRow}
-      accessibilityLabel="Go back"
-      accessibilityRole="link"
-    >
+    <AppLink onPress={onBack} style={settingsFormStyles.linkRow} accessibilityLabel="Go back">
       <Text style={settingsFormStyles.link}>Back</Text>
-    </TouchableOpacity>
+    </AppLink>
   ) : null;
 
 interface ProgramStartFormProps {

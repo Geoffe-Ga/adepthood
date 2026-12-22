@@ -1,6 +1,8 @@
 import type { KeyboardEvent } from 'react';
 import { Platform } from 'react-native';
 
+import { isMailHref } from '@/utils/externalHref';
+
 /**
  * `aria-describedby` for react-native-web, which forwards it to the DOM.
  *
@@ -74,4 +76,39 @@ export function webRadioSpace<P>(disabled: boolean, activate: () => void): Parti
       if (!disabled && !event.repeat) activate();
     },
   } as unknown as Partial<P>;
+}
+
+/** What follows a focused link. A browser's own links answer Enter; Space joins it (#3477). */
+const LINK_KEYS = new Set(['Enter', ' ', 'Spacebar']);
+
+/**
+ * The keys that follow an in-app link, for react-native-web. It gives anything
+ * with the link role a tab stop but leaves Enter to the browser's native
+ * activation, and a `div` or `span` dressed as a link has none (#3477).
+ *
+ * The key becomes a click on the same element, so it takes the path a pointer
+ * does. A key pressed on something focusable inside the link is that thing's.
+ */
+export function webLinkKeys<P>(): Partial<P> {
+  if (Platform.OS !== 'web') return {};
+  return {
+    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
+      if (!LINK_KEYS.has(event.key) || event.target !== event.currentTarget) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) event.currentTarget.click();
+    },
+  } as unknown as Partial<P>;
+}
+
+/**
+ * What makes react-native-web render an element as a real `<a href>`, which
+ * the browser itself follows by click, by Enter, and by "open in new tab". A
+ * page opens in its own tab and learns nothing of this one; a mail address has
+ * no page to open a tab for. Callers check the address first.
+ */
+export function webAnchor<P>(href: string): Partial<P> {
+  if (Platform.OS !== 'web') return {};
+  const newTab = { hrefAttrs: { rel: 'noopener noreferrer', target: '_blank' } };
+  return { href, ...(isMailHref(href) ? {} : newTab) } as unknown as Partial<P>;
 }

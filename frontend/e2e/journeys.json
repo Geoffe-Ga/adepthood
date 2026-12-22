@@ -76,6 +76,18 @@
     "issue": 3026
   },
   {
+    "id": "navigation.links-open-with-the-keyboard",
+    "description": "Someone using only a keyboard on the web moves to a link and presses Enter, and it opens (#3477): the sign-in screens' links to each other and to the licence-key help page, the API key, time zone, Program start and Corpus settings links, a Praxis page's sources, and a highlighted or promoted passage in a Journal entry. A link out of the app is a real <a href> in its own tab, limited to https: and mailto:; a link within it answers Enter and Space. Before this each took focus and ignored the key, because react-native-web leaves a link's Enter to the browser and the browser follows only an anchor. Uncovered because the change was built where no browser could run; the drafted spec is in the issue. Pinned meanwhile by AppLinkWeb.test.tsx, which renders through react-native-web itself, and linkPrimitiveGuard.test.ts, which fails on any link drawn another way.",
+    "crosses": {
+      "screen": "frontend/src/features/Auth/LoginScreen.tsx",
+      "client": ["auth", "journal"],
+      "routes": ["POST /auth/signup", "GET /journal/{entry_id}"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "uncovered",
+    "issue": 4100
+  },
+  {
     "id": "welcome.first-run-walkthrough-to-journal",
     "description": "A fresh account reads all four Welcome panels naming the journal floor, independently chosen depths, user-named habits with check-ins, and grounding or timed practices (#3103). At 390x844 and 1280x720, every body, privacy note and pager control stays in view. On a 320x568 phone and with 200% text, each panel scrolls vertically while Skip and Next/Begin remain available. After the last panel the reader opens the screen chooser (#4017), keeps every screen and sees the closing step name Settings › Choose your depths; Begin saves the six defaults through PATCH /depth-preferences. Skip leads to the same closing step, which names Settings › Choose your depths before its Begin closes the welcome without saving any choices; Begin and Skip each hand the reader to the Journal shelf through its real GET /journal/ request. The spec awaits PATCH /ui-flags has_seen_welcome=true before reload and verifies the subsequent GET /ui-flags returns true, proving account-owned persistence. It saves panel screenshots for visual inspection.",
     "crosses": {

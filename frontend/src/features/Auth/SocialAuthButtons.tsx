@@ -19,17 +19,11 @@ import { Button } from '@/components/Button';
 import { GUMROAD_HELP_URL } from '@/config';
 import { useTheme } from '@/design/ThemeContext';
 import { BORDER_RADIUS } from '@/design/tokens';
-import { openExternalUrl } from '@/utils/openExternalUrl';
 
 // Google's button owns its own wording — only three strings are permitted on
 // it, so that phrase is a compliance constant living beside the rest of the
 // mandated branding, not screen copy this file is free to set.
 const APPLE_LABEL = 'Continue with Apple';
-
-/** The help page is static config — appending the typed key would leak it into browser history. */
-function openLicenseHelp(): void {
-  void openExternalUrl(GUMROAD_HELP_URL).catch(() => undefined);
-}
 
 /** Hairline rule with a quiet "or": this is an aside, not a second headline. */
 function AuthDivider(): React.JSX.Element {
@@ -120,7 +114,7 @@ function LicenseStep({
         helpTestID={ids.helpTestID}
         helpAccessibilityLabel={ids.helpLabel}
         onChangeText={onChangeText}
-        onPressHelp={openLicenseHelp}
+        helpHref={GUMROAD_HELP_URL}
       />
       <Button
         accessibilityLabel={ids.submitLabel}

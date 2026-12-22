@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthBrandBand } from './AuthBrandBand';
@@ -12,6 +12,7 @@ import { REQUIRED_FIELD_HINT } from './requiredFieldValidation';
 import { SocialAuthButtons } from './SocialAuthButtons';
 import { useAuthSubmit } from './useAuthSubmit';
 
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { useAuth } from '@/context/AuthContext';
 
@@ -92,23 +93,18 @@ function LoginActions({
         testID="login-submit"
         label={submitting ? 'Logging in...' : 'Log In'}
       />
-      <TouchableOpacity
+      <AppLink
         accessibilityLabel="Forgot password"
-        accessibilityRole="link"
         onPress={onNavigateForgot}
         testID="login-forgot-password"
       >
         <Text style={styles.forgotLink}>Forgot password?</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        accessibilityLabel="Go to sign-up screen"
-        accessibilityRole="link"
-        onPress={onNavigateSignup}
-      >
+      </AppLink>
+      <AppLink accessibilityLabel="Go to sign-up screen" onPress={onNavigateSignup}>
         <Text style={styles.link}>
           Don&apos;t have an account? <Text style={styles.linkBold}>Sign Up</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </>
   );
 }

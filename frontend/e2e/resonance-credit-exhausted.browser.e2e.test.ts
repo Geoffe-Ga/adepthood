@@ -181,11 +181,17 @@ async function writeFinishedPage(
  * 402 half of this journey is *about* the caller's own key, and a key that the
  * app never accepted would send the server the same request as no key at all —
  * which reaches no provider, silently.
+ *
+ * The status line, not the stored-key card, is what says this key was kept:
+ * when one key replaces another the card is already showing the old one, and
+ * the save first asks the server to forget its copy, so leaving on the card
+ * could leave the old key in place.
  */
 async function storeApiKey(page: Page, apiKey: string): Promise<void> {
   await page.goto(`${frontendUrl()}/api-key-settings`);
   await page.getByTestId('api-key-input').fill(apiKey);
   await page.getByTestId('save-key-button').click();
+  await expect(page.getByTestId('api-key-status')).toHaveText('API key saved on this device.');
   await expect(page.getByTestId('stored-key-card')).toBeVisible();
 }
 

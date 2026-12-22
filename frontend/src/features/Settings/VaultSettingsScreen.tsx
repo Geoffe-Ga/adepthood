@@ -140,6 +140,7 @@ import { VAULT_RUN_YOUR_OWN_DOC_URL } from './vaultLinks';
 
 import { ApiError, vault, vaultActivation, type VaultActivation } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
@@ -157,7 +158,6 @@ import {
   type as typeRamp,
 } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
-import { openExternalUrl } from '@/utils/openExternalUrl';
 
 /** The status every refusal on this seam arrives with; other faults are generic. */
 const HTTP_UNPROCESSABLE = 422;
@@ -321,15 +321,14 @@ const VaultAdvancedExplanation = (): React.JSX.Element => {
       </Text>
       {/* A pressable around the words, as the app's other links are, so the
           target meets touchTarget.minimum rather than one line of text. */}
-      <TouchableOpacity
+      <AppLink
         style={styles.linkTarget}
-        accessibilityRole="link"
         accessibilityLabel={VAULT_ADVANCED_LEARN_MORE}
-        onPress={() => void openExternalUrl(VAULT_RUN_YOUR_OWN_DOC_URL)}
+        href={VAULT_RUN_YOUR_OWN_DOC_URL}
         testID="vault-advanced-learn-more"
       >
         <Text style={styles.link}>{VAULT_ADVANCED_LEARN_MORE}</Text>
-      </TouchableOpacity>
+      </AppLink>
       <Text style={[t.caption, styles.caption]} testID="vault-connect-intro">
         {VAULT_CONNECT_INTRO}
       </Text>
