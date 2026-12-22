@@ -168,6 +168,20 @@ describe('WelcomeGate — last-known screen choices (#4047 follow-up)', () => {
     expect(useDepthPreferencesStore.getState().cacheReady).toBe(true);
   });
 
+  it('keeps a shell already shown while an incoming account re-reads its choices', async () => {
+    // A sign-in over a mounted screen (the reauth sheet) switches the account
+    // without leaving the shell: tearing it down to the splash would remount
+    // every screen and drop the person on the landing tab.
+    act(() => useWelcomeStore.setState({ hasSeenWelcome: true }));
+    const { getByTestId, queryByTestId } = render(<RootNavigator />);
+    await waitFor(() => expect(getByTestId('root-stack')).toBeTruthy());
+
+    act(() => useDepthPreferencesStore.setState({ cacheReady: false }));
+
+    expect(getByTestId('root-stack')).toBeTruthy();
+    expect(queryByTestId('screen-choices-loading')).toBeNull();
+  });
+
   it('opens the shell on the cached choices, before the server answers', async () => {
     act(() => {
       useWelcomeStore.setState({ hasSeenWelcome: true });

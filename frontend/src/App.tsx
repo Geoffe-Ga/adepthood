@@ -119,10 +119,16 @@ function WelcomeGate(): React.JSX.Element {
       void completeWelcome(choices, token ?? undefined, markScreenChooserSeen),
     [token, markScreenChooserSeen],
   );
+  const waiting = !screenChoicesReady || chooser === 'pending';
+  const shellShown = useLatch(!isFirstRun && !waiting && chooser !== 'show');
   if (isFirstRun) {
     return <WelcomeScreen onComplete={onComplete} />;
   }
-  if (!screenChoicesReady || chooser === 'pending') {
+  // The splash is the cold start's only. Once the shell has opened, an account
+  // switched over a mounted screen (the reauth sheet) re-reads its choices
+  // under the shell rather than tearing it down, which would remount every
+  // screen and drop the person on the landing tab.
+  if (waiting && !shellShown) {
     return (
       <View style={styles.loading} testID="screen-choices-loading">
         <ActivityIndicator size="large" />
@@ -133,6 +139,15 @@ function WelcomeGate(): React.JSX.Element {
     return <ReturningScreenChooser onComplete={onChooserComplete} />;
   }
   return <RootStack key="auth" />;
+}
+
+/** True from the first render where ``value`` is true, and for good after. */
+function useLatch(value: boolean): boolean {
+  const [latched, setLatched] = useState(value);
+  // Adjusting state while rendering, React's pattern for state derived from a
+  // prop: the next render already carries the latch, with no effect between.
+  if (value && !latched) setLatched(true);
+  return latched || value;
 }
 
 /** The chooser on its own, its switches seeded from the account's confirmed choices. */
