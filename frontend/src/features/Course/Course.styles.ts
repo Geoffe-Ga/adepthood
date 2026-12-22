@@ -521,7 +521,8 @@ export default styles;
 /**
  * Styles consumed by ``react-native-markdown-display`` — keys follow the
  * library's rule names, values are plain RN styles built from design
- * tokens (no hardcoded colors/sizes); ``contentImage`` is ours.
+ * tokens (no hardcoded colors/sizes); ``contentImage`` and
+ * ``quote_source`` are ours.
  *
  * Chapter text is long-form reading, so it takes the all-serif static
  * ``editorialType`` faces (DESIGN.md "Type system"), not the ``type(width)``
@@ -564,6 +565,12 @@ export const markdownStyles = StyleSheet.create({
     paddingVertical: SPACING.xs,
     marginVertical: SPACING.sm,
     fontStyle: 'italic',
+  },
+  // Who said it, and where: upright and quieter than the italic words it credits.
+  quote_source: {
+    fontStyle: 'normal',
+    color: ink.soft,
+    marginBottom: SPACING.sm,
   },
   code_inline: {
     backgroundColor: surface.sunken,
