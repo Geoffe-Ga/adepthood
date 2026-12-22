@@ -618,9 +618,11 @@ for (const width of [390, 1280]) {
       await page.getByTestId('save-key-button').click();
       await expect(page.getByTestId('stored-key-card')).toBeVisible();
       await openPage(page, id);
-      const invitationRead = page.waitForResponse(
-        (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/corpus/invitation',
-      );
+      const invitationReads: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/corpus/invitation')
+          invitationReads.push(request.method());
+      });
       const answered = page.waitForResponse(
         (r) =>
           r.request().method() === 'POST' &&
@@ -631,17 +633,6 @@ for (const width of [390, 1280]) {
       const response = await answered;
       expect(response.status()).toBe(200);
       const result = await response.json();
-      const invitation = await invitationRead;
-      expect(invitation.status()).toBe(200);
-      if ((await invitation.json()).offer) {
-        const declined = page.waitForResponse(
-          (r) =>
-            r.request().method() === 'PUT' && new URL(r.url()).pathname === '/corpus/invitation',
-        );
-        await page.getByTestId('journal-corpus-invitation-dismiss').click();
-        expect((await declined).status()).toBe(200);
-        await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
-      }
       expect(result.care).not.toBeNull();
       expect(result.provenance.paid_by).toBe('own_key');
       expect(result.provenance.notes).toMatchObject({
@@ -653,6 +644,9 @@ for (const width of [390, 1280]) {
       await expect(page.getByTestId('care-support-card')).toBeVisible();
       const receipt = page.getByTestId('resonance-pass-receipt');
       await expect(receipt.getByTestId('resonance-pass-payer')).toHaveText('Your provider key');
+      // A pass that raises the crisis card is no moment for an offer.
+      expect(invitationReads).toEqual([]);
+      await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
       await frame(page, `care-and-receipt-${width}-care`);
       await page.getByTestId('care-dismiss').click();
       await expect(page.getByTestId('care-reopen')).toBeVisible();
