@@ -21,7 +21,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, create_engine, inspect, text
 
-_BASE_REVISION = "ddd68fb82743"  # pragma: allowlist secret
+_BASE_REVISION = "4d8b2f6e1a93"  # pragma: allowlist secret
 _REVISION = "a323db973038"  # pragma: allowlist secret
 _TABLE = "useruiflags"
 _COLUMN = "screen_chooser_pending"

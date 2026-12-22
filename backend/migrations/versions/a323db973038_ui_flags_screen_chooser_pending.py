@@ -1,7 +1,7 @@
 """Owe the screen chooser, once, to accounts that predate it (#4047 follow-up).
 
 Revision ID: a323db973038
-Revises: ddd68fb82743
+Revises: 4d8b2f6e1a93
 Create Date: 2026-12-22 12:00:00.000000
 
 #4047 (#4017) put the screen chooser inside the first-run welcome, so it
@@ -27,7 +27,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a323db973038"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "ddd68fb82743"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "4d8b2f6e1a93"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
