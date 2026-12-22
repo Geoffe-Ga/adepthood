@@ -249,6 +249,23 @@ minted cursor, an Intimate canary fragment -- each item built over the vendored
 `GET /__lane/export-pages` hands the spec those pages, so it can prove the
 saved file is exactly what the vault held.
 
+Creek's staged uploads (contract 0.59, #4006) are opt-in too, because
+adepthood declares 0.59 on every single-file upload to a vault that lists it.
+Only `seed-upload-staged.browser.e2e.test.ts` lists it, through
+`POST /__lane/advertise-upload-staged`, and stands in for a classify or link
+pass with `POST /__lane/hold-content-lock`: an upload declaring 0.59 is then
+kept as a queued job and answered `202 staged` with its job id, writing
+nothing. `GET /v1/jobs/{job_id}` answers that job `queued` until
+`POST /__lane/release-content-lock` lets go -- each queued job then ends
+`failed` with the 0.59 upload code the body names, or, with none named, is
+filed exactly as a lone upload would be and ends `succeeded`. Both answers are
+checked against the vendored `creek_upload_staged_v059` schemas.
+`POST /__lane/withdraw-upload-staged` restores the default after each test and
+lets go of the lock, so no later journey is declared 0.59 or meets it. The
+server's own recovery loop follows the job, and the spec pauses the browser's
+clock so the Seed screen's 30-second receipt read happens only when it is
+moved on, after the receipt is readable.
+
 `POST /__lane/refuse-next-classification` arms exactly one shed admission: the
 next `POST /v1/classifications` is answered Creek's own `503
 temporarily_unavailable`, admits no job, and is recorded with `refused: true`.

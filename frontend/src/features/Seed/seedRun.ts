@@ -40,8 +40,11 @@
  * it again with their choice. Never retried, and counted on its own.
  *
  * `staged` is a busy vault keeping the document to file once it is free
- * (#4006). Nobody can say it landed yet, so it counts as unconfirmed; and it is
+ * (#4006). Nobody can say it landed yet and nothing went wrong, so it is
+ * counted on its own (#4073), never as landed, failed or unconfirmed; and it is
  * never sent again, because the vault already holds it and files it in order.
+ * Once the server's recovery loop writes the receipt its job earned, the
+ * `follow_staged` action settles the row at that outcome.
  */
 export type VaultSeedStatus =
   | 'ingested'
@@ -229,7 +232,8 @@ export interface SeedEntry {
 /**
  * How many of each kind of outcome a run currently holds (#3771).
  *
- * `landed + failed + remaining + skipped + stopped + awaitingAnswer === total`;
+ * `landed + failed + remaining + skipped + stopped + awaitingAnswer + staged
+ * === total`;
  * `unconfirmed` is the part of `failed` nobody could confirm either way, never
  * a bucket of its own.
  */
@@ -250,6 +254,12 @@ export interface SeedRunTally {
    * apart from failed and skipped because nothing went wrong (#3992).
    */
   awaitingAnswer: number;
+  /**
+   * Kept by a busy vault to file once it is free (#4006, #4073): not landed
+   * yet, and nothing went wrong, so it is neither landed, failed nor
+   * unconfirmed. Moves to the outcome its job came to once that is known.
+   */
+  staged: number;
   /** Of `failed`, those that may have been kept: nobody could confirm (#3239). */
   unconfirmed: number;
 }
@@ -272,7 +282,6 @@ const UNCONFIRMED_STATUSES: readonly SeedItemStatus[] = [
   'degraded',
   'unconfirmed',
   'vault_unresponsive',
-  'staged',
 ];
 
 /**
@@ -368,6 +377,9 @@ export const EMPTY_SEED_RUN: SeedRunState = {
  *  - `requeue` — queue settled documents again, only those a retry may send.
  *  - `answer` — queue again the documents waiting on an answer to a taken
  *               name (#3992), once the writer has given one.
+ *  - `follow_staged` — settle documents still `staged` at the outcome their
+ *               vault job came to, as its receipt says (#4073); a document
+ *               no longer staged is left as it is.
  *  - `clear`  — empty the run (the person starting over).
  */
 export type SeedRunAction =
@@ -380,6 +392,7 @@ export type SeedRunAction =
   | { type: 'settle_many'; outcomes: readonly SeedOutcome[] }
   | { type: 'defer'; ids: readonly string[] }
   | { type: 'cancel'; ids?: readonly string[] }
+  | { type: 'follow_staged'; outcomes: readonly SeedOutcome[] }
   | { type: 'clear' };
 
 /** One document's settled outcome, as a bundle's answer names it (#3993). */
@@ -615,6 +628,29 @@ function applySettleMany(state: SeedRunState, outcomes: readonly SeedOutcome[]):
   return commit(state, draft);
 }
 
+/** The status a busy vault keeps a document at until its job settles (#4006). */
+const STAGED: SeedItemStatus = 'staged';
+
+/** Whether a busy vault kept a document to file once it is free (#4006, #4073). */
+export function isStagedSeedStatus(status: SeedItemStatus): boolean {
+  return status === STAGED;
+}
+
+/**
+ * `follow_staged`: each named document still staged settles at the outcome its
+ * job came to (#4073); one that has moved on since, or is not held, stays.
+ */
+function applyFollowStaged(state: SeedRunState, outcomes: readonly SeedOutcome[]): SeedRunState {
+  const draft = draftOf(state);
+  for (const { id, status } of outcomes) {
+    const item = draft.items[id];
+    if (item && isStagedSeedStatus(item.status) && !isStagedSeedStatus(status)) {
+      setStatus(draft, item, status);
+    }
+  }
+  return commit(state, draft);
+}
+
 /** `defer`: documents still in flight or held go back in line; settled ones stay (#3993). */
 function applyDefer(state: SeedRunState, ids: readonly string[]): SeedRunState {
   const draft = draftOf(state);
@@ -666,6 +702,7 @@ const HANDLERS: SeedRunHandlers = {
   settle_many: (state, action) => applySettleMany(state, action.outcomes),
   defer: (state, action) => applyDefer(state, action.ids),
   cancel: (state, action) => applyCancel(state, action.ids ?? state.order),
+  follow_staged: (state, action) => applyFollowStaged(state, action.outcomes),
   clear: () => EMPTY_SEED_RUN,
 };
 
@@ -699,18 +736,21 @@ export function selectNextQueued(state: SeedRunState): SeedItem | null {
 }
 
 /** The bucket one status is counted in; `unconfirmed` is counted again apart. */
-type TallyBucket = 'landed' | 'failed' | 'remaining' | 'skipped' | 'stopped' | 'awaitingAnswer';
+type TallyBucket =
+  'landed' | 'failed' | 'remaining' | 'skipped' | 'stopped' | 'awaitingAnswer' | 'staged';
 
 /**
- * Which of the five counts a status belongs to. A cancelled document is
+ * Which of the counts a status belongs to. A cancelled document is
  * `stopped` rather than failed or skipped: nobody refused it, and it was not
- * its type -- the person stopped the run before its turn.
+ * its type -- the person stopped the run before its turn. A staged one is
+ * `staged`: the vault holds it and files it once free (#4073).
  */
 function bucketOf(status: SeedItemStatus): TallyBucket {
   if (LANDED_STATUSES.includes(status)) return 'landed';
   if (SKIPPED_STATUSES.includes(status)) return 'skipped';
   if (status === 'cancelled') return 'stopped';
   if (isAwaitingAnswerSeedStatus(status)) return 'awaitingAnswer';
+  if (isStagedSeedStatus(status)) return 'staged';
   return isSettled(status) ? 'failed' : 'remaining';
 }
 
@@ -724,12 +764,13 @@ function emptyTally(): SeedRunTally {
     skipped: 0,
     stopped: 0,
     awaitingAnswer: 0,
+    staged: 0,
     unconfirmed: 0,
   };
 }
 
 /**
- * Count a run's (or a batch's) {@link SeedStatusCounts} into the five counts:
+ * Count a run's (or a batch's) {@link SeedStatusCounts} into its counts:
  * one step per status present, however many documents there are (#3882).
  */
 export function tallyOfCounts(counts: SeedStatusCounts): SeedRunTally {

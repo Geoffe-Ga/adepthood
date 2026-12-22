@@ -80,7 +80,7 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    - `inference_source` (0.19) on reflection, letter and classification
 #      answers. Consumed on reflections and letters (#3483): it is the vault's
 #      receipt for the route that answered, and `request_key:<vendor>` is the
-#      only evidence that a relayed writer key paid (:func:`spent_request_key`).
+#      only evidence that a relayed writer key paid (`domain.vault_inference_route`).
 #      `inference_pool` (0.19) on the handshake is parsed and ignored;
 #      `tests/test_creek_contract_0_21.py` pins both.
 #    - `keyless_inference` (0.20) on the handshake. Consumed (#3501, owner
@@ -691,35 +691,6 @@ class VaultKeyProvider(enum.StrEnum):
 
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
-
-
-#: Creek's published ``inference_source`` vocabulary (contract 0.19,
-#: Creek-Vault ADR-0016): the shared pool, an attested pool vendor, a writer's
-#: request key, or the vault's own local model. Matched whole, so a trailing newline is no value.
-INFERENCE_SOURCE_PATTERN: Final = re.compile(
-    r"(?:local|pool:creek|pool:attested:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-    r"|request_key:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
-)
-
-#: The prefix of the one receipt that says a writer's relayed key paid.
-REQUEST_KEY_SOURCE_PREFIX: Final = "request_key:"
-
-
-def spent_request_key(inference_source: str | None) -> VaultKeyProvider | None:
-    """Return the vendor whose writer key the vault reports spending, else ``None`` (#3483).
-
-    ``request_key:<vendor>`` is the vault's own receipt that the request-scoped
-    key it was handed paid for this answer. Every other route -- the shared
-    pool, an attested pool, a local model, no receipt at all, or a vendor this
-    app never relays -- spent no writer key, so it answers ``None``. A key's
-    prefix and a handshake's advertisement are *not* this evidence: both are
-    known before the dial, and neither says the key was used.
-    """
-    if inference_source is None or not inference_source.startswith(REQUEST_KEY_SOURCE_PREFIX):
-        return None
-    vendor = inference_source.removeprefix(REQUEST_KEY_SOURCE_PREFIX)
-    known = {provider.value: provider for provider in VaultKeyProvider}
-    return known.get(vendor)
 
 
 #: What every rendering of a :class:`VaultProviderKey` shows in place of the key.
@@ -1447,6 +1418,9 @@ class VaultClassificationPass:
             ``False`` is not a failure -- the pass is resumable, so it means the
             honest next step is to call again.
         method: The classifier that ran: always the model (#3817).
+        inference_source: The route the vault named, or ``None``.
+        split_route: Whether any fragment used another route; ``None`` is "not
+            said" (:mod:`domain.vault_inference_route` explains both).
     """
 
     total: int
@@ -1459,6 +1433,8 @@ class VaultClassificationPass:
     tags_extracted: int
     complete: bool
     method: VaultClassificationMethod = VaultClassificationMethod.LLM
+    inference_source: str | None = None
+    split_route: bool | None = None
 
 
 @dataclass(frozen=True)

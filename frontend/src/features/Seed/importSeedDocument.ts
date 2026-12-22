@@ -112,7 +112,7 @@ const HTTP_NO_RESPONSE = 0;
  * `ingested`; the others keep the wire word so the copy layer can say the
  * specific, actionable thing each one calls for.
  */
-const VAULT_SEED_STATUS: Record<VaultUploadStatusT, VaultSeedStatus> = {
+export const VAULT_SEED_STATUS: Readonly<Record<VaultUploadStatusT, VaultSeedStatus>> = {
   accepted: 'ingested',
   vault_unavailable: 'vault_unavailable',
   capability_unsupported: 'capability_unsupported',
