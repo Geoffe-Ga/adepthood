@@ -61,6 +61,14 @@ describe('semantic tokens (Candle & Ink)', () => {
       expect(contrast(onPrimary, accent.primary)).toBeGreaterThanOrEqual(AA_NORMAL);
     });
 
+    it('ink clears WCAG AA on every tint of the Blissy Meditation table', () => {
+      const { header, onHeader, ...tints } = colors.blissyTable;
+      expect(contrast(onHeader, header)).toBeGreaterThanOrEqual(AA_NORMAL);
+      for (const tint of Object.values(tints)) {
+        expect(contrast(ink.primary, tint)).toBeGreaterThanOrEqual(AA_NORMAL);
+      }
+    });
+
     it('keeps an original terracotta accent (not the graphical-only tier swatch)', () => {
       // The accent is derived from — but distinct from — the 3:1 graphical
       // tier.clear swatch, darkened so it clears AA as text.

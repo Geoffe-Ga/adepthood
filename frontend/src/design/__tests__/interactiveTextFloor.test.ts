@@ -88,6 +88,10 @@ function collectCaptionUsageIds(): string[] {
 const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'components/care/CareResourceCard.tsx::resourceWhat',
   'components/drawer/DrawerSearch.tsx::resultCount',
+  // Audited: the headings a table's cells carry on a phone. A table is read,
+  // never pressed.
+  'features/Course/ChapterTable.tsx::eyebrow',
+  'features/Course/ChapterTable.tsx::label',
   // Audited (#2964): a chapter card's subtitle and the intro card's label sit
   // inside a pressable card whose whole surface is the tap target (its title is
   // at INTERACTIVE_TEXT_MIN); neither is itself pressable.
