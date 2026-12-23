@@ -1770,7 +1770,7 @@
         "type": "object"
       },
       "ContentBodyResponse": {
-        "description": "Raw Markdown body + metadata for native in-app rendering.\n\nIssue #393 replaced the legacy CMS proxy fields: ``body_html`` and\nthe \"Open original\" ``url`` are gone; ``body_markdown`` is vendored\nMarkdown served verbatim from local content (no server-side\nrendering), and ``content_type`` lets the reader pick a layout.  The\nfrontend Markdown renderer lands in the follow-up issue (#394).\n``title`` comes from the manifest; the client should prefer it over\n``ContentItemResponse.title``, which is what the backend seeded.",
+        "description": "Raw Markdown body + metadata for native in-app rendering.\n\nIssue #393 replaced the legacy CMS proxy fields: ``body_html`` and\nthe \"Open original\" ``url`` are gone; ``body_markdown`` is vendored\nMarkdown served verbatim from local content (no server-side\nrendering), and ``content_type`` lets the reader pick a layout.  The\nfrontend Markdown renderer lands in the follow-up issue (#394).\n``title`` comes from the manifest; the client should prefer it over\n``ContentItemResponse.title``, which is what the backend seeded.\n``images`` lists the course pictures the Markdown shows; one the server\ncannot read is left out, and the reader skips it.",
         "properties": {
           "body_markdown": {
             "title": "Body Markdown",
@@ -1780,6 +1780,13 @@
             "title": "Content Type",
             "type": "string"
           },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/ContentImageResponse"
+            },
+            "title": "Images",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -1788,7 +1795,8 @@
         "required": [
           "title",
           "content_type",
-          "body_markdown"
+          "body_markdown",
+          "images"
         ],
         "title": "ContentBodyResponse",
         "type": "object"
@@ -1816,6 +1824,35 @@
           "completed_at"
         ],
         "title": "ContentCompletionResponse",
+        "type": "object"
+      },
+      "ContentImageResponse": {
+        "description": "One of the course's own pictures, as a page's Markdown references it.\n\n``src`` is the address exactly as ``body_markdown`` writes it, so the reader\ncan match the two; ``id`` is what the page's ``/images/{image_id}`` route\ntakes. The size lets the reader hold the space before the picture arrives,\nso text does not move under someone already reading.",
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "src",
+          "width",
+          "height"
+        ],
+        "title": "ContentImageResponse",
         "type": "object"
       },
       "ContentItemResponse": {
@@ -20279,6 +20316,130 @@
         ]
       }
     },
+    "/course/content/{content_id}/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a chapter shows, behind the chapter's own gate.\n\nA picture opens exactly when :func:`get_content_body` would serve the page\naround it; locked, unreleased and unknown are all ``content_not_found``.",
+        "operationId": "get_content_image_course_content__content_id__images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Content Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Content Image",
+        "tags": [
+          "course"
+        ]
+      }
+    },
     "/course/content/{content_id}/mark-read": {
       "post": {
         "description": "Mark a content item as read. Idempotent — repeated calls return existing record.\n\nThe pre-check is the fast path for the common retry / refresh case.\nTwo concurrent calls can both pass it; the\n``uq_contentcompletion_user_content`` constraint then catches the\nloser via ``IntegrityError`` and the existing row is returned —\ncloses the BUG-COURSE-002 TOCTOU.",
@@ -21017,6 +21178,130 @@
         ]
       }
     },
+    "/course/site-resources/{slug}/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a site resource shows; like its text, never stage-gated.",
+        "operationId": "get_site_resource_image_course_site_resources__slug__images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Site Resource Image",
+        "tags": [
+          "course"
+        ]
+      }
+    },
     "/course/site-resources/{slug}/mark-read": {
       "post": {
         "description": "Mark a Start Here resource as read. Idempotent — a repeat returns the existing mark.\n\nThe manifest is the gate on which slugs exist: an unknown slug is a\nplain ``content_not_found`` and writes nothing.  Mirrors\n:func:`mark_content_read`: the pre-check is the fast path, and two\nconcurrent calls that both pass it are collapsed onto one row by the\n``uq_resourcecompletion_user_slug`` constraint inside a savepoint.\nStart Here is ungated, so there is no stage or drip check.",
@@ -21530,6 +21815,130 @@
           }
         },
         "summary": "Get Stage Intro Body",
+        "tags": [
+          "course"
+        ]
+      }
+    },
+    "/course/stages/{stage_number}/intro/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a stage introduction shows, once its stage is unlocked.",
+        "operationId": "get_stage_intro_image_course_stages__stage_number__intro_images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_number",
+            "required": true,
+            "schema": {
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Stage Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Stage Intro Image",
         "tags": [
           "course"
         ]

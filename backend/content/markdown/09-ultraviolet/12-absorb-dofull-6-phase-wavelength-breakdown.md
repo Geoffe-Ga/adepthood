@@ -34,7 +34,7 @@ The medicine is to notice the reaching as one more object and come back. Yes, ga
 
 ### 2. PEAKING
 
-**Rx: Jhana | OD: Bliss Addiction**
+**Rx: Jhana | OD: Transmission Fixation**
 
 Peaking at Ultraviolet is absorption. The gathered mind locks in. Pīti floods the body, sukha settles underneath it, and the breath, the body, and awareness stop having clear edges.
 
@@ -42,15 +42,15 @@ Peaking at Ultraviolet is absorption. The gathered mind locks in. Pīti floods t
 
 Jhana is liberating. It proves the mind is trainable, and it gives insight somewhere to stand.
 
-But when you start sitting *for* the state instead of *in* it, Peaking tips into **Bliss Addiction**.
+But when you start sitting *for* the state instead of *in* it, Peaking tips into **Transmission Fixation**.
 
-**Bliss Addiction** is the ego's new favorite drug. "I touched the second jhana for twenty minutes." "Last retreat I was in it for hours." You start arranging your life around getting back there. Dry sits feel like failures. The practice has stopped being devotion and become a dealer.
+**Transmission Fixation** is gripping the transmission itself, the state or its source, instead of what it lets you see. It's the ego's new favorite drug. "I touched the second jhana for twenty minutes." "Last retreat I was in it for hours." You start arranging your life around getting back there. Dry sits feel like failures. The practice has stopped being devotion and become a dealer.
 
 You see this in the retreat junkie who can't do dishes, the person who talks about their states the way other people talk about their vacations.
 
 The antidote is the instruction from the practice itself: don't grasp. The state comes when you stop chasing it, and leaves the moment you clutch. Treat jhana as weather you're grateful for, not a possession you're owed.
 
-Jhana is medicine. Bliss Addiction is poison. Stay unhooked.
+Jhana is medicine. Transmission Fixation is poison. Stay unhooked.
 
 ### 3. WITHDRAWAL
 

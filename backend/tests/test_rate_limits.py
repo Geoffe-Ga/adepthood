@@ -839,8 +839,11 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     # One whole-ladder vault pass per drained bulk upload, keyed per account (#3773).
     "routers.corpus.complete_corpus_import": ("5 per 1 minute",),
     "routers.course.get_content_body": ("30 per 1 minute",),
+    "routers.course.get_content_image": ("120 per 1 minute",),
     "routers.course.get_site_resource_body": ("30 per 1 minute",),
+    "routers.course.get_site_resource_image": ("120 per 1 minute",),
     "routers.course.get_stage_intro_body": ("30 per 1 minute",),
+    "routers.course.get_stage_intro_image": ("120 per 1 minute",),
     "routers.feedback.submit_feedback": ("10 per 1 hour", "20 per 1 hour"),
     "routers.journal.detect_entry_suggestions": ("10 per 1 minute",),
     "routers.journal.expand_marginalia_essay": ("10 per 1 minute",),

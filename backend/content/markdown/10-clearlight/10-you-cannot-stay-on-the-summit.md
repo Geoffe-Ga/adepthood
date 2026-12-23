@@ -2,7 +2,7 @@
 id: clearlight-10
 stage: 10
 chapter: 10
-order: 10
+order: 13
 slug: you-cannot-stay-on-the-summit
 title: "You Cannot Stay on the Summit"
 content_type: chapter

@@ -12,6 +12,12 @@ media: []
 
 ## The Grounding Protocol: 5-4-3-2-1
 
+![Grounding to Embrace the Cycle: when, and why, to use the 5-4-3-2-1 Technique. A tan wave has a fork just past its Peak. One way is a pink box, Opportunity to Ground: “I’d love to prolong the Peak, but I think I’ll fearlessly welcome Contraction, instead.” The other way is a lightning bolt, the Overconsumption Offramp (“Maybe just one more”), which leads to an explosion of shame, anxiety or paranoia, a nosedive, the Pit of Despair, and a small arrow back up marked Re-Emergence.](assets/beige-practice-grounding.png)
+
+This is what the Practice is *for*. The tan wave is the ordinary cycle: up, over, down, and back. Just past the top there’s a fork. One way is the Overconsumption Offramp (“Maybe just one more”), and it runs through an explosion, a nosedive, and the Pit of Despair before it spits you out ready to do it all again.
+
+The other way is the pink box, the Opportunity to Ground. You feel the Peak ending, and you let it end. The 5-4-3-2-1 Technique is how you take that road.
+
 And when you do feel yourself slipping into that Overdose energy—when your crown chakra swells and you start chasing too many dreams at once—that’s where the first Practice of the path comes in.
 
 Each Practice is the thing you lean on for the three weeks of its Stage, and each one builds your meditation muscles a little further than the last—starting from next to nothing if that’s where you are.

@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Clear Light: Be (Both/Neither)
 
+![Be (Both/Neither): surfing the wavelength through all phases and all stages. A grey wave drawn across six columns, one for each phase. The top half of each column lists that phase’s medicines for the first eight stages, Beige to Teal, and the bottom half lists its overdoses. For example, Rising runs from Commitment and Inspiration to Rebellion and Epiphany, and its overdoses run from Overcommitment and Grandiosity to Mischief and Delusion.](assets/clear-light-mode-be.png)
+
+Almost every word you've worked with so far is on this page. Each column is a phase. The top list is its medicine and the bottom list is its overdose, and both run in course order from Beige down to Teal. Read across any row and you've got one stage's whole wave.
+
+You don't need to study it. Let your eye land where it lands, and see if you can say, "Oh, I'm *there*." That's this Mode: the whole wave in view while you're standing somewhere on it.
+
 Clear Light introduces the sixth and final Mode: **Be (Both/Neither)**.
 
 This is not Inhabit (building), Express (externalizing), Collaborate (co-creating), Integrate (synthesizing), or Absorb (receiving). This is simply *being*. Not as passivity. Not as withdrawal. But as the ground from which all the other modes arise.

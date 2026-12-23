@@ -312,7 +312,7 @@ describe('ChapterReader', () => {
     expect(queryByText(/line one line two/)).toBeNull();
   });
 
-  it('renders images from absolute URLs and drops repo-relative image references', async () => {
+  it('renders images from absolute URLs and drops a picture the page does not carry', async () => {
     mockContentBody.mockResolvedValueOnce({
       title: 'Image Test',
       content_type: 'chapter',

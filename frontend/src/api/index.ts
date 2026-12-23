@@ -906,7 +906,7 @@ async function consentedKeyHeaders(useKey: boolean, token?: string): Promise<Key
 }
 
 /** How a successful response body is read. */
-type ResponseType = 'json' | 'text';
+type ResponseType = 'json' | 'text' | 'dataUrl';
 
 interface RequestOptions<TResponse = unknown> {
   method?: string;
@@ -931,7 +931,9 @@ interface RequestOptions<TResponse = unknown> {
   /**
    * How to read a successful body. Defaults to ``'json'``. ``'text'`` is for
    * routes that do not serve JSON at all — the Markdown journal export — where
-   * ``res.json()`` would throw on a perfectly good response.
+   * ``res.json()`` would throw on a perfectly good response. ``'dataUrl'`` is
+   * for a picture behind the session: an image element cannot send the bearer
+   * token, so the bytes come through here and are handed on as an address.
    */
   responseType?: ResponseType;
 }
@@ -1274,6 +1276,16 @@ function validateWithSchema<T>(
   throw new ApiValidationError(path, status, parsed.error.issues);
 }
 
+/** The bytes as a ``data:`` address, which the web build's ``img-src`` allows. */
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new ApiError(0, 'network_error'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function parseResponse<T>(
   res: Response,
   path = '',
@@ -1282,6 +1294,7 @@ async function parseResponse<T>(
 ): Promise<T> {
   if (res.status === 204) return undefined as T;
   if (responseType === 'text') return (await res.text()) as T;
+  if (responseType === 'dataUrl') return (await readAsDataUrl(await res.blob())) as T;
   const data: unknown = await res.json();
   if (schema) return validateWithSchema(path, res.status, schema, data);
   return data as T;
@@ -3956,11 +3969,23 @@ export interface ResourceCompletion {
   completed_at: string;
 }
 
+/** One of the course's own pictures, as a page's Markdown references it. */
+export interface ContentImage {
+  /** Names the bytes; what the page's image route takes. */
+  id: string;
+  /** The address exactly as ``body_markdown`` writes it. */
+  src: string;
+  width: number;
+  height: number;
+}
+
 /** Raw Markdown body + metadata returned by the in-app content endpoints. */
 export interface ContentBody {
   title: string;
   content_type: string;
   body_markdown: string;
+  /** Absent from a server that predates course pictures. */
+  images?: ContentImage[];
 }
 
 /** One entry in the always-available "Site Resources" list. */
@@ -4041,6 +4066,13 @@ export const course = {
   contentBody(contentId: number, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/content/${contentId}/body`, { token });
   },
+  /** A picture the chapter shows, as a ``data:`` address; so for the two below. */
+  contentImage(contentId: number, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/content/${contentId}/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
+  },
   siteResources(token?: string): Promise<SiteResource[]> {
     return request<SiteResource[]>('/course/site-resources', {
       token,
@@ -4063,6 +4095,12 @@ export const course = {
   siteResourceBody(slug: string, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/site-resources/${slug}/body`, { token });
   },
+  siteResourceImage(slug: string, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/site-resources/${slug}/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
+  },
   stageIntro(stageNumber: number, token?: string): Promise<StageIntro> {
     return request<StageIntro>(`/course/stages/${stageNumber}/intro`, {
       token,
@@ -4071,6 +4109,12 @@ export const course = {
   },
   stageIntroBody(stageNumber: number, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/stages/${stageNumber}/intro/body`, { token });
+  },
+  stageIntroImage(stageNumber: number, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/stages/${stageNumber}/intro/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
   },
 };
 
