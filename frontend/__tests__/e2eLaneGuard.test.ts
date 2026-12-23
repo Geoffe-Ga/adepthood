@@ -207,6 +207,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'seed-json-export.browser.e2e.test.ts',
   'seed-large-export.browser.e2e.test.ts',
   'seed-leave-mid-run.browser.e2e.test.ts',
+  'seed-long-name-row.browser.e2e.test.ts',
   'seed-same-name-different-file.browser.e2e.test.ts',
   'seed-settle-after-drain.browser.e2e.test.ts',
   'seed-skip-subscriber-data.browser.e2e.test.ts',
