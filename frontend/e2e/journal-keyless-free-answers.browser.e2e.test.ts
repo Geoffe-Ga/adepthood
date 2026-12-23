@@ -131,7 +131,7 @@ for (const viewport of [
     await expect(page.getByTestId('resonance-explainer')).toHaveCount(0);
     expectOneFreeAsk(privacyAsks);
 
-    // An ordinary page: the same one ask, then today's key-required note.
+    // An ordinary page: the same one ask, then the one ask for a key (#4001).
     const ordinary = await createPage(page, token, ORDINARY_PAGE);
     const keyAsks = recordAsks(page, ordinary);
     await page.route(
@@ -145,8 +145,8 @@ for (const viewport of [
     );
     await openPage(page, ordinary);
     await page.getByRole('button', { name: 'Get resonance' }).click();
-    await expect(page.getByTestId('resonance-explainer')).toContainText(
-      'This needs your own API key',
+    await expect(page.getByTestId('resonance-key-ask')).toHaveText(
+      'A reflection needs AI. Add your own AI key to get one.',
     );
     await expect(page.getByTestId('resonance-explainer-open-settings')).toBeVisible();
     await expect(page.getByTestId('journal-resonance-error')).toHaveCount(0);

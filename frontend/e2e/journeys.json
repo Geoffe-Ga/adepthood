@@ -1085,6 +1085,18 @@
     "coveredBy": "frontend/e2e/journal-keyless-free-answers.browser.e2e.test.ts"
   },
   {
+    "id": "journal.vaultless-keyless-writer-asked-for-an-ai-key",
+    "description": "A writer with no vault (GET /user/usage reads resonance_route app_provider) and no saved key presses Get Resonance on a finished page (#4001). Once the server's free answers have nothing to say, the press ends at one ask, 'A reflection needs AI. Add your own AI key to get one.', with one action, 'Add your AI key' (a button labelled 'Add your AI key in Settings'), which opens API-key settings, beside a one-tap 'Not now'. The owner chose key only (2026-12-22, option (c)): no token-pack action, link or copy, no Gumroad URL, and no no-AI stand-in in place of a reflection, since credits do not yet pay for a writer with no vault. The disclosure of what a pass sends, its price line and the 'don't show this again' box are not shown, because no pass can run. A writer with a key, or with a vault, sees the disclosure exactly as before. The copy is a DRAFT pending owner review in resonanceKeyAskCopy.ts. Covered in a real browser by resonance-key-ask: the route is the server's own app_provider read for an account that is not the lane's vault owner (only the lane's keyless-demo capability is held false), the press makes exactly one free-answers ask and no pass, 'Not now' declines in one tap, 'Add your AI key' opens the API-key entry and returns to the page, no Gumroad request is made, and the server keeps no notes and an unmoved wallet. The unit-level shapes stay pinned by ResonanceKeyAsk.test.tsx and JournalEntryScreenResonanceExplainer.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["botmasonUsage", "resonance"],
+      "routes": ["GET /user/usage", "POST /journal/{entry_id}/resonance"],
+      "tables": ["user", "journalentry"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/resonance-key-ask.browser.e2e.test.ts"
+  },
+  {
     "id": "journal.told-what-resonance-costs-before-it-charges",
     "description": "A writer opens a finished page and presses Get Resonance for the first time. The press opens a disclosure before any request leaves the browser: what a pass does, that the entry's text, up to three other pieces of the writer's own writing, short excerpts of earlier letters, and the names and units of their habits and practices are sent to an AI model, and who pays. With no key, the rendered copy uses the deployment-served monthly cap and never promises that the allowance is free. The writer backs out, saves their own key through Settings, reopens the same page, and now sees that the key pays and neither BotMason bucket will move. Continue sends exactly one real request through the screen and production API to the lane's provider; its deterministic credit refusal proves the BYOK header arrived, while GET /user/usage proves both BotMason buckets stayed unchanged. The dismissal is then taken and the next press goes straight through without silently switching payer. Counted requests and server state keep the journey non-vacuous: a dialog-only assertion could pass while charging too early or charging both payers. This has to be the browser lane because the claim spans rendered presses and device key storage. Per-account namespacing of the dismissal flag remains pinned in the Jest specs beside the screen.",
     "crosses": {
@@ -4330,5 +4342,17 @@
     },
     "status": "uncovered",
     "issue": 3722
+  },
+  {
+    "id": "settings.rejected-key-notice",
+    "description": "A writer's AI provider refuses the key their Corpus last spent on a sort or a voice pass (Creek contract 0.26 request_key_rejected; voice spends the same key since ADR 0009's amendment, #3816). Settings then shows the API key row as turned down, and the API key screen shows one calm notice: it names sorting and learning your voice, says the writing is safe, and asks for a working key. The newest settled pass on either keyed rung decides, a busy pass is skipped, and a later landed pass clears the notice. Uncovered because no lane drives a provider refusal over the wire. It is pinned meanwhile at the route by backend/tests/test_vault_connection_key_rejected.py and client-side by ApiKeySettingsScreenKeyRejected.test.tsx and SettingsHubScreen.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/ApiKeySettingsScreen.tsx",
+      "client": ["vault"],
+      "routes": ["GET /vault/connection"],
+      "tables": ["vaultpipelinerun"]
+    },
+    "status": "uncovered",
+    "issue": 4132
   }
 ]

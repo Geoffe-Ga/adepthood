@@ -115,9 +115,7 @@ export function keyNeededCost(noun: string = READING): string {
   return `${KEY_NEEDED_LEAD} Add one in Settings to ask for this ${noun}.`;
 }
 
-/** The action that replaces the charged arm while only a key can pay. */
-export const KEY_NEEDED_SETTINGS = 'Open Settings';
-export const KEY_NEEDED_SETTINGS_A11Y = 'Open Settings to add your own API key';
+// The reading's keyless ask and its action live in ``resonanceKeyAskCopy.ts`` (#4001).
 
 /** Whether the known payer snapshot can fund a pass; unknown reads stay retryable. */
 export function resonanceExplainerCanContinue(

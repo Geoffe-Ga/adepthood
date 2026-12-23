@@ -921,7 +921,8 @@ describe('JournalEntryScreen — Continue is bound to the route it disclosed (#3
     const view = await openEntryAndAsk();
 
     expect(await view.findByTestId('resonance-explainer-payer-changed')).toBeTruthy();
-    expect(view.getByTestId('resonance-explainer-cost')).toHaveTextContent(/own API key/u);
+    // The vault went away, so the changed route now needs a key: the one ask (#4001).
+    expect(view.getByTestId('resonance-key-ask')).toHaveTextContent(/Add your own AI key/u);
     expect(mockGenerate).toHaveBeenCalledTimes(1);
     expect(mockGenerate).toHaveBeenCalledWith(7, undefined, null, 'vault_bound');
   });
@@ -1269,13 +1270,13 @@ describe('JournalEntryScreen — a guardrail refusal is honest and costs nothing
 
 /**
  * With no key, a production build prices only what credits can pay for
- * (#3262): a reading the writer's own vault answers. A letter, and a reading
- * with no vault, lead with "This needs your own API key" and send the writer to
- * Settings instead of to a request the server can only refuse.
+ * (#3262): a reading the writer's own vault answers. A letter leads with "This
+ * needs your own API key"; a reading with no vault meets one ask for an AI key
+ * (#4001, owner decision 2026-12-22: key only, no token pack). Both send the
+ * writer to Settings instead of to a request the server can only refuse.
  */
 describe('JournalEntryScreen — with no key, only a vault-answered reading has a price', () => {
-  const KEY_NEEDED_READING =
-    'This needs your own API key. Add one in Settings to ask for this reading.';
+  const KEY_ASK = 'A reflection needs AI. Add your own AI key to get one.';
 
   beforeEach(() => {
     mockKeylessReachesServer = false;
@@ -1284,12 +1285,17 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
     mockFreeExits.mockRejectedValue(apiError(402, 'llm_key_required'));
   });
 
-  it('leads a vaultless reading with the key, names no price, and asks only for the free exits', async () => {
+  it('asks a vaultless writer for an AI key, names no price, and asks only for the free exits', async () => {
     const view = await openEntryAndAsk();
 
-    const cost = await view.findByTestId('resonance-explainer-cost');
-    await waitFor(() => expect(cost).toHaveTextContent(KEY_NEEDED_READING));
-    expect(cost).not.toHaveTextContent(/BotMason/u);
+    const ask = await view.findByTestId('resonance-key-ask');
+    expect(ask).toHaveTextContent(KEY_ASK);
+    const card = view.getByTestId('resonance-explainer-card');
+    expect(card).not.toHaveTextContent(/BotMason|token|pack|gumroad|buy|credit/iu);
+    expect(view.getByTestId('resonance-explainer-open-settings')).toHaveTextContent(
+      'Add your AI key',
+    );
+    expect(view.queryByTestId('resonance-explainer-cost')).toBeNull();
     expect(view.queryByTestId('resonance-explainer-continue')).toBeNull();
     expect(view.queryByTestId('resonance-explainer-dont-show')).toBeNull();
     expect(mockUsage).toHaveBeenCalledTimes(1);
@@ -1315,9 +1321,7 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
     mockLoadDismissed.mockResolvedValue(true);
     const view = await openEntryAndAsk();
 
-    expect(await view.findByTestId('resonance-explainer-cost')).toHaveTextContent(
-      KEY_NEEDED_READING,
-    );
+    expect(await view.findByTestId('resonance-key-ask')).toHaveTextContent(KEY_ASK);
     expect(mockGenerate).not.toHaveBeenCalled();
   });
 
@@ -1337,6 +1341,11 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
       ),
     );
     expect(view.getByTestId('resonance-explainer-continue')).toBeTruthy();
+    // A writer with a vault sees today's disclosure, not the key ask (#4001).
+    expect(view.getByTestId('resonance-explainer-what')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-dont-show')).toBeTruthy();
+    expect(view.queryByTestId('resonance-key-ask')).toBeNull();
+    expect(view.queryByTestId('resonance-explainer-open-settings')).toBeNull();
   });
 
   it('keeps the key-pays line unchanged once a key is saved', async () => {
@@ -1347,6 +1356,12 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
       'Your own API key pays for this reading. Nothing is drawn from your BotMason messages.',
     );
     expect(mockVaultConnection).not.toHaveBeenCalled();
+    // A writer with a key sees today's disclosure, not the key ask (#4001).
+    expect(view.getByTestId('resonance-explainer-what')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-continue')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-dont-show')).toBeTruthy();
+    expect(view.queryByTestId('resonance-key-ask')).toBeNull();
+    expect(view.queryByTestId('resonance-explainer-open-settings')).toBeNull();
   });
 
   it('leads a letter with the key, even with a vault, and sends the writer to Settings', async () => {
