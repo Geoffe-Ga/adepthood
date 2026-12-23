@@ -28,7 +28,10 @@ evidence and which must never rerun themselves.
 pre-push hook and backend CI -- and in no targeted TDD run unless it is named.
 Each row costs two subprocess runs. The mutated one runs the claim's tests
 newest citation first and stops at the first failure (``-x``); the control
-reruns only what failed.
+reruns only what failed. One after another the rows take five minutes, and
+``--dist loadfile`` gives them all to one worker, so a whole-suite run ended up
+waiting for this file alone. They share nothing -- each is its own interpreter
+with its own receipt -- so a few run at once and every test asserts on its own.
 """
 
 from __future__ import annotations
@@ -38,7 +41,8 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -63,6 +67,9 @@ _THIS_FILE: Final = "tests/security/test_privacy_guard_mutations.py::"
 
 #: Generous: the slowest claim suite takes a few minutes on a loaded runner.
 _RUN_TIMEOUT_SECONDS: Final = 900
+
+#: Rows run at once. Each is one busy interpreter, beside the suite's own workers.
+_CONCURRENT_ROWS: Final = 4
 
 #: Environment a nested pytest must not inherit: xdist worker identity, the
 #: parent's coverage plumbing and addopts, and the Postgres lane switches.
@@ -146,17 +153,44 @@ def run_claim_suite(
     )
 
 
-@pytest.mark.parametrize(("guard", "claim"), ROWS, ids=[_row_id(row) for row in ROWS])
-def test_removing_a_guard_fails_its_claim_suite(
-    guard: GuardMutation, claim: str, tmp_path: Path
-) -> None:
+def run_row(guard: GuardMutation, claim: str, directory: Path) -> tuple[SuiteRun, SuiteRun | None]:
+    """The mutated run, then the control rerun of whatever it failed, if anything."""
     # Newest citations first: they are the most targeted, and with ``-x`` the
     # order changes only how soon the run stops, never whether it fails.
     node_ids = sqlite_lane_tests(claim)[::-1]
-
     mutated = run_claim_suite(
-        node_ids, tmp_path / "mutated.json", guard=guard.name, stop_at_first=True
+        node_ids, directory / "mutated.json", guard=guard.name, stop_at_first=True
     )
+    if not mutated.failed:
+        return mutated, None
+    control = run_claim_suite(
+        list(mutated.failed), directory / "control.json", guard=None, stop_at_first=False
+    )
+    return mutated, control
+
+
+@pytest.fixture(scope="module")
+def row_runs(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Mapping[str, Future[tuple[SuiteRun, SuiteRun | None]]]]:
+    """Start every row this session selected, a few at a time, keyed by row id."""
+    selected = {item.name for item in request.session.items if item.path == request.path}
+    with ThreadPoolExecutor(max_workers=_CONCURRENT_ROWS) as pool:
+        yield {
+            _row_id(row): pool.submit(run_row, *row, tmp_path_factory.mktemp("row"))
+            for row in ROWS
+            if f"test_removing_a_guard_fails_its_claim_suite[{_row_id(row)}]" in selected
+        }
+        pool.shutdown(cancel_futures=True)
+
+
+@pytest.mark.parametrize(("guard", "claim"), ROWS, ids=[_row_id(row) for row in ROWS])
+def test_removing_a_guard_fails_its_claim_suite(
+    guard: GuardMutation,
+    claim: str,
+    row_runs: Mapping[str, Future[tuple[SuiteRun, SuiteRun | None]]],
+) -> None:
+    mutated, control = row_runs[_row_id((guard, claim))].result()
 
     assert mutated.guard == guard.name, mutated.output
     assert mutated.exit_code == pytest.ExitCode.TESTS_FAILED, (
@@ -164,11 +198,7 @@ def test_removing_a_guard_fails_its_claim_suite(
         f"by a permissive no-op (exit {mutated.exit_code}):\n{mutated.output}"
     )
     assert mutated.failed, mutated.output
-
-    control = run_claim_suite(
-        list(mutated.failed), tmp_path / "control.json", guard=None, stop_at_first=False
-    )
-
+    assert control is not None
     assert control.guard is None
     assert control.exit_code == pytest.ExitCode.OK, (
         f"the tests that failed under {guard.name} fail without it too:\n{control.output}"
