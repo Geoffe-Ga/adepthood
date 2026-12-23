@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Yellow: Integrate (Do)
 
+![Integrate (Do). A six-phase wave drawn as yellow arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Mischief, Rx Rebellion. Peaking: OD Chaos, Rx Anarchy. Withdrawal: OD Discord, Rx Organize. Diminishing: OD Confusion, Rx Establish. Bottoming Out: OD Bureaucracy, Rx Order. Restoration: OD The Aftermath, Rx Disintegrate.](assets/yellow-mode-integrate-do.png)
+
+Look at the medicines on this one twice. Rebellion is the Rx for Rising and Anarchy is the Rx for the Peak. Then Order waits at the bottom, where every other wave has taught you to expect a crash. That isn't a misprint.
+
+At Yellow, structure is where the wave comes to rest. Taking it apart on purpose is how it gets going again.
+
 Yellow introduces the fourth Mode: **Integrate**. Where Inhabit (Beige, Purple) was about internal foundation, Express (Red, Blue) was about externalizing, and Collaborate (Orange, Green) was about co-creation, Integrate is about *synthesis*. You're taking all the parts and weaving them into a coherent whole.
 
 But Yellow is **Integrate (Do)**—the masculine, active expression of integration. Teal is the other half of this same Mode, Integrate (Feel), where the weaving happens through connection to your True Self. Yellow is the Do side: you're *building* it, by hand. You're doing the work of connecting the dots, seeing the systems, and acting from a unified center.

@@ -38,6 +38,12 @@ category = "not_object_scoped"
 reason   = "slug names a published site document, not a per-user row"
 
 [[route]]
+method   = "GET"
+path     = "/course/site-resources/{slug}/images/{image_id}"
+category = "not_object_scoped"
+reason   = "slug names a published site document, not a per-user row"
+
+[[route]]
 method   = "POST"
 path     = "/course/site-resources/{slug}/mark-read"
 category = "not_object_scoped"
@@ -58,6 +64,12 @@ reason   = "stage_number is a curriculum position; the response is scoped to the
 [[route]]
 method   = "GET"
 path     = "/course/stages/{stage_number}/intro/body"
+category = "not_object_scoped"
+reason   = "stage_number is a curriculum position; the response is scoped to the caller"
+
+[[route]]
+method   = "GET"
+path     = "/course/stages/{stage_number}/intro/images/{image_id}"
 category = "not_object_scoped"
 reason   = "stage_number is a curriculum position; the response is scoped to the caller"
 
@@ -148,6 +160,12 @@ reason   = "global course catalog; no per-user owner to cross"
 [[route]]
 method   = "GET"
 path     = "/course/content/{content_id}/body"
+category = "shared_catalog"
+reason   = "global course catalog; no per-user owner to cross"
+
+[[route]]
+method   = "GET"
+path     = "/course/content/{content_id}/images/{image_id}"
 category = "shared_catalog"
 reason   = "global course catalog; no per-user owner to cross"
 

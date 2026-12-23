@@ -10,6 +10,8 @@ import React, {
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SPACING } from '../design/tokens';
+
 import Toast, { type ToastConfig } from './Toast';
 
 /**
@@ -132,6 +134,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
+    // The toast's screen inset; the toast itself is a capped, centred column.
+    paddingHorizontal: SPACING.lg,
     zIndex: 9999,
   },
 });

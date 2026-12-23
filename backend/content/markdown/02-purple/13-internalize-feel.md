@@ -30,7 +30,7 @@ The goal here isn’t to control your feelings.
 
 It’s to befriend them.
 
-![](../images/images/image2.png)
+![Inhabit (Feel). A six-phase wave drawn as lavender arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Grandiosity, Rx Inspiration. Peaking: OD Ecstasy, Rx Joy. Withdrawal: OD Anxiety, Rx Introspectivity. Diminishing: OD Self-Doubt, Rx Tranquility. Bottoming Out: OD Self-Loathing, Rx Convalescence. Restoration: OD Selfishness, Rx Recuperation.](assets/purple-mode-inhabit-feel.png)
 
 ### 1. RISING
 

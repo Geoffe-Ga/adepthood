@@ -374,7 +374,14 @@ repos:
         # ran (integration/e2e-marked tests outside tests/integration, then the
         # Postgres pass over tests/integration) still runs, under the same lock.
         # Any miss, dirty tree or sha mismatch runs the full suite unchanged.
-        entry: scripts/backend/with-venv.sh ./scripts/backend/test.sh --all --coverage --reuse-verified-unit
+        #
+        # ``--skip-unaffected-push``: ``files:`` below is matched against every
+        # file since the branch was last pushed, so merging main in used to run
+        # this whole suite on a branch that changes only screens. The flag asks
+        # what the branch itself changes compared with main, and skips only when
+        # all of it is under frontend/src/ or frontend/e2e/. CI passes no pushed
+        # sha, so it always runs the suite.
+        entry: scripts/backend/with-venv.sh ./scripts/backend/test.sh --all --coverage --reuse-verified-unit --skip-unaffected-push
         pass_filenames: false
         files: ^backend/
         stages: [pre-push]

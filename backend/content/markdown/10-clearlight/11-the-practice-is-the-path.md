@@ -2,7 +2,7 @@
 id: clearlight-11
 stage: 10
 chapter: 11
-order: 11
+order: 14
 slug: the-practice-is-the-path
 title: "The Practice IS the Path"
 content_type: chapter

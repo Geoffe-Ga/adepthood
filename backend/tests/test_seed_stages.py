@@ -368,7 +368,7 @@ _CONTENT_DIR = Path(__file__).resolve().parents[1] / "content"
 _ARTIFACT_PATH = (
     Path(__file__).resolve().parents[1] / "src" / "curriculum" / "stage_correspondence.json"
 )
-_PINNED_SHA = "a397898048f2f86f72e42bbdb5abbffa13941dd2"  # pragma: allowlist secret
+_PINNED_SHA = "b8a87a49cd6d97408968ed89fbea421679e92cd8"  # pragma: allowlist secret
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 

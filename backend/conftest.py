@@ -21,6 +21,7 @@ REPO_ROOT = (Path(__file__).parent / "..").resolve()
 # Add backend/src to sys.path — must happen before importing app modules
 sys.path.insert(0, str(REPO_ROOT / "backend/src"))
 
+import bcrypt  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient, Response  # noqa: E402
@@ -55,6 +56,12 @@ from schemas.gumroad import GumroadPurchase  # noqa: E402
 from services.botmason import STUB_SEAM_ENV_VAR  # noqa: E402
 from services.corpus_sort_run import close_corpus_sort_tasks  # noqa: E402
 from tests.helpers.aiosqlite_stop import stop_each_connection_once  # noqa: E402
+from tests.helpers.schema_template import (  # noqa: E402
+    clear_database,
+    copy_schema_to_file,
+    load_schema,
+    write_schema_template,
+)
 
 # Before any engine connects: without it a lifespan shut down mid-query can
 # hang the whole suite.
@@ -68,6 +75,13 @@ stop_each_connection_once()
 _STUB_LICENSE_PRODUCT_ID = "prod_stub_aptitude"
 _STUB_LICENSE_SALE_PREFIX = "stub-sale-"
 _STUB_LICENSE_PURCHASER_EMAIL = "gumroad-buyer@example.com"
+
+# bcrypt's minimum cost, for passwords that protect nothing but a test account.
+_TEST_BCRYPT_ROUNDS = 4
+_REAL_GENSALT = bcrypt.gensalt
+# Stands in for the two digests ``routers.auth`` verifies against to hide a miss;
+# only the time spent on them matters there, never the answer.
+_CHEAP_DUMMY_HASH = bcrypt.hashpw(b"unused", _REAL_GENSALT(rounds=_TEST_BCRYPT_ROUNDS))
 
 # ---------------------------------------------------------------------------
 # Test database: SQLite in-memory (no external services needed)
@@ -94,7 +108,12 @@ TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 # how long a writer waits.
 _CONCURRENT_SQLITE_BUSY_TIMEOUT_SECONDS = 30
 
-test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+# ``check_same_thread``: each test's schema is copied in by SQLite's backup API,
+# which runs on the *source* connection's thread (tests/helpers/schema_template.py).
+# The copy is awaited while nothing else uses this one connection.
+test_engine = create_async_engine(
+    TEST_DATABASE_URL, echo=False, connect_args={"check_same_thread": False}
+)
 
 test_session_factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -187,25 +206,31 @@ _SQLITE_CONCURRENT_ONLY_INDEXES: tuple[str, ...] = (
 )
 
 
-async def _install_always_unique_indexes(conn: AsyncConnection) -> None:
-    """Add SQLite mirrors for production indexes the application contract relies on."""
-    if conn.dialect.name != "sqlite":
-        return
-    for stmt in _SQLITE_ALWAYS_INDEXES:
-        await conn.execute(text(stmt))
-
-
-async def _install_test_only_unique_indexes(conn: AsyncConnection) -> None:
+async def _install_concurrent_only_indexes(conn: AsyncConnection) -> None:
     """Add concurrency-only indexes for tests that exercise IntegrityError races."""
-    if conn.dialect.name != "sqlite":
-        return
-    for stmt in (*_SQLITE_ALWAYS_INDEXES, *_SQLITE_CONCURRENT_ONLY_INDEXES):
+    for stmt in _SQLITE_CONCURRENT_ONLY_INDEXES:
         await conn.execute(text(stmt))
+
+
+@pytest.fixture(scope="session")
+def schema_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the test schema once per process, for every database fixture to copy.
+
+    Carries the always-installed indexes. Lazy on purpose: a process that never
+    asks for a SQLite database never has its ``ARRAY`` metadata rewritten.
+    """
+    _replace_array_columns()
+    path = tmp_path_factory.mktemp("schema") / "template.db"
+    write_schema_template(path, _SQLITE_ALWAYS_INDEXES)
+    return path
 
 
 @pytest_asyncio.fixture
-async def db_session() -> AsyncGenerator[AsyncSession, None]:
+async def db_session(schema_template: Path) -> AsyncGenerator[AsyncSession, None]:
     """Provide a clean async session with all tables created.
+
+    The whole database is replaced before the test and emptied after it, so
+    nothing a test did to rows or schema reaches the next one.
 
     BUG-INFRA-027: schema teardown lives in ``finally`` so tables are dropped
     even when a test raises mid-flight.  Without this, a failing test can
@@ -218,11 +243,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     concurrency fixture below opts in because its tests cover the
     DB-level ``IntegrityError`` paths the indexes guard.
     """
-    _replace_array_columns()
-
-    async with test_engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
-        await _install_always_unique_indexes(conn)
+    await load_schema(test_engine, schema_template)
 
     try:
         async with test_session_factory() as session:
@@ -231,8 +252,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         # A background sort a test started (``POST /corpus/sweep``) must not
         # outlive the schema it writes to, nor run into the next test's tables.
         await close_corpus_sort_tasks()
-        async with test_engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.drop_all)
+        await clear_database(test_engine)
 
 
 @pytest_asyncio.fixture
@@ -343,6 +363,32 @@ def _stub_signup_license_gate(
         return AptitudeLicenseCheck(LicenseOutcome.VERIFIED, purchase)
 
     monkeypatch.setattr(_auth_router, "verify_aptitude_license", _verify_stub)
+
+
+def _cheap_salt(rounds: int = _TEST_BCRYPT_ROUNDS, prefix: bytes = b"2b") -> bytes:
+    """Mint a real bcrypt salt, capped at the cheapest cost bcrypt accepts."""
+    return _REAL_GENSALT(rounds=min(rounds, _TEST_BCRYPT_ROUNDS), prefix=prefix)
+
+
+@pytest.fixture(autouse=True)
+def _cheap_password_hashing(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hash test passwords at bcrypt's minimum cost instead of production's.
+
+    Production hashes at cost 12, slow on purpose: about 0.23 s each. Nearly
+    every API test signs a user up, so the suite spent more time there than on
+    anything else. Hashing stays real bcrypt, just at cost 4, and only here --
+    the application has no setting that lowers it, so no deployment can.
+
+    ``production_bcrypt_cost`` opts a test out, for the ones that are *about*
+    the cost.
+    """
+    if request.node.get_closest_marker("production_bcrypt_cost") is not None:
+        return
+    monkeypatch.setattr(bcrypt, "gensalt", _cheap_salt)
+    for name in ("_DUMMY_BCRYPT_HASH", "_DUMMY_PASSWORD_VERIFY_HASH"):
+        monkeypatch.setattr(_auth_router, name, _CHEAP_DUMMY_HASH)
 
 
 @pytest.fixture
@@ -502,7 +548,9 @@ def _install_sqlite_writer_queue(engine: AsyncEngine) -> _SqliteWriterQueue:
 
 
 @pytest_asyncio.fixture
-async def concurrent_async_client(tmp_path: Path) -> AsyncGenerator[AsyncClient, None]:
+async def concurrent_async_client(
+    tmp_path: Path, schema_template: Path
+) -> AsyncGenerator[AsyncClient, None]:
     """HTTP client with per-request sessions for concurrency testing.
 
     Uses a file-based SQLite database so each request gets its own connection,
@@ -511,7 +559,9 @@ async def concurrent_async_client(tmp_path: Path) -> AsyncGenerator[AsyncClient,
     :func:`concurrent_session_factory` to open a session against the same
     engine.
     """
-    db_url = f"sqlite+aiosqlite:///{tmp_path / 'concurrent.db'}"
+    db_path = tmp_path / "concurrent.db"
+    copy_schema_to_file(schema_template, db_path)
+    db_url = f"sqlite+aiosqlite:///{db_path}"
     concurrent_engine = create_async_engine(
         db_url,
         echo=False,
@@ -522,10 +572,8 @@ async def concurrent_async_client(tmp_path: Path) -> AsyncGenerator[AsyncClient,
     )
     writer_queue = _install_sqlite_writer_queue(concurrent_engine)
 
-    _replace_array_columns()
     async with concurrent_engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
-        await _install_test_only_unique_indexes(conn)
+        await _install_concurrent_only_indexes(conn)
 
     async def _per_request_session() -> AsyncGenerator[AsyncSession, None]:
         async with concurrent_factory() as session:

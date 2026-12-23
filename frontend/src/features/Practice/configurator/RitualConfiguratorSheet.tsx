@@ -22,6 +22,7 @@ import { type UserPractice, type UserPracticeCustomize, userPractices } from '@/
 import { formatApiError } from '@/api/errorMessages';
 import { IconLabel } from '@/components/IconLabel';
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -345,6 +346,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     backgroundColor: surface.canvas,
     borderTopLeftRadius: BORDER_RADIUS.xl,
     borderTopRightRadius: BORDER_RADIUS.xl,

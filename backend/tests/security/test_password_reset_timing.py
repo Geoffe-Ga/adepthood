@@ -95,7 +95,10 @@ _TRANSPORT_PEER_IP = "127.0.0.1"
 _FORWARDED_CLIENT_IP = "203.0.113.5"
 
 
-pytestmark = pytest.mark.usefixtures("wire_email_sender")
+pytestmark = [
+    pytest.mark.usefixtures("wire_email_sender"),
+    pytest.mark.production_bcrypt_cost,
+]
 
 
 # Local alias to keep the existing test body unchanged.

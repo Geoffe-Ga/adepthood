@@ -10,7 +10,7 @@ import { Alert, StyleSheet, Text } from 'react-native';
 import PracticeCatalogList from '../PracticeCatalogList';
 
 import type { PracticeItem, UserPractice } from '@/api';
-import { surface } from '@/design/tokens';
+import { contentColumn, surface } from '@/design/tokens';
 import { FALLBACK_MODE_ICON } from '@/features/Practice/components/ModePicker';
 
 // Async practice load settling is marginal against Jest's 5s default under CI parallel-worker contention; give this suite headroom.
@@ -167,6 +167,13 @@ describe('PracticeCatalogScreen — sections', () => {
       paddingTop: 47,
       paddingBottom: 34,
     });
+  });
+
+  it('holds the list to the shared reading margin', async () => {
+    const { view } = renderScreen();
+    await waitForLoad();
+    const list = view.getByTestId('practice-catalog-screen');
+    expect(StyleSheet.flatten(list.props.contentContainerStyle)).toMatchObject(contentColumn);
   });
 
   it('renders no Imported rows or footer when siblings are populated (no share-token signal yet)', async () => {

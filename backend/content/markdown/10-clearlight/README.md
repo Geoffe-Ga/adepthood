@@ -12,6 +12,9 @@ This folder contains the modular sections for the CLEARLIGHT stage of the APTITU
 - [The Mode of the Wavelength of Clear Light: Be (Both/Neither)](./05-the-vibe-wavelength-of-clear-light-be-neitherall.md)
 - [The Practice of Clear Light: Cultivating Vipassana](./06-the-practice-of-clear-light-cultivating-vipassana.md)
 - [The Archetypal Wavelength in Clear Light: Full Cycle](./07-the-archetypal-wavelength-in-clear-light-full-cycle.md)
+- [Influence: Vibing in Ecstasy and Wallowing in Agony](./25-influence-vibing-in-ecstasy-and-wallowing-in-agony.md)
+- [Influence: Raising the Vibe](./26-influence-raising-the-vibe.md)
+- [Influence: Dropping the Vibe](./27-influence-dropping-the-vibe.md)
 - [After the Ecstasy, The Laundry](./08-after-the-ecstasy-the-laundry.md)
 - [Obstacles Are the Path](./09-obstacles-are-the-path.md)
 - [You Cannot Stay on the Summit](./10-you-cannot-stay-on-the-summit.md)
@@ -40,4 +43,6 @@ This folder contains the modular sections for the CLEARLIGHT stage of the APTITU
 
 Original monolithic file: `../10.CLEARLIGHT.md` (preserved as backup)
 
-Total sections: 25
+Total sections: 28
+
+Note on numbering: chapters 25-27 (the three Influence chapters) are read right after chapter 7 (`order: 8`-`10`). Chapter ids are stable once shipped, so new chapters take the next free id and the `order` of chapters 8-24 moves up instead of renumbering them.

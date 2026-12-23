@@ -18,7 +18,7 @@ media: []
 
 In Buddhist teaching, hungry ghosts have enormous bellies and throats too thin to ever fill them. If you’ve reached for one more of anything at the top of a good day, you’ve visited.
 
-![](../images/images/image1.png)
+![Grounding to Embrace the Cycle: when, and why, to use the 5-4-3-2-1 Technique. A tan wave has a fork just past its Peak. One way is a pink box, Opportunity to Ground: “I’d love to prolong the Peak, but I think I’ll fearlessly welcome Contraction, instead.” The other way is a lightning bolt, the Overconsumption Offramp (“Maybe just one more”), which leads to an explosion of shame, anxiety or paranoia, a nosedive, the Pit of Despair, and a small arrow back up marked Re-Emergence.](assets/beige-practice-grounding.png)
 
 The temptation to not embrace the cycle is less of a slippery slope, and more of a slippery loop.
 

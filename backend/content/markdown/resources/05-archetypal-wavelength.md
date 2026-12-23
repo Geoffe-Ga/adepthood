@@ -6,7 +6,7 @@ description: "The six-phase wave underlying every cycle, and how Whole Adepts su
 media: []
 ---
 
-![](../images/images/image1.png)
+![The Archetypal Wavelength. One wave through six phases: Rising and Peaking in the high-energy top half, Withdrawal on the way down, then Diminishing and Bottoming Out in the low-energy bottom half, and Restoration on the way back up. Withdrawal and Diminishing are marked Aversion, and Restoration and Rising are marked Attraction. A table below gives examples for each phase, such as summer, the summer solstice, fall, winter, the winter solstice, and spring.](../images/images/image3.png)
 
 ### Whole Adepts Surf the Archetypal Wavelength
 

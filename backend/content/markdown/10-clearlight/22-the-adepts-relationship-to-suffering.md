@@ -2,7 +2,7 @@
 id: clearlight-22
 stage: 10
 chapter: 22
-order: 22
+order: 25
 slug: the-adepts-relationship-to-suffering
 title: "The Adept's Relationship to Suffering"
 content_type: chapter

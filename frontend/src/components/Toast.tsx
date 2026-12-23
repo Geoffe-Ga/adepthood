@@ -12,7 +12,7 @@ import {
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, shadows, SPACING } from '../design/tokens';
+import { colors, dialogColumn, radius, shadows, SPACING } from '../design/tokens';
 
 import { decorativeHidden } from './a11yHidden';
 
@@ -145,9 +145,9 @@ export default function Toast({ message, icon, color, duration, onDismiss }: Toa
 
 const styles = StyleSheet.create({
   container: {
+    ...dialogColumn,
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: SPACING.lg,
     marginTop: SPACING.sm,
     paddingVertical: SPACING.md,
     paddingHorizontal: SPACING.lg,

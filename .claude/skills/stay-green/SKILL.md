@@ -50,16 +50,16 @@ nothing and doubles the wait:
 | Rung | Runs | Cost |
 | --- | --- | --- |
 | `./scripts/backend/test.sh <paths>` (targeted) | every Red-Green cycle | seconds |
-| `./scripts/<side>/check-all.sh` | once, when Gate 1 is green | ~4m23s cold backend; ~8s on a receipt hit |
+| `./scripts/<side>/check-all.sh` | once, when Gate 1 is green | ~10 min cold backend on 4 cores; seconds on a receipt hit |
 | `git commit` hooks (staged files only) | automatic | seconds to ~1 min |
-| `git push` hooks (full suite + coverage) | automatic | ~5 min |
+| `git push` hooks (full suite + coverage) | automatic | ~10 min on 4 cores; seconds after a green `check-all.sh` |
 
 The push rung fires on every push: `default_install_hook_types` in
 `.pre-commit-config.yaml` makes a bare `pre-commit install` write the `pre-push`
 hook alongside the other two. On a checkout predating that, run `pre-commit
 install` once and confirm `.git/hooks/pre-push` exists -- a push producing no
 hook output on such a box means the rung is not wired, and the checks surface
-~18 minutes later in CI instead of ~5. Backend CI runs the stage regardless, so
+only in CI. Backend CI runs the stage regardless, so
 nothing is skipped outright.
 
 ```bash

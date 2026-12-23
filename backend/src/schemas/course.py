@@ -67,6 +67,21 @@ class ContentCompletionResponse(OwnedResourcePublic):
     completed_at: datetime
 
 
+class ContentImageResponse(BaseModel):
+    """One of the course's own pictures, as a page's Markdown references it.
+
+    ``src`` is the address exactly as ``body_markdown`` writes it, so the reader
+    can match the two; ``id`` is what the page's ``/images/{image_id}`` route
+    takes. The size lets the reader hold the space before the picture arrives,
+    so text does not move under someone already reading.
+    """
+
+    id: str
+    src: str
+    width: int
+    height: int
+
+
 class ContentBodyResponse(BaseModel):
     """Raw Markdown body + metadata for native in-app rendering.
 
@@ -77,11 +92,14 @@ class ContentBodyResponse(BaseModel):
     frontend Markdown renderer lands in the follow-up issue (#394).
     ``title`` comes from the manifest; the client should prefer it over
     ``ContentItemResponse.title``, which is what the backend seeded.
+    ``images`` lists the course pictures the Markdown shows; one the server
+    cannot read is left out, and the reader skips it.
     """
 
     title: str
     content_type: str
     body_markdown: str
+    images: list[ContentImageResponse]
 
 
 class SiteResourceResponse(BaseModel):
