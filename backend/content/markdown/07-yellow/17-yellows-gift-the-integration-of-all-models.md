@@ -2,7 +2,7 @@
 id: yellow-17
 stage: 7
 chapter: 17
-order: 17
+order: 18
 slug: yellows-gift-the-integration-of-all-models
 title: "Yellow's Gift: The Integration of All Models"
 content_type: chapter

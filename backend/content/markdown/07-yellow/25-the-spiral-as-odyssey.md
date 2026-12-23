@@ -2,7 +2,7 @@
 id: yellow-25
 stage: 7
 chapter: 25
-order: 25
+order: 26
 slug: the-spiral-as-odyssey
 title: "The Spiral as Odyssey"
 content_type: chapter

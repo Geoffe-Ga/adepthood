@@ -2,7 +2,7 @@
 id: yellow-10
 stage: 7
 chapter: 10
-order: 10
+order: 11
 slug: alternatives-for-yellow-practice
 title: "Alternatives for Yellow Practice"
 content_type: chapter
