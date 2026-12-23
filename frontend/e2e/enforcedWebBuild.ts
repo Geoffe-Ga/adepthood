@@ -21,11 +21,11 @@ import { answer, headerValues, parseNginxConf, type Header, type NginxPlan } fro
  * The production web build, served the way production serves it, for the CSP
  * journey (ADR 0009 phase (b), #3067).
  *
- * The rest of the browser lane drives the Expo dev server, which never runs the
- * steps under test here. This builds the real thing instead:
+ * The rest of the browser lane drives a development export (`laneWebBuild.ts`),
+ * which never runs the steps under test here. This builds the real thing instead:
  *
  * 1. `expo export --platform web` against the lane backend, with the same env
- *    builder the dev server uses;
+ *    builder the lane's own build uses;
  * 2. `web-hardening/sri.js stamp`, the post-export step the Docker image runs;
  * 3. `web-hardening/csp.js`, rendering `nginx.conf` with the API origin baked into
  *    that bundle;

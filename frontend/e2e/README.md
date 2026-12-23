@@ -64,11 +64,16 @@ nodes=N  left edges={...}  faces=N ...`); `prompts/scans/text-order.md` is the
 review step that reads it.
 
 `test:e2e:web` uses the same backend launcher, database contract, and Python
-selection. It additionally starts the production Expo web entry point at
+selection. While the backend boots it exports the web app once
+(`expo export --dev`, `e2e/laneWebBuild.ts`), then serves that build at
 `http://127.0.0.1:3000`, the explicit development-CORS origin, and drives it
-with Playwright. A local machine that already has Google Chrome can avoid the
-separate Chromium download with `PLAYWRIGHT_BROWSER_CHANNEL=chrome`; CI always
-installs and runs the package-pinned Chromium build.
+with Playwright. It is a development build because the keyless stub seam in
+`src/config.ts` needs `__DEV__`, but it is minified and cacheable: Expo's dev
+server resent a 19 MB bundle on every page load, which took about a third of the
+lane's time. The first export on a machine compiles for about 45 seconds; later
+ones reuse its cache. A local machine that already has Google Chrome can avoid
+the separate Chromium download with `PLAYWRIGHT_BROWSER_CHANNEL=chrome`; CI
+always installs and runs the package-pinned Chromium build.
 
 Only one browser lane can run on a machine at a time, because the frontend ports
 (3000 and 8080) are the ones development CORS allows. A second run stops before
@@ -76,12 +81,26 @@ it boots anything and names the process and checkout holding the lane, so start
 it again once the first ends. Any other program on either port stops the lane
 the same way.
 
-CI splits browser specs across four isolated runners using Playwright's
-`--shard=N/4`. Each runner boots its own backend, database, fakes and Expo server,
-and runs one worker with file-level sharding. Keep `fullyParallel: false` and
-`workers: 1`: tests within a file share fixtures, and the checkout's lane state,
-frontend ports and fake-vault owner cannot be shared by concurrent workers.
-To reproduce one shard locally, append `-- --shard=1/4` to `npm run test:e2e:web`.
+CI splits browser specs across isolated runners with `--shard=N/M`. Each runner
+boots its own backend, database, fakes and web build, and runs one worker. Keep
+`fullyParallel: false` and `workers: 1`: tests within a file share fixtures, and
+the checkout's lane state, frontend ports and fake-vault owner cannot be shared
+by concurrent workers. To reproduce one shard locally, append `-- --shard=1/4`
+to `npm run test:e2e:web`.
+
+`e2e/browserShards.js` reads that flag itself and deals whole files out by how
+long each took, because Playwright's own split counts tests and put every slow
+upload and vault spec on one runner. The times are in `browserSpecSeconds.json`.
+They only steer the balance: a spec with no entry counts as the median one and
+always runs. When the shards drift apart, refresh them from the timing reports
+of one CI run:
+
+```bash
+jq -s 'def specs: .specs[]?, (.suites[]? | specs);
+  [.[].suites[] | {key: (.file | sub(".*/"; "")),
+    value: ([specs | .tests[].results[].duration] | add / 1000 | ceil)}]
+  | sort_by(.key) | from_entries' results-*.json > e2e/browserSpecSeconds.json
+```
 
 Every run writes test and hook timings to `playwright-report/results.json`;
 CI publishes these as `browser-journey-report-N`, including failures. Trace

@@ -2,9 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface BrowserLaneState {
-  /** Process-group leader for the isolated Expo web server. */
-  frontendPid: number;
-  /** Origin served by that process. */
+  /** Origin the lane's web build is served on. */
   frontendUrl: string;
 }
 
