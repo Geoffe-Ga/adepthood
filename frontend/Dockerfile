@@ -94,7 +94,10 @@ RUN node web-hardening/sri.js stamp dist
 RUN node web-hardening/csp.js nginx.conf nginx.rendered.conf
 
 # ---- Serve stage ----
-FROM nginx:1.27-alpine
+# Stay on a branch nginx still patches: the tag floats within 1.30 (stable), so
+# each rebuild takes its security releases. 1.27 stopped getting them in April
+# 2025. Dependabot's docker entry proposes the next branch.
+FROM nginx:1.30-alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY --from=builder /app/nginx.rendered.conf /etc/nginx/conf.d/default.conf
