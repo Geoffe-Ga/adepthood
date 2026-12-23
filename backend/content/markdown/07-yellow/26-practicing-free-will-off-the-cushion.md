@@ -2,7 +2,7 @@
 id: yellow-26
 stage: 7
 chapter: 26
-order: 26
+order: 27
 slug: practicing-free-will-off-the-cushion
 title: "Practicing Free Will Off the Cushion"
 content_type: chapter

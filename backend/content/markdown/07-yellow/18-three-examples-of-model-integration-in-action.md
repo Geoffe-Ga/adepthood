@@ -2,7 +2,7 @@
 id: yellow-18
 stage: 7
 chapter: 18
-order: 18
+order: 19
 slug: three-examples-of-model-integration-in-action
 title: "Three Examples of Model Integration in Action"
 content_type: chapter

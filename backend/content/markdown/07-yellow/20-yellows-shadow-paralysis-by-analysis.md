@@ -2,7 +2,7 @@
 id: yellow-20
 stage: 7
 chapter: 20
-order: 20
+order: 21
 slug: yellows-shadow-paralysis-by-analysis
 title: "Yellow's Shadow: Paralysis by Analysis"
 content_type: chapter

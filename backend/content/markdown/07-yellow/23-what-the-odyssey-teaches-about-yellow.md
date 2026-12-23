@@ -2,7 +2,7 @@
 id: yellow-23
 stage: 7
 chapter: 23
-order: 23
+order: 24
 slug: what-the-odyssey-teaches-about-yellow
 title: "What the Odyssey Teaches About Yellow"
 content_type: chapter

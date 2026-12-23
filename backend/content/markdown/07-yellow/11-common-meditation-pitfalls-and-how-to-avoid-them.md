@@ -2,7 +2,7 @@
 id: yellow-11
 stage: 7
 chapter: 11
-order: 11
+order: 12
 slug: common-meditation-pitfalls-and-how-to-avoid-them
 title: "Common Meditation Pitfalls and How to Avoid Them"
 content_type: chapter

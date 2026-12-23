@@ -12,6 +12,8 @@
 
 [The Practice of Yellow: Blissy Meditation](#the-practice-of-yellow-blissy-meditation)
 
+[Blissy Meditation at a Glance](#blissy-meditation-at-a-glance)
+
 [Alternatives for Yellow Practice](#alternatives-for-yellow-practice)
 
 [The Default Habit of Yellow: Daily Meditation](#the-default-habit-of-yellow-daily-meditation)

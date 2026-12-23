@@ -2,7 +2,7 @@
 id: yellow-21
 stage: 7
 chapter: 21
-order: 21
+order: 22
 slug: integrate-dofull-6-phase-wavelength-breakdown
 title: "\"INTEGRATE (Do)\"—Full 6-Phase Wavelength Breakdown"
 content_type: chapter

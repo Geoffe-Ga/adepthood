@@ -2,7 +2,7 @@
 id: yellow-14
 stage: 7
 chapter: 14
-order: 14
+order: 15
 slug: troubleshooting-common-obstacles-and-solutions
 title: "Troubleshooting: Common Obstacles and Solutions"
 content_type: chapter
