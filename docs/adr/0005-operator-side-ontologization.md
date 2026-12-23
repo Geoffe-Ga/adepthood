@@ -375,3 +375,15 @@ Nothing else in Decision 4 changes. Confidential compute is still a future
 upgrade rather than the floor, INTIMATE still never enters the operator-side
 corpus or ordinary managed Fly vault, and the operator-readability of that
 corpus is unaffected by whose vault sits behind it.
+
+## Note, 2026-12-23 — the Day-1 floor stays off
+
+Decision 1's Day-1 floor, under which Adepthood would sort OPEN and PERSONAL
+writing server-side for every account, has been off since
+[ADR 0009](0009-privacy-custody-and-inference-architecture.md) phase (a) (#3067): with no key of the
+writer's own, nothing they wrote reaches a cloud model, and the server's
+classifier is never given one. The owner confirmed on 2026-12-22 that it
+stays off: entries are sorted only in a Corpus
+([#4002](https://github.com/Geoffe-Ga/adepthood/issues/4002)). The rest of
+this record is unchanged, and the header's "Day-1 floor remains unchanged"
+refers to the floor as written here, not to it being in force.
