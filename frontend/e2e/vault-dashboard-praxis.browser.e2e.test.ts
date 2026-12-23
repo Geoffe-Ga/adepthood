@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Response } from '@playwright/test';
 
-import { backendUrl, bearer, frontendUrl } from './journalHabitsBrowserSupport';
+import { backendUrl, bearer, frontendUrl, pressEnter } from './journalHabitsBrowserSupport';
 import { lane, loginVaultOwner, vaultLedger } from './seedBrowserSupport';
 
 /**
@@ -34,6 +34,8 @@ const ENTRY_BODY = 'Praxis lane 3908: I sat for ten minutes before reaching for 
 const LANE_MARKDOWN_LINE = 'The lane vault keeps this practice.';
 /** The smallest box a row may be, so a finger can land on it. */
 const TOUCH_TARGET_PX = 44;
+/** The widths a link is followed from the keyboard at. */
+const KEYBOARD_WIDTHS = [1280, 390] as const;
 
 interface PraxisListAnswer {
   vault_status: string;
@@ -178,9 +180,17 @@ test('Your Corpus lists its Praxis pages by cadence and opens one to its markdow
   await expect(page.getByTestId('praxis-page-meta')).toHaveText('Habit · Proposed');
   await expect(page.getByTestId('praxis-page-keyword')).toHaveCount(0);
 
-  // Its source is the writer's own entry, and opens it.
+  // Its source is the writer's own entry, and opens it: with a pointer, and
+  // with Enter at a desk and on a phone (#3477).
   await page.getByTestId('praxis-source-link-0').click();
   await expect(page.getByText(ENTRY_BODY).first()).toBeVisible();
+  for (const width of KEYBOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 844 });
+    await openDashboard(page);
+    await page.getByTestId(`vault-praxis-page-${MODEL_PAGE}`).click();
+    await pressEnter(page.getByTestId('praxis-source-link-0'));
+    await expect(page.getByText(ENTRY_BODY).first()).toBeVisible();
+  }
 
   // An id the Corpus will not serve is "not available", never gone.
   const refused = await page.request.get(`${backendUrl()}/vault/praxis/praxis-somebody-else`, {

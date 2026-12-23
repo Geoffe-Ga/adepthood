@@ -12049,6 +12049,10 @@
             "title": "Has Seen Welcome",
             "type": "boolean"
           },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
+            "type": "boolean"
+          },
           "writing_session_habit_id": {
             "anyOf": [
               {
@@ -12064,6 +12068,7 @@
         "required": [
           "has_seen_welcome",
           "energy_scaffolding_archived",
+          "screen_chooser_pending",
           "writing_session_habit_id",
           "course_last_stage"
         ],
@@ -12071,7 +12076,7 @@
         "type": "object"
       },
       "UiFlagsUpdate": {
-        "description": "Partial update for the UI flags (PATCH).\n\nThe two booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
+        "description": "Partial update for the UI flags (PATCH).\n\nThe three booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
         "properties": {
           "course_last_stage": {
             "anyOf": [
@@ -12092,6 +12097,10 @@
           },
           "has_seen_welcome": {
             "title": "Has Seen Welcome",
+            "type": "boolean"
+          },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
             "type": "boolean"
           },
           "writing_session_habit_id": {
@@ -13582,6 +13591,17 @@
           "vault_waking": {
             "title": "Vault Waking",
             "type": "boolean"
+          },
+          "voice_offered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Offered"
           }
         },
         "required": [
@@ -13592,7 +13612,8 @@
           "vault",
           "vault_status",
           "vault_unreachable",
-          "vault_waking"
+          "vault_waking",
+          "voice_offered"
         ],
         "title": "VaultPipelineResponse",
         "type": "object"
@@ -13620,12 +13641,13 @@
         "type": "string"
       },
       "VaultPipelineStage": {
-        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has four stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration; a retired one moves to\n:data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
+        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has three routes\nand this has five stages, because classification, the voice pass and each\nlinker stage are separately schedulable, separately debounced and separately\nrecorded. The three that also name a linker stage share\n:class:`VaultLinkStage`'s wire spellings, and the mapping between the two\nvocabularies is a table rather than a branch -- so \"classification is not a\nlink stage\" is expressed by its absence from that table instead of by a\ncondition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration; a retired one moves to\n:data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
         "enum": [
           "classify",
           "embeddings",
           "eddies",
-          "threads"
+          "threads",
+          "voice"
         ],
         "title": "VaultPipelineStage",
         "type": "string"
@@ -43426,7 +43448,7 @@
     },
     "/vault/pipeline/stages/{stage}/run": {
       "post": {
-        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification spends it,\ninside this request, and it is never retained.",
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification or a voice\npass spends it, inside this request, and it is never retained.",
         "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
         "parameters": [
           {

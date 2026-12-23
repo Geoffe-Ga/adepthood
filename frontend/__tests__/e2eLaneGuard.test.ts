@@ -93,6 +93,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'habit-ledger.browser.e2e.test.ts',
   'habit-story.browser.e2e.test.ts',
   'habit-subtractive-streak.browser.e2e.test.ts',
+  'habit-walk-back.browser.e2e.test.ts',
   DEMO_TILE_JOURNEY,
   'habits-day-rollover.browser.e2e.test.ts',
   'habits-offline-replay.browser.e2e.test.ts',
@@ -107,13 +108,17 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-close-save.browser.e2e.test.ts',
   'journal-corpus-drawer.browser.e2e.test.ts',
   'journal-corpus-invitation-offer.browser.e2e.test.ts',
+  'journal-dark-system-header.browser.e2e.test.ts',
   'journal-entry-controls.browser.e2e.test.ts',
   'journal-failed-checkoff.browser.e2e.test.ts',
   'journal-finished-task-toggle.browser.e2e.test.ts',
   'journal-fold-selected-promoted-quotes.browser.e2e.test.ts',
   'journal-format-toolbar-scroll.browser.e2e.test.ts',
   'journal-idle-timer-obstruction.browser.e2e.test.ts',
+  'journal-inline-marks.browser.e2e.test.ts',
+  'journal-keyless-free-answers.browser.e2e.test.ts',
   'journal-vault-dashboard-door.browser.e2e.test.ts',
+  'journal-timer-drag.browser.e2e.test.ts',
   'journal-timer-elevation.browser.e2e.test.ts',
   'journal-timer-stows-in-header.browser.e2e.test.ts',
   'journal-letter-care-escalation.browser.e2e.test.ts',
@@ -141,6 +146,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-promote-selection-floating-button.browser.e2e.test.ts',
   'journal-promoted-quote-reflection.browser.e2e.test.ts',
   'journal-promoted-quotes-screen.browser.e2e.test.ts',
+  'journal-readings-and-target-tiles.browser.e2e.test.ts',
   'journal-reflection-dismissal-owner.browser.e2e.test.ts',
   'journal-related-vault-pages.browser.e2e.test.ts',
   'journal-reconnect-load.browser.e2e.test.ts',
@@ -158,7 +164,9 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-title-single-line.browser.e2e.test.ts',
   'journal-title-wrap.browser.e2e.test.ts',
   'journal-unlinked-timer-nudge.browser.e2e.test.ts',
+  'journal-writing-offer-account-switch.browser.e2e.test.ts',
   'journal-writing-timer.browser.e2e.test.ts',
+  'link-keyboard.browser.e2e.test.ts',
   'managed-agent-address-unconfirmed.browser.e2e.test.ts',
   'managed-vault-check-now.browser.e2e.test.ts',
   'managed-vault-own-key.browser.e2e.test.ts',
@@ -166,6 +174,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'map-continue-course.browser.e2e.test.ts',
   'map-legibility.browser.e2e.test.ts',
   'map-progress-door.browser.e2e.test.ts',
+  'map-stage-colour.browser.e2e.test.ts',
   'map-stage-persona.browser.e2e.test.ts',
   'map-wavelength-phases.browser.e2e.test.ts',
   'practice-catalog-details.browser.e2e.test.ts',
@@ -190,6 +199,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-mode.browser.e2e.test.ts',
   'return-relaunch.browser.e2e.test.ts',
   'restart-program.browser.e2e.test.ts',
+  'screen-choices-returning.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
   'seed-folder-bundles.browser.e2e.test.ts',
   'seed-folder-import.browser.e2e.test.ts',
@@ -215,6 +225,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
+  'vault-dashboard-voice-line.browser.e2e.test.ts',
   'vault-dashboard.browser.e2e.test.ts',
   'vault-deployment-owner.browser.e2e.test.ts',
   'welcome-choose-screens.browser.e2e.test.ts',
@@ -825,6 +836,25 @@ describe('the external Creek Vault boundary stays protocol-shaped and narrowly a
     expect(fake).toContain("publishedAs(JOB_STATUS_SCHEMA, 'JobStatusResponse', status)");
     expect(fake).toContain("'/__lane/withdraw-upload-staged'");
     expect(fake).toContain('if (!uploadStagedServed) contentLockHeld = false;');
+  });
+
+  it("runs a voice pass only when armed, over Creek's own 0.50 voice cell", () => {
+    // A vault that names `voice-profiles` and lists 0.50 has the server climb
+    // a voice rung on every pass, so it is never in the default handshake: only
+    // the Voice line journey (#3816) arms it and puts it back after each test.
+    // The job's result is Creek's vendored 0.50 cell read verbatim, a submit
+    // declaring any other minor is refused, and a writer key it carries lands
+    // on the keyed ledger by digest like every keyed call's.
+    const fake = read(FAKE_VAULT, 'The Voice line journey needs a vault that learns a voice.');
+
+    expect(fake).toContain("const VOICE_PROFILES_MINOR = '0.50';");
+    expect(fake).toContain('let voiceProfilesServed = false;');
+    expect(fake).toContain('.concat(voiceProfilesServed ? [VOICE_PROFILES_MINOR] : [])');
+    expect(fake).toContain(".concat(voiceProfilesServed ? ['voice-profiles'] : [])");
+    expect(fake).toContain('creek_voice_profiles_v050/examples/voice-profiles/success.json');
+    expect(fake).toContain('if (!voiceProfilesServed || declared !== VOICE_PROFILES_MINOR) {');
+    expect(fake).toContain('pipelineJobs.set(handle, VOICE_PROFILES_SUCCESS);');
+    expect(fake).toContain("'/__lane/withdraw-voice-profiles'");
   });
 
   it('serves reflections on the published request shape and an admitted ceiling only', () => {

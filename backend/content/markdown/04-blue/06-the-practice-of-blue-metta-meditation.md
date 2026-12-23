@@ -12,6 +12,12 @@ media: []
 
 ## The Practice of Blue: Metta Meditation
 
+> The thought manifests as the word; the word manifests as the deed; the deed develops into habit; and habit hardens into character. So watch the thought and its ways with care, and let it spring from love born out of concern for all beings.
+>
+> ~ Author unknown; often credited to the Buddha, but not found in the Buddhist scriptures. Sharon Salzberg opens chapter 6 of *Lovingkindness* (1995) with it
+
+Metta starts at the first line of that chain. You're choosing the thought on purpose and letting the rest follow.
+
 If Purple was 5 minutes and Red was 10, Blue asks for **15 minutes of daily Metta meditation**—also known as loving-kindness practice. This is the foundational heart-opening practice of Buddhism, and it's *perfectly* suited to Blue's work: training your nervous system to extend love, first to yourself, then to others, then to the entire world.
 
 Metta is not a vague, feel-good exercise. It's a *technology*. A systematic method for rewiring your brain's default settings from fear and judgment to warmth and compassion. Neuroscience backs this up: regular Metta practice increases activity in brain regions associated with empathy and emotional regulation, and decreases reactivity in the amygdala (the fear center).

@@ -159,6 +159,16 @@ import { inflateRawSync } from 'node:zlib';
  * published `403 privacy_refused` cell. A read declaring any other minor is a
  * 409. `POST /__lane/withdraw-praxis` restores the default.
  *
+ * `POST /v1/voice-profiles` (contract 0.45, model-judged from 0.50,
+ * Creek-Vault#2153/#2161, #3816) is opt-in too: by default `voice-profiles` is
+ * not advertised and 0.50 is not listed, so the server climbs no voice rung
+ * and the dashboard has no Voice line. `POST /__lane/advertise-voice-profiles`
+ * names it and lists 0.50; it is served only while the pipeline is. A submit
+ * declaring 0.50 with no body is admitted as a durable job whose result is
+ * Creek's vendored 0.50 voice cell, verbatim; any other minor is a 409 and a
+ * body a 400. A writer key the submit carried lands on the `keyed` ledger by
+ * digest. `POST /__lane/withdraw-voice-profiles` restores the default.
+ *
  * `GET /v1/access-log` (contracts 0.53/0.54, Creek-Vault#2210/#2213, #3886) is
  * opt-in too: by default `access-log` is not advertised and neither minor is
  * listed. `POST /__lane/advertise-access-log` names it, lists 0.53 and 0.54,
@@ -317,6 +327,11 @@ let ownVoiceServed = false;
 const PRAXIS_MINOR = '0.49';
 /** Whether this vault names `praxis`, lists 0.49 and answers `GET /v1/praxis`. */
 let praxisServed = false;
+/** The minor whose voice pass is a model's judgment (contract 0.50, Creek-Vault#2161, #3816). */
+const VOICE_PROFILES_MINOR = '0.50';
+const VOICE_PROFILES_PATH = '/v1/voice-profiles';
+/** Whether this vault names `voice-profiles`, lists 0.50 and answers `POST /v1/voice-profiles`. */
+let voiceProfilesServed = false;
 /** The minors of Creek's access log (contracts 0.53/0.54, #3886). */
 const ACCESS_LOG_MINORS = ['0.53', '0.54'];
 /** Whether this vault names `access-log`, lists 0.53/0.54 and serves its log; and how. */
@@ -428,6 +443,21 @@ function praxisCell(name) {
   );
 }
 const PRAXIS_SUCCESS = praxisCell('success');
+/**
+ * Creek's vendored 0.50 voice result (#3816), verbatim: counts only -- 4
+ * profiles, 37 register samples written, 2 stale ones removed.
+ */
+const VOICE_PROFILES_SUCCESS = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../backend/tests/fixtures/creek_voice_profiles_v050/examples/voice-profiles/success.json',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  ),
+);
 
 /** Creek's published `access-log` success cell (0.54, #3886), verbatim. */
 const ACCESS_LOG_SUCCESS = JSON.parse(
@@ -856,6 +886,7 @@ function capabilities(response) {
     .concat(pipelineAdvertised ? [CLASSIFICATION_SCOPE_MINOR, PRAXIS_BY_MODEL_MINOR] : [])
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
     .concat(praxisServed ? [PRAXIS_MINOR] : [])
+    .concat(voiceProfilesServed ? [VOICE_PROFILES_MINOR] : [])
     .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS)
     .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : [])
     .concat(uploadBundlesServed ? [UPLOAD_BUNDLE_MINOR] : [])
@@ -866,6 +897,7 @@ function capabilities(response) {
       .concat(readingsAdvertised ? ['reading-recommendations'] : [])
       .concat(exportMode === 'absent' ? [] : ['export'])
       .concat(praxisServed ? ['praxis'] : [])
+      .concat(voiceProfilesServed ? ['voice-profiles'] : [])
       .concat(accessLogMode === 'absent' ? [] : ['access-log'])
       .concat(uploadBundlesServed ? ['upload-bundle'] : []),
     contract_minor: readingsAdvertised ? READING_MINOR : CONTRACT_MINOR,
@@ -1825,6 +1857,10 @@ async function pipelineCall(request, response, pathname) {
     } else send(response, HTTP_OK, { status: 'ok', job_id: jobId, state: 'succeeded', result });
     return true;
   }
+  if (request.method === 'POST' && pathname === VOICE_PROFILES_PATH) {
+    await voiceSubmit(request, response);
+    return true;
+  }
   if (request.method !== 'POST' || !['/v1/classifications', '/v1/links'].includes(pathname)) {
     return false;
   }
@@ -1892,6 +1928,44 @@ async function pipelineCall(request, response, pathname) {
   });
   send(response, HTTP_ACCEPTED, { status: 'accepted', job_id: handle, state: 'queued' });
   return true;
+}
+
+/**
+ * `POST /v1/voice-profiles` (0.45, model-judged from 0.50, #3816): no body,
+ * answered `202` with a durable job whose result is Creek's vendored 0.50
+ * voice cell. Only a call declaring 0.50 to a vault that serves it is
+ * admitted; anything else is the `409 incompatible_version` Creek gives a
+ * minor it does not list. A body, or a ceiling the vault does not admit, is a
+ * `400`. Recorded by shape -- the declared minor, the ceiling and how many
+ * body bytes came -- and a writer key it carried lands on the `keyed` ledger
+ * by digest, as every keyed call's does.
+ */
+async function voiceSubmit(request, response) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const bodyBytes = Buffer.concat(chunks).length;
+  const declared = request.headers[CONTRACT_HEADER] ?? null;
+  const ceiling = request.headers[CEILING_HEADER] ?? null;
+  received.push({
+    method: 'POST',
+    path: VOICE_PROFILES_PATH,
+    externalId: null,
+    tier: null,
+    declared,
+    ceiling,
+    bodyBytes,
+  });
+  if (!voiceProfilesServed || declared !== VOICE_PROFILES_MINOR) {
+    refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
+    return;
+  }
+  if (bodyBytes > 0 || !ADMITTED_TIERS.includes(ceiling)) {
+    refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
+    return;
+  }
+  const handle = randomUUID();
+  pipelineJobs.set(handle, VOICE_PROFILES_SUCCESS);
+  send(response, HTTP_ACCEPTED, { status: 'accepted', job_id: handle, state: 'queued' });
 }
 
 /** Synthetic generation at the external boundary; identity and quotes still cross the real app. */
@@ -2343,6 +2417,15 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       pipelineStatusServed = pathname === '/__lane/advertise-pipeline-status';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-voice-profiles', '/__lane/withdraw-voice-profiles'].includes(pathname)
+    ) {
+      request.resume();
+      voiceProfilesServed = pathname === '/__lane/advertise-voice-profiles';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

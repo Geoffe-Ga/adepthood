@@ -96,6 +96,7 @@ const ANSWER: VaultPipeline = {
   vault_status: 'ok',
   vault_unreachable: false,
   vault_waking: false,
+  voice_offered: true,
 };
 
 beforeEach(() => {

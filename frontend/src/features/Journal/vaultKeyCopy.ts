@@ -31,10 +31,11 @@ export function vaultKeyCost(vendor: VaultKeyVendor, noun: string): string {
 }
 
 /**
- * What the owner is asked a key for (#3815): a new upload run, or a sort
- * pressed again from its row on the Corpus dashboard.
+ * What the owner is asked a key for (#3815): a new upload run, a sort pressed
+ * again from its row on the Corpus dashboard, or the Voice row pressed again
+ * (#3816; ADR 0009, amendment 2026-12-22).
  */
-export type KeyConsentOccasion = 'upload' | 'retry';
+export type KeyConsentOccasion = 'upload' | 'retry' | 'voice';
 
 /** The words of the once-per-press question about the owner's own key. */
 export interface KeyConsentCopy {
@@ -46,20 +47,31 @@ export interface KeyConsentCopy {
   decline: string;
 }
 
-const KEY_CONSENT_WRITING: Record<KeyConsentOccasion, string> = {
-  upload: 'the writing in this upload',
-  retry: 'the writing it has not sorted yet',
+/** What a press sends to the vendor, and what for, in the body's first sentence. */
+const KEY_CONSENT_SENDS: Record<KeyConsentOccasion, (_vendor: string) => string> = {
+  upload: (vendor) => `the writing in this upload to ${vendor} to sort it`,
+  retry: (vendor) => `the writing it has not sorted yet to ${vendor} to sort it`,
+  voice: (vendor) => `passages of your writing to ${vendor} so it can learn how you write`,
+};
+
+/** What waits for AI when the owner says no. */
+const KEY_CONSENT_WITHOUT: Record<KeyConsentOccasion, string> = {
+  upload: 'sorting',
+  retry: 'sorting',
+  voice: 'Voice',
 };
 
 const KEY_CONSENT_TITLE: Record<KeyConsentOccasion, (_vendor: string) => string> = {
   upload: (vendor) => `Use your own ${vendor} key for this upload?`,
   retry: (vendor) => `Use your own ${vendor} key to sort your writing?`,
+  voice: (vendor) => `Use your own ${vendor} key to learn your voice?`,
 };
 
 /**
  * The question asked before a press may spend the owner's own key (#3815).
  *
- * It says only what is true today: the key sorts the writing. Linking takes
+ * It says only what is true today: the key sorts the writing, or -- pressed from
+ * the Voice row -- learns the owner's voice from it. Linking takes
  * no key of the owner's until the software behind the Corpus accepts one there
  * (Geoffe-Ga/Creek-Vault#2154), so the question does not promise it.
  */
@@ -70,7 +82,7 @@ export function keyConsentCopy(
   const name = VENDOR_NAMES[vendor];
   return {
     title: KEY_CONSENT_TITLE[occasion](name),
-    body: `Your Corpus will send ${KEY_CONSENT_WRITING[occasion]} to ${name} to sort it. Intimate writing is never sent. Without your key, sorting waits for AI.`,
+    body: `Your Corpus will send ${KEY_CONSENT_SENDS[occasion](name)}. Intimate writing is never sent. Without your key, ${KEY_CONSENT_WITHOUT[occasion]} waits for AI.`,
     cost: 'Your key pays for it, not your BotMason messages.',
     confirm: 'Use my key',
     decline: 'Not now',

@@ -43,6 +43,7 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 
 import {
+  PASS_VOICE_WAITING_FOR_AI,
   PASS_WAITING_FOR_AI,
   STAGE_RUN_ALREADY_GOING,
   STAGE_RUN_FAILED,
@@ -604,6 +605,54 @@ describe("a classification press and the owner's key (#3815)", () => {
     await waitFor(() => expect(mockRunStage).toHaveBeenCalledWith('classify'));
     expect(mockRunStageOptions).toHaveBeenLastCalledWith(undefined);
     expect(screen.queryByTestId('key-consent-dialog')).toBeNull();
+  });
+
+  test('a Voice row asks in its own words and sends the key on "Use my key"', async () => {
+    mockUploadKeyVendor.mockResolvedValue('anthropic');
+    const voiceWaiting = [
+      stageRun({
+        stage: 'voice',
+        outcome: 'failed',
+        failure_code: 'inference_unavailable',
+        emitted: 0,
+      }),
+      stageRun({ stage: 'classify', outcome: 'completed' }),
+    ];
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({ stage_runs: voiceWaiting, voice_offered: true }),
+    );
+    mockRunStage.mockResolvedValue({ stage: 'voice', state: 'started' });
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-waiting-for-ai').props.children).toBe(
+      PASS_VOICE_WAITING_FOR_AI,
+    );
+    fireEvent.press(screen.getByTestId('vault-pass-action-voice'));
+    expect(await screen.findByText('Use your own Anthropic key to learn your voice?')).toBeTruthy();
+    expect(mockRunStage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Use my key' }));
+    });
+
+    await waitFor(() => expect(mockRunStage).toHaveBeenCalledWith('voice'));
+    expect(mockRunStageOptions).toHaveBeenLastCalledWith({ useKey: true });
+  });
+
+  test('a vault that no longer offers voice shows no Voice row', async () => {
+    mockPipeline.mockResolvedValue(
+      pipelineAnswer({
+        stage_runs: [
+          stageRun({ stage: 'voice', outcome: 'completed', emitted: 37 }),
+          stageRun({ stage: 'classify', outcome: 'completed' }),
+        ],
+        voice_offered: false,
+      }),
+    );
+    const screen = await renderScreen();
+
+    expect(screen.getByTestId('vault-pass-classify')).toBeTruthy();
+    expect(screen.queryByTestId('vault-pass-voice')).toBeNull();
   });
 
   test('a linker press never asks', async () => {

@@ -32,6 +32,12 @@ logged through :func:`services.creek_vault_read.log_read_degraded` with
 content-free fields only. The receipts and runs are still answered, because
 they are adepthood's own and do not depend on the vault being up.
 
+**Whether voice is still offered (#3816).** The voice rung runs only on a
+vault whose handshake offers the model-judged pass, and a recorded voice row
+outlives a vault that later stops offering it. ``voice_offered`` says what this
+read's handshake offers, so the dashboard can hide that row; it is ``None`` when
+the vault was not heard, because an outage says nothing about what it offers.
+
 **Read-only.** Nothing here starts a stage or writes a row.
 """
 
@@ -62,6 +68,7 @@ from domain.vault_pipeline_status import (
     VaultStageTotals,
     VaultStatusJob,
 )
+from domain.vault_voice_profiles import voice_profiles_offered
 from models.upload_receipt import RECEIPT_VAULT_STATUSES, UploadReceipt
 from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineRun
 from schemas.vault_pipeline import (
@@ -123,6 +130,8 @@ class _VaultHalf:
     reach: VaultStatusReach
     status: VaultPipelineStatus | None = None
     waking: bool = False
+    #: Whether the heard handshake offers the voice pass; ``None`` when unheard.
+    voice: bool | None = False
 
 
 async def _receipts(session: AsyncSession, user_id: int, page: ReceiptPage) -> list[UploadReceipt]:
@@ -218,14 +227,17 @@ async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
         return _VaultHalf(VaultStatusReach.NOT_CONNECTED)
     handshake = await client.handshake()
     if not client.is_available():
-        return _VaultHalf(VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client))
+        return _VaultHalf(
+            VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client), voice=None
+        )
+    voice = voice_profiles_offered(handshake)
     if not pipeline_status_offered(handshake):
-        return _VaultHalf(VaultStatusReach.UPDATE_NEEDED)
+        return _VaultHalf(VaultStatusReach.UPDATE_NEEDED, voice=voice)
     try:
         status = await client.pipeline_status(VAULT_DOCUMENT_LIMIT)
     except CreekVaultError as error:
-        return _VaultHalf(_degraded_reach(error))
-    return _VaultHalf(VaultStatusReach.OK, model_praxis_status(status, handshake))
+        return _VaultHalf(_degraded_reach(error), voice=voice)
+    return _VaultHalf(VaultStatusReach.OK, model_praxis_status(status, handshake), voice=voice)
 
 
 def _folder_of(fragment_path: str | None) -> str | None:
@@ -384,4 +396,5 @@ async def read_vault_pipeline(
         vault_status=vault.reach,
         vault_unreachable=vault.reach is VaultStatusReach.UNREACHABLE,
         vault_waking=vault.waking,
+        voice_offered=vault.voice,
     )

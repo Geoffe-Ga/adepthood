@@ -1365,3 +1365,95 @@ async def test_a_job_that_failed_for_want_of_a_model_says_so(
 
     assert body["vault_status"] == "ok"
     assert [job["failure_code"] for job in body["vault"]["jobs"]] == ["inference_unavailable"]
+
+
+# --- whether the vault still offers the voice pass (#3816) -----------------------
+
+_VOICE_SLICE: Final = Path(__file__).parent.parent / "fixtures" / "creek_voice_profiles_v050"
+_VOICE_MINOR: Final = "0.50"
+
+
+def _voice_creek(*, named: bool = True, lists_0_50: bool = True) -> _Creek:
+    """A 0.50 vault serving the status read, with or without either half of the voice offer."""
+    handshake = _read(_VOICE_SLICE / "examples" / "capabilities" / "success.json")
+    if not named:
+        handshake["capabilities"].remove("voice-profiles")
+    if not lists_0_50:
+        handshake["supported_contract_minors"].remove(_VOICE_MINOR)
+    return _Creek(_read(_TOTALLED_SLICE / "pipeline-status" / "success.json"), handshake=handshake)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dropped", "offered"),
+    [
+        pytest.param(None, True, id="offered"),
+        pytest.param("name", False, id="name-dropped"),
+        pytest.param("minor", False, id="below-0.50"),
+    ],
+)
+async def test_the_answer_says_whether_the_vault_still_offers_the_voice_pass(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+    dropped: str | None,
+    *,
+    offered: bool,
+) -> None:
+    """Both halves of the handshake, read per request: a vault that dropped either has no Voice."""
+    headers, user_id = await signup(async_client, f"pipeline_voice_{dropped}")
+    await _run(db_session, user_id, VaultPipelineStage.VOICE, touched=_EDDIES_EMITTED)
+    serve(_voice_creek(named=dropped != "name", lists_0_50=dropped != "minor"))
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    assert response.status_code == HTTPStatus.OK
+    _validate(response)
+    body = response.json()
+    assert body["voice_offered"] is offered
+    # The recorded row is still answered: hiding it is the dashboard's reading of the flag.
+    assert [run["stage"] for run in body["stage_runs"]] == ["voice"]
+
+
+@pytest.mark.asyncio
+async def test_a_vault_older_than_the_status_read_still_says_it_offers_no_voice(
+    async_client: AsyncClient, serve: Callable[[_Creek], None]
+) -> None:
+    """The base pin's handshake is heard, and it offers no voice pass."""
+    headers, _user_id = await signup(async_client, "pipeline_voice_pin")
+    serve(_Creek(handshake=_read(_BASE / "capabilities" / "success.json")))
+
+    body = (await async_client.get(_PIPELINE, headers=headers)).json()
+
+    assert (body["vault_status"], body["voice_offered"]) == ("update_needed", False)
+
+
+@pytest.mark.asyncio
+async def test_an_unheard_vault_leaves_the_voice_offer_unknown(
+    async_client: AsyncClient, serve: Callable[[_Creek], None]
+) -> None:
+    """An outage says nothing about voice, so the dashboard keeps the row it recorded."""
+    headers, _user_id = await signup(async_client, "pipeline_voice_outage")
+
+    def _down(request: httpx.Request) -> Exception:
+        return httpx.ConnectError("synthetic outage", request=request)
+
+    serve(_Creek(transport_error=_down))
+
+    response = await async_client.get(_PIPELINE, headers=headers)
+
+    _validate(response)
+    assert response.json()["voice_offered"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_account_with_no_vault_is_offered_no_voice(async_client: AsyncClient) -> None:
+    """No vault, no voice pass."""
+    headers, _user_id = await signup(async_client, "pipeline_voice_none")
+    app.dependency_overrides[get_creek_vault_client] = LocalFallbackCreekVaultClient
+    try:
+        body = (await async_client.get(_PIPELINE, headers=headers)).json()
+    finally:
+        app.dependency_overrides.pop(get_creek_vault_client, None)
+
+    assert body["voice_offered"] is False

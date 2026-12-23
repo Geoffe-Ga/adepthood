@@ -54,6 +54,7 @@ from tests.support.tick_vault import (
     EMBEDDING_JOB,
     FRAGMENTS,
     JOBS_PREFIX,
+    UNGATED_LADDER,
     TickVault,
     tick_vault_client,
 )
@@ -810,7 +811,7 @@ async def test_a_pass_survives_a_deploy_and_climbs_its_whole_ladder_on_ticks_alo
 
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
-        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in pipeline.LADDER
+        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in UNGATED_LADDER
     ]
     assert rows[0].fragments_seen > 0
     assert rows[-1].fragments_seen == FRAGMENTS
@@ -855,7 +856,7 @@ async def test_a_tick_stopped_mid_step_loses_nothing_and_the_next_tick_carries_o
 
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
-        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in pipeline.LADDER
+        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in UNGATED_LADDER
     ]
     assert fresh.count(CLASSIFICATIONS_PATH) == 0
     assert all(row.resume_claim_id is None for row in rows)

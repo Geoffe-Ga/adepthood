@@ -22,7 +22,9 @@ takes back what it left in flight.
 *floor*: the newest row the account had when the pass was handed on, or, when
 a rung was already going then, the row just below the oldest such rung, since
 the pass folds into that rung and takes it over. The pass settled only when
-the newest of its rows for every stage of the ladder completed. A rung that
+the newest of its rows for every stage of the ladder completed -- every stage
+but a gated one its vault never ran: a vault that does not offer the voice pass
+records no voice row (#3816), and that is not a rung left undone. A rung that
 was deferred, incomplete, failed or ambiguous, or never recorded, is a pass
 that did not settle; the vault dashboard is where that is shown and acted on.
 
@@ -50,6 +52,7 @@ from sqlmodel import col, select
 from models.vault_pipeline_run import LIVE_STAGES, VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VAULT_PIPELINE_UNOWNED_GRACE, pipeline_pass_in_flight
 from services.creek_vault_pipeline_scope import (
+    CAPABILITY_GATED_RUNGS,
     LADDER,
     VaultPipelineTrigger,
 )
@@ -148,7 +151,9 @@ async def pass_settled(session: AsyncSession, user_id: int, floor: int) -> bool:
     outcomes = {run.stage: run.outcome for run in result.scalars().all()}
     await session.commit()
     return all(
-        outcomes.get(stage.value) == VaultPipelineOutcome.COMPLETED.value for stage in LADDER
+        outcomes.get(stage.value) == VaultPipelineOutcome.COMPLETED.value
+        for stage in LADDER
+        if stage not in CAPABILITY_GATED_RUNGS or stage.value in outcomes
     )
 
 

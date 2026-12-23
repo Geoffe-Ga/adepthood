@@ -198,6 +198,7 @@ class CreekCapability(enum.StrEnum):
     PRAXIS = "creek.praxis"
     ACCESS_LOG = "creek.access_log"
     UPLOAD_BUNDLE = "creek.upload_bundle"
+    VOICE_PROFILES = "creek.voice_profiles"
 
 
 class VaultTierCeiling(enum.StrEnum):
@@ -1294,13 +1295,14 @@ class VaultLinkStage(enum.StrEnum):
 class VaultPipelineStage(enum.StrEnum):
     """One rung of the ontologization ladder adepthood drives a vault through.
 
-    Adepthood's own vocabulary rather than Creek's: the wire has two routes and
-    this has four stages, because classification and each linker stage are
-    separately schedulable, separately debounced and separately recorded. The
-    three that also name a linker stage share :class:`VaultLinkStage`'s wire
-    spellings, and the mapping between the two vocabularies is a table rather
-    than a branch -- so "classification is not a link stage" is expressed by its
-    absence from that table instead of by a condition somebody could invert.
+    Adepthood's own vocabulary rather than Creek's: the wire has three routes
+    and this has five stages, because classification, the voice pass and each
+    linker stage are separately schedulable, separately debounced and separately
+    recorded. The three that also name a linker stage share
+    :class:`VaultLinkStage`'s wire spellings, and the mapping between the two
+    vocabularies is a table rather than a branch -- so "classification is not a
+    link stage" is expressed by its absence from that table instead of by a
+    condition somebody could invert.
 
     Values are stored, so they are a persisted vocabulary and must not be
     reworded without a migration; a retired one moves to
@@ -1319,6 +1321,7 @@ class VaultPipelineStage(enum.StrEnum):
     EMBEDDINGS = "embeddings"
     EDDIES = "eddies"
     THREADS = "threads"
+    VOICE = "voice"
 
 
 class VaultPipelineJobState(enum.StrEnum):
@@ -1472,6 +1475,28 @@ class VaultLinkPass:
     largest_cluster_fragments: int
     clusters_split: int
     oversized_discarded: int
+
+
+@dataclass(frozen=True)
+class VaultVoicePass:
+    """What one voice pass did, in counts alone (Creek ``VoiceProfilesResponse``, #3816).
+
+    The pass copies each register's chosen passages verbatim into
+    ``07-Voice/Register-Samples/``, so a sample's name is a fragment id and its
+    body is the writing; Creek publishes neither, and nothing here could carry
+    them. ``status`` and ``tier_ceiling`` are verified on the way in and not
+    kept, for the reason :class:`VaultClassificationPass` gives.
+
+    Attributes:
+        profiles: Voice profiles written, one per register with exemplars.
+        samples_written: Register sample copies written this pass.
+        samples_removed: Stale copies deleted: their fragment was deleted, rose
+            above the ceiling, or no longer ranks.
+    """
+
+    profiles: int
+    samples_written: int
+    samples_removed: int
 
 
 @dataclass(frozen=True)
@@ -1792,5 +1817,5 @@ class CreekVaultPipelineClient(
 
     async def pipeline_job(
         self, job: VaultPipelineJob, /
-    ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+    ) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
         """Poll a durable pipeline job, returning counts only once they land."""

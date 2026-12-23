@@ -2,7 +2,7 @@
 id: ultraviolet-14
 stage: 9
 chapter: 14
-order: 14
+order: 15
 slug: the-75-minute-threshold-why-this-is-the-gateway-practice
 title: "The 45-Minute Sit: Why the Same Clock Goes Deeper Here"
 content_type: chapter

@@ -266,6 +266,22 @@ server's own recovery loop follows the job, and the spec pauses the browser's
 clock so the Seed screen's 30-second receipt read happens only when it is
 moved on, after the receipt is readable.
 
+Creek's model-judged voice pass (`POST /v1/voice-profiles`, contract 0.50,
+#3816) is opt-in too, because a vault that names `voice-profiles` and lists
+0.50 has the server climb a voice rung on every pass. Only
+`vault-dashboard-voice-line.browser.e2e.test.ts` arms it, through
+`POST /__lane/advertise-voice-profiles`, and only while the pipeline is
+enabled. A submit declaring 0.50 with no body is admitted as a durable job
+whose result is the vendored `creek_voice_profiles_v050` success cell,
+verbatim -- 4 profiles, 37 register samples written, 2 removed; any other
+minor is Creek's `409 incompatible_version` and a body a `400`. Each submit is
+recorded by shape (declared minor, ceiling, body bytes), and a writer key it
+carried lands on the `keyed` ledger by digest, which is how the spec proves the
+owner's key rode the voice pass and nothing else. The spec arranges the voice
+pass no model could run with `tests.e2e.pipeline_stage_rows arrange
+--with-voice`, and `POST /__lane/withdraw-voice-profiles` restores the default
+after each test.
+
 `POST /__lane/refuse-next-classification` arms exactly one shed admission: the
 next `POST /v1/classifications` is answered Creek's own `503
 temporarily_unavailable`, admits no job, and is recorded with `refused: true`.

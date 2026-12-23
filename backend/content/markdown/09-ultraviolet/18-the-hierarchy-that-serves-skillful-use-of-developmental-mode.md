@@ -2,7 +2,7 @@
 id: ultraviolet-18
 stage: 9
 chapter: 18
-order: 18
+order: 19
 slug: the-hierarchy-that-serves-skillful-use-of-developmental-mode
 title: "The Hierarchy That Serves: Skillful Use of Developmental Models"
 content_type: chapter

@@ -2,7 +2,7 @@
 id: ultraviolet-21
 stage: 9
 chapter: 21
-order: 21
+order: 22
 slug: the-void-practice-advanced-meditation-techniques-for-ultravi
 title: "The Void Practice: Another Way In at Ultraviolet"
 content_type: chapter

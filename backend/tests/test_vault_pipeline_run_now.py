@@ -32,13 +32,14 @@ from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_pipeline import (
     VaultPipelineTrigger,
 )
-from tests.support.tick_vault import held_by_bobs_worker, settle_served_vault
+from tests.support.tick_vault import UNGATED_LADDER, held_by_bobs_worker, settle_served_vault
 from tests.test_corpus_import_complete import _signup
 from tests.test_vault_pipeline_triggers import _PipelineVaultDouble
 
 _RUN_PATH = "/vault/pipeline/run"
 _PRESSES_PER_MINUTE = int(CONSENT_RATE_LIMIT.split("/", maxsplit=1)[0])
-_WHOLE_LADDER = [stage.value for stage in VaultPipelineStage]
+#: The double offers no voice pass, so its whole ladder is every other rung (#3816).
+_WHOLE_LADDER = [stage.value for stage in UNGATED_LADDER]
 
 
 class _UnreachableVault(_PipelineVaultDouble):

@@ -34,7 +34,7 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View, type TextStyle } from 'react-native';
 
 import { refreshVaultPipeline } from './useVaultPipeline';
@@ -42,7 +42,7 @@ import {
   lastPassLine,
   PASS_TABLE_STATUS_HEADING,
   PASS_TABLE_STEP_HEADING,
-  PASS_WAITING_FOR_AI,
+  passWaitingForAi,
   passAction,
   passActionAccessibilityLabel,
   passActionLabel,
@@ -63,9 +63,10 @@ import {
   passTableRows,
   praxisPass,
   shortDay,
+  stageRunsShown,
 } from './vaultDashboardModel';
 
-import { ApiError, vault, type VaultPipeline, type VaultPipelineStage } from '@/api';
+import { ApiError, vault, type StageRun, type VaultPipeline, type VaultPipelineStage } from '@/api';
 import { Button } from '@/components/Button';
 import { Glyph } from '@/components/Glyph';
 import {
@@ -162,20 +163,27 @@ interface StageLaunch {
   launch: (_stage: VaultPipelineStage) => void;
 }
 
-/** The one stage a press may spend the owner's own key on (#3815). */
-const KEYED_STAGE: VaultPipelineStage = 'classify';
+/** Asks the owner whether one press may spend their own key. */
+type AskKeyConsent = () => Promise<boolean>;
+
+/**
+ * The stages a press may spend the owner's own key on, each with the question
+ * it asks: classification (#3815) and the voice pass (#3816; ADR 0009,
+ * amendment 2026-12-22). A linker is never asked.
+ */
+type KeyedAsks = Readonly<Partial<Record<VaultPipelineStage, AskKeyConsent>>>;
 
 /**
  * One press, one request. The row reads as running from the press until the
  * dashboard has been read again, so there is no moment where a stage the
  * server has queued shows its old status; a refused press ends it at once.
  *
- * A classification press first asks whether it may use the owner's own key
- * (#3815) -- the question answers no at once, unseen, when there is no key the
- * storage would spend -- and sends the key only on a yes. Every other stage is
- * sent at once and never carries a key.
+ * A classification or voice press first asks whether it may use the owner's
+ * own key (#3815) -- the question answers no at once, unseen, when there is no
+ * key the storage would spend -- and sends the key only on a yes. Every other
+ * stage is sent at once and never carries a key.
  */
-function useStageLaunch(askKeyConsent: () => Promise<boolean>): StageLaunch {
+function useStageLaunch(keyedAsks: KeyedAsks): StageLaunch {
   const [launching, setLaunching] = useState<VaultPipelineStage | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -202,13 +210,14 @@ function useStageLaunch(askKeyConsent: () => Promise<boolean>): StageLaunch {
           (error: unknown) => settle(refusalOf(error)),
         );
       };
-      if (stage === KEYED_STAGE) {
-        void askKeyConsent().then(send);
-      } else {
+      const ask = keyedAsks[stage];
+      if (ask === undefined) {
         send(false);
+      } else {
+        void ask().then(send);
       }
     },
-    [settle, askKeyConsent],
+    [settle, keyedAsks],
   );
   return { launching, note, launch };
 }
@@ -323,10 +332,10 @@ const StageRow = ({
 };
 
 /** The newest pass's time, and its day when not today, in the device's own clock, under the rows. */
-const LastPass = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | null => {
+const LastPass = ({ runs }: { runs: readonly StageRun[] }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  const newest = answer.stage_runs[0];
+  const newest = runs[0];
   if (newest === undefined) return null;
   const timeZone = detectDeviceTimezone();
   const line = lastPassLine(
@@ -348,27 +357,54 @@ const LastPass = ({ answer }: { answer: VaultPipeline }): React.JSX.Element | nu
 /**
  * What a stage waiting for AI needs, in full, once under the table however
  * many rows are waiting: the row itself has room for two words. It may wrap.
+ * Classification and Voice ask in their own words, each said once.
  */
-const WaitingForAiNote = (): React.JSX.Element => {
+const WaitingForAiNote = ({ rows }: { rows: readonly PassSummary[] }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
+  const asks = [
+    ...new Set(
+      rows.filter((row) => row.state === 'waitingForAi').map((row) => passWaitingForAi(row.stage)),
+    ),
+  ];
+  if (asks.length === 0) return null;
   return (
     <Text style={[t.caption, styles.note]} testID="vault-pass-waiting-for-ai">
-      {PASS_WAITING_FOR_AI}
+      {asks.join(' ')}
     </Text>
   );
 };
+
+/**
+ * The key asks of the two keyed rows, each in its own words, and their dialogs:
+ * classification asks to sort, the voice pass to learn the owner's voice.
+ */
+function useKeyedAsks(): { keyedAsks: KeyedAsks; dialogs: React.JSX.Element } {
+  const sortConsent = useKeyConsent('retry');
+  const voiceConsent = useKeyConsent('voice');
+  const keyedAsks = useMemo<KeyedAsks>(
+    () => ({ classify: sortConsent.ask, voice: voiceConsent.ask }),
+    [sortConsent.ask, voiceConsent.ask],
+  );
+  const dialogs = (
+    <>
+      {sortConsent.dialog}
+      {voiceConsent.dialog}
+    </>
+  );
+  return { keyedAsks, dialogs };
+}
 
 /** The passes adepthood ran, newest of each stage, as a table with a button per row. */
 export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Element {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  const keyConsent = useKeyConsent('retry');
-  const { launching, note, launch } = useStageLaunch(keyConsent.ask);
-  const rows = passTableRows(
-    passSummary(answer.stage_runs, answer.vault?.jobs ?? []),
-    praxisPass(answer.stage_runs),
-  ).map((row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row));
+  const { keyedAsks, dialogs } = useKeyedAsks();
+  const { launching, note, launch } = useStageLaunch(keyedAsks);
+  const runs = stageRunsShown(answer);
+  const rows = passTableRows(passSummary(runs, answer.vault?.jobs ?? []), praxisPass(runs)).map(
+    (row): PassSummary => (row.stage === launching ? { ...row, state: 'running' } : row),
+  );
   if (rows.length === 0) {
     return <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_NO_PASSES}</Text>;
   }
@@ -390,10 +426,10 @@ export function PassTable({ answer }: { answer: VaultPipeline }): React.JSX.Elem
             onLaunch={launch}
           />
         ))}
-        <LastPass answer={answer} />
+        <LastPass runs={runs} />
       </View>
-      {rows.some((row) => row.state === 'waitingForAi') ? <WaitingForAiNote /> : null}
-      {keyConsent.dialog}
+      <WaitingForAiNote rows={rows} />
+      {dialogs}
       {note ? (
         <Text
           style={[t.caption, styles.note]}

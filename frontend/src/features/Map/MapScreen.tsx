@@ -670,23 +670,26 @@ interface ActionLinksProps {
 
 // Ranked actions: the stage's Course is the primary continuation, above the
 // two distinct secondary destinations. Test ids name destinations, not rank.
-const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
-  <View style={styles.actions}>
-    <PrimaryActionLink stage={stage} onNavigate={onNavigate} />
-    <View style={styles.secondaryActionsRow} testID="stage-secondary-actions">
-      <TouchableOpacity
-        testID="practice-link"
-        style={styles.secondaryAction}
-        onPress={() => onNavigate('Practice', stage)}
-        accessibilityRole="button"
-        accessibilityLabel="Practice this stage"
-      >
-        <Text style={styles.secondaryActionText}>Practice</Text>
-      </TouchableOpacity>
-      <JournalActionLink stage={stage} onNavigate={onNavigate} />
+// Each link is offered only while the screen it opens is shown (#4017): a door
+// into a screen that was set aside would land on nothing.
+const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element | null => {
+  const courseShown = useScreenEnabled('enable_course');
+  const practiceShown = useScreenEnabled('enable_practices');
+  const journalShown = useScreenEnabled('enable_journal');
+  const secondaryShown = practiceShown || journalShown;
+  if (!courseShown && !secondaryShown) return null;
+  return (
+    <View style={styles.actions} testID="stage-actions">
+      {courseShown ? <PrimaryActionLink stage={stage} onNavigate={onNavigate} /> : null}
+      {secondaryShown ? (
+        <View style={styles.secondaryActionsRow} testID="stage-secondary-actions">
+          {practiceShown ? <PracticeActionLink stage={stage} onNavigate={onNavigate} /> : null}
+          {journalShown ? <JournalActionLink stage={stage} onNavigate={onNavigate} /> : null}
+        </View>
+      ) : null}
     </View>
-  </View>
-);
+  );
+};
 
 /** The stage's Course: the primary continuation. */
 const PrimaryActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
@@ -701,22 +704,31 @@ const PrimaryActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.E
   </TouchableOpacity>
 );
 
-/** Journal about this stage -- offered only while the Journal screen is shown (#4017). */
-const JournalActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element | null => {
-  const journalShown = useScreenEnabled('enable_journal');
-  if (!journalShown) return null;
-  return (
-    <TouchableOpacity
-      testID="journal-link"
-      style={styles.secondaryAction}
-      onPress={() => onNavigate('Journal', stage)}
-      accessibilityRole="button"
-      accessibilityLabel="Journal about this stage"
-    >
-      <Text style={styles.secondaryActionText}>Journal</Text>
-    </TouchableOpacity>
-  );
-};
+/** Practice this stage. */
+const PracticeActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="practice-link"
+    style={styles.secondaryAction}
+    onPress={() => onNavigate('Practice', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Practice this stage"
+  >
+    <Text style={styles.secondaryActionText}>Practice</Text>
+  </TouchableOpacity>
+);
+
+/** Journal about this stage. */
+const JournalActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="journal-link"
+    style={styles.secondaryAction}
+    onPress={() => onNavigate('Journal', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Journal about this stage"
+  >
+    <Text style={styles.secondaryActionText}>Journal</Text>
+  </TouchableOpacity>
+);
 
 const GOAL_TIER_COLORS: Record<string, string> = {
   low: colors.medal.bronze,
