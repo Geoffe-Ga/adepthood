@@ -25,14 +25,15 @@ export const VAULT_COPY_NOT_DELETED =
   "Couldn't reach Adepthood to delete the copy of your key it keeps for your Corpus, so nothing was removed. Check your connection and try again.";
 
 /**
- * A managed vault's sort stopped because the writer's AI provider refused their
- * key (Creek contract 0.26, #3595). Calm and specific: it names who refused,
- * what stopped and the one remedy, and never repeats the key or the vendor's
- * words. It promises no retry adepthood will not make -- a refused key is not
- * re-sent -- only that a replaced key is used on the next write.
+ * A managed vault's sort or voice pass stopped because the writer's AI provider
+ * refused their key (Creek contract 0.26, #3595; voice spends the same key since
+ * ADR 0009's amendment of 2026-12-22, #3816). Calm and specific: it names who
+ * refused, what stopped and the one remedy, and never repeats the key or the
+ * vendor's words. It promises no retry adepthood will not make -- a refused key
+ * is not re-sent -- only that a replaced key is used on the Corpus's next pass.
  */
 export const KEY_REJECTED_NOTICE =
-  'Your AI provider turned down the API key your Corpus last used to sort your writing, so that sort stopped. Your writing is all still here. Paste a working key below and your Corpus will use it the next time you write.';
+  'Your AI provider turned down the API key your Corpus last used to sort your writing or learn your voice, so that pass stopped. Your writing is all still here. Paste a working key below and your Corpus will use it on its next pass.';
 
 /** The hub's API key row while that refusal stands: where to go, not what went wrong. */
 export const KEY_REJECTED_HUB_DESCRIPTION =

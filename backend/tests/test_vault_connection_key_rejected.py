@@ -111,3 +111,43 @@ async def test_another_accounts_rejected_key_never_reaches_this_one(
     headers, _ = await _signup(async_client, "this-writer")
     await _row(db_session, other_id, VaultPipelineOutcome.FAILED, failure_code=_REJECTED)
     assert await _rejected(async_client, headers) is False
+
+
+@pytest.mark.asyncio
+async def test_a_key_refused_on_a_voice_pass_reads_true(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Voice spends the same key (ADR 0009, 2026-12-22), so its refusal counts too."""
+    headers, user_id = await _signup(async_client, "voice-refused")
+    await _row(db_session, user_id, VaultPipelineOutcome.COMPLETED)
+    await _row(
+        db_session,
+        user_id,
+        VaultPipelineOutcome.FAILED,
+        failure_code=_REJECTED,
+        stage=VaultPipelineStage.VOICE,
+    )
+    assert await _rejected(async_client, headers) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("refused_on", "later_on"),
+    [
+        (VaultPipelineStage.CLASSIFY, VaultPipelineStage.VOICE),
+        (VaultPipelineStage.VOICE, VaultPipelineStage.CLASSIFY),
+    ],
+)
+async def test_a_later_keyed_pass_on_either_rung_clears_the_refusal(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    refused_on: VaultPipelineStage,
+    later_on: VaultPipelineStage,
+) -> None:
+    """The newest settled pass that spends the key is the verdict, whichever rung it was."""
+    headers, user_id = await _signup(async_client, f"cleared-{refused_on.value}")
+    await _row(
+        db_session, user_id, VaultPipelineOutcome.FAILED, failure_code=_REJECTED, stage=refused_on
+    )
+    await _row(db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=later_on)
+    assert await _rejected(async_client, headers) is False

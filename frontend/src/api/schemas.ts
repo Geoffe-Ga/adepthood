@@ -1898,8 +1898,9 @@ export const vaultConnectionResponseSchema = z.object({
    */
   mcp_address: z.string().nullable(),
   /**
-   * The account's latest settled vault classification stopped because the
-   * writer's own provider key was refused (Creek contract 0.26, #3595).
+   * The account's latest settled pass that spends the writer's key --
+   * classification, or voice (#3816) -- stopped because that key was refused
+   * (Creek contract 0.26, #3595). The name predates voice.
    * Optional so a server from before the field still parses; absent reads as
    * not refused. A boolean and nothing else: no key, no vendor text.
    */
