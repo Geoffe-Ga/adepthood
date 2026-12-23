@@ -12,6 +12,12 @@ media: []
 
 ## Reframing Red: Self-Love Rather than Power
 
+> What is needed is a realization that power without love is reckless and abusive, and love without power is sentimental and anemic. Power at its best is love implementing the demands of justice, and justice at its best is power correcting everything that stands against love.
+>
+> ~ Martin Luther King Jr., “Where Do We Go from Here?”, address to the Southern Christian Leadership Conference, Atlanta, August 16, 1967; as printed in *A Testament of Hope*, page 247
+
+King refused to let the people in that room pick just one. Red needs both halves too: fire with no love in it burns people, and love with no fire in it can’t protect anyone.
+
 Red gets saddled with the warlord costume—gang leaders staking turf, fascists barking slogans, bullies prowling hallways. Spiral Dynamics stamps that image into the collective imagination, and it tracks: raw will forcing reality to bend. Yet spend time with anyone stuck there and you’ll find the fire is fueled by something colder—shame. They fear they’re unworthy, so they make others kneel. It’s a ransom note to the world that reads, “Tell me I matter or I’ll keep swinging.”
 
 I’ve watched that cycle in barroom brawlers and boardroom tyrants alike.

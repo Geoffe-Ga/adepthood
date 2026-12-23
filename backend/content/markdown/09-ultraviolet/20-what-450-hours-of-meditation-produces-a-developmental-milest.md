@@ -2,7 +2,7 @@
 id: ultraviolet-20
 stage: 9
 chapter: 20
-order: 20
+order: 21
 slug: what-450-hours-of-meditation-produces-a-developmental-milest
 title: "What a Season of 45-Minute Sits Produces"
 content_type: chapter

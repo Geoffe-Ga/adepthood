@@ -167,10 +167,9 @@ become chords, see [Notes and Chords](./07-notes-and-chords.md).
 
 #### Yes-and-Ness: Agency (Beige, Survival, The Biological Machine)
 
-In the beginning I was almost like an automaton,
-thoughtlessly performing the actions that would keep me alive.
-
-~ Patrick Rothfuss, [Name of the Wind](https://patrickrothfuss.com/content/books.html)
+> In the beginning, I was almost like an automaton, thoughtlessly performing the actions that would keep me alive.
+>
+> ~ Patrick Rothfuss, *[The Name of the Wind](https://patrickrothfuss.com/content/books.html)* (2007), chapter 19
 
 When Beige runs the show unexamined, you’re on
 instinct: eat, sleep, don’t die. There’s no Free Will in the picture
@@ -198,10 +197,9 @@ time—because agency needs a floor to stand on.
 
 #### Yes-and-Ness: Receptivity (Purple, Mythic, The Pleasure Seeker)
 
-I'll make believe you are who you think you are if you
-make believe I am who I think I am.
-
-~ [Ram Dass](https://beherenownetwork.com/category/ram-dass/)
+> I’ll make believe you are who you think you are if you make believe I am who I think I am.
+>
+> ~ [Ram Dass](https://beherenownetwork.com/category/ram-dass/), from a 1992 talk published as “The Spacesuit”
 
 Here, will is steered from three inches below the navel—
 toward what feels nice, away from what doesn’t. This is the
@@ -235,10 +233,9 @@ that which enriches the physical form.
 
 #### Love: Self (Red, Power, The Dominator)
 
-If we truly loved ourselves, we would never harm
-another because we are all interconnected.
-
-~ Sharon Salzberg, [Lovingkindness](https://www.sharonsalzberg.com/lovingkindness)
+> The Buddha said that if we truly loved ourselves we would never harm another, because if we harm another it is in some way diminishing who we are.
+>
+> ~ Sharon Salzberg, *The Force of Kindness*, paraphrasing the Buddha (Udana 5.1)
 
 When Red runs unexamined, you’re mostly trying to make
 a hurt stop—and without self-love, the quickest way to do that is to
@@ -412,15 +409,9 @@ the last Stage’s active striving for it.
 
 #### Wisdom: Systems (Yellow, Integrative, The Despairing Analyst)
 
-If  you focus on any single field like
-these—neuroscience, endocrinology, behavioral economics, genetics,
-criminology, ecology, child development, or evolutionary biology—you are
-left with plenty of wiggle room for deciding that biology and free will
-can coexist… But—and this is the incredibly important point—put all the
-scientific results together, from all the relevant scientific
-disciplines, and there’s no room for free will.
-
-~ Robert Sapolsky, [Determined](https://humsci.stanford.edu/feature/determined-science-life-without-free-will-robert-m-sapolsky-biology)
+> Crucially, if you focus on any single field like these—neuroscience, endocrinology, behavioral economics, genetics, criminology, ecology, child development, or evolutionary biology—you are left with plenty of wiggle room for deciding that biology and free will can coexist. … But—and this is the incredibly important point—put all the scientific results together, from all the relevant scientific disciplines, and there’s no room for free will.
+>
+> ~ Robert Sapolsky, *[Determined](https://humsci.stanford.edu/feature/determined-science-life-without-free-will-robert-m-sapolsky-biology)* (2023), chapter 1
 
 At Yellow you start to see the whole of your
 conditioning at once—body, culture, psyche. Everything the
@@ -506,9 +497,9 @@ their own agenda.
 
 #### Being: Unity (Ultraviolet, Effortless Being, The Blissy Adept)
 
-We are as gods. We might as well become good at it.
-
-~ [Stuart Brand](https://www.weareasgods.film)
+> We are as gods and might as well get good at it.
+>
+> ~ [Stewart Brand](https://www.weareasgods.film), *Whole Earth Catalog*, as quoted in *Time*, November 21, 1969
 
 That whole Free Will experience didn’t really last
 long, did it?
@@ -566,21 +557,13 @@ scouring—an ablution that prepares you for seeking,
 
 #### Awareness: Emptiness (Clear Light, Pure Awareness, Whole Adept)
 
-Enlightenment does exist. It is possible to awaken.
-Unbounded freedom and joy, oneness with the Divine, awakening into a
-state of timeless grace - these experiences are more common than you
-know, and not far away. There is one further truth, however; They don't
-last.
-
-In fact, in the awakening of the heart there is no such
-thing as enlightened retirement. That is not how it happens to
-us.
-
-We all know that after the honeymoon comes the
-marriage... In spiritual life it is the same: After the ecstasy comes
-the laundry.
-
-~ Jack Kornfield, [After the Ecstasy the Laundry](https://jackkornfield.com/after-the-ecstasy-the-laundry/)
+> Enlightenment does exist. It is possible to awaken. Unbounded freedom and joy, oneness with the Divine, awakening into a state of timeless grace—these experiences are more common than you know, and not far away. There is one further truth, however: They don’t last.
+>
+> In fact, in the awakening of the heart there is no such thing as enlightened retirement. That is not how it happens to us.
+>
+> We all know that after the honeymoon comes the marriage, after the election comes the hard task of governance. In spiritual life it is the same: After the ecstasy comes the laundry.
+>
+> ~ Jack Kornfield, *[After the Ecstasy, the Laundry](https://jackkornfield.com/after-the-ecstasy-the-laundry/)* (2000)
 
 At the culmination of APTITUDE, we explore how the
 illusion of an individual separate from the cosmos might disappear.

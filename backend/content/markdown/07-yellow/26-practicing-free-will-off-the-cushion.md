@@ -12,6 +12,12 @@ media: []
 
 ## Practicing Free Will Off the Cushion
 
+> When the mindfulness of a samurai warrior fails, he loses his life. When we lack mindfulness in daily life, something similar happens.
+>
+> ~ Culadasa (John Yates) and Matthew Immergut, with Jeremy Graves, *The Mind Illuminated* (2015), First Interlude
+
+Nobody swings a sword at you on a Tuesday, which is why it's so easy to miss the moment you stopped paying attention. These are drills for catching it.
+
 Yellow is where Free Will stops being a concept and becomes a practice. Here's how.
 
 **In Decision-Making: The Pause**
