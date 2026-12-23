@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
-from domain.creek_vault import VaultPipelineStage
+from domain.creek_vault import CreekVaultClient, VaultPipelineStage
 from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline_single import linker_prerequisites_met
 from services.seed_run_activity import seed_run_sending
+from services.upload_run_sweep import UPLOAD_RUN_IDLE_WINDOW, finish_quiet_upload_runs
 from tests.e2e.pipeline_stage_rows import (
     ARRANGED_ROWS,
     StageRowsError,
@@ -29,6 +30,7 @@ from tests.helpers.feedback_triage import make_account
 _OWNER = "e2e-owner@example.com"
 _BYSTANDER = "e2e-bystander@example.com"
 _OTHER_BATCH = "a-real-drained-upload"
+_UNPRESSED_RUN = "a-run-nobody-pressed"
 
 
 def _row(
@@ -121,6 +123,50 @@ async def test_arrange_records_the_accounts_uploads_as_drained(db_session: Async
     await arrange(db_session, _OWNER)
 
     assert await seed_run_sending(db_session, owner.user_id) is False
+
+
+@pytest.mark.asyncio
+async def test_arrange_leaves_the_sweep_no_earlier_upload_run_to_finish(
+    db_session: AsyncSession,
+) -> None:
+    """A run an earlier journey never pressed must not start a whole pass mid-journey."""
+    owner = await make_account(db_session, _OWNER)
+    last_document = datetime.now(UTC)
+    db_session.add(
+        UploadReceipt(
+            user_id=owner.user_id,
+            filename="left-behind.md",
+            batch=None,
+            upload_run=_UNPRESSED_RUN,
+            external_id="left-behind",
+            vault_ref="frag-left-behind",
+            destination="vault",
+            vault_status="accepted",
+            created_at=last_document,
+        )
+    )
+    await db_session.commit()
+    gone_quiet = last_document + UPLOAD_RUN_IDLE_WINDOW + timedelta(seconds=1)
+    offered: list[int] = []
+
+    async def note_the_offer(_session: AsyncSession, user_id: int) -> CreekVaultClient:
+        offered.append(user_id)
+        msg = "no vault in this test"
+        raise ConnectionError(msg)
+
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False)
+    await finish_quiet_upload_runs(factory, note_the_offer, now=gone_quiet)
+    assert offered == [owner.user_id]
+
+    from_id = (await arrange(db_session, _OWNER))["from_id"]
+    await finish_quiet_upload_runs(factory, note_the_offer, now=gone_quiet)
+    assert offered == [owner.user_id]
+
+    # Clearing the table does not hand the run back to the sweep.
+    assert isinstance(from_id, int)
+    await clear(db_session, _OWNER, from_id)
+    await finish_quiet_upload_runs(factory, note_the_offer, now=gone_quiet)
+    assert offered == [owner.user_id]
 
 
 @pytest.mark.asyncio

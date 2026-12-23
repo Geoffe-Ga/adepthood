@@ -16,12 +16,16 @@ them: a classification that landed and then one no model could run, embeddings
 not finished, eddies unconfirmed, threads done. It also records
 the lane account's uploads as drained (a completed bulk import run), because an
 earlier journey's uploads otherwise read as a Seed run still sending and every
-press is held back for it (#3855).
+press is held back for it (#3855). An upload run an earlier journey never
+pressed to an end is recorded as drained too: the server's sweep would start
+its whole pass ten minutes after its last document (#3810), and that pass could
+land in the middle of a journey that proves one stage runs alone.
 
 Only enum state, counts and a random batch id are written. ``clear`` removes
 exactly what ``arrange`` wrote and everything the journey's own presses
 recorded after it (rows at or past ``--from-id``, and the drained marker), so
-the next journey on this account meets no stage window this one closed. No
+the next journey on this account meets no stage window this one closed. The
+earlier journeys' upload runs stay drained: nothing waits for them. No
 request-path function is replaced: the presses that follow cross the ordinary
 screen, client, route, pipeline and vault.
 """
@@ -45,6 +49,7 @@ from sqlmodel import col, select
 from database import normalize_database_url
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
 from models import User
+from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VaultPipelineTrigger
@@ -94,6 +99,35 @@ async def _owner_id(session: AsyncSession, email: str) -> int:
     return owner.id
 
 
+def _drained_run(user_id: int, batch_id: str) -> VaultBulkImportRun:
+    """One upload run whose pass already ended, so nothing starts another for it."""
+    now = datetime.now(UTC)
+    return VaultBulkImportRun(
+        user_id=user_id,
+        batch_id=batch_id,
+        landed=1,
+        state=BulkImportRunState.COMPLETED.value,
+        started_at=now,
+        finished_at=now,
+    )
+
+
+async def _unpressed_upload_runs(session: AsyncSession, user_id: int) -> list[str]:
+    """The account's upload runs that no press ended, which the sweep would finish."""
+    run_id = col(UploadReceipt.upload_run)
+    pressed = select(col(VaultBulkImportRun.batch_id)).where(
+        col(VaultBulkImportRun.user_id) == user_id
+    )
+    result = await session.execute(
+        select(run_id)
+        .where(col(UploadReceipt.user_id) == user_id)
+        .where(run_id.is_not(None))
+        .where(run_id.not_in(pressed))
+        .distinct()
+    )
+    return [run for run in result.scalars().all() if run is not None]
+
+
 async def arrange(session: AsyncSession, email: str) -> dict[str, object]:
     """Write the unfinished ladder and the drained marker; answer the first row's id."""
     user_id = await _owner_id(session, email)
@@ -119,18 +153,10 @@ async def arrange(session: AsyncSession, email: str) -> dict[str, object]:
         )
         for stage, outcome, made, reason in ARRANGED_ROWS
     ]
-    now = datetime.now(UTC)
     session.add_all(rows)
-    session.add(
-        VaultBulkImportRun(
-            user_id=user_id,
-            batch_id=f"{DRAINED_BATCH_PREFIX}{uuid4().hex}",
-            landed=1,
-            state=BulkImportRunState.COMPLETED.value,
-            started_at=now,
-            finished_at=now,
-        )
-    )
+    unpressed = await _unpressed_upload_runs(session, user_id)
+    session.add_all(_drained_run(user_id, batch_id) for batch_id in unpressed)
+    session.add(_drained_run(user_id, f"{DRAINED_BATCH_PREFIX}{uuid4().hex}"))
     await session.commit()
     return {"from_id": min(row.id for row in rows if row.id is not None)}
 
