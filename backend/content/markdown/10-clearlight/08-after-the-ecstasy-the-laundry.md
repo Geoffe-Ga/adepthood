@@ -2,7 +2,7 @@
 id: clearlight-8
 stage: 10
 chapter: 8
-order: 8
+order: 11
 slug: after-the-ecstasy-the-laundry
 title: "After the Ecstasy, The Laundry"
 content_type: chapter

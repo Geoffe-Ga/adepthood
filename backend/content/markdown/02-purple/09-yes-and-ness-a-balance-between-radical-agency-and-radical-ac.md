@@ -38,7 +38,7 @@ That’s what Yes-and-ness offers: a way to belong to your life and shape it at 
 
 ### YES: Purple as a Form of Sacred Photosynthesis—Prana-synthesis?
 
-![](../images/images/image4.png)
+![Low Energy, the bottom half of the wavelength, labeled YES. Diminishing: Radical Acceptance eases the landing. Bottoming Out: resupply occurs via receptivity (“Yes-Ness”). Restoration: energy collects for the next action. The top half, labeled AND, is drawn without notes.](assets/purple-yes-low-energy.png)
 
 “YES” is the lower half of the Archetypal Wavelength—the sacred descent, the valley between peaks, the quiet underworld where Receptivity lives. If you glance at the image above, you’ll see the soft arc of this phase winding from Diminishing, through Bottoming Out, and into the first flickers of Restoration. It’s low-energy territory. But that doesn’t mean lifelessness. Quite the opposite.
 
@@ -71,7 +71,7 @@ This is the photosynthesis of the soul.
 
 ### AND: Embracing Paradox—Everything is Perfect AND We Must Fight to Improve it
 
-![](../images/images/image5.png)
+![High Energy, the top half of the wavelength, labeled AND. Rising: energy lends itself to agency (“And-Ness”). Peaking: agency leads to abundance. Withdrawal: energy fades or even sours. The bottom half, labeled YES, is drawn without notes.](assets/purple-and-high-energy.png)
 
 “And” is the top half of the Archetypal Wavelength—the High Energy phase, the arc where agency returns, momentum gathers, and potential brims. If you look at the diagram above, you’ll see it clearly: the wave rises through Rising, crests at Peaking, and begins to slope through Withdrawal. These are moments of capacity. Of motion. Of outward orientation. But most importantly—they’re moments of paradox.
 

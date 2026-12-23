@@ -2,7 +2,7 @@
 id: clearlight-13
 stage: 10
 chapter: 13
-order: 13
+order: 16
 slug: the-bodhisattva-vow-clear-light-as-service
 title: "The Bodhisattva Vow: Clear Light as Service"
 content_type: chapter

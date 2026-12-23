@@ -2,7 +2,7 @@
 id: clearlight-16
 stage: 10
 chapter: 16
-order: 16
+order: 19
 slug: the-practice-never-ends-maintenance-and-deepening
 title: "The Practice Never Ends: Maintenance and Deepening"
 content_type: chapter

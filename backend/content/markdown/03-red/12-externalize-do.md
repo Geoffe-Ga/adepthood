@@ -12,7 +12,7 @@ media: []
 
 ## “EXPRESS (Do)”
 
-![](../images/images/image1.png)
+![Express (Do). A six-phase wave drawn as red arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Dominating, Rx Leading. Peaking: OD Power-Over, Rx Power-With. Withdrawal: OD Crumbling, Rx Stepping Back. Diminishing: OD Shame, Rx Self-Acceptance. Bottoming Out: OD Subjugation, Rx Following. Restoration: OD Revenge, Rx Assembling.](assets/red-mode-express-do.png)
 
 Approaching the Archetypal Wavelength from the perspective of Red means looking at what happens when the energy of your being wants to move outward. Where Beige helped you start to Inhabit your experience by building stabilizing behaviors, and Purple deepened that Inhabiting through the receptive “Feel” of sacred symbols and subtle meaning, Red shifts into a new Mode entirely: Express. Across the APTITUDE course, the six Modes—Inhabit, Express, Collaborate, Integrate, Absorb, and Be—are six different ways energy can move, and you meet them one at a time. And right here, in Red, we begin learning how to do something with the energy we’ve been collecting.
 

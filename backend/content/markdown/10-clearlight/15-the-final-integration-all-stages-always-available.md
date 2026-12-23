@@ -2,7 +2,7 @@
 id: clearlight-15
 stage: 10
 chapter: 15
-order: 15
+order: 18
 slug: the-final-integration-all-stages-always-available
 title: "The Whole Instrument: All Stages, Always Available"
 content_type: chapter
