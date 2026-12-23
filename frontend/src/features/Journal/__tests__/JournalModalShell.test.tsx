@@ -6,6 +6,8 @@ import { Text } from 'react-native';
 
 import JournalModalShell from '../JournalModalShell';
 
+import { dialogColumn } from '@/design/tokens';
+
 // Flattens an RN style prop (array or object) into a plain lookup object.
 function flattenStyle(style: unknown): Record<string, unknown> {
   if (Array.isArray(style)) {
@@ -60,6 +62,11 @@ describe('JournalModalShell', () => {
     const { queryByTestId } = renderShell({ modalTestID: 'shell-modal', cardTestID: 'shell-card' });
     expect(queryByTestId('shell-modal')).toBeTruthy();
     expect(queryByTestId('shell-card')).toBeTruthy();
+  });
+
+  it('caps the card at the journal page width so a letter never spans a laptop', () => {
+    const { getByTestId } = renderShell({ cardTestID: 'shell-card' });
+    expect(flattenStyle(getByTestId('shell-card').props.style)).toMatchObject(dialogColumn);
   });
 
   it('merges the passed cardStyle onto the card', () => {

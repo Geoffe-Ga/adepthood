@@ -1,6 +1,7 @@
 import { StyleSheet } from 'react-native';
 
 import {
+  contentColumn,
   accent,
   BORDER_RADIUS,
   colors,
@@ -295,6 +296,7 @@ const styles = StyleSheet.create({
     backgroundColor: surface.canvas,
   },
   viewerHeader: {
+    ...contentColumn,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: SPACING.md,
@@ -329,6 +331,7 @@ const styles = StyleSheet.create({
   // single [prev icon] [center action] [next icon] navigation row. No ground of
   // its own: the row is a spacer for the glass pills, not a slab behind them.
   viewerFooter: {
+    ...contentColumn,
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md,
   },

@@ -8,6 +8,7 @@
 import { StyleSheet } from 'react-native';
 
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -146,6 +147,8 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     maxHeight: '60%',
   },
+  /** The care cards share the sheet's margins; the scroller itself stays full width. */
+  careSurfacesContent: contentColumn,
   /**
    * The writing desk, and the dock for the sources panel (#2883). The panel
    * draws in its own Modal at every width (#3133), so the row holds the desk

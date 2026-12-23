@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 
-import { authStyles } from './auth.styles';
+import { FORM_MAX_WIDTH, authStyles } from './auth.styles';
 import { canonicalizeEmail } from './canonicalizeEmail';
 import { AuthErrorBanner } from './components/AuthErrorBanner';
 import { EmailField } from './components/EmailField';
@@ -20,6 +20,7 @@ import { useAuthSubmit } from './useAuthSubmit';
 import { Button } from '@/components/Button';
 import { useAuth } from '@/context/AuthContext';
 import {
+  dialogColumn,
   BORDER_RADIUS,
   SPACING,
   colors,
@@ -188,6 +189,8 @@ const localStyles = StyleSheet.create({
     padding: SPACING.xl,
   },
   card: {
+    ...dialogColumn,
+    maxWidth: FORM_MAX_WIDTH,
     backgroundColor: surface.raised,
     borderRadius: BORDER_RADIUS.lg,
     padding: SPACING.xl,
