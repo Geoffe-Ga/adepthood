@@ -103,11 +103,18 @@ own mail server); and Google or Apple if you sign in with one.
 If the deployment connects a Habit Goblin, that independently deployed service
 also receives the habit records and structured Habit interactions you submit.
 
-A vault and what your reflections draw on are two separate choices. Each
-reflection reads a few passages of your own writing: from your writing sorted
-by Aspect, once you have said yes under **Settings → What reflections draw on**
-and something has been sorted, and otherwise from your most recent entries. An Intimate entry is never sorted and
-never sent. Connecting or creating a vault does not turn sorting on. Two things
+A reflection needs AI. Without a vault, it needs your own AI key; with neither,
+the app asks for a key and writes nothing in its place. Each reflection reads a
+few passages of your own writing: from your writing sorted by Aspect, once you
+have said yes under **Settings → What reflections draw on** and something has
+been sorted, and otherwise from your most recent entries. Your entries are
+sorted only in your vault, the storage where your Corpus is kept; Adepthood's own
+server sends no entry to a language model to be sorted. So without a vault,
+saying yes sends nothing anywhere and sorts nothing, and your answer is kept
+for when you have one. With a vault, each entry you finish is sorted there
+whichever way that switch is set, and saying yes also lets **Sort the rest of
+your writing** send it the entries it does not have yet. An Intimate entry is
+never sorted and never sent. Two things
 do change while a vault is connected: a vault that can answer reflections
 itself may answer them from its own copy, and documents you bring in have
 somewhere to go. A document goes to your vault or nowhere: without a vault

@@ -93,7 +93,6 @@ from services.corpus_import import (
     reaches_a_vault,
 )
 from services.corpus_ingest import (
-    CLASSIFICATION_CALLS_PER_INGEST,
     INGEST_SOURCE,
     ingest_journal_entry,
 )
@@ -536,21 +535,22 @@ def test_the_policy_says_the_corpus_is_off_until_the_reader_turns_it_on() -> Non
     assert "off for every account until you say otherwise" in policy
 
 
-def test_the_policy_states_the_classification_calls_a_save_costs() -> None:
-    """A reader is told that saving an entry can itself reach the provider.
+def test_the_policy_says_entries_are_sorted_only_in_a_corpus() -> None:
+    """A reader is told that Adepthood's own server sorts nothing (#4002).
 
-    This is the one thing the corpus writer changed about what leaves the
-    deployment, and it is easy to miss: everything else the provider receives
-    is something the reader asked for. Classification happens on the save, so
-    the count is pinned to the code's own ceiling — raising it widens what is
-    sent, and fails here, in the file where the promise is written.
+    Since ADR 0009 phase (a) the corpus writers give the classifier no key, so a
+    save or a sweep reaches no provider; ``tests/security/test_byok_only_cloud.py``
+    pins that against the code. The policy used to promise "one call per entry"
+    on every save, a send that cannot happen. What it must say now is where
+    sorting does happen, and that without a vault the switch sends nothing.
     """
     policy = _prose(_PRIVACY_POLICY)
-    expected = _NUMBER_WORDS[CLASSIFICATION_CALLS_PER_INGEST]
 
-    assert f"{expected} call per entry" in policy, (
-        f"the policy must state '{expected} call per entry' to match "
-        f"CLASSIFICATION_CALLS_PER_INGEST = {CLASSIFICATION_CALLS_PER_INGEST}"
+    assert "your entries are sorted only in your creek vault" in policy
+    assert "never sends an entry to a language model to be sorted" in policy
+    assert "turning the switch on sends nothing anywhere and sorts nothing" in policy
+    assert "call per entry" not in policy, (
+        "the policy still prices a save in provider calls Adepthood no longer makes"
     )
 
 
