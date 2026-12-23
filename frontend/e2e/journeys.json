@@ -1069,15 +1069,15 @@
   },
   {
     "id": "journal.vaultless-keyless-writer-asked-for-an-ai-key",
-    "description": "A writer with no vault (GET /user/usage reads resonance_route app_provider) and no saved key presses Get Resonance on a finished page (#4001). Once the server's free answers have nothing to say, the press ends at one ask, 'A reflection needs AI. Add your own AI key to get one.', with one action, 'Add your AI key' (a button labelled 'Add your AI key in Settings'), which opens API-key settings, beside a one-tap 'Not now'. The owner chose key only (2026-12-22, option (c)): no token-pack action, link or copy, no Gumroad URL, and no no-AI stand-in in place of a reflection, since credits do not yet pay for a writer with no vault. The disclosure of what a pass sends, its price line and the 'don't show this again' box are not shown, because no pass can run. A writer with a key, or with a vault, sees the disclosure exactly as before. The copy is a DRAFT pending owner review in resonanceKeyAskCopy.ts. Uncovered because the browser specs that now assert the ask (resonance-explainer, journal-resonance-refill and money-copy) have not been run against it yet; #4001 holds it. Pinned meanwhile by ResonanceKeyAsk.test.tsx and JournalEntryScreenResonanceExplainer.test.tsx.",
+    "description": "A writer with no vault (GET /user/usage reads resonance_route app_provider) and no saved key presses Get Resonance on a finished page (#4001). Once the server's free answers have nothing to say, the press ends at one ask, 'A reflection needs AI. Add your own AI key to get one.', with one action, 'Add your AI key' (a button labelled 'Add your AI key in Settings'), which opens API-key settings, beside a one-tap 'Not now'. The owner chose key only (2026-12-22, option (c)): no token-pack action, link or copy, no Gumroad URL, and no no-AI stand-in in place of a reflection, since credits do not yet pay for a writer with no vault. The disclosure of what a pass sends, its price line and the 'don't show this again' box are not shown, because no pass can run. A writer with a key, or with a vault, sees the disclosure exactly as before. The copy is a DRAFT pending owner review in resonanceKeyAskCopy.ts. Covered in a real browser by resonance-key-ask: the route is the server's own app_provider read for an account that is not the lane's vault owner (only the lane's keyless-demo capability is held false), the press makes exactly one free-answers ask and no pass, 'Not now' declines in one tap, 'Add your AI key' opens the API-key entry and returns to the page, no Gumroad request is made, and the server keeps no notes and an unmoved wallet. The unit-level shapes stay pinned by ResonanceKeyAsk.test.tsx and JournalEntryScreenResonanceExplainer.test.tsx.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["botmasonUsage", "resonance"],
       "routes": ["GET /user/usage", "POST /journal/{entry_id}/resonance"],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4001
+    "status": "covered",
+    "coveredBy": "frontend/e2e/resonance-key-ask.browser.e2e.test.ts"
   },
   {
     "id": "journal.told-what-resonance-costs-before-it-charges",

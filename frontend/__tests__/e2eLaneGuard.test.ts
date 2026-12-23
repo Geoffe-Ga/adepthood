@@ -180,6 +180,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'reauth-sheet-survives-anonymous-401.browser.e2e.test.ts',
   'resonance-credit-exhausted.browser.e2e.test.ts',
   'resonance-explainer.browser.e2e.test.ts',
+  'resonance-key-ask.browser.e2e.test.ts',
   'revoked-entitlement-core-access.browser.e2e.test.ts',
   'money-copy.browser.e2e.test.ts',
   'return-habit-triage.browser.e2e.test.ts',
