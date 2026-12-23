@@ -4177,7 +4177,7 @@
   },
   {
     "id": "journal.managed-vault-classification-own-key",
-    "description": "A writer journals and imports documents with their own provider key on a managed vault (#3550, #3859). A journal save and an autosave edit start no pipeline stage and send no classification. The writer's explicit Finish (PATCH /journal/{entry_id} with status finished) sends exactly one keyed POST /v1/classifications naming that entry's id in journal_external_ids, declared at contract 0.40 to a vault that lists it (Creek-Vault#2182), and queues no whole-corpus run. Whole-corpus classification is admitted by a document import while an unstarted classification is queued: one document case starts with a cold vendor cache and lets the production corpus.importDocument wrapper discover the eligible vendor before sending its first upload; a second first caches an empty vendor answer, then enables request keys to prove recovery after a Vault upgrade. The live server admits CLASSIFY through the real managed-vault adapter and commits the returned handle before replying; the lane vault keeps the job non-terminal until the journey observes that handle, records the key only by digest on the single classification POST, then completes the same handle through keyless status polling. The test-only arrange module touches only content-free pipeline state in the disposable e2e database.",
+    "description": "A writer journals and imports documents with their own provider key on a managed vault (#3550, #3859). A journal save and an autosave edit start no pipeline stage and send no classification. The writer's explicit Finish (PATCH /journal/{entry_id} with status finished) sends exactly one keyed POST /v1/classifications naming that entry's id in journal_external_ids, declared at contract 0.40 to a vault that lists it (Creek-Vault#2182), and queues no whole-corpus run. Whole-corpus classification is admitted by a document import while an unstarted classification is queued: one document case starts with a cold vendor cache and lets the production corpus.importDocument wrapper discover the eligible vendor before sending its first upload; a second first caches an empty vendor answer, then enables request keys to prove recovery after a Vault upgrade. The live server admits CLASSIFY through the real managed-vault adapter and commits the returned handle before replying; the lane vault keeps the job non-terminal until the journey observes that handle, records the key only by digest on the single classification POST, then completes the same handle through keyless status polling. The test-only arrange module touches only content-free pipeline state in the disposable e2e database. The Finish pass runs only while the writer's journal sorting switch is on (#4002): the spec turns it on through PUT /corpus/consent/{source} and restores it afterwards.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": [
@@ -4186,16 +4186,19 @@
         "setLlmApiKeyGetter",
         "vaultRequestKeys",
         "journal",
-        "corpus"
+        "corpus",
+        "corpusConsent"
       ],
       "routes": [
         "POST /auth/login",
         "GET /user/vault-key-vendors",
         "POST /journal/",
         "PATCH /journal/{entry_id}",
-        "POST /corpus/import"
+        "POST /corpus/import",
+        "GET /corpus/consent",
+        "PUT /corpus/consent/{source}"
       ],
-      "tables": ["user", "journalentry", "vaultpipelinerun"]
+      "tables": ["user", "journalentry", "vaultpipelinerun", "corpusconsentevent"]
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/journal-byok-classification.e2e.test.ts"
