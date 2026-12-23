@@ -20,6 +20,7 @@ Design rationale: ADR 0001 (`docs/adr/0001-git-content-pipeline.md`).
 | Manifest → seeder bridge | `backend/src/content_config.py` |
 | Database seeder (`StageContent` rows) | `backend/src/seed_content.py` |
 | API endpoints | `backend/src/routers/course.py` |
+| Pictures a page shows (found, measured, served) | `backend/src/services/content_images.py` |
 | In-app reader (native Markdown) | `frontend/src/features/Course/ChapterReader.tsx` |
 | Always-available resource chips | `frontend/src/features/Course/SiteResourcesPanel.tsx` |
 
@@ -129,6 +130,16 @@ indexes reject their insert, logging `inserted=0`.
   raw Markdown (`body_markdown` + `title` + `content_type`); the
   client renders it natively. Locked, unreleased, or unknown content
   is indistinguishable from missing (`404 content_not_found`).
+* A picture is a Markdown image whose path sits beside its page
+  (`![alt](assets/wave.png)`). Every body response lists the ones it shows
+  in `images[]` (`id`, `src`, `width`, `height`), and
+  `.../images/{image_id}` beside each body route serves the bytes behind
+  the same gate as the page, so a locked chapter keeps its pictures too.
+  The page's own Markdown is the allowlist: a file no readable page shows
+  cannot be fetched. PNG and JPEG only, judged by content; never SVG,
+  which can carry script. The `id` is a content hash, so a redrawn
+  picture gets a new address. A picture missing from the pin is logged
+  (`content_image_unusable`) and skipped, never a broken page.
 * `GET /course/site-resources` lists the manifest's `site_resources[]`
   sorted by `order` (auth required, no stage gating), each with the
   caller's `is_read` mark;
