@@ -47,6 +47,7 @@ from dependencies.creek_vault import resolved_vault_destination
 from domain.creek_vault import CreekVaultClient
 from models.corpus_fragment import RETRIEVABLE_TIERS
 from models.journal_entry import JournalEntry
+from services import journal_vault_write
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.corpus_consent import load_consent
 from services.corpus_ingest import INGEST_SOURCE
@@ -201,7 +202,18 @@ async def offer_to_vault(
         )
         if entry is None:
             return None
-        return await record_vault_outcome(session, entry, target.client)
+        # The save's own foreground budget (2026-12-22): this send holds the
+        # account barrier, and every save on the account waits on it. A dial
+        # that outruns the budget is carried on off-request exactly as a save's
+        # is -- re-read under both locks, reconciled to the text then current,
+        # withdrawn if the entry went Intimate or was deleted -- and answers
+        # DEGRADED, which makes the caller stop sending for now.
+        return await record_vault_outcome(
+            session,
+            entry,
+            target.client,
+            foreground_budget=journal_vault_write.JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+        )
 
 
 async def nudge_vault_pipeline(session: AsyncSession, target: VaultTarget) -> None:
