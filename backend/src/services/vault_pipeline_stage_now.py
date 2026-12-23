@@ -31,8 +31,10 @@ already holds a rung back for, and says which:
 * another rung of this account going, or a pass the vault itself reports
   going -- a linker sent beside one is answered ``busy`` -- is
   ``pipeline_already_running``, single-flight as for the whole-ladder press;
-* a linker before any classification landed, or eddies and threads before a
-  finished embeddings pass, is ``stage_waiting_on_earlier``.
+* a linker or the voice pass before any classification landed, or eddies and
+  threads before a finished embeddings pass, is ``stage_waiting_on_earlier``;
+* the voice pass on a vault that does not offer the model-judged one (#3816) is
+  ``pipeline_unsupported``, and no row is written.
 
 Every read is of the caller's own rows. The request names a stage from a
 closed vocabulary and no id.
@@ -48,10 +50,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import CreekVaultPipelineClient, VaultPipelineStage, VaultProviderKey
+from domain.vault_voice_profiles import offers_voice_profiles
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
 from services.creek_vault_pipeline_hold import vault_reports_a_pass_going
+from services.creek_vault_pipeline_scope import CAPABILITY_GATED_RUNGS
 from services.creek_vault_pipeline_single import linker_prerequisites_met, queue_linker_alone
 from services.creek_vault_relay import forwarding_provider_key
 from services.vault_pass_start import drive_vault_pipeline
@@ -89,13 +93,24 @@ async def _stage_going(session: AsyncSession, user_id: int, stage: VaultPipeline
     return found
 
 
+def _rung_offered(client: CreekVaultPipelineClient, stage: VaultPipelineStage) -> bool:
+    """Whether ``client``'s vault runs ``stage``: every rung but voice needs only the pipeline."""
+    return stage not in CAPABILITY_GATED_RUNGS or offers_voice_profiles(client)
+
+
 async def _start_linker(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
     user_id: int,
     stage: VaultPipelineStage,
 ) -> RunNowRefusal | StageNowState:
-    """Queue one linker alone, or say what it is waiting on."""
+    """Queue one linker -- or the voice pass -- alone, or say what it is waiting on.
+
+    The voice pass waits on classification as a linker does, and is refused
+    outright on a vault that does not offer the model-judged one (#3816).
+    """
+    if not _rung_offered(client, stage):
+        return RunNowRefusal.PIPELINE_UNSUPPORTED
     if not await linker_prerequisites_met(session, user_id, stage):
         return RunNowRefusal.WAITING_ON_EARLIER
     if await vault_reports_a_pass_going(client, nullcontext):
@@ -119,15 +134,18 @@ async def _start_stage(
 ) -> RunNowRefusal | StageNowState:
     """Queue ``stage`` for a vault that can take a pass, or say why not.
 
-    Only classification may spend ``relay_key``: it is admitted with the key
-    inside this request and relayed without being retained (#3815). A linker
-    never carries one, until Creek advertises keyed links
-    (Geoffe-Ga/Creek-Vault#2154).
+    Only classification and the voice pass may spend ``relay_key``: each is
+    admitted with the key inside this request and relayed without being retained
+    (#3815; voice by ADR 0009's amendment of 2026-12-22). A linker never carries
+    one, until Creek advertises keyed links (Geoffe-Ga/Creek-Vault#2154).
     """
     if await _stage_going(session, user_id, stage):
         return StageNowState.ALREADY_RUNNING
     if await pipeline_pass_in_flight(session, user_id):
         return RunNowRefusal.ALREADY_RUNNING
+    if stage is VaultPipelineStage.VOICE:
+        with forwarding_provider_key(relay_key, retain=False):
+            return await _start_linker(session, client, user_id, stage)
     if stage is not VaultPipelineStage.CLASSIFY:
         return await _start_linker(session, client, user_id, stage)
     with forwarding_provider_key(relay_key, retain=False):
@@ -148,8 +166,9 @@ async def run_vault_stage_now(
 
     A :class:`StageNowState` means the stage is going -- queued by this press
     or already. ``relay_key`` is the owner's key, when they agreed to it for
-    this press (#3815): a classification is admitted with it here, and only
-    its job id outlives the request. No key rides into the background.
+    this press (#3815): a classification or a voice pass is admitted with it
+    here, and only its job id outlives the request. No key rides into the
+    background.
     """
     async with hold_account(session, user_id):
         await ensure_account_live(session, user_id)

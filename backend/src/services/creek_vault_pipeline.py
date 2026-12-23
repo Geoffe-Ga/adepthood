@@ -87,6 +87,7 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineStage,
     VaultSendSuspendedError,
+    VaultVoicePass,
 )
 from domain.dates import ensure_aware
 from domain.vault_model_only import (
@@ -94,6 +95,7 @@ from domain.vault_model_only import (
     linker_found_no_model,
 )
 from domain.vault_pass_waits import CLAIM_STALE_AFTER, UNOWNED_GRACE, attempts_spent
+from domain.vault_voice_profiles import CreekVaultVoiceProfiles
 from models.vault_pipeline_follow_up import VaultPipelineFollowUp
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import creek_vault_pipeline_lease as pipeline_lease
@@ -362,6 +364,9 @@ async def _classification_has_landed(session: AsyncSession, user_id: int) -> boo
     return result.first() is not None
 
 
+#: Why a voice rung reached an adapter that cannot run it: a static message, no content.
+_VOICE_UNOFFERED_MESSAGE: Final = "creek vault does not offer the voice pass"
+
 #: What a retry-exhausted run reached when its last answer said ``busy``.
 _BUSY_THROUGHOUT = _StageCounts(failure_code=VaultJobFailureCode.BUSY)
 
@@ -382,6 +387,8 @@ async def _perform(
             if isinstance(classification_result, VaultPipelineJob)
             else _counts_from_result(classification_result)
         )
+    if stage is VaultPipelineStage.VOICE:
+        return await _perform_voice(client)
     wire_stage = LINK_STAGE_BY_PIPELINE_STAGE[stage]
     link_result = await client.link_corpus(wire_stage)
     return (
@@ -389,6 +396,18 @@ async def _perform(
         if isinstance(link_result, VaultPipelineJob)
         else _counts_from_result(link_result)
     )
+
+
+async def _perform_voice(client: CreekVaultPipelineClient) -> VaultPipelineJob:
+    """Ask for the voice pass from an adapter that can say its vault offers it (#3816).
+
+    A voice rung is only ever queued for such an adapter, so one that cannot is
+    refused as a capability the vault never offered -- a definitive refusal,
+    recorded once -- rather than sent anything.
+    """
+    if not isinstance(client, CreekVaultVoiceProfiles):
+        raise CreekCapabilityUnsupportedError(_VOICE_UNOFFERED_MESSAGE)
+    return await client.voice_corpus()
 
 
 def _finish_run(
@@ -782,7 +801,7 @@ async def _start_queued_run(
 async def _poll_job_once(
     client: CreekVaultPipelineClient,
     job: VaultPipelineJob,
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob | None:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob | None:
     """Make one status read; ``None`` means the vault is transiently absent."""
     try:
         async with _ordered_dial():
@@ -846,6 +865,7 @@ async def _land_result(
     run: VaultPipelineRun,
     result: VaultClassificationPass
     | VaultLinkPass
+    | VaultVoicePass
     | VaultPipelineJob
     | tuple[VaultPipelineOutcome, _StageCounts],
 ) -> VaultPipelineOutcome:
@@ -897,7 +917,7 @@ async def _finish_exhausted_run(
 async def _settle_polled_job(
     session: AsyncSession,
     run: VaultPipelineRun,
-    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob,
+    polled: VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob,
     state: _Reconciliation,
 ) -> VaultPipelineOutcome | _Reconciliation:
     """Land a job's terminal answer, or retire its handle for the bounded retry."""

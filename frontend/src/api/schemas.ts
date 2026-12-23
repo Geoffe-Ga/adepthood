@@ -2275,6 +2275,11 @@ export const vaultPipelineSchema = z.object({
   vault_unreachable: z.boolean(),
   /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
   vault_waking: z.boolean(),
+  /**
+   * Whether the vault, as heard on this read, offers Creek's model-judged voice
+   * pass (``voice-profiles`` and contract 0.50, #3816); null when it was not heard.
+   */
+  voice_offered: z.boolean().nullable(),
 });
 
 export type VaultPipelineT = z.infer<typeof vaultPipelineSchema>;
@@ -2294,7 +2299,13 @@ export const vaultPipelineRunResponseSchema = z.object({
 export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
 
 /** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
-export const VAULT_PIPELINE_STAGES = ['classify', 'embeddings', 'eddies', 'threads'] as const;
+export const VAULT_PIPELINE_STAGES = [
+  'classify',
+  'voice',
+  'embeddings',
+  'eddies',
+  'threads',
+] as const;
 
 /**
  * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).

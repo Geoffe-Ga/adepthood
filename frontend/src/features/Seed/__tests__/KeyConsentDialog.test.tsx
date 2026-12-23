@@ -42,7 +42,16 @@ describe('keyConsentCopy', () => {
     );
   });
 
-  it.each<KeyConsentOccasion>(['upload', 'retry'])(
+  it('says what the voice pass sends, for a Voice row pressed again', () => {
+    const copy = keyConsentCopy('anthropic', 'voice');
+    expect(copy.title).toBe('Use your own Anthropic key to learn your voice?');
+    expect(copy.body).toBe(
+      'Your Corpus will send passages of your writing to Anthropic so it can learn how you write. Intimate writing is never sent. Without your key, Voice waits for AI.',
+    );
+    expect(copy.cost).toBe('Your key pays for it, not your BotMason messages.');
+  });
+
+  it.each<KeyConsentOccasion>(['upload', 'retry', 'voice'])(
     'never names where the Corpus is kept (%s)',
     (occasion) => {
       const all = Object.values(keyConsentCopy('anthropic', occasion)).join(' ');

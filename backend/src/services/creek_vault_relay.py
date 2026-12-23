@@ -8,8 +8,9 @@ only asks one question per send: :func:`relay_headers`.
 
 Three conditions, all required, decide whether a send carries the key:
 
-* the route spends a key -- reflections, letters, and the classification pass,
-  and nothing else (the caller says so per send);
+* the route spends a key -- reflections, letters, the classification pass and,
+  from Creek 0.50, the voice pass (ADR 0009, amendment 2026-12-22), and nothing
+  else (the caller says so per send);
 * a dial set one with :func:`forwarding_provider_key`;
 * the vault's handshake advertised that vendor in ``request_key_providers``, so a
   self-connected or older vault is never sent a key it would not use.

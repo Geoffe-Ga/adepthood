@@ -27,12 +27,13 @@ export const BYOK_MANAGED_VAULT_DISCLOSURE =
 
 /**
  * The one copy Adepthood keeps (R1-1, ADR 0009 amendment 2026-11-01): an
- * encrypted copy, for a managed vault's sorting only, which the operator can
+ * encrypted copy, for a managed vault's sorting and -- since the amendment of
+ * 2026-12-22 -- its voice pass only, which the operator can
  * read. Said plainly, because it is not operator-blind and no copy may imply
  * otherwise; deleted on removal or replacement here.
  */
 export const BYOK_STORED_COPY_DISCLOSURE =
-  'So your Corpus can keep sorting what you write after you close the app, Adepthood keeps one encrypted copy of your key for that sorting alone. Adepthood can technically read it. Removing or replacing your key here deletes it.';
+  'So your Corpus can keep sorting what you write, and learning your voice from it, after you close the app, Adepthood keeps one encrypted copy of your key for those two things alone. Adepthood can technically read it. Removing or replacing your key here deletes it.';
 
 /** Full disclosure shown before somebody saves a provider credential. */
 export const BYOK_DETAIL_DISCLOSURE =

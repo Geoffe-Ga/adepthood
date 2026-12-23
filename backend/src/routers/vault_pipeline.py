@@ -26,7 +26,8 @@ because each press may cost a whole clustering pass.
 in the dashboard's stage table: that one stage, alone, for the caller's own
 vault (:mod:`services.vault_pipeline_stage_now`). ``stage`` is a rung of the
 ladder by name -- a closed vocabulary, and the only thing the request names; a
-classification row's press may also carry the owner's key (#3815).
+classification or voice row's press may also carry the owner's key (#3815; voice
+by ADR 0009's amendment of 2026-12-22).
 ``202`` with ``started``, or with ``already_running`` when that stage was
 already going (pressing a row twice is one run). A deeper pass another write is
 already waiting for is neither folded into the press nor dropped: once a
@@ -143,8 +144,8 @@ async def run_vault_pipeline_stage(
     Returns once the stage is handed to the durable pipeline, or was already
     going; it runs off-request, and ``GET /vault/pipeline`` shows it going.
     The optional ``X-LLM-API-Key`` is sent only when the owner agreed, for
-    this press, to their own key (#3815); only a classification spends it,
-    inside this request, and it is never retained.
+    this press, to their own key (#3815); only a classification or a voice
+    pass spends it, inside this request, and it is never retained.
     """
     answer = await run_vault_stage_now(session, vault.client, user_id, stage, vault.relay_key)
     if isinstance(answer, RunNowRefusal):

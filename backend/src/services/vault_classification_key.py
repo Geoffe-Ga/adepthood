@@ -14,8 +14,9 @@ The lifecycle, every rule of which is here:
   a vault whose handshake advertises that vendor (``request_key_providers``),
   and only while at-rest encryption is configured -- a key is never written in
   plaintext. A different key replaces the stored copy on the spot.
-* **Read** only by the pipeline's classification submit, for the account whose
-  run it is, when the request itself carries no key.
+* **Read** only by the pipeline's classification and voice submits
+  (:data:`KEYED_STAGES`; voice by ADR 0009's amendment of 2026-12-22), for the
+  account whose run it is, when the request itself carries no key.
 * **Deleted** when the writer removes or replaces the key on their device
   (``DELETE /user/vault-classification-key``), when they disconnect their vault,
   when the vendor rejects it (Creek contract 0.26 ``request_key_rejected``), at
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import AbstractContextManager, nullcontext
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import Text, type_coerce
 from sqlalchemy.exc import SQLAlchemyError
@@ -55,6 +56,11 @@ if TYPE_CHECKING:
     from domain.creek_vault import CreekVaultClient
 
 _LOGGER = logging.getLogger(__name__)
+
+#: The pipeline stages that spend the writer's own key: classification (R1-1),
+#: and the voice pass, which Creek judges with a relayed key from contract 0.50
+#: (ADR 0009, amendment 2026-12-22). Every linker spends none.
+KEYED_STAGES: Final = frozenset({VaultPipelineStage.CLASSIFY, VaultPipelineStage.VOICE})
 
 
 async def retain_forwarded_key(
@@ -147,18 +153,18 @@ async def classification_submit_key(
     user_id: int,
     stage: VaultPipelineStage,
 ) -> VaultProviderKey | None:
-    """The stored key a classification submit relays when its request carries none.
+    """The stored key a classification or voice submit relays when its request carries none.
 
     The pipeline's one admission point asks this before every send, and so does
     a journal Finish's scoped pass (#3859). A request
     that relays the writer's key keeps relaying it, and retains it for later
-    (:func:`retain_forwarded_key`). Any other classification submit -- a
-    keyless save, a detached retry, a queued successor, restart recovery --
-    reads the account's own stored copy, keyed on the run's ``user_id``. The
-    read is committed before the send so no pooled connection rides it. Every
-    other stage spends no key.
+    (:func:`retain_forwarded_key`). Any other keyed submit -- a keyless save, a
+    detached retry, a queued successor, restart recovery -- reads the account's
+    own stored copy, keyed on the run's ``user_id``. The read is committed
+    before the send so no pooled connection rides it. Every stage outside
+    :data:`KEYED_STAGES` spends no key.
     """
-    if stage is not VaultPipelineStage.CLASSIFY:
+    if stage not in KEYED_STAGES:
         return None
     if has_forwarded_provider_key():
         await retain_forwarded_key(session, client, user_id)

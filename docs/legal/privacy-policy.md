@@ -289,9 +289,10 @@ one copy described in the next paragraph, the key is used for that one call
 and is never persisted, logged or returned by Adepthood.
 
 With a managed vault, **Adepthood keeps one encrypted copy of your key** so
-that your vault can keep sorting what you write after you close the app. The
-copy is made only when your key is passed on to your vault for that
-sorting, and it is used for nothing else: not for resonance notes, letters or
+that your vault can keep sorting what you write, and learning your voice from
+it, after you close the app. The copy is made only when your key is passed on
+to your vault for that sorting, and it is used for that sorting and for
+learning your voice, and for nothing else: not for resonance notes, letters or
 completion checks, which still use the key your device sends with each
 request. It is encrypted with the operator's key, like your writing, so it is
 protected against a stolen disk and **not against the operator: Adepthood can

@@ -47,6 +47,7 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineJobState,
     VaultPipelineStage,
+    VaultVoicePass,
 )
 from domain.vault_pass_waits import STAGE_ATTEMPTS
 from models.user import User
@@ -218,7 +219,7 @@ class _BusyReadingClient(HttpCreekVaultClient):
 
     async def pipeline_job(
         self, job: VaultPipelineJob, /
-    ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+    ) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
         """A busy job's 0.29 answer, or the wire's for any other job."""
         if str(job.job_id) in self._vault.busy_jobs:
             return VaultPipelineJob(

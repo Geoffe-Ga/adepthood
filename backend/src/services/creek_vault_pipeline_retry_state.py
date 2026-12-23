@@ -20,6 +20,7 @@ from domain.creek_vault import (
     VaultLinkPass,
     VaultPipelineJob,
     VaultPipelineStage,
+    VaultVoicePass,
 )
 from domain.vault_link_jobs import LINK_JOB_STAGES, CreekVaultLinkJobs
 from models.vault_pipeline_run import VaultPipelineOutcome
@@ -30,12 +31,13 @@ from services.creek_vault_pipeline_results import StageCounts
 #: 0.14: the LLM classification pass and explicit embedding preparation. Creek
 #: creates that job *before* it answers, so a submit cancelled mid-flight may
 #: already have been accepted, and its handle is then lost for good (#2933).
+#: The voice pass (#3816) is one too: its route answers only with a job.
 #: Only these submits outlive the stage clock. Every other rung is synchronous,
 #: has no handle to lose, and stays under the clock so a trickling linker cannot
 #: stretch a foreground request to the adapter's much longer deadline -- unless
 #: its vault admits it as a job too (:func:`admits_job`, contract 0.55, #3995).
 JOB_ADMITTING_STAGES: frozenset[VaultPipelineStage] = frozenset(
-    {VaultPipelineStage.CLASSIFY, VaultPipelineStage.EMBEDDINGS}
+    {VaultPipelineStage.CLASSIFY, VaultPipelineStage.VOICE, VaultPipelineStage.EMBEDDINGS}
 )
 
 #: The rungs a vault listing 0.55 admits as jobs as well: eddies and threads.
@@ -147,7 +149,8 @@ def continue_after_retry(
 
 
 def after_failed_poll(
-    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob, state: Reconciliation
+    polled: VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob,
+    state: Reconciliation,
 ) -> Reconciliation:
     """What the retry carries forward from a job that came back failed.
 

@@ -160,6 +160,7 @@ export function pipelineAnswer(overrides: Partial<VaultPipeline> = {}): VaultPip
     vault_status: 'ok',
     vault_unreachable: false,
     vault_waking: false,
+    voice_offered: null,
     ...overrides,
   };
 }
