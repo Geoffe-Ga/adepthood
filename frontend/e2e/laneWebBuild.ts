@@ -58,6 +58,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 /** Folders whose files never change during a run, and never stand for a route. */
 const ASSET_DIRS = ['_expo', 'assets'];
 const HTTP_OK = 200;
+const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 
 /** Export the lane's build into a fresh folder. Aborting `signal` stops Expo. */
@@ -119,6 +120,15 @@ function send(response: ServerResponse, file: string, body: Buffer, cacheable: b
   response.end(body);
 }
 
+/** The path a request names, or null for one that is not valid (a stray `%`). */
+function requestedPath(url: string): string | null {
+  try {
+    return decodeURIComponent(new URL(url, `http://${LOOPBACK}`).pathname);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Serve the build in `dist` on `port`, calling the backend at `apiUrl`.
  *
@@ -134,8 +144,13 @@ export async function serveLaneWebBuild(
   const page = join(root, 'index.html');
   const scripts = scriptsCalling(apiUrl, root);
   const server = createServer((request, response) => {
-    const { pathname } = new URL(request.url ?? '/', `http://${LOOPBACK}`);
-    const file = resolve(join(root, decodeURIComponent(pathname)));
+    const path = requestedPath(request.url ?? '/');
+    if (path === null) {
+      // Thrown here, it would end the process serving every other spec.
+      response.writeHead(HTTP_BAD_REQUEST).end();
+      return undefined;
+    }
+    const file = resolve(join(root, path));
     const isAsset = ASSET_DIRS.some((dir) => file.startsWith(join(root, dir) + sep));
     if (file.startsWith(root + sep) && existsSync(file) && statSync(file).isFile()) {
       send(response, file, scripts.get(file) ?? readFileSync(file), isAsset);

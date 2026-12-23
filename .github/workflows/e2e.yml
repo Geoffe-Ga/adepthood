@@ -159,13 +159,15 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false') }}
     runs-on: ubuntu-latest
-    # 175 tests took 33.7 minutes on one worker (run 38637231314).
+    # Eight shards keep a whole run inside the 15-minute limit: 494 tests take
+    # 61 minutes on one worker (run 51401893285), dealt out evenly by
+    # frontend/e2e/browserShards.js, plus about two and a half to set each up.
     # Shard by file across runners: ports, lane state files and the fake vault's
     # owner are shared within a checkout, so extra workers there are unsafe.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # Keep the existing safety budget until sharded CI timings establish a new
     # bound. The former 35-minute cap cancelled a green suite during artifact
     # publication; individual Playwright test/action limits still apply.
