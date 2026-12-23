@@ -4,7 +4,13 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PILLAR_ICON_COLOR, welcomeStyles as s } from './Welcome.styles';
-import { WELCOME_PANELS, type WelcomePanel, type WelcomePillarName } from './welcomeContent';
+import {
+  RETURNING_SCREENS_STEP,
+  WELCOME_PANELS,
+  WELCOME_SCREENS_STEP,
+  type WelcomePanel,
+  type WelcomePillarName,
+} from './welcomeContent';
 import { WELCOME_PILLAR_ICONS } from './welcomePillarIcons';
 import { WelcomeDoneStep, WelcomeScreensStep } from './WelcomeSteps';
 
@@ -91,13 +97,19 @@ const PagerDots = ({ count, active }: DotsProps): React.JSX.Element => (
 );
 
 /** Persistent Skip affordance shown on every panel. */
-const SkipButton = ({ onSkip }: { onSkip: () => void }): React.JSX.Element => (
+const SkipButton = ({
+  onSkip,
+  label,
+}: {
+  onSkip: () => void;
+  label: string;
+}): React.JSX.Element => (
   <View style={s.header}>
     <Pressable
       onPress={onSkip}
       style={s.skip}
       accessibilityRole="button"
-      accessibilityLabel="Skip the welcome"
+      accessibilityLabel={label}
       testID="welcome-skip"
     >
       <Text style={s.skipLabel}>Skip</Text>
@@ -193,15 +205,31 @@ export interface WelcomeScreenProps {
    * its Begin hands over ``null``: the defaults are kept and no choices written.
    */
   onComplete: (_choices: ScreenFlags | null) => void;
+  /**
+   * ``first-run`` (the default) opens on the editorial panels. ``returning``
+   * is the chooser offered once to an account that saw the welcome before the
+   * chooser existed (#4047 follow-up): it opens straight on the chooser, with
+   * copy for someone already here, and its Skip keeps the account as it is.
+   */
+  variant?: WelcomeVariant;
+  /** Where the switches start: every screen on unless the account already chose. */
+  initialChoices?: ScreenFlags;
 }
+
+/** Which welcome this is: the full first run, or the chooser on its own. */
+export type WelcomeVariant = 'first-run' | 'returning';
 
 /**
  * The chooser's draft, whether the reader skipped, and the dismissal latched so
  * a double tap completes once.
  */
-const useWelcomeFlow = (onComplete: WelcomeScreenProps['onComplete']) => {
-  const [stage, setStage] = useState<WelcomeStage>('panels');
-  const [choices, setChoices] = useState<ScreenFlags>(ALL_SCREENS_ON);
+const useWelcomeFlow = (
+  onComplete: WelcomeScreenProps['onComplete'],
+  firstStage: WelcomeStage,
+  initialChoices: ScreenFlags,
+) => {
+  const [stage, setStage] = useState<WelcomeStage>(firstStage);
+  const [choices, setChoices] = useState<ScreenFlags>(initialChoices);
   const [skipped, setSkipped] = useState(false);
   const dismissed = useRef(false);
   const dismiss = useCallback(
@@ -260,17 +288,32 @@ const WelcomePanels = ({ onChooseScreens }: { onChooseScreens: () => void }): Re
  * there hands over the choices (or none, after Skip) and lands the user on the
  * first screen they kept, latched so a rapid double-tap persists only once.
  */
-export const WelcomeScreen = ({ onComplete }: WelcomeScreenProps): React.JSX.Element => {
+export const WelcomeScreen = ({
+  onComplete,
+  variant = 'first-run',
+  initialChoices = ALL_SCREENS_ON,
+}: WelcomeScreenProps): React.JSX.Element => {
   const { contentWidth: width } = useResponsive();
-  const { stage, setStage, choices, choose, skip, begin } = useWelcomeFlow(onComplete);
+  const returning = variant === 'returning';
+  const { stage, setStage, choices, choose, skip, begin } = useWelcomeFlow(
+    onComplete,
+    returning ? 'screens' : 'panels',
+    initialChoices,
+  );
 
   return (
     <SafeAreaView style={s.ground} testID="welcome-screen">
       <View style={[s.column, { width }]} testID="welcome-column">
-        {stage === 'done' ? null : <SkipButton onSkip={skip} />}
+        {stage === 'done' ? null : (
+          <SkipButton
+            onSkip={skip}
+            label={returning ? 'Skip choosing screens' : 'Skip the welcome'}
+          />
+        )}
         {stage === 'panels' ? <WelcomePanels onChooseScreens={() => setStage('screens')} /> : null}
         {stage === 'screens' ? (
           <WelcomeScreensStep
+            step={returning ? RETURNING_SCREENS_STEP : WELCOME_SCREENS_STEP}
             choices={choices}
             onChange={choose}
             onContinue={() => setStage('done')}

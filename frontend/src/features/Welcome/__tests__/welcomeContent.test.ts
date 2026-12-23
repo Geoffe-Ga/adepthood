@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  RETURNING_SCREENS_STEP,
   WELCOME_DONE_STEP,
   WELCOME_PANELS,
   WELCOME_PILLARS,
@@ -51,7 +52,14 @@ describe('Welcome copy — the honest case for the program (#3103)', () => {
   });
 
   it('never pressures the reader in the chooser or its closing step either (#4017)', () => {
-    const copy = [WELCOME_SCREENS_STEP.body, WELCOME_DONE_STEP.body].join(' ').toLowerCase();
+    const copy = [
+      WELCOME_SCREENS_STEP.body,
+      WELCOME_DONE_STEP.body,
+      RETURNING_SCREENS_STEP.eyebrow,
+      RETURNING_SCREENS_STEP.body,
+    ]
+      .join(' ')
+      .toLowerCase();
     for (const phrase of BANNED_PHRASES) expect(copy).not.toContain(phrase);
     expect(WELCOME_DONE_STEP.body).toBe(SCREENS_SETTINGS_NOTE);
   });

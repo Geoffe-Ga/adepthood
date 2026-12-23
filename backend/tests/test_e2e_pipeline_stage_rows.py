@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from domain.creek_vault import VaultPipelineStage
+from domain.creek_vault import CreekVaultClient, VaultPipelineStage, VaultUploadStatus
 from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from services import vault_bulk_import_run
 from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline_single import linker_prerequisites_met
 from services.seed_run_activity import seed_run_sending
+from services.upload_run_sweep import UPLOAD_RUN_IDLE_WINDOW, finish_quiet_upload_runs
 from tests.e2e.pipeline_stage_rows import (
     ARRANGED_ROWS,
     StageRowsError,
@@ -29,6 +31,39 @@ from tests.helpers.feedback_triage import make_account
 _OWNER = "e2e-owner@example.com"
 _BYSTANDER = "e2e-bystander@example.com"
 _OTHER_BATCH = "a-real-drained-upload"
+_QUIET_RUN = "an-earlier-journeys-quiet-run"
+_SENDING_RUN = "an-earlier-journeys-recent-run"
+#: Far enough past every receipt written here that the sweep reads each run as quiet.
+_LONG_AFTER = UPLOAD_RUN_IDLE_WINDOW + timedelta(minutes=1)
+
+
+class _SweepResolver:
+    """Note each account the sweep would start a pass for, and start none."""
+
+    def __init__(self) -> None:
+        """Start with nobody asked for."""
+        self.asked: list[int] = []
+
+    async def __call__(self, _session: AsyncSession, user_id: int) -> CreekVaultClient:
+        """Record the account, then refuse, so the sweep starts nothing."""
+        self.asked.append(user_id)
+        msg = "the sweep would have started this account's pass"
+        raise LookupError(msg)
+
+
+def _run_receipt(user_id: int, upload_run: str, at: datetime) -> UploadReceipt:
+    """One accepted document an upload run landed at ``at``."""
+    return UploadReceipt(
+        user_id=user_id,
+        filename="earlier-journey.md",
+        batch=None,
+        external_id=f"{upload_run}-doc",
+        vault_ref=f"frag-{upload_run}",
+        destination="vault",
+        vault_status=VaultUploadStatus.ACCEPTED.value,
+        upload_run=upload_run,
+        created_at=at,
+    )
 
 
 def _row(
@@ -121,6 +156,39 @@ async def test_arrange_records_the_accounts_uploads_as_drained(db_session: Async
     await arrange(db_session, _OWNER)
 
     assert await seed_run_sending(db_session, owner.user_id) is False
+
+
+@pytest.mark.asyncio
+async def test_arrange_leaves_no_earlier_upload_run_for_the_sweep_to_start(
+    db_session: AsyncSession,
+) -> None:
+    """An earlier journey's unpressed runs never start a bulk pass beside the presses.
+
+    The recovery loop's sweep starts the pass of every upload run that went quiet
+    unpressed (#3810). Left alone, an earlier Seed journey's run goes quiet ten
+    minutes on, in the middle of this journey, and its ``bulk_import`` pass is
+    the "other step running" every press is then refused for. A bystander's run
+    is still the sweep's to start.
+    """
+    owner = await make_account(db_session, _OWNER)
+    bystander = await make_account(db_session, _BYSTANDER)
+    now = datetime.now(UTC)
+    db_session.add(_run_receipt(owner.user_id, _QUIET_RUN, now - _LONG_AFTER))
+    db_session.add(_run_receipt(owner.user_id, _SENDING_RUN, now))
+    db_session.add(_run_receipt(bystander.user_id, _QUIET_RUN, now - _LONG_AFTER))
+    await db_session.commit()
+
+    answer = await arrange(db_session, _OWNER)
+    resolver = _SweepResolver()
+    factory = vault_bulk_import_run.factory_for(db_session)
+    await finish_quiet_upload_runs(factory, resolver, now=now + _LONG_AFTER)
+
+    assert resolver.asked == [bystander.user_id]
+    from_id = answer["from_id"]
+    assert isinstance(from_id, int)
+    await clear(db_session, _OWNER, from_id)
+    await finish_quiet_upload_runs(factory, resolver, now=now + _LONG_AFTER)
+    assert resolver.asked == [bystander.user_id, bystander.user_id]
 
 
 @pytest.mark.asyncio

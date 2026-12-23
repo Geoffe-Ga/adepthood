@@ -21,7 +21,12 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   default: () => ({ width: TEST_WIDTH, height: 800, scale: 1, fontScale: 1 }),
 }));
 
-import { WELCOME_DONE_STEP, WELCOME_PANELS, WELCOME_SCREENS_STEP } from '../welcomeContent';
+import {
+  RETURNING_SCREENS_STEP,
+  WELCOME_DONE_STEP,
+  WELCOME_PANELS,
+  WELCOME_SCREENS_STEP,
+} from '../welcomeContent';
 import { WelcomeScreen } from '../WelcomeScreen';
 
 import {
@@ -184,5 +189,57 @@ describe('WelcomeScreen — the screen chooser (#4017)', () => {
     fireEvent.press(begin);
 
     expect(utils.onComplete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WelcomeScreen — the chooser offered once to an older account (#4047 follow-up)', () => {
+  const COURSE_OFF = { ...ALL_SCREENS_ON, enable_course: false };
+
+  const setupReturning = () => {
+    const onComplete = jest.fn();
+    const utils = render(
+      <WelcomeScreen onComplete={onComplete} variant="returning" initialChoices={COURSE_OFF} />,
+    );
+    return { onComplete, ...utils };
+  };
+
+  it('opens straight on the chooser, with copy for someone already here', () => {
+    const utils = setupReturning();
+
+    expect(utils.queryByTestId('welcome-pager')).toBeNull();
+    const chooser = utils.getByTestId('welcome-screens-step');
+    expect(within(chooser).getByText(RETURNING_SCREENS_STEP.eyebrow)).toBeTruthy();
+    expect(within(chooser).getByText(RETURNING_SCREENS_STEP.body)).toBeTruthy();
+  });
+
+  it('starts every switch where the account already has it', () => {
+    const utils = setupReturning();
+
+    expect(utils.getByTestId('welcome-screens-toggle-course').props.value).toBe(false);
+    expect(utils.getByTestId('welcome-screens-toggle-journal').props.value).toBe(true);
+  });
+
+  it('hands over the choices on Continue then Begin', () => {
+    const utils = setupReturning();
+    fireEvent(utils.getByTestId('welcome-screens-toggle-map'), 'valueChange', false);
+
+    fireEvent.press(utils.getByTestId('welcome-screens-continue'));
+    fireEvent.press(utils.getByTestId('welcome-begin'));
+
+    expect(utils.onComplete).toHaveBeenCalledTimes(1);
+    expect(utils.onComplete).toHaveBeenCalledWith({ ...COURSE_OFF, enable_map: false });
+  });
+
+  it('Skip keeps the account as it is and still names where the screens live', () => {
+    const utils = setupReturning();
+
+    expect(utils.getByTestId('welcome-skip').props.accessibilityLabel).toBe(
+      'Skip choosing screens',
+    );
+    fireEvent.press(utils.getByTestId('welcome-skip'));
+
+    expect(utils.getByTestId('welcome-screens-settings-note')).toBeTruthy();
+    fireEvent.press(utils.getByTestId('welcome-begin'));
+    expect(utils.onComplete).toHaveBeenCalledWith(null);
   });
 });

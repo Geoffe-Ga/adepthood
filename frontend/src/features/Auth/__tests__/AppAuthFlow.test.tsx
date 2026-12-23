@@ -192,6 +192,7 @@ jest.mock('@/features/Map/progress/ProgressScreen', () => {
 
 import App, { linking } from '@/App';
 import { linking as navigationLinking } from '@/navigation/linking';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import { useWelcomeStore } from '@/store/useWelcomeStore';
 
 beforeEach(() => {
@@ -200,6 +201,9 @@ beforeEach(() => {
   // welcome gate is exercised separately. Seed the flag as seen so an authed
   // render reaches the shell rather than the WelcomeScreen.
   useWelcomeStore.setState({ hasSeenWelcome: true });
+  // Likewise the device copy of the screen choices counts as read; its own
+  // gate is pinned in welcomeGate.test.tsx.
+  useDepthPreferencesStore.setState({ cacheReady: true });
 });
 
 describe('App auth flow', () => {

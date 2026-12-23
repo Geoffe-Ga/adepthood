@@ -90,6 +90,7 @@ import React from 'react';
 import { RootNavigator } from '@/App';
 import * as AuthContextModule from '@/context/AuthContext';
 import type { AuthStatus } from '@/context/AuthContext';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import { useWelcomeStore } from '@/store/useWelcomeStore';
 
 type MockAuth = {
@@ -146,6 +147,9 @@ beforeEach(() => {
   // first-run welcome gate. Seed the welcome flag as seen so an authenticated
   // render lands on the shell rather than the WelcomeScreen.
   act(() => useWelcomeStore.setState({ hasSeenWelcome: true }));
+  // Likewise the device copy of the screen choices counts as read; its own
+  // gate is pinned in welcomeGate.test.tsx.
+  act(() => useDepthPreferencesStore.setState({ cacheReady: true }));
 });
 
 describe('RootNavigator gated on authStatus (BUG-NAV-001 / BUG-NAV-002)', () => {
