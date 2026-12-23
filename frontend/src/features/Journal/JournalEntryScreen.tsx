@@ -119,6 +119,7 @@ import {
   useScreenDrawer,
   type ScreenDrawerState,
 } from '@/components/drawer';
+import { ContentContainer } from '@/components/layout/ContentContainer';
 import { useApiKey } from '@/context/ApiKeyContext';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -4371,10 +4372,10 @@ function EntryNotices({
   autosave: Pick<AutosaveApi, 'loadError' | 'carryWaitingTier'>;
 }): React.JSX.Element {
   return (
-    <>
+    <ContentContainer testID="journal-entry-notices">
       <LoadErrorBanner message={autosave.loadError} />
       <CarryWaitingNote tier={autosave.carryWaitingTier} />
-    </>
+    </ContentContainer>
   );
 }
 
@@ -5151,6 +5152,7 @@ function EntryCareSurfaces({ ctl }: { ctl: Controller }): React.JSX.Element {
   return (
     <ScrollView
       style={styles.careSurfaces}
+      contentContainerStyle={styles.careSurfacesContent}
       keyboardShouldPersistTaps="handled"
       testID="journal-care-surfaces"
     >

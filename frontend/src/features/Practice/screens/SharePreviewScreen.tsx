@@ -35,7 +35,14 @@ import {
   type ShareLinkImportResponse,
   type ShareLinkPreviewResponse,
 } from '@/api/practiceShare';
-import { BORDER_RADIUS, SPACING, colors, ink, type as typeRamp } from '@/design/tokens';
+import {
+  BORDER_RADIUS,
+  SPACING,
+  colors,
+  contentColumn,
+  ink,
+  type as typeRamp,
+} from '@/design/tokens';
 import { LoadErrorRetry, LoadingBlock } from '@/features/Practice/components/LoadErrorRetry';
 import type { RootStackParamList } from '@/navigation/RootStack';
 
@@ -324,6 +331,7 @@ export default SharePreviewScreen;
 
 const styles = StyleSheet.create({
   scroll: {
+    ...contentColumn,
     padding: SPACING.lg,
     paddingBottom: SPACING.xxl,
   },

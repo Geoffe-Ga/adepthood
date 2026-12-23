@@ -28,7 +28,7 @@ import type {
 import { practiceRecipes, practiceTags } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
 import { Glyph } from '@/components/Glyph';
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { contentColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { NumberStepper } from '@/features/Practice/configurator/forms/shared';
 import {
   CUSTOM_NAME_MAX,
@@ -773,6 +773,7 @@ const SmallButton = ({
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: colors.mystical.overlay, justifyContent: 'flex-end' },
   sheet: {
+    ...contentColumn,
     backgroundColor: colors.background.primary,
     borderTopLeftRadius: BORDER_RADIUS.xl,
     borderTopRightRadius: BORDER_RADIUS.xl,

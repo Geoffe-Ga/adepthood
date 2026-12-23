@@ -1,6 +1,7 @@
 import { StyleSheet } from 'react-native';
 
 import {
+  journalLayout,
   accent,
   colors,
   editorialType,
@@ -553,6 +554,7 @@ const styles = StyleSheet.create({
   // applied inline as a left accent rail so each stage tints its own modal.
   modalContent: {
     width: '85%',
+    maxWidth: journalLayout.pageMaxWidth,
     maxHeight: '80%',
     backgroundColor: showcase.canvas,
     padding: spacing(2.5),

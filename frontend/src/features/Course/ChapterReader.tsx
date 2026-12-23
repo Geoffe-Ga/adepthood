@@ -15,6 +15,7 @@ import Markdown from 'react-native-markdown-display';
 
 import { course as courseApi, type ContentBody } from '../../api';
 import { BottomFade } from '../../components/layout/BottomFade';
+import { ContentContainer } from '../../components/layout/ContentContainer';
 import { colors, rhythm, surface } from '../../design/tokens';
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 import QuoteSelectionSurface, { type CodePointSpan } from '../Journal/QuoteSelectionSurface';
@@ -476,22 +477,24 @@ const ReadingSheet = ({
     scrollEventThrottle={SCROLL_EVENT_THROTTLE}
     contentOffset={initialScrollOffset != null ? { x: 0, y: initialScrollOffset } : undefined}
   >
-    <View style={styles.readerSheet}>
-      <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-      {canWriteNote && (
-        <TouchableOpacity
-          testID="reader-write-note-affordance"
-          onPress={onBeginNote}
-          accessibilityRole="button"
-          accessibilityLabel={WRITE_NOTE_AFFORDANCE_LABEL}
-        >
-          <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
-        </TouchableOpacity>
-      )}
-      <Markdown style={markdownStyles} rules={markdownRules} onLinkPress={isExternalWebUrl}>
-        {markdown}
-      </Markdown>
-    </View>
+    <ContentContainer testID="reader-column">
+      <View style={styles.readerSheet}>
+        <ReaderSheetHeader eyebrow={eyebrow} title={title} />
+        {canWriteNote && (
+          <TouchableOpacity
+            testID="reader-write-note-affordance"
+            onPress={onBeginNote}
+            accessibilityRole="button"
+            accessibilityLabel={WRITE_NOTE_AFFORDANCE_LABEL}
+          >
+            <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
+          </TouchableOpacity>
+        )}
+        <Markdown style={markdownStyles} rules={markdownRules} onLinkPress={isExternalWebUrl}>
+          {markdown}
+        </Markdown>
+      </View>
+    </ContentContainer>
   </ScrollView>
 );
 
@@ -514,21 +517,23 @@ const SelectingSheet = ({
       style={styles.readerScroll}
       contentContainerStyle={{ paddingBottom: rhythm.bottomFadeHeight }}
     >
-      <View style={styles.readerSheet}>
-        <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-        <QuoteSelectionSurface
-          body={markdown}
-          testID={PASSAGE_SELECT_TEST_ID}
-          confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
-          // A chapter keeps its footer confirm until it moves onto the
-          // floating pill with Promote beside Write a note (#3660).
-          confirmPlacement="footer"
-          onSelectionChange={selection.handleSelectionChange}
-          onCancel={selection.cancelSelection}
-          onConfirm={selection.openDialog}
-          initialSelection={selection.seed}
-        />
-      </View>
+      <ContentContainer testID="reader-column">
+        <View style={styles.readerSheet}>
+          <ReaderSheetHeader eyebrow={eyebrow} title={title} />
+          <QuoteSelectionSurface
+            body={markdown}
+            testID={PASSAGE_SELECT_TEST_ID}
+            confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
+            // A chapter keeps its footer confirm until it moves onto the
+            // floating pill with Promote beside Write a note (#3660).
+            confirmPlacement="footer"
+            onSelectionChange={selection.handleSelectionChange}
+            onCancel={selection.cancelSelection}
+            onConfirm={selection.openDialog}
+            initialSelection={selection.seed}
+          />
+        </View>
+      </ContentContainer>
     </ScrollView>
     <ConfirmDialog
       visible={selection.dialogVisible}

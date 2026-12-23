@@ -5,7 +5,7 @@ import React from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import type * as Api from '../../../api';
-import { rhythm, surface } from '../../../design/tokens';
+import { contentColumn, rhythm, surface } from '../../../design/tokens';
 import ChapterReader from '../ChapterReader';
 
 import {
@@ -65,6 +65,18 @@ describe('ChapterReader', () => {
     mockContentBody.mockResolvedValue(HAPPY_CHAPTER);
     mockSiteResourceBody.mockResolvedValue(HAPPY_RESOURCE);
     mockStageIntroBody.mockResolvedValue(HAPPY_INTRO);
+  });
+
+  it('holds the page to the shared reading margin instead of the window width', async () => {
+    const { findByTestId } = render(
+      <ChapterReader
+        source={{ kind: 'content', id: 7 }}
+        fallbackTitle="Loading…"
+        onBack={jest.fn()}
+      />,
+    );
+    const column = await findByTestId('reader-column');
+    expect(StyleSheet.flatten(column.props.style)).toMatchObject(contentColumn);
   });
 
   it('renders the fallback title until the live one arrives', async () => {

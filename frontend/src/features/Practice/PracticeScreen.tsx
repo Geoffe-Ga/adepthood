@@ -605,7 +605,9 @@ interface PracticeBodyProps {
 const PracticeBody = (props: PracticeBodyProps): React.JSX.Element => (
   <View style={styles.leaf}>
     {props.stageUnconfirmed && (
-      <UnconfirmedStageNotice stageNumber={props.stageNumber} onRetry={props.onRetryStageLoad} />
+      <ContentContainer testID="practice-stage-notice-column">
+        <UnconfirmedStageNotice stageNumber={props.stageNumber} onRetry={props.onRetryStageLoad} />
+      </ContentContainer>
     )}
     <PracticeBodyState {...props} />
   </View>
