@@ -9,7 +9,7 @@ import React from 'react';
 import type {
   AudioAdapter,
   CueKind,
-  IntervalBellTone,
+  BellSound,
   RandomIntervalBellConfig,
   RitualState,
 } from '../../engine/types';
@@ -17,7 +17,7 @@ import RandomIntervalBellView from '../RandomIntervalBellView';
 
 import { fakeControls, fakeState } from './fixtures';
 
-type PlayFn = (kind: CueKind, tone?: IntervalBellTone) => void;
+type PlayFn = (kind: CueKind, tone?: BellSound) => void;
 
 // A fixed RNG of 0.5 spaces bells 15 s apart: 15, 30, 45, 60, 75, 90, 105 s.
 const config: RandomIntervalBellConfig = {
@@ -25,7 +25,7 @@ const config: RandomIntervalBellConfig = {
   duration_minutes: 2,
   min_interval_seconds: 10,
   max_interval_seconds: 20,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 function setup() {

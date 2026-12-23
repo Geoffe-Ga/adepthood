@@ -15,7 +15,7 @@ const config: IntervalBellConfig = {
   mode: 'interval_bell',
   duration_minutes: 20,
   interval_minutes: 5,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 describe('IntervalBellView', () => {

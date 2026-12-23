@@ -99,13 +99,12 @@ function selectCuesToEmit(
 }
 
 /**
- * Play + buzz each cue. Interval bells carry a tone and pass it through;
- * boundary/tick cues stay single-arg so their adapter call signature is
- * unchanged.
+ * Play + buzz each cue. Bell cues carry the recording they ring; the silent
+ * metronome tick carries none and stays single-arg.
  */
 function emitCues(cues: readonly Cue[], audio: AudioAdapter, haptics: HapticsAdapter): void {
   for (const cue of cues) {
-    if (cue.tone) audio.play(cue.kind, cue.tone);
+    if (cue.bell) audio.play(cue.kind, cue.bell);
     else audio.play(cue.kind);
     haptics.cue(cue.kind);
   }

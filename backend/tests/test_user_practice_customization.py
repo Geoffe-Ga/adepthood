@@ -589,3 +589,73 @@ async def test_customize_caps_embedded_sessions(
     assert data["sessions_has_more"] is True
     timestamps = [s["timestamp"] for s in data["sessions"]]
     assert timestamps == sorted(timestamps, reverse=True)
+
+
+# -- Bell choices -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_customize_saves_a_bell_choice_for_every_timer_place(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The picker's start / halfway / end choices round-trip through the API."""
+    headers, user_id = await _signup(async_client)
+    practice = await _seed_practice(db_session)
+    up_id = await _create_user_practice(async_client, db_session, headers, user_id, practice)
+
+    override = {
+        **_timer_cfg(15),
+        "start_bell_sound": "gong",
+        "halfway_bell_sound": "singing_bowl",
+        "end_bell_sound": "meditation_bell",
+    }
+    resp = await async_client.patch(
+        f"/user-practices/{up_id}/customize",
+        json={"mode_config_override": override},
+        headers=headers,
+    )
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    eff_cfg = resp.json()["effective_config"]
+    assert eff_cfg["start_bell_sound"] == "gong"
+    assert eff_cfg["halfway_bell_sound"] == "singing_bowl"
+    assert eff_cfg["end_bell_sound"] == "meditation_bell"
+
+
+@pytest.mark.asyncio
+async def test_customize_accepts_a_retired_tone_and_answers_with_its_successor(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """An older client still sending ``bowl`` is accepted; the reply names the new bell."""
+    headers, user_id = await _signup(async_client)
+    practice = await _seed_practice(db_session)
+    up_id = await _create_user_practice(async_client, db_session, headers, user_id, practice)
+
+    resp = await async_client.patch(
+        f"/user-practices/{up_id}/customize",
+        json={"mode_config_override": {**_timer_cfg(15), "end_bell_sound": "bowl"}},
+        headers=headers,
+    )
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert resp.json()["effective_config"]["end_bell_sound"] == "tibetan_bell"
+    refetch = await async_client.get(f"/user-practices/{up_id}", headers=headers)
+    assert refetch.json()["effective_config"]["end_bell_sound"] == "tibetan_bell"
+
+
+@pytest.mark.asyncio
+async def test_customize_rejects_an_unknown_bell(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A bell name outside the library (and the retired map) is a 422."""
+    headers, user_id = await _signup(async_client)
+    practice = await _seed_practice(db_session)
+    up_id = await _create_user_practice(async_client, db_session, headers, user_id, practice)
+
+    resp = await async_client.patch(
+        f"/user-practices/{up_id}/customize",
+        json={"mode_config_override": {**_timer_cfg(15), "start_bell_sound": "kazoo"}},
+        headers=headers,
+    )
+
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

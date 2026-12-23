@@ -1161,6 +1161,18 @@
             "title": "Deck Id",
             "type": "string"
           },
+          "end_bell_sound": {
+            "default": "singing_bowl",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "End Bell Sound",
+            "type": "string"
+          },
           "hide_timer_during_meditation": {
             "default": true,
             "title": "Hide Timer During Meditation",
@@ -5583,11 +5595,13 @@
         "description": "Meditation window with bells at evenly-spaced or explicit offsets.\n\nExactly one of ``interval_minutes`` (evenly spaced) or\n``cue_offsets_minutes`` (explicit list) must be set — the two are\nmutually exclusive, validated below.",
         "properties": {
           "bell_tone": {
-            "default": "bowl",
+            "default": "tibetan_bell",
             "enum": [
-              "bowl",
-              "chime",
-              "gong"
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
             ],
             "title": "Bell Tone",
             "type": "string"
@@ -5612,6 +5626,18 @@
             "title": "Duration Minutes",
             "type": "number"
           },
+          "end_bell_sound": {
+            "default": "singing_bowl",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "End Bell Sound",
+            "type": "string"
+          },
           "interval_minutes": {
             "anyOf": [
               {
@@ -5628,6 +5654,18 @@
             "const": "interval_bell",
             "default": "interval_bell",
             "title": "Mode",
+            "type": "string"
+          },
+          "start_bell_sound": {
+            "default": "meditation_bell",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "Start Bell Sound",
             "type": "string"
           }
         },
@@ -6512,10 +6550,34 @@
             "title": "End Bell",
             "type": "boolean"
           },
+          "end_bell_sound": {
+            "default": "singing_bowl",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "End Bell Sound",
+            "type": "string"
+          },
           "halfway_bell": {
             "default": false,
             "title": "Halfway Bell",
             "type": "boolean"
+          },
+          "halfway_bell_sound": {
+            "default": "tingsha",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "Halfway Bell Sound",
+            "type": "string"
           },
           "mode": {
             "const": "meditation_timer",
@@ -6527,6 +6589,18 @@
             "default": true,
             "title": "Start Bell",
             "type": "boolean"
+          },
+          "start_bell_sound": {
+            "default": "meditation_bell",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "Start Bell Sound",
+            "type": "string"
           }
         },
         "required": [
@@ -9497,11 +9571,13 @@
         "description": "Meditation window with bells at random offsets between min/max bounds.\n\nUnlike :class:`IntervalBellConfig` — whose cues are deterministic,\neither evenly spaced or an explicit list — this mode rings the bell\nat unpredictable intervals so attention has to re-anchor with each\nstrike. The client generates the random schedule; the server only\nvalidates the bounds here and later records what actually happened\n(see :class:`~schemas.practice_session_metadata.RandomIntervalBellMetadata`).",
         "properties": {
           "bell_tone": {
-            "default": "bowl",
+            "default": "tibetan_bell",
             "enum": [
-              "bowl",
-              "chime",
-              "gong"
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
             ],
             "title": "Bell Tone",
             "type": "string"
@@ -9516,6 +9592,18 @@
             "default": true,
             "title": "End Bell",
             "type": "boolean"
+          },
+          "end_bell_sound": {
+            "default": "singing_bowl",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "End Bell Sound",
+            "type": "string"
           },
           "max_bells": {
             "anyOf": [
@@ -9552,6 +9640,18 @@
             "default": true,
             "title": "Start Bell",
             "type": "boolean"
+          },
+          "start_bell_sound": {
+            "default": "meditation_bell",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "Start Bell Sound",
+            "type": "string"
           }
         },
         "required": [
@@ -11827,6 +11927,18 @@
             "const": "major_arcana",
             "default": "major_arcana",
             "title": "Deck",
+            "type": "string"
+          },
+          "end_bell_sound": {
+            "default": "singing_bowl",
+            "enum": [
+              "meditation_bell",
+              "tibetan_bell",
+              "tingsha",
+              "gong",
+              "singing_bowl"
+            ],
+            "title": "End Bell Sound",
             "type": "string"
           },
           "hide_timer_during_meditation": {

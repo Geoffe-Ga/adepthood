@@ -5,7 +5,7 @@ import React from 'react';
 import type {
   AudioAdapter,
   CueKind,
-  IntervalBellTone,
+  BellSound,
   RandomIntervalBellConfig,
   RandomIntervalBellMetadata,
   RitualState,
@@ -14,15 +14,17 @@ import RandomIntervalBellView, { generateSchedule } from '../RandomIntervalBellV
 
 import { fakeControls, fakeState } from './fixtures';
 
+import { DEFAULT_BELL_SOUND } from '@/features/Practice/engine/bells';
+
 const baseConfig: RandomIntervalBellConfig = {
   mode: 'random_interval_bell',
   duration_minutes: 2,
   min_interval_seconds: 10,
   max_interval_seconds: 20,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
-type PlayFn = (kind: CueKind, tone?: IntervalBellTone) => void;
+type PlayFn = (kind: CueKind, tone?: BellSound) => void;
 
 function fakeAudio(): AudioAdapter & { play: jest.Mock<PlayFn>; dispose: jest.Mock<() => void> } {
   return { play: jest.fn<PlayFn>(), dispose: jest.fn<() => void>() };
@@ -102,15 +104,15 @@ describe('RandomIntervalBellView — rendering', () => {
 
 describe('RandomIntervalBellView — bell scheduling', () => {
   it('strikes a bell tagged with the configured tone each time a scheduled offset is passed', () => {
-    const h = harness({ config: { ...baseConfig, bell_tone: 'chime' } });
+    const h = harness({ config: { ...baseConfig, bell_tone: 'tingsha' } });
     const { element, rerender } = renderView(h);
     rerender(element(fakeState({ status: 'running', elapsedMs: 0 })));
-    expect(h.audio.play).not.toHaveBeenCalledWith('interval_bell', 'chime');
+    expect(h.audio.play).not.toHaveBeenCalledWith('interval_bell', 'tingsha');
     rerender(element(fakeState({ status: 'running', elapsedMs: 16_000 })));
     rerender(element(fakeState({ status: 'running', elapsedMs: 31_000 })));
     const intervalPlays = h.audio.play.mock.calls.filter(([kind]) => kind === 'interval_bell');
     expect(intervalPlays).toHaveLength(2);
-    expect(intervalPlays.every(([, tone]) => tone === 'chime')).toBe(true);
+    expect(intervalPlays.every(([, bell]) => bell === 'tingsha')).toBe(true);
   });
 
   it('emits metadata with one in-bounds gap per struck bell on completion', () => {
@@ -193,9 +195,9 @@ describe('RandomIntervalBellView — boundary bells', () => {
     const h = harness();
     const { element, rerender } = renderView(h);
     rerender(element(fakeState({ status: 'running', elapsedMs: 0 })));
-    expect(h.audio.play).toHaveBeenCalledWith('start_bell');
+    expect(h.audio.play).toHaveBeenCalledWith('start_bell', DEFAULT_BELL_SOUND.start);
     rerender(element(fakeState({ status: 'complete', elapsedMs: 120_000 })));
-    expect(h.audio.play).toHaveBeenCalledWith('end_bell');
+    expect(h.audio.play).toHaveBeenCalledWith('end_bell', DEFAULT_BELL_SOUND.end);
   });
 
   it('suppresses the start and end bells when the config disables them', () => {
@@ -203,8 +205,8 @@ describe('RandomIntervalBellView — boundary bells', () => {
     const { element, rerender } = renderView(h);
     rerender(element(fakeState({ status: 'running', elapsedMs: 0 })));
     rerender(element(fakeState({ status: 'complete', elapsedMs: 120_000 })));
-    expect(h.audio.play).not.toHaveBeenCalledWith('start_bell');
-    expect(h.audio.play).not.toHaveBeenCalledWith('end_bell');
+    expect(h.audio.play).not.toHaveBeenCalledWith('start_bell', DEFAULT_BELL_SOUND.start);
+    expect(h.audio.play).not.toHaveBeenCalledWith('end_bell', DEFAULT_BELL_SOUND.end);
   });
 });
 
@@ -275,7 +277,7 @@ describe('generateSchedule', () => {
         duration_minutes: 1,
         min_interval_seconds: 5,
         max_interval_seconds: 5,
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       },
       () => 0,
     );

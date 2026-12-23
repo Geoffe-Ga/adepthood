@@ -1,6 +1,10 @@
 // Mirrors the backend `ModeConfig` Pydantic discriminated union (ritual-01);
 // the runtime payload arrives as plain JSON, so we capture it here by shape.
 
+import type { BellSound } from './bells';
+
+export type { BellSound } from './bells';
+
 export type EngineStatus = 'idle' | 'running' | 'paused' | 'complete';
 
 export type CueKind =
@@ -9,8 +13,8 @@ export type CueKind =
 export interface Cue {
   readonly atMs: number;
   readonly kind: CueKind;
-  /** Bell tone for `interval_bell` cues; absent on boundary/tick cues. */
-  readonly tone?: IntervalBellTone;
+  /** The recording this cue rings; absent on `metronome_tick`, which is silent. */
+  readonly bell?: BellSound;
 }
 
 export interface MeditationTimerConfig {
@@ -19,6 +23,10 @@ export interface MeditationTimerConfig {
   start_bell?: boolean;
   halfway_bell?: boolean;
   end_bell?: boolean;
+  /** Which bell each boundary rings; unset rings that place's default. */
+  start_bell_sound?: BellSound;
+  halfway_bell_sound?: BellSound;
+  end_bell_sound?: BellSound;
 }
 
 export interface CountUpConfig {
@@ -33,14 +41,15 @@ export interface MetronomeConfig {
   timer: MeditationTimerConfig;
 }
 
-export type IntervalBellTone = 'bowl' | 'chime' | 'gong';
-
 export interface IntervalBellConfig {
   mode: 'interval_bell';
   duration_minutes: number;
   interval_minutes?: number | null;
   cue_offsets_minutes?: readonly number[] | null;
-  bell_tone: IntervalBellTone;
+  /** The bell each interval strike rings (the name predates the bell library). */
+  bell_tone: BellSound;
+  start_bell_sound?: BellSound;
+  end_bell_sound?: BellSound;
 }
 
 /** Meditation window with bells at random offsets in [min, max]; mirrors backend `RandomIntervalBellConfig`. */
@@ -49,11 +58,14 @@ export interface RandomIntervalBellConfig {
   duration_minutes: number;
   min_interval_seconds: number;
   max_interval_seconds: number;
-  bell_tone: IntervalBellTone;
+  /** The bell each random strike rings. */
+  bell_tone: BellSound;
   /** Optional cap on total strikes; unset means "bounded only by duration". */
   max_bells?: number | null;
   start_bell?: boolean;
   end_bell?: boolean;
+  start_bell_sound?: BellSound;
+  end_bell_sound?: BellSound;
 }
 
 export interface RepCounterConfig {
@@ -81,6 +93,8 @@ export interface TarotConfig {
   per_card_minutes?: number;
   /** View-layer only: suppress the countdown ring during the sit. No engine effect. */
   hide_timer_during_meditation?: boolean;
+  /** The bell that closes each card's sit. */
+  end_bell_sound?: BellSound;
 }
 
 /**
@@ -116,6 +130,8 @@ export interface CardMeditationConfig {
   /** View-layer only: suppress the countdown ring during the sit. No engine effect. */
   hide_timer_during_meditation?: boolean;
   cards?: readonly CardMeditationCard[] | null;
+  /** The bell that closes each card's sit. */
+  end_bell_sound?: BellSound;
 }
 
 /**
@@ -225,8 +241,8 @@ export interface RitualControls {
 }
 
 export interface AudioAdapter {
-  /** Play a cue; `interval_bell` honours `tone`, other kinds ignore it. */
-  play: (kind: CueKind, tone?: IntervalBellTone) => void | Promise<void>;
+  /** Ring a cue's bell; a cue with no bell rings its place's default. */
+  play: (kind: CueKind, bell?: BellSound) => void | Promise<void>;
   /** Free any loaded sound resources. Optional; safe to omit for no-op adapters. */
   dispose?: () => void;
 }

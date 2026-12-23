@@ -3,14 +3,8 @@ import { View } from 'react-native';
 
 import type { RandomIntervalBellConfig } from '../../engine/types';
 
-import {
-  BellToneRow,
-  CollapsibleSection,
-  DurationRow,
-  LabeledRow,
-  NumericField,
-  ToggleRow,
-} from './shared';
+import { BellSoundPicker } from './BellSoundPicker';
+import { CollapsibleSection, DurationRow, LabeledRow, NumericField, ToggleRow } from './shared';
 
 interface Props {
   value: RandomIntervalBellConfig;
@@ -43,7 +37,13 @@ const RandomIntervalBellForm = ({ value, onChange }: Props): React.JSX.Element =
         testID="random-interval-bell-max"
       />
     </LabeledRow>
-    <BellToneRow value={value} onChange={onChange} testIDPrefix="random-interval-bell" />
+    <BellSoundPicker
+      label="Interval bell"
+      value={value.bell_tone}
+      place="interval"
+      onChange={(bell_tone) => onChange({ ...value, bell_tone })}
+      testID="random-interval-bell-tone"
+    />
     <CollapsibleSection testIDBase="random-interval-bell-advanced">
       <AdvancedFields value={value} onChange={onChange} />
     </CollapsibleSection>
@@ -67,12 +67,30 @@ const AdvancedFields = ({ value, onChange }: Props): React.JSX.Element => (
       onChange={(start_bell) => onChange({ ...value, start_bell })}
       testID="random-interval-bell-start-bell"
     />
+    {(value.start_bell ?? true) && (
+      <BellSoundPicker
+        label="Start bell sound"
+        value={value.start_bell_sound}
+        place="start"
+        onChange={(start_bell_sound) => onChange({ ...value, start_bell_sound })}
+        testID="random-interval-bell-start-bell-sound"
+      />
+    )}
     <ToggleRow
       label="End bell"
       value={value.end_bell ?? true}
       onChange={(end_bell) => onChange({ ...value, end_bell })}
       testID="random-interval-bell-end-bell"
     />
+    {(value.end_bell ?? true) && (
+      <BellSoundPicker
+        label="End bell sound"
+        value={value.end_bell_sound}
+        place="end"
+        onChange={(end_bell_sound) => onChange({ ...value, end_bell_sound })}
+        testID="random-interval-bell-end-bell-sound"
+      />
+    )}
   </View>
 );
 

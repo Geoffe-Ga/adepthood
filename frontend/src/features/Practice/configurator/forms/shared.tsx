@@ -3,8 +3,6 @@ import React, { useState } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
-import type { IntervalBellTone } from '../../engine/types';
-
 import { IconLabel } from '@/components/IconLabel';
 import {
   BORDER_RADIUS,
@@ -216,37 +214,6 @@ export const ErrorList = ({ errors }: { errors: readonly string[] }): React.JSX.
   );
 };
 
-/** The bell tones every interval-bell mode offers. */
-export const BELL_TONES: readonly IntervalBellTone[] = ['bowl', 'chime', 'gong'];
-
-interface BellToneRowProps<T extends { bell_tone: IntervalBellTone }> {
-  value: T;
-  onChange: (_next: T) => void;
-  /** testID stem, e.g. ``interval-bell`` → ``interval-bell-tone-bowl``. */
-  testIDPrefix: string;
-}
-
-/** Tone picker shared by the interval-bell and random-interval-bell forms. */
-export const BellToneRow = <T extends { bell_tone: IntervalBellTone }>({
-  value,
-  onChange,
-  testIDPrefix,
-}: BellToneRowProps<T>): React.JSX.Element => (
-  <LabeledRow label="Bell tone">
-    <View style={formStyles.toneRow}>
-      {BELL_TONES.map((tone) => (
-        <Chip
-          key={tone}
-          label={tone}
-          active={value.bell_tone === tone}
-          onPress={() => onChange({ ...value, bell_tone: tone })}
-          testID={`${testIDPrefix}-tone-${tone}`}
-        />
-      ))}
-    </View>
-  </LabeledRow>
-);
-
 interface CollapsibleSectionProps {
   /** testID stem, e.g. ``card-meditation-advanced`` → ``…-advanced-toggle``. */
   testIDBase: string;
@@ -377,7 +344,6 @@ export const HideTimerToggle = <T extends { hide_timer_during_meditation?: boole
 );
 
 const formStyles = StyleSheet.create({
-  toneRow: { flexDirection: 'row', gap: SPACING.xs, flexWrap: 'wrap' },
   rowCard: {
     borderWidth: 1,
     borderColor: surface.hairline,

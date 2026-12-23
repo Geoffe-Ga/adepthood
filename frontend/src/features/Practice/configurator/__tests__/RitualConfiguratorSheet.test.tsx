@@ -45,6 +45,21 @@ function renderSheet(
 }
 
 describe('RitualConfiguratorSheet', () => {
+  it('opens a practice saved with a retired bell tone on the bell it now means', () => {
+    const legacy = {
+      mode: 'interval_bell',
+      duration_minutes: 20,
+      interval_minutes: 5,
+      bell_tone: 'bowl',
+    } as unknown as ModeConfig;
+    const { getByTestId, queryByTestId } = renderSheet({ initialConfig: legacy });
+
+    expect(getByTestId('interval-bell-tone-value').props.children).toBe('Tibetan bell');
+    // Neither a validation error nor a phantom unsaved change: the user sees
+    // the bell they will hear, and the sheet reads clean.
+    expect(queryByTestId('configurator-errors')).toBeNull();
+  });
+
   it('renders the meditation timer form by default', () => {
     const { getByTestId } = renderSheet();
     expect(getByTestId('meditation-timer-form')).toBeTruthy();
@@ -213,7 +228,7 @@ describe('RitualConfiguratorSheet', () => {
           duration_minutes: 20,
           interval_minutes: 5,
           cue_offsets_minutes: null,
-          bell_tone: 'bowl',
+          bell_tone: 'tibetan_bell',
         },
         testID: 'interval-bell-form',
       },

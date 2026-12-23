@@ -5,7 +5,8 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { IntervalBellConfig } from '../../engine/types';
 import { DEFAULT_INTERVAL_BELL_INTERVAL } from '../defaults';
 
-import { BellToneRow, Chip, DurationRow, LabeledRow, NumericField } from './shared';
+import { BellSoundPicker } from './BellSoundPicker';
+import { Chip, DurationRow, LabeledRow, NumericField } from './shared';
 
 import { decorativeHidden } from '@/components/a11yHidden';
 import { BORDER_RADIUS, SPACING, accent, editorialType, ink, surface } from '@/design/tokens';
@@ -35,7 +36,27 @@ const IntervalBellForm = ({ value, onChange }: Props): React.JSX.Element => {
       ) : (
         <CustomOffsetControls value={value} onChange={onChange} />
       )}
-      <BellToneRow value={value} onChange={onChange} testIDPrefix="interval-bell" />
+      <BellSoundPicker
+        label="Opening bell"
+        value={value.start_bell_sound}
+        place="start"
+        onChange={(start_bell_sound) => onChange({ ...value, start_bell_sound })}
+        testID="interval-bell-start-bell-sound"
+      />
+      <BellSoundPicker
+        label="Interval bell"
+        value={value.bell_tone}
+        place="interval"
+        onChange={(bell_tone) => onChange({ ...value, bell_tone })}
+        testID="interval-bell-tone"
+      />
+      <BellSoundPicker
+        label="Closing bell"
+        value={value.end_bell_sound}
+        place="end"
+        onChange={(end_bell_sound) => onChange({ ...value, end_bell_sound })}
+        testID="interval-bell-end-bell-sound"
+      />
     </View>
   );
 };
