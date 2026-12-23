@@ -117,6 +117,23 @@
     "coveredBy": "frontend/e2e/welcome-choose-screens.browser.e2e.test.ts"
   },
   {
+    "id": "welcome.choose-screens-once-for-an-older-account",
+    "description": "An account that saw the welcome before the screen chooser existed (#4017) is offered the chooser once, on its own (#4047 follow-up). The spec signs up, arranges the account as one that predates the chooser (PATCH /ui-flags screen_chooser_pending=true, the state migration a323db973038 gives every welcomed account that never turned a Journal, Prompts or Map screen off) and reloads: the chooser opens straight on its 'Something new' step with no editorial panels. The reader turns Journal and Prompts off, continues to the closing step and presses Begin; the browser awaits PATCH /depth-preferences carrying exactly those six choices and PATCH /ui-flags answering screen_chooser_pending=false, then lands on Habits. The same spec then proves the device copy of the choices: it holds every GET /depth-preferences on a reload, and the shell still opens on Habits with no Journal screen and no chooser, because the cold start renders the account's last-known choices before the server answers. In-process, WelcomeScreenChooser.test.tsx pins that the chooser's switches start where the account already has them and that Skip writes no choices; welcomeGate.test.tsx pins Begin and Skip both recording the chooser answered and a failed read leaving it owed; useDepthPreferencesStore.cache.test.ts and depthPreferencesStorage.test.ts pin that the copy is per account, never outranks a server answer, and is cleared by wipeUserState on logout.",
+    "crosses": {
+      "screen": "frontend/src/features/Welcome/WelcomeScreen.tsx",
+      "client": ["depthPreferences", "uiFlags"],
+      "routes": [
+        "GET /depth-preferences",
+        "PATCH /depth-preferences",
+        "GET /ui-flags",
+        "PATCH /ui-flags"
+      ],
+      "tables": ["userdepthpreferences", "useruiflags"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/screen-choices-returning.browser.e2e.test.ts"
+  },
+  {
     "id": "habits.create-check-in-streak",
     "description": "A user first tries to create a habit whose name contains only whitespace, a NUL, zero-width text, and Unicode default-ignorables; the production client receives the stable habit_name_empty refusal, and a fresh list proves neither the habit nor its three default goals exists. A visible name wrapped in outer whitespace and a zero-width suffix is then canonicalized on the server and returned without losing its supported Unicode. The user logs 10 units under one tier with a durable operation key; replaying that exact act leaves the server at 10. Logging 5 under the next tier produces a habit-day total of 15, a signed -8 correction crosses the tier boundary to 7, and an oversized -99 correction clamps the entire habit day to 0. A final +10 leaves the freshly listed server state and streak intact. The same client reconciliation that drives the tile is pinned in habitManager.test.ts: it replaces every optimistic row for the affected day with the response's day_units, so reopen and the immediate tile agree.",
     "crosses": {
@@ -1692,7 +1709,7 @@
   },
   {
     "id": "depth.choose-rings",
-    "description": "Someone turns a depth ring on or off and the app they come back to is the one they chose: Habits, Practice and Course each add or remove their primary destination; Sangha adds or removes the Digital Sangha door in Settings (SanghaSection.tsx), and its switch is offered only in a build with EXPO_PUBLIC_SANGHA_INVITE_URL configured, because a switch with nothing to close would be a false choice. The live-wire spec proves enable_sangha round-trips independently; the in-process pairing of each switch with its destination is pinned by src/features/Settings/__tests__/depthSwitchesHaveEffect.test.tsx. Since #4017 the section offers six screen switches grouped as Journaling (Journal, Prompts), Praxis (Habits, Practice) and APTITUDE (Course, Map) beside the Sangha; the live-wire spec also proves enable_journal, enable_prompts and enable_map round-trip independently and that the server refuses (422 at_least_one_screen_required) to turn the last screen off.",
+    "description": "Someone turns a depth ring on or off and the app they come back to is the one they chose: Habits, Practice and Course each add or remove their primary destination; Sangha adds or removes the Digital Sangha door in Settings (SanghaSection.tsx), and its switch is offered only in a build with EXPO_PUBLIC_SANGHA_INVITE_URL configured, because a switch with nothing to close would be a false choice. The live-wire spec proves enable_sangha round-trips independently; the in-process pairing of each switch with its destination is pinned by src/features/Settings/__tests__/depthSwitchesHaveEffect.test.tsx. Since #4017 the section offers six screen switches grouped as Journaling (Journal, Prompts), Praxis (Habits, Practice) and APTITUDE (Course, Map) beside the Sangha; the live-wire spec also proves enable_journal, enable_prompts and enable_map round-trip independently and that the server refuses (422 at_least_one_screen_required) to turn the last screen off. A turned-off Practice or Course screen also takes the Map stage sheet's Practice and Continue links with it (#4047 follow-up), pinned in src/features/Map/__tests__/MapScreen.test.tsx.",
     "crosses": {
       "screen": "frontend/src/features/Settings/ChooseDepthsSection.tsx",
       "client": ["depthPreferences"],

@@ -113,6 +113,10 @@
     "nanoid": "^3.3.17",
     "node-forge": "1.4.2",
     "plist": "6.0.1",
+    "es-toolkit": "1.54.0",
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
     "@expo/cli": {
       "zod": "$zod"
     }

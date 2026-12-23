@@ -26,6 +26,7 @@ const mockAsyncStorage = jest.requireMock('@react-native-async-storage/async-sto
 interface MockUiFlagsState {
   has_seen_welcome: boolean;
   energy_scaffolding_archived: boolean;
+  screen_chooser_pending?: boolean;
 }
 
 const mockUiFlags = (jest.requireMock('@/api') as { uiFlags: unknown }).uiFlags as {
@@ -49,7 +50,7 @@ beforeEach(() => {
     energy_scaffolding_archived: false,
   });
   act(() => {
-    useWelcomeStore.setState({ hasSeenWelcome: null });
+    useWelcomeStore.setState({ hasSeenWelcome: null, screenChooserPending: null });
   });
 });
 
@@ -160,5 +161,86 @@ describe('useFirstRun — server hydration', () => {
 
     await waitFor(() => expect(warnSpy).toHaveBeenCalled());
     warnSpy.mockRestore();
+  });
+});
+
+describe('useFirstRun — the screen chooser an older account still owes (#4047 follow-up)', () => {
+  it('needs the chooser when the server says the welcome is seen and the chooser owed', async () => {
+    mockUiFlags.get.mockResolvedValueOnce({
+      has_seen_welcome: true,
+      energy_scaffolding_archived: false,
+      screen_chooser_pending: true,
+    });
+    const { result } = renderHook(() => useFirstRun('server-tok'));
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    expect(result.current.isFirstRun).toBe(false);
+    expect(result.current.needsScreenChooser).toBe(true);
+  });
+
+  it('needs no separate chooser on first run, where the welcome carries it', async () => {
+    mockUiFlags.get.mockResolvedValueOnce({
+      has_seen_welcome: false,
+      energy_scaffolding_archived: false,
+      screen_chooser_pending: true,
+    });
+    const { result } = renderHook(() => useFirstRun('server-tok'));
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    expect(result.current.isFirstRun).toBe(true);
+    expect(result.current.needsScreenChooser).toBe(false);
+  });
+
+  it('owes nothing when the server cannot be reached', async () => {
+    mockUiFlags.get.mockRejectedValueOnce(new Error('network unreachable'));
+    mockAsyncStorage.getItem.mockResolvedValueOnce('true');
+    const { result } = renderHook(() => useFirstRun('server-tok'));
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+
+    expect(result.current.needsScreenChooser).toBe(false);
+  });
+
+  it('markScreenChooserSeen clears it at once and tells the server, once and for all', async () => {
+    mockUiFlags.get.mockResolvedValueOnce({
+      has_seen_welcome: true,
+      energy_scaffolding_archived: false,
+      screen_chooser_pending: true,
+    });
+    const { result } = renderHook(() => useFirstRun('server-tok'));
+    await waitFor(() => expect(result.current.needsScreenChooser).toBe(true));
+
+    act(() => result.current.markScreenChooserSeen());
+
+    expect(result.current.needsScreenChooser).toBe(false);
+    expect(mockUiFlags.update).toHaveBeenCalledWith(
+      { screen_chooser_pending: false },
+      'server-tok',
+    );
+  });
+
+  it('stays answered and reports when the server write fails', async () => {
+    mockUiFlags.get.mockResolvedValueOnce({
+      has_seen_welcome: true,
+      energy_scaffolding_archived: false,
+      screen_chooser_pending: true,
+    });
+    mockUiFlags.update.mockRejectedValueOnce(new Error('server unreachable'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useFirstRun('server-tok'));
+    await waitFor(() => expect(result.current.needsScreenChooser).toBe(true));
+
+    act(() => result.current.markScreenChooserSeen());
+
+    expect(result.current.needsScreenChooser).toBe(false);
+    await waitFor(() => expect(warnSpy).toHaveBeenCalled());
+    warnSpy.mockRestore();
+  });
+
+  it('reset forgets the flag, so the next account hydrates its own', () => {
+    act(() => useWelcomeStore.setState({ hasSeenWelcome: true, screenChooserPending: true }));
+
+    act(() => useWelcomeStore.getState().reset());
+
+    expect(useWelcomeStore.getState().screenChooserPending).toBeNull();
   });
 });

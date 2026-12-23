@@ -1637,6 +1637,13 @@ export const uiFlagsSchema = z.object({
   has_seen_welcome: z.boolean(),
   energy_scaffolding_archived: z.boolean(),
   /**
+   * Whether this account still owes the one-time screen chooser (#4047
+   * follow-up): set for accounts that saw the welcome before the chooser
+   * existed, cleared once they choose or skip. Defaulted to false so a server
+   * that predates the flag never offers the chooser.
+   */
+  screen_chooser_pending: z.boolean().default(false),
+  /**
    * The habit a finished writing session checks off, or ``null`` when the
    * writer has linked none (#2861). Defaulted rather than required so a payload
    * from a server that predates the link still parses, as unlinked.

@@ -9,6 +9,10 @@ import { ApiKeyProvider, useApiKey } from '@/context/ApiKeyContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { clearUserTimezone } from '@/storage/authStorage';
 import { clearCheckInReplayState } from '@/storage/checkInReplayState';
+import {
+  loadCachedDepthPreferences,
+  saveCachedDepthPreferences,
+} from '@/storage/depthPreferencesStorage';
 import { loadFeedbackDraft, saveFeedbackDraft } from '@/storage/feedbackDraftStorage';
 import type * as HabitStorageModule from '@/storage/habitStorage';
 import { clearDroppedCheckIns, clearHabits, clearPendingCheckIns } from '@/storage/habitStorage';
@@ -411,5 +415,39 @@ describe('an unsent beta report does not survive a logout on a shared device (#2
     await waitFor(() => expect(result.current.auth.authStatus).toBe('reauth-required'));
 
     expect(await draftOfUser()).toEqual(draft);
+  });
+});
+
+describe('the last-known screen choices leave with their account (#4047 follow-up)', () => {
+  const USER = 1;
+  const choices = {
+    enable_habits: true,
+    enable_practices: false,
+    enable_course: true,
+    enable_sangha: true,
+    enable_journal: false,
+    enable_prompts: true,
+    enable_map: true,
+  };
+
+  test('logout clears the device copy of the choices', async () => {
+    mockAuthApi.login.mockResolvedValueOnce({ token: 'token-a', user_id: USER });
+    const { result } = renderHook(useHarness, { wrapper });
+    await waitFor(() => expect(result.current.auth.authStatus).not.toBe('loading'));
+    await waitFor(() => expect(result.current.apiKey.isLoading).toBe(false));
+    await act(async () => {
+      await result.current.auth.login('a@test.com', 'password123');
+    });
+    await act(async () => {
+      await saveCachedDepthPreferences(choices);
+    });
+    expect(await loadCachedDepthPreferences()).toEqual(choices);
+
+    await act(async () => {
+      await result.current.auth.logout();
+    });
+
+    setActiveUser(USER);
+    expect(await loadCachedDepthPreferences()).toBeNull();
   });
 });

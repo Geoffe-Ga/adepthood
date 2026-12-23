@@ -18,10 +18,22 @@ the lane account's uploads as drained (a completed bulk import run), because an
 earlier journey's uploads otherwise read as a Seed run still sending and every
 press is held back for it (#3855).
 
-Only enum state, counts and a random batch id are written. ``clear`` removes
-exactly what ``arrange`` wrote and everything the journey's own presses
+An earlier Seed journey can also leave an upload run its client never pressed
+for. The recovery loop's sweep starts that run's ``bulk_import`` pass once its
+newest receipt is ten minutes old (#3810) -- on the lane's wall clock, so in
+the middle of whichever journey is running then. A pass going beside this
+journey's presses is the "another step is running" a press is rightly refused
+for, or it climbs a stage the journey asserts was left alone. So ``arrange``
+also records each such run as pressed and finished (a completed bulk import
+run under that run's own id), and the sweep has nothing of this account's left
+to start.
+
+Only enum state, counts and batch ids are written. ``clear`` removes what
+``arrange`` wrote for the table and everything the journey's own presses
 recorded after it (rows at or past ``--from-id``, and the drained marker), so
-the next journey on this account meets no stage window this one closed. No
+the next journey on this account meets no stage window this one closed. The
+earlier runs stay recorded as pressed: clearing them would hand them back to
+the sweep, and their passes would start inside the next journey instead. No
 request-path function is replaced: the presses that follow cross the ordinary
 screen, client, route, pipeline and vault.
 """
@@ -37,7 +49,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from sqlalchemy import delete, func
+from sqlalchemy import and_, delete, exists, func
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import col, select
@@ -45,6 +57,7 @@ from sqlmodel import col, select
 from database import normalize_database_url
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
 from models import User
+from models.upload_receipt import UploadReceipt
 from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VaultPipelineTrigger
@@ -78,6 +91,10 @@ ARRANGED_ROWS: tuple[
 
 _GOING = (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
 
+#: What an earlier journey's unpressed run is recorded as having landed: this
+#: lane wove none of its documents, it only keeps the sweep from starting it.
+EARLIER_RUN_LANDED = 0
+
 
 class StageRowsError(RuntimeError):
     """The lane account's stage rows cannot be arranged as asked."""
@@ -94,8 +111,38 @@ async def _owner_id(session: AsyncSession, email: str) -> int:
     return owner.id
 
 
+def _finished_run(user_id: int, batch_id: str, landed: int, at: datetime) -> VaultBulkImportRun:
+    """A bulk import run recorded as pressed and finished at ``at``."""
+    return VaultBulkImportRun(
+        user_id=user_id,
+        batch_id=batch_id,
+        landed=landed,
+        state=BulkImportRunState.COMPLETED.value,
+        started_at=at,
+        finished_at=at,
+    )
+
+
+async def _unpressed_upload_runs(session: AsyncSession, user_id: int) -> list[str]:
+    """This account's upload runs no bulk import run was pressed for: the sweep's to start."""
+    run_id = col(UploadReceipt.upload_run)
+    pressed = exists().where(
+        and_(
+            col(VaultBulkImportRun.user_id) == user_id,
+            col(VaultBulkImportRun.batch_id) == run_id,
+        )
+    )
+    result = await session.execute(
+        select(run_id)
+        .where(col(UploadReceipt.user_id) == user_id, run_id.is_not(None), ~pressed)
+        .distinct()
+        .order_by(run_id)
+    )
+    return [upload_run for upload_run in result.scalars().all() if upload_run is not None]
+
+
 async def arrange(session: AsyncSession, email: str) -> dict[str, object]:
-    """Write the unfinished ladder and the drained marker; answer the first row's id."""
+    """Write the unfinished ladder and the drained markers; answer the first row's id."""
     user_id = await _owner_id(session, email)
     going = await session.execute(
         select(col(VaultPipelineRun.id))
@@ -120,17 +167,12 @@ async def arrange(session: AsyncSession, email: str) -> dict[str, object]:
         for stage, outcome, made, reason in ARRANGED_ROWS
     ]
     now = datetime.now(UTC)
+    earlier = await _unpressed_upload_runs(session, user_id)
     session.add_all(rows)
-    session.add(
-        VaultBulkImportRun(
-            user_id=user_id,
-            batch_id=f"{DRAINED_BATCH_PREFIX}{uuid4().hex}",
-            landed=1,
-            state=BulkImportRunState.COMPLETED.value,
-            started_at=now,
-            finished_at=now,
-        )
+    session.add_all(
+        _finished_run(user_id, upload_run, EARLIER_RUN_LANDED, now) for upload_run in earlier
     )
+    session.add(_finished_run(user_id, f"{DRAINED_BATCH_PREFIX}{uuid4().hex}", 1, now))
     await session.commit()
     return {"from_id": min(row.id for row in rows if row.id is not None)}
 
