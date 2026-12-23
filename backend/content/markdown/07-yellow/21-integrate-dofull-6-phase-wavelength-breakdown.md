@@ -168,4 +168,26 @@ When you notice The Aftermath—when you're living inside the remains of a struc
 
 Disintegrate is medicine. The Aftermath is poison. Both live in Restoration. Take it down yourself.
 
+### Where the Poisons Got Their Names
+
+> To choose order over disorder, or disorder over order, is to accept a trip composed of both the creative and the destructive. But to choose the creative over the destructive is an all-creative trip composed of both order and disorder.
+>
+> ~ Malaclypse the Younger, [*Principia Discordia*](https://sacred-texts.com/eso/pridisc.htm), 4th edition (1970), page 00063
+
+I didn't invent Yellow's poisons. I drew them from **Discordianism**, a joke religion that plenty of people have ended up taking half seriously. It's devoted to Eris, the Greek goddess of strife, whom the Romans called Discordia. Its holy book is the *Principia Discordia*, put together in the 1960s by Greg Hill and Kerry Thornley, who signed it as Malaclypse the Younger and Omar Khayyam Ravenhurst.
+
+The *Principia* comes with its own calendar. The year has five seasons of seventy-three days each: Chaos, Discord, Confusion, Bureaucracy, and The Aftermath. Read Yellow's ODs from Peaking down to Restoration and there they are, in order. Robert Shea and Robert Anton Wilson used the same five in their *Illuminatus!* novels (1975), as the stages a whole society passes through on its way back to where it started.
+
+The Discordian year has five seasons and the Wavelength has six phases, which leaves Rising. **Mischief** isn't one of the seasons, but it's in the family. The *Principia* says Eris isn't hateful or malicious. She's "mischievous."
+
+**What I kept is the cycle.** The *Principia* sorts history into ages, too. In its Age of Bureaucracy, "Confusion becomes entrenched." Its Aftermath is a "Transition back to Chaos." That's the back half of Yellow's Wavelength. The decision you keep reopening at Diminishing never gets settled, so at Bottoming Out you write a rule about it, and now the confusion has a filing system. Then the whole thing falls down without anybody choosing to take it down, and you're standing in The Aftermath with the next Chaos already on its way.
+
+**What I changed is the verdict.** On the Discordian calendar these aren't poisons. Every season gets its own apostle and its own holy day, Bureaucracy included. And Chaos is closer to sacred: it's what's really there, and order and disorder are both grids that people lay over the top of it. Yellow has that same respect for the open field. It just calls the field **Anarchy**, and saves the word Chaos for when there's no one home to notice.
+
+Now go back to the quote and look at the two columns. The medicines aren't the tidy ones. Rebellion, Anarchy, and Disintegrate are disorder that makes something. Organize, Establish, and Order are order that makes something. The poisons cross the same line. Most of them are a mess, but Bureaucracy is perfectly neat, and it's still poison. So when you're trying to work out which side of a phase you're on, "is this orderly?" won't tell you. Ask *what is this making?*
+
+The *Principia* has a villain, by the way. His name is Greyface, and he taught that the universe has no sense of humor and that play is a sin. He gets into Yellow through the practice log. If your system can't take a joke anymore, check it for Bureaucracy.
+
+One last thing about Eris. She's the one who didn't get invited to the wedding, so she rolled a golden apple into the party marked "to the prettiest one," and the fight over it led to the Trojan War. That's the war Odysseus is trying to get home from in the next chapter. Discord throws the apple. Integration is the long trip home.
+
 ---
