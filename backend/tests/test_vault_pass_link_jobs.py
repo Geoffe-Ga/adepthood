@@ -43,6 +43,7 @@ from tests.support.tick_vault import (
     JOBS_PREFIX,
     LINKS_PATH,
     THREADS_JOB,
+    VOICE_JOB,
     TickVault,
     link_job_capabilities,
     tick_vault_client,
@@ -150,10 +151,14 @@ def _declared_on(vault: TickVault, path: str) -> set[str | None]:
 
 
 @pytest.mark.asyncio
-async def test_a_vault_listing_0_55_runs_the_whole_ladder_as_four_jobs_on_ticks_alone(
+async def test_a_vault_listing_0_55_runs_the_whole_ladder_as_jobs_on_ticks_alone(
     db_session: AsyncSession, factory: async_sessionmaker[AsyncSession], vaults: VaultBuilder
 ) -> None:
-    """Eddies and threads are submitted declaring 0.55, then read like classify and embeddings."""
+    """Eddies and threads are submitted declaring 0.55, then read like classify and embeddings.
+
+    The vault lists 0.50 and advertises ``voice-profiles``, so it climbs the voice
+    rung as a job too (#3816).
+    """
     vault, resolve = await vaults(script={EDDIES_JOB: ["running"], THREADS_JOB: ["queued"]})
     client = await resolve(db_session, _OWNER)
     await client.handshake()
@@ -179,7 +184,8 @@ async def test_a_vault_listing_0_55_runs_the_whole_ladder_as_four_jobs_on_ticks_
         (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in pipeline.LADDER
     ]
     assert rows[-1].fragments_seen == FRAGMENTS
-    assert [row.job_id for row in rows[2:]] == [EDDIES_JOB, THREADS_JOB]
+    assert [row.job_id for row in rows[3:]] == [EDDIES_JOB, THREADS_JOB]
+    assert rows[1].job_id == VOICE_JOB
     assert vault.link_methods == ["embeddings", "eddies", "threads"]
     assert vault.count(JOBS_PREFIX + EDDIES_JOB) == 2
     assert vault.count(JOBS_PREFIX + THREADS_JOB) == 2

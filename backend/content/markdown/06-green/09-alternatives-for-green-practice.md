@@ -44,6 +44,10 @@ Sit quietly. Scan your body for the place where old pain lives—what Tolle call
 
 Write a letter to the part of you you've most rejected. "Dear Angry Me," "Dear Needy Me," "Dear Ashamed Me." Write for 30 minutes. Tell this part what you've learned. Apologize for abandoning it. Invite it home.
 
+**7. Parts Work (Internal Family Systems)**
+
+Instead of going straight to the wounded part, spend the 30 minutes getting to know the part that guards it, and ask its permission before you go any further. This one has rules worth knowing first, so it gets its own chapter, right after this one.
+
 All of these work. Pick the one that calls to you. Experiment. Trust your intuition. The shadow will show up however it needs to.
 
 ---

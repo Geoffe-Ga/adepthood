@@ -25,6 +25,7 @@ import ast
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Final, Self
 from urllib.parse import urlsplit
@@ -224,9 +225,14 @@ def _literal_host(node: ast.AST, docstrings: set[int]) -> str | None:
     return host if host not in _LOOPBACK_HOSTS else None
 
 
-def _sweep_module(path: Path, root: Path) -> tuple[set[DialSite], set[LiteralHost]]:
-    module = _module_name(path, root)
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+@cache
+def _sweep_source(module: str, source: str) -> tuple[frozenset[DialSite], frozenset[LiteralHost]]:
+    """What one module dials and names, a pure function of its name and its text.
+
+    Cached on the text itself, so a suite that plants one file in a copy of the
+    tree walks that file and reuses the rest, and an edited file is never stale.
+    """
+    tree = ast.parse(source, filename=module)
     aliases = _import_aliases(tree)
     docstrings = _docstring_nodes(tree)
     sites: set[DialSite] = set()
@@ -239,7 +245,7 @@ def _sweep_module(path: Path, root: Path) -> tuple[set[DialSite], set[LiteralHos
         host = _literal_host(node, docstrings)
         if host is not None:
             hosts.add(LiteralHost(module, host))
-    return sites, hosts
+    return frozenset(sites), frozenset(hosts)
 
 
 def sweep(src_root: Path) -> Sweep:
@@ -249,7 +255,9 @@ def sweep(src_root: Path) -> Sweep:
     for path in sorted(src_root.rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
-        module_sites, module_hosts = _sweep_module(path, src_root)
+        module_sites, module_hosts = _sweep_source(
+            _module_name(path, src_root), path.read_text(encoding="utf-8")
+        )
         sites |= module_sites
         hosts |= module_hosts
     return Sweep(sites=frozenset(sites), hosts=frozenset(hosts))

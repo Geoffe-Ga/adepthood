@@ -2,7 +2,7 @@
 id: clearlight-8
 stage: 10
 chapter: 8
-order: 8
+order: 11
 slug: after-the-ecstasy-the-laundry
 title: "After the Ecstasy, The Laundry"
 content_type: chapter
@@ -12,7 +12,11 @@ media: []
 
 ## After the Ecstasy, The Laundry
 
-Jack Kornfield's book *After the Ecstasy, the Laundry* is essential reading for Clear Light. Because here's the truth most spiritual seekers don't want to hear:
+> Enlightenment does exist. It is possible to awaken. Unbounded freedom and joy, oneness with the Divine, awakening into a state of timeless grace—these experiences are more common than you know, and not far away. There is one further truth, however: They don't last.
+>
+> ~ Jack Kornfield, *After the Ecstasy, the Laundry* (2000)
+
+Kornfield's book is essential reading for Clear Light. Because here's the truth most spiritual seekers don't want to hear:
 
 **Enlightenment doesn't exempt you from being human.**
 
@@ -20,7 +24,7 @@ You still get triggered. You still feel pain. You still have to do the dishes, p
 
 Awakening is not escape. It's *presence*. It's being fully here for *all of it*—the ecstatic and the mundane, the bliss and the boredom, the insight and the laundry.
 
-Kornfield writes: "Enlightenment does exist. It is possible to awaken. Unbounded freedom and joy, oneness with the Divine, awakening into a state of timeless grace—these experiences are more common than you know, and not far away. There is one further truth, however: *They don't last.*"
+And the high moments? *They don't last.*
 
 And that's okay.
 

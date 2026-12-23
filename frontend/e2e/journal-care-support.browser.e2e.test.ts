@@ -60,6 +60,12 @@ async function runPass(page: Page): Promise<void> {
   if (await explainer.isVisible()) await explainer.click();
 }
 
+/** The first pass of a new account, whose cost disclosure always opens. */
+async function runFirstPass(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Get resonance' }).click();
+  await page.getByTestId('resonance-explainer-continue').click();
+}
+
 test('the care note closes to one line, reopens in a tap, and Settings keeps the way back', async ({
   page,
 }) => {
@@ -153,3 +159,62 @@ test('the care note closes to one line, reopens in a tap, and Settings keeps the
     await expect(screen.getByTestId(`care-resource-${kind}`)).toBeVisible();
   }
 });
+
+/** Each text node doubled from its first computed size: a 200% text-zoom stand-in. */
+async function doubleText(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const element of document.querySelectorAll<HTMLElement>('[dir="auto"]')) {
+      const style = getComputedStyle(element);
+      element.style.fontSize = `${Number.parseFloat(style.fontSize) * 2}px`;
+      const line = Number.parseFloat(style.lineHeight);
+      if (Number.isFinite(line)) element.style.lineHeight = `${line * 2}px`;
+    }
+  });
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1280, height: 800 },
+]) {
+  test(`the crisis line is in view and every resource in reach at ${viewport.width}px, text doubled too`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(viewport);
+    const email = await signUp(page, `journal-care-reach-${viewport.width}`);
+    const token = await tokenFor(page.request, email);
+    const created = await page.request.post(`${backendUrl()}/journal/`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { title: 'A heavy night', message: DISTRESS_PAGE },
+    });
+    expect(created.ok()).toBe(true);
+    const entryId = ((await created.json()) as { id: number }).id;
+    await page.goto(`${frontendUrl()}/journal`);
+    await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
+    await runFirstPass(page);
+    await expect(page.getByTestId('care-support-card')).toBeVisible();
+
+    // No offer beside the crisis lines: it alone could push the page off screen.
+    await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
+
+    for (const scale of [1, 2]) {
+      if (scale === 2) await doubleText(page);
+      // The screen itself cannot scroll, so the notes above the page must.
+      await expect(
+        page.getByTestId('care-resource-hotline').getByText(HOTLINE_ROW, { exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: testInfo.outputPath(`care-${viewport.width}-${scale}x.png`),
+      });
+      for (const kind of RESOURCE_KINDS) {
+        const row = page.getByTestId(`care-resource-${kind}`);
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeInViewport();
+      }
+      await page.getByTestId('journal-care-surfaces').evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      // The page keeps a share of the screen however tall the card grows.
+      await expect(page.getByTestId('journal-page')).toBeInViewport();
+    }
+  });
+}

@@ -1637,6 +1637,13 @@ export const uiFlagsSchema = z.object({
   has_seen_welcome: z.boolean(),
   energy_scaffolding_archived: z.boolean(),
   /**
+   * Whether this account still owes the one-time screen chooser (#4047
+   * follow-up): set for accounts that saw the welcome before the chooser
+   * existed, cleared once they choose or skip. Defaulted to false so a server
+   * that predates the flag never offers the chooser.
+   */
+  screen_chooser_pending: z.boolean().default(false),
+  /**
    * The habit a finished writing session checks off, or ``null`` when the
    * writer has linked none (#2861). Defaulted rather than required so a payload
    * from a server that predates the link still parses, as unlinked.
@@ -1891,8 +1898,9 @@ export const vaultConnectionResponseSchema = z.object({
    */
   mcp_address: z.string().nullable(),
   /**
-   * The account's latest settled vault classification stopped because the
-   * writer's own provider key was refused (Creek contract 0.26, #3595).
+   * The account's latest settled pass that spends the writer's key --
+   * classification, or voice (#3816) -- stopped because that key was refused
+   * (Creek contract 0.26, #3595). The name predates voice.
    * Optional so a server from before the field still parses; absent reads as
    * not refused. A boolean and nothing else: no key, no vendor text.
    */
@@ -2268,6 +2276,11 @@ export const vaultPipelineSchema = z.object({
   vault_unreachable: z.boolean(),
   /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
   vault_waking: z.boolean(),
+  /**
+   * Whether the vault, as heard on this read, offers Creek's model-judged voice
+   * pass (``voice-profiles`` and contract 0.50, #3816); null when it was not heard.
+   */
+  voice_offered: z.boolean().nullable(),
 });
 
 export type VaultPipelineT = z.infer<typeof vaultPipelineSchema>;
@@ -2287,7 +2300,13 @@ export const vaultPipelineRunResponseSchema = z.object({
 export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
 
 /** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
-export const VAULT_PIPELINE_STAGES = ['classify', 'embeddings', 'eddies', 'threads'] as const;
+export const VAULT_PIPELINE_STAGES = [
+  'classify',
+  'voice',
+  'embeddings',
+  'eddies',
+  'threads',
+] as const;
 
 /**
  * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).

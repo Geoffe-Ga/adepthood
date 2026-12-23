@@ -162,7 +162,9 @@ describe('stage and pass words', () => {
         emitted: 0,
         failureCode: 'request_key_rejected',
       }),
-    ).toBe("Classified — didn't finish: your own provider key was refused.");
+    ).toBe(
+      "Classified — didn't finish: your AI provider turned down your key, so add a new one in Settings.",
+    );
     expect(
       passLine({ stage: 'threads', state: 'unfinished', emitted: 0, failureCode: 'busy' }),
     ).toMatch(/^Threads — didn't finish: /u);

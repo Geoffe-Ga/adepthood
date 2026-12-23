@@ -109,6 +109,7 @@ beforeEach(() => {
     Promise.resolve({
       has_seen_welcome: true,
       energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
       course_last_stage: null,
       writing_session_habit_id: partial.writing_session_habit_id ?? null,
     }),
@@ -593,6 +594,7 @@ describe('WritingSessionOffer — keeping it as a habit the writer already has (
     finish?.({
       has_seen_welcome: true,
       energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
       course_last_stage: null,
       writing_session_habit_id: 21,
     });

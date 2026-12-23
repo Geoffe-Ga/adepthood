@@ -12,6 +12,12 @@ media: []
 
 ## The Relationship to Free Will at Yellow: Intentional Actor
 
+> But—and this is the incredibly important point—put all the scientific results together, from all the relevant scientific disciplines, and there's no room for free will.
+>
+> ~ Robert Sapolsky, *Determined: A Science of Life Without Free Will* (2023), chapter 1
+
+Sapolsky spends a whole book defending that sentence, and this chapter won't try to talk him out of it. The question here is what happens next, once you've read it and it's still your move.
+
 For the first time in the spiral, we're not talking about an *illusion* of Free Will. We're talking about the *emergence* of it.
 
 Each earlier note came with its own way of being moved. Beige is moved by the Biological Machine—pure stimulus-response. Purple by the Pleasure Seeker—toward what feels nice, away from what doesn't. Red by the Dominator—reacting from shame. Blue by the Victim—executing the script the role hands you. Orange by the Status Seeker—optimizing for approval. Green by the Shadow Glorifier—organized around the wound.

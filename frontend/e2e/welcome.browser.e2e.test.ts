@@ -56,16 +56,29 @@ async function dismissAndVerify(page: Page, action: Locator): Promise<void> {
 async function keepEveryScreen(
   page: Page,
   framePath: string,
-): Promise<{ saved: ReturnType<typeof screensWrite> }> {
+): Promise<{ saved: Promise<SavedWrite> }> {
   await openChooserAndContinue(page, framePath);
-  return { saved: screensWrite(page, ALL_SCREENS) };
+  // Read the body the moment the response lands: the reload that follows
+  // discards the old document's response bodies, so reading it afterwards
+  // fails with "No resource with given identifier found".
+  const saved = screensWrite(page, ALL_SCREENS).then(async (response) => ({
+    status: response.status(),
+    body: (await response.json()) as unknown,
+  }));
+  return { saved };
+}
+
+/** A write's status and body, captured before any reload. */
+interface SavedWrite {
+  status: number;
+  body: unknown;
 }
 
 /** The defaults reached the account: accepting them is a choice too. */
-async function expectDefaultsSaved(pending: { saved: ReturnType<typeof screensWrite> }) {
-  const response = await pending.saved;
-  expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject(ALL_SCREENS);
+async function expectDefaultsSaved(pending: { saved: Promise<SavedWrite> }) {
+  const { status, body } = await pending.saved;
+  expect(status).toBe(200);
+  expect(body).toMatchObject(ALL_SCREENS);
 }
 
 for (const viewport of [

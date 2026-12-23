@@ -181,8 +181,10 @@ class VaultConnectionResponse(OwnedResourcePublic):
     unreachable discovery returns ``None``; the stored binding stays connected.
 
     ``classification_key_rejected`` is true when the account's latest settled
-    vault classification that tested the key failed because the writer's own
-    provider key was refused by its vendor (Creek contract 0.26, #3595). A pass
+    pass that tested the key -- classification, or voice, which spends the same
+    key since ADR 0009's amendment of 2026-12-22 (#3816) -- failed because the
+    writer's own provider key was refused by its vendor (Creek contract 0.26,
+    #3595). The name predates voice and is kept for older clients. A pass
     that failed ``busy`` (Creek 0.29, #3710) never reached a provider and is
     skipped, so it neither raises nor clears the flag. It is read from the
     account's pipeline rows rather than from the connection row, so it holds

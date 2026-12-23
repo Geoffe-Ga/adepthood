@@ -471,8 +471,8 @@ for (const width of WIDTHS) {
     await openPage(page, id);
     await page.getByRole('button', { name: 'Get resonance' }).click();
     const refill = page.getByTestId('resonance-explainer');
-    await expect(refill).toContainText('This needs your own API key');
-    await expect(refill).not.toContainText(/BotMason|buy|credit packs/iu);
+    await expect(refill).toContainText('A reflection needs AI. Add your own AI key to get one.');
+    await expect(refill).not.toContainText(/BotMason|buy|credit packs|token pack/iu);
     await doubleText(page);
     await capture(page, `app-keyless-reading-${width}-200-percent-lead`);
     const addKey = page.getByTestId('resonance-explainer-open-settings');

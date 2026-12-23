@@ -45,6 +45,7 @@ import { Button } from '@/components/Button';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import {
+  contentColumn,
   BORDER_RADIUS,
   INTERACTIVE_TEXT_MIN,
   SPACING,
@@ -886,7 +887,7 @@ function bucketSections(items: readonly PracticeItem[]): SectionBuckets {
 }
 
 const styles = StyleSheet.create({
-  body: { padding: SPACING.md, paddingBottom: SPACING.xl },
+  body: { ...contentColumn, padding: SPACING.md, paddingBottom: SPACING.xl },
   search: {
     borderWidth: 1,
     borderColor: surface.hairline,

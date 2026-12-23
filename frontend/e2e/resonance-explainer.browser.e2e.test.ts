@@ -125,8 +125,8 @@ test('the payer is disclosed before a resonance pass is ever sent', async ({ pag
   // credits remaining. The invitation sends no generation request.
   await page.getByRole('button', { name: 'Get resonance' }).click();
   const keyRequired = page.getByTestId('resonance-explainer');
-  await expect(keyRequired).toContainText('This needs your own API key');
-  await expect(keyRequired).not.toContainText('BotMason');
+  await expect(keyRequired).toContainText('A reflection needs AI. Add your own AI key to get one.');
+  await expect(keyRequired).not.toContainText(/BotMason|token pack|buy/iu);
   expect(passes.length).toBe(0);
   expect(freeAsks.length).toBe(1);
   await expect(page.getByTestId('resonance-explainer-open-settings')).toBeVisible();

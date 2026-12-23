@@ -31,7 +31,7 @@ import {
 
 import { practiceShare, type ShareLinkResponse } from '@/api/practiceShare';
 import { Glyph } from '@/components/Glyph';
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { contentColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { LoadErrorRetry, LoadingBlock } from '@/features/Practice/components/LoadErrorRetry';
 import { parsePositiveInt } from '@/features/Practice/utils/parsePositiveInt';
 import { useMountedRef } from '@/hooks/useMountedRef';
@@ -478,6 +478,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     maxHeight: '90%',
     backgroundColor: colors.background.card,
     borderTopLeftRadius: BORDER_RADIUS.xl,

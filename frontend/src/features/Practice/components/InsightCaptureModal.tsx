@@ -41,7 +41,7 @@ import {
   type ModeSummaryMetadata,
 } from '../insights/format';
 
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { dialogColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { useEntrance } from '@/hooks/useEntrance';
 
 /** Soft cap — the modal nudges the user toward a single sentence past this. */
@@ -333,6 +333,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
   },
   sheet: {
+    ...dialogColumn,
     backgroundColor: colors.background.card,
     borderRadius: BORDER_RADIUS.xl,
     padding: SPACING.xl,

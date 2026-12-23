@@ -12,6 +12,12 @@ media: []
 
 ## What is Yellow?
 
+> For one man cannot do right in one department of life whilst he is occupied in doing wrong in any other department. Life is one indivisible whole.
+>
+> ~ Mahatma Gandhi, speech at Sewan, India, January 16, 1927; from the summary printed in *Young India*, January 27, 1927
+
+Yellow begins when you stop keeping separate books for work, family, body, and practice. It was one ledger the whole time.
+
 You've practiced the stages. You've grounded (Beige), received (Purple), asserted (Red), connected (Blue), achieved (Orange), and descended (Green). You've built competence and met your shadow. You've learned to do and to feel, to rise and to fall, to individuate and to belong.
 
 And now, at Yellow, you're being asked to do something that might feel impossible: *hold it all at once*.

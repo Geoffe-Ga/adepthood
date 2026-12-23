@@ -20,6 +20,7 @@ from domain.creek_vault import (
     VaultPipelineJob,
     VaultPipelineJobState,
     VaultPipelineStage,
+    VaultVoicePass,
 )
 from domain.vault_job_failure import failure_code_is_final
 from domain.vault_model_only import (
@@ -61,10 +62,15 @@ class StageCounts:
     sentinel.
 
     Attributes:
-        seen: Fragments the stage loaded or visited.
-        touched: Fragments it rewrote, or links it emitted.
+        seen: Fragments the stage loaded or visited; for the voice pass, the
+            voice profiles it wrote (#3816).
+        touched: Fragments it rewrote, or links it emitted; for the voice
+            pass, the register samples it wrote.
         lost: Fragments it dropped to noise. Only a clustering stage can lose
-            any; the classification pass loses nothing.
+            any; the classification pass loses nothing. For the voice pass,
+            the stale samples it removed: copies whose fragment left the
+            corpus, which is the pass keeping ``07-Voice/`` true, not a loss
+            of writing.
         praxis_marked: Fragments a classification pass raised to a stronger
             praxis potential, when the vault vouched the count as the model's
             (:func:`~domain.vault_model_only.vouch_praxis_count`, #3814).
@@ -139,7 +145,7 @@ def note_link_loss(stage: VaultLinkStage, result: VaultLinkPass) -> None:
 
 
 def counts_from_result(
-    result: VaultClassificationPass | VaultLinkPass | VaultPipelineJob,
+    result: VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob,
 ) -> tuple[VaultPipelineOutcome, StageCounts]:
     """Read either published counts-only result, or a failed job, into the persisted vocabulary.
 
@@ -153,6 +159,14 @@ def counts_from_result(
             seen=result.total,
             touched=result.classified,
             praxis_marked=model_praxis_count(result),
+        )
+    if isinstance(result, VaultVoicePass):
+        # Profiles written, samples written, stale samples removed (#3816):
+        # the row's three counts, read through the voice pass's own vocabulary.
+        return VaultPipelineOutcome.COMPLETED, StageCounts(
+            seen=result.profiles,
+            touched=result.samples_written,
+            lost=result.samples_removed,
         )
     note_link_loss(result.stage, result)
     return VaultPipelineOutcome.COMPLETED, StageCounts(
@@ -206,7 +220,7 @@ def poll_needs_reconciliation(
 
 
 def lands_polled_job(
-    polled: VaultClassificationPass | VaultLinkPass | VaultPipelineJob,
+    polled: VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob,
     *,
     attempts_spent: bool,
     ambiguous: bool,
@@ -263,7 +277,7 @@ def failed_job(job: VaultPipelineJob, refusal: BaseException | None = None) -> V
 
 
 def pending_job(
-    result: VaultClassificationPass | VaultLinkPass | VaultPipelineJob,
+    result: VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob,
 ) -> VaultPipelineJob | None:
     """Return the next pending handle, or ``None`` for a terminal answer."""
     if isinstance(result, VaultPipelineJob) and (result.state is not VaultPipelineJobState.FAILED):

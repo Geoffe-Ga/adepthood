@@ -31,6 +31,7 @@ from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services import vault_bulk_import_pass
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultClientResolver, resume_vault_pipeline_runs
+from services.creek_vault_pipeline_scope import LADDER, offered_rungs
 from services.vault_pass_tick import tick_vault_passes
 
 VAULT_URL: Final = "https://vault.example.test"
@@ -39,11 +40,17 @@ CLASSIFICATION_JOB: Final = "11111111-1111-4111-8111-111111111111"
 EMBEDDING_JOB: Final = "22222222-2222-4222-8222-222222222222"
 EDDIES_JOB: Final = "33333333-3333-4333-8333-333333333333"
 THREADS_JOB: Final = "44444444-4444-4444-8444-444444444444"
+VOICE_JOB: Final = "55555555-5555-4555-8555-555555555555"
 
 CLASSIFICATIONS_PATH: Final = "/v1/classifications"
 LINKS_PATH: Final = "/v1/links"
+VOICE_PATH: Final = "/v1/voice-profiles"
 JOBS_PREFIX: Final = "/v1/jobs/"
 CAPABILITIES_PATH: Final = "/v1/capabilities"
+
+#: The ladder a vault without the model-judged voice pass climbs (#3816): every
+#: rung but voice, in order. The base bundle's vault is one of them.
+UNGATED_LADDER: Final = offered_rungs(LADDER, voice=False)
 
 #: Fragment and link counts every landed answer reports.
 FRAGMENTS: Final = 12
@@ -52,6 +59,7 @@ LINKS: Final = 7
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 _BUNDLE = _FIXTURES / "creek_v1"
 _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
+_PROVIDER_KEY_HEADER: Final = "X-Creek-Provider-Key"
 _NO_MINOR: Final = (0, 0)
 #: Creek's gates, as literals: clustering stages answered as jobs (0.55), and
 #: the ``interrupted`` code served only to a read declaring 0.56.
@@ -69,6 +77,20 @@ _NOT_FOUND: Final = 404
 def example(capability: str, cell: str) -> dict[str, Any]:
     """Load one vendored example body."""
     path = _BUNDLE / "examples" / capability / f"{cell}.json"
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def voice_result() -> dict[str, Any]:
+    """Creek's own published voice result (0.50, #3816): 4 profiles, 37 samples, 2 removed."""
+    path = _FIXTURES / "creek_voice_profiles_v050" / "examples" / "voice-profiles" / "success.json"
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def voice_capabilities() -> dict[str, Any]:
+    """The handshake of a vault serving 0.50: ``voice-profiles`` offered, model-judged."""
+    path = _FIXTURES / "creek_voice_profiles_v050" / "examples" / "capabilities" / "success.json"
     loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return loaded
 
@@ -116,6 +138,8 @@ class TickVault:
             example("capabilities", "success") if capabilities is None else capabilities
         )
         self.declared: list[tuple[str, str | None]] = []
+        #: The writer key each request carried, by path; ``None`` for a keyless send.
+        self.keys: list[tuple[str, str | None]] = []
         self.script = {job: list(states) for job, states in (script or {}).items()}
         self.refuse_classifications = refuse_classifications
         self.failure_code = failure_code
@@ -125,18 +149,21 @@ class TickVault:
         self.hung = asyncio.Event()
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Serve the handshake, the two admissions, inline links and job status."""
+        """Serve the handshake, the three admissions, inline links and job status."""
         path = request.url.path
         body = json.loads(request.content) if request.content else None
         self.paths.append(path)
         self.bodies.append(body)
         self.declared.append((path, request.headers.get(_CONTRACT_HEADER)))
+        self.keys.append((path, request.headers.get(_PROVIDER_KEY_HEADER)))
         if path == CAPABILITIES_PATH:
             return httpx.Response(_OK, json=self.capabilities)
         if path == CLASSIFICATIONS_PATH:
             return self._classification()
         if path == LINKS_PATH:
             return self._link(body, _declared(request))
+        if path == VOICE_PATH:
+            return _accepted(VOICE_JOB)
         if path.startswith(JOBS_PREFIX):
             return await self._status(path.removeprefix(JOBS_PREFIX), _declared(request))
         return httpx.Response(
@@ -187,7 +214,13 @@ class TickVault:
             result = example("pipeline", "success")
             result["method"] = "llm"
             return result
+        if job_id == VOICE_JOB:
+            return voice_result()
         return _link_body(_JOB_METHODS[job_id])
+
+    def keys_sent_to(self, path: str) -> list[str | None]:
+        """The writer key each request to ``path`` carried, in order."""
+        return [key for sent, key in self.keys if sent == path]
 
     def count(self, path: str) -> int:
         """How many requests reached ``path``."""

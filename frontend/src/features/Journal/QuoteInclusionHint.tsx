@@ -25,7 +25,15 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { RETRY_INCLUSION_LABEL, inclusionRetryHint } from './quoteFoldCopy';
 
-import { SPACING, accent, editorialType, ink, spacing, touchTarget } from '@/design/tokens';
+import {
+  contentColumn,
+  SPACING,
+  accent,
+  editorialType,
+  ink,
+  spacing,
+  touchTarget,
+} from '@/design/tokens';
 
 export interface QuoteInclusionHintProps {
   /** How many folded quotes still wait on their mark; nothing renders at zero. */
@@ -58,6 +66,7 @@ export function QuoteInclusionHint({
 
 const styles = StyleSheet.create({
   row: {
+    ...contentColumn,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',

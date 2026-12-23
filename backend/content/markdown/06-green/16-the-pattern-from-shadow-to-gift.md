@@ -2,7 +2,7 @@
 id: green-16
 stage: 6
 chapter: 16
-order: 17
+order: 20
 slug: the-pattern-from-shadow-to-gift
 title: "The Pattern: From Shadow to Gift"
 content_type: chapter
@@ -11,6 +11,12 @@ media: []
 ---
 
 ## The Pattern: From Shadow to Gift
+
+> I felt that if I could control everything and everyone, then nothing could hurt me.
+>
+> ~ Jude, in Holly Black, *The Queen of Nothing* (2019), chapter 26
+
+Jude says this looking back, in a chapter where she could take control of the person she loves, and chooses not to. Watch for the same shape below.
 
 Notice the structure:
 

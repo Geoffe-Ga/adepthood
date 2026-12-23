@@ -156,14 +156,16 @@ once:
 1. **Targeted tests** (`./scripts/backend/test.sh <paths>`) on every TDD
    red → green cycle: seconds.
 2. **`./scripts/<side>/check-all.sh`**, once targeted tests are green: lint,
-   format, mypy, security, complexity, full suite, coverage (~4m23s cold
-   backend; ~8s when it reuses a receipt for an unchanged tree).
+   format, mypy, security, complexity, full suite, coverage (~10 min cold
+   backend on 4 cores; seconds when it reuses a receipt for an unchanged tree).
 3. **Git hooks** (automatic): `git commit` runs the pre-commit-stage hooks on
    your staged files; `git push` runs the pre-push-stage hooks (full suite +
-   coverage + complexity), ~5 min. When a fresh check-all receipt covers the
+   coverage + complexity), ~10 min on 4 cores. When a fresh check-all receipt covers the
    unchanged, committed tree being pushed, the pre-push reuses its unit-suite
    and coverage verdict and still runs the integration remainder (integration/
-   e2e-marked tests and the Postgres pass). All three hook types are installed by a bare
+   e2e-marked tests and the Postgres pass). It skips the backend suite when the
+   branch itself, compared with `origin/main`, changes only `frontend/src/` or
+   `frontend/e2e/`, so merging main in does not trigger it. All three hook types are installed by a bare
    `pre-commit install`, via `default_install_hook_types` in
    `.pre-commit-config.yaml`. On a checkout set up before that landed, run
    `pre-commit install` once to pick up the `pre-push` hook — `ls .git/hooks/`

@@ -62,8 +62,8 @@ They are often anxious in disguise—like a duck who seems to glide along the wa
 These conditions of being under- or overdeveloped occur due to needs going unmet in our earliest years but while healing your neglected or abused child self will help sort out these problems, another school of thought suggests “fake it till you make it.”
 
 > “To feel brave, act as if we were brave.”
-
-~ William James
+>
+> ~ William James
 
 Sometimes the best way to rewire the brain is simply by doing something different until your brain learns that you are someone new.
 
@@ -80,7 +80,7 @@ Some of the most innovative models of development of our time are Integral Theor
 For now, take this seriously. Until your root is stable, other capacities—intuition, compassion, insight—lack grounding. You can't fake that kind of stability. Your nervous system knows.
 
 > Some of you seek to fly. You see a trajectory where there is no mooring on this plane. But you must hold a mooring while in physical form. Not only to the body, but to all things which vibrate at the level of tone at which the body does.
-
-~ Paul Selig, _A World Made New_
+>
+> ~ Paul Selig, *A World Made New* (2024)
 
 ------------------------------------------------------------------------

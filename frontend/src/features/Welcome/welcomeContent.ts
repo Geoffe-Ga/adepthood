@@ -86,6 +86,17 @@ export const WELCOME_SCREENS_STEP: WelcomeStep = {
 };
 
 /**
+ * The same chooser offered once, on its own, to an account that saw the welcome
+ * before the chooser existed (#4047 follow-up). Its switches start where the
+ * account already has them.
+ */
+export const RETURNING_SCREENS_STEP: WelcomeStep = {
+  eyebrow: 'Something new',
+  title: WELCOME_SCREENS_STEP.title,
+  body: 'You can now choose which screens Adepthood shows. Keep what serves your days and set the rest aside; nothing here is final.',
+};
+
+/**
  * The closing step: says where the choice lives from now on. Its body is the
  * shared Settings note, so it names the Settings section by the same constant
  * Settings renders as that section's title.

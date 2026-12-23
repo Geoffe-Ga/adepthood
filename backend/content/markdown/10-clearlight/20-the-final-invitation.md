@@ -2,7 +2,7 @@
 id: clearlight-20
 stage: 10
 chapter: 20
-order: 20
+order: 23
 slug: the-final-invitation
 title: "The Final Invitation"
 content_type: chapter

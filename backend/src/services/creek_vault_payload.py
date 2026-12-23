@@ -87,6 +87,7 @@ from domain.creek_vault import (
     VaultVoiceDraftDeleteResult,
     VaultVoiceDraftRequest,
     VaultVoiceDraftResult,
+    VaultVoicePass,
     VaultWheelAspect,
     VaultWheelBalance,
     WireTierCeiling,
@@ -1247,6 +1248,11 @@ _LINK_COUNT_FIELDS = (
     "oversized_discarded",
 )
 
+# ``VoiceProfilesResponse`` (Creek 0.45, #3816): its counts, and every field its
+# schema requires, in the order it declares them.
+_VOICE_COUNT_FIELDS = ("profiles", "samples_written", "samples_removed")
+_VOICE_RESPONSE_REQUIRED_FIELDS = ("status", "tier_ceiling", *_VOICE_COUNT_FIELDS)
+
 
 def _classification_request_body() -> Mapping[str, object]:
     """Build the body of a whole-vault classification request.
@@ -1399,6 +1405,28 @@ def _parse_link_pass(
     )
 
 
+def _parse_voice_pass(
+    payload: Mapping[str, object], accepted: VaultTierCeiling
+) -> VaultVoicePass | None:
+    """Project an admissible voice-pass body onto its counts, or ``None``.
+
+    The same discipline the two pipeline shapes keep: every published field
+    present, ``status`` the success constant, the ceiling no wider than the one
+    accepted, and each count a count. Creek's body names no path, register or
+    sample, so there is nothing else here to refuse or to keep.
+    """
+    if not _admissible_pipeline_body(payload, _VOICE_RESPONSE_REQUIRED_FIELDS, accepted):
+        return None
+    counts = _counts(payload, _VOICE_COUNT_FIELDS)
+    if counts is None:
+        return None
+    return VaultVoicePass(
+        profiles=counts["profiles"],
+        samples_written=counts["samples_written"],
+        samples_removed=counts["samples_removed"],
+    )
+
+
 def _job_id(raw: object) -> UUID | None:
     """Parse an opaque job id without ever carrying arbitrary text into a URL."""
     if not isinstance(raw, str):
@@ -1471,13 +1499,15 @@ def _parse_succeeded_pipeline_job(
     payload: Mapping[str, object],
     job: VaultPipelineJob,
     accepted: VaultTierCeiling,
-) -> VaultClassificationPass | VaultLinkPass | None:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | None:
     """Project the counts-only result of one successful correlated job."""
     result = payload.get("result")
     if not isinstance(result, Mapping):
         return None
     if job.stage is VaultPipelineStage.CLASSIFY:
         return _parse_classification_pass(result, accepted)
+    if job.stage is VaultPipelineStage.VOICE:
+        return _parse_voice_pass(result, accepted)
     return _parse_link_pass(result, VaultLinkStage(job.stage.value), accepted)
 
 
@@ -1485,7 +1515,7 @@ def _parse_pipeline_job_status(
     payload: Mapping[str, object],
     job: VaultPipelineJob,
     accepted: VaultTierCeiling,
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob | None:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob | None:
     """Read one consumer-bound status document and its counts-only terminal result."""
     job_id = _job_id(payload.get("job_id"))
     if payload.get("status") != "ok" or job_id != job.job_id:

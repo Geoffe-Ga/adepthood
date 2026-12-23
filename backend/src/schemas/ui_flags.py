@@ -19,6 +19,7 @@ class UiFlagsResponse(BaseModel):
 
     has_seen_welcome: bool
     energy_scaffolding_archived: bool
+    screen_chooser_pending: bool
     writing_session_habit_id: int | None
     course_last_stage: StageNumberField | None
 
@@ -26,7 +27,7 @@ class UiFlagsResponse(BaseModel):
 class UiFlagsUpdate(PartialUpdateModel):
     """Partial update for the UI flags (PATCH).
 
-    The two booleans are plain, non-nullable fields defaulting to their
+    The three booleans are plain, non-nullable fields defaulting to their
     column's own default, so an explicit ``null`` is refused by the annotation
     at a ``loc`` naming the flag rather than reaching a NOT NULL column. Only
     the fields the caller sets are applied -- unspecified flags keep their
@@ -47,5 +48,6 @@ class UiFlagsUpdate(PartialUpdateModel):
 
     has_seen_welcome: bool = False
     energy_scaffolding_archived: bool = False
+    screen_chooser_pending: bool = False
     writing_session_habit_id: RowIdField | None = None
     course_last_stage: StageNumberField | None = None

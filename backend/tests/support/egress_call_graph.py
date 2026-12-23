@@ -607,12 +607,16 @@ def unbarriered_egress_paths(
     return _walked(entry, barriered_only=True, detached=detached, graph=graph)
 
 
+@cache
+def _egress_reaching_handlers() -> tuple[tuple[Route, Site], ...]:
+    """The walk behind :func:`egress_reaching_routes`, run once: its graph never changes."""
+    handlers = source_graph().route_handlers()
+    return tuple((route, handler) for route, handler in handlers.items() if egress_paths(handler))
+
+
 def egress_reaching_routes() -> dict[Route, Site]:
     """Every route whose handler can reach a dial, by either transport."""
-    graph = source_graph()
-    return {
-        route: handler for route, handler in graph.route_handlers().items() if egress_paths(handler)
-    }
+    return dict(_egress_reaching_handlers())
 
 
 def inverted_nesting_sites(*, graph: SourceGraph | None = None) -> tuple[str, ...]:

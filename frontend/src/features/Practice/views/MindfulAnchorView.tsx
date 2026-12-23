@@ -39,7 +39,7 @@ import {
   SessionCtaButton,
 } from './shared';
 
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { dialogColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 
 /** Caps the instruction card so long copy stays readable on wide screens. */
 const INSTRUCTION_CARD_MAX_WIDTH = 340;
@@ -392,6 +392,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
   },
   dialog: {
+    ...dialogColumn,
     backgroundColor: colors.background.card,
     borderRadius: BORDER_RADIUS.xl,
     padding: SPACING.xl,

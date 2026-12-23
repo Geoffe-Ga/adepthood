@@ -66,7 +66,9 @@ test('a course passage can become a saved journal note with every desktop select
   await cancelSelectionMode(page);
 
   await enterSelectionMode(page);
-  await page.locator(PASSAGE_INPUT).dblclick({ position: { x: 20, y: 24 } });
+  // The chapter opens with a quote, so its text starts "> ": aim past the
+  // marker, inside the first word, where a double-click always finds letters.
+  await page.locator(PASSAGE_INPUT).dblclick({ position: { x: 40, y: 24 } });
   await expectSelectionEnabled(page);
   await cancelSelectionMode(page);
 

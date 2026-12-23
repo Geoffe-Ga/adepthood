@@ -147,13 +147,27 @@ async function cardContentBox(page: Page): Promise<Box> {
   });
 }
 
-/** The painted boxes of one element: its glyph rects for a text run, else its own box. */
+/**
+ * The painted boxes of one element: its word rects for a text run, else its own box.
+ * Word by word, because a wrapped line keeps the space it broke at, and that blank
+ * space hangs past the box's edge wherever a line happens to fill it.
+ */
 async function paintedBoxes(target: Locator, glyphs: boolean): Promise<Box[]> {
   return target.evaluate((node, byGlyph) => {
     if (!byGlyph) return [node.getBoundingClientRect().toJSON() as Box];
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    return [...range.getClientRects()]
+    // Nested runs carry their own mark, so each element answers for its own text only.
+    const words = [...node.childNodes]
+      .filter((child) => child.nodeType === Node.TEXT_NODE)
+      .flatMap((text) =>
+        [...(text.textContent ?? '').matchAll(/\S+/g)].map((word) => {
+          const range = document.createRange();
+          range.setStart(text, word.index);
+          range.setEnd(text, word.index + word[0].length);
+          return range;
+        }),
+      );
+    return words
+      .flatMap((word) => [...word.getClientRects()])
       .filter((rect) => rect.width > 0)
       .map((rect) => rect.toJSON() as Box);
   }, glyphs);

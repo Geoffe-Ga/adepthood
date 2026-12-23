@@ -42,6 +42,9 @@ _CODES_AT_THIS_REVISION = (
     VaultJobFailureCode.BUSY,
     VaultJobFailureCode.INFERENCE_UNAVAILABLE,
 )
+#: The stored and live stage vocabularies as this revision left them.
+_STAGES_AT_THIS_REVISION = ("classify", "temporal", "embeddings", "eddies", "threads")
+_LIVE_AT_THIS_REVISION = ("classify", "embeddings", "eddies", "threads")
 _BUSY = "busy"
 _FAILED = "failed"
 _TEMPORAL = "temporal"
@@ -177,10 +180,14 @@ def test_the_migration_chains_from_its_authored_head(migration_config: Config) -
 
 
 def test_the_stage_column_still_admits_every_word_it_ever_did() -> None:
-    """Retiring a rung rewrites no CHECK: the stored vocabulary is the deployed one, in order."""
-    assert STORED_STAGES == ("classify", "temporal", "embeddings", "eddies", "threads")
+    """Retiring a rung rewrites no CHECK: the stored vocabulary is the deployed one, in order.
+
+    A later rung only appends (``voice``, ``b3d9f1e7a5c2``, #3816), so the words
+    this revision knew are still the stored prefix.
+    """
+    assert STORED_STAGES[: len(_STAGES_AT_THIS_REVISION)] == _STAGES_AT_THIS_REVISION
     assert RETIRED_PIPELINE_STAGES == (_TEMPORAL,)
-    assert LIVE_STAGES == ("classify", "embeddings", "eddies", "threads")
+    assert LIVE_STAGES[: len(_LIVE_AT_THIS_REVISION)] == _LIVE_AT_THIS_REVISION
     assert _TEMPORAL not in {stage.value for stage in VaultPipelineStage}
 
 

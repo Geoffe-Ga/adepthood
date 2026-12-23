@@ -12,11 +12,11 @@ media: []
 
 ## What is Beige?
 
-About the automatic, reactionary survival mode upon which civil society is a thin veneer, fantasy author Patrick Rothfuss paints the following scene. For context the narrator was a homeless orphan for years in the crime ridden city of Tarbean:
-
 > Then someone touched me on the shoulder. I jumped fully two feet into the air and narrowly avoided falling on Simmon in the howling, scratching, biting blur that had been my only method of defense in Tarbean.
+>
+> ~ Patrick Rothfuss, *The Name of the Wind* (2007), chapter 40
 
-~ Patrick Rothfuss, Name of the Wind
+Kvothe, who’s telling this story, was a homeless orphan for years in the crime-ridden city of Tarbean. What wakes up when his friend taps him is the automatic, reactionary survival mode that civil society is a thin veneer over.
 
 Beige relates to the aspect of our identity that deals with making sure we have something to eat, we’re watered, and the people around us won’t slit our throats in our sleep.
 

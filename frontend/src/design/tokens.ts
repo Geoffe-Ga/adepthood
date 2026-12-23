@@ -530,6 +530,25 @@ export const contentLayout = {
 } as const;
 
 /**
+ * The reading margin as a style: full width on a phone, held to the shared cap
+ * and centred on anything wider, so text, fields and buttons never run the
+ * width of a laptop. Screens and bottom sheets spread this (or wrap in
+ * ``ContentContainer``, which is built on it). It sets ``width``, so inset it
+ * with padding: a horizontal margin beside it would overflow a phone.
+ */
+export const contentColumn = {
+  width: '100%',
+  maxWidth: contentLayout.maxWidth,
+  alignSelf: 'center',
+} as const;
+
+/** The same margin for a centred dialog card, at the journal page's own width. */
+export const dialogColumn = {
+  ...contentColumn,
+  maxWidth: journalLayout.pageMaxWidth,
+} as const;
+
+/**
  * Warm, long-form serif typography for the journal surface. Uses the platform
  * serif stack (no bundled font asset): Georgia on iOS, the system ``serif``
  * family on Android, and a CSS-style stack on web. Line-heights are generous

@@ -1770,7 +1770,7 @@
         "type": "object"
       },
       "ContentBodyResponse": {
-        "description": "Raw Markdown body + metadata for native in-app rendering.\n\nIssue #393 replaced the legacy CMS proxy fields: ``body_html`` and\nthe \"Open original\" ``url`` are gone; ``body_markdown`` is vendored\nMarkdown served verbatim from local content (no server-side\nrendering), and ``content_type`` lets the reader pick a layout.  The\nfrontend Markdown renderer lands in the follow-up issue (#394).\n``title`` comes from the manifest; the client should prefer it over\n``ContentItemResponse.title``, which is what the backend seeded.",
+        "description": "Raw Markdown body + metadata for native in-app rendering.\n\nIssue #393 replaced the legacy CMS proxy fields: ``body_html`` and\nthe \"Open original\" ``url`` are gone; ``body_markdown`` is vendored\nMarkdown served verbatim from local content (no server-side\nrendering), and ``content_type`` lets the reader pick a layout.  The\nfrontend Markdown renderer lands in the follow-up issue (#394).\n``title`` comes from the manifest; the client should prefer it over\n``ContentItemResponse.title``, which is what the backend seeded.\n``images`` lists the course pictures the Markdown shows; one the server\ncannot read is left out, and the reader skips it.",
         "properties": {
           "body_markdown": {
             "title": "Body Markdown",
@@ -1780,6 +1780,13 @@
             "title": "Content Type",
             "type": "string"
           },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/ContentImageResponse"
+            },
+            "title": "Images",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -1788,7 +1795,8 @@
         "required": [
           "title",
           "content_type",
-          "body_markdown"
+          "body_markdown",
+          "images"
         ],
         "title": "ContentBodyResponse",
         "type": "object"
@@ -1816,6 +1824,35 @@
           "completed_at"
         ],
         "title": "ContentCompletionResponse",
+        "type": "object"
+      },
+      "ContentImageResponse": {
+        "description": "One of the course's own pictures, as a page's Markdown references it.\n\n``src`` is the address exactly as ``body_markdown`` writes it, so the reader\ncan match the two; ``id`` is what the page's ``/images/{image_id}`` route\ntakes. The size lets the reader hold the space before the picture arrives,\nso text does not move under someone already reading.",
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "src",
+          "width",
+          "height"
+        ],
+        "title": "ContentImageResponse",
         "type": "object"
       },
       "ContentItemResponse": {
@@ -12049,6 +12086,10 @@
             "title": "Has Seen Welcome",
             "type": "boolean"
           },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
+            "type": "boolean"
+          },
           "writing_session_habit_id": {
             "anyOf": [
               {
@@ -12064,6 +12105,7 @@
         "required": [
           "has_seen_welcome",
           "energy_scaffolding_archived",
+          "screen_chooser_pending",
           "writing_session_habit_id",
           "course_last_stage"
         ],
@@ -12071,7 +12113,7 @@
         "type": "object"
       },
       "UiFlagsUpdate": {
-        "description": "Partial update for the UI flags (PATCH).\n\nThe two booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
+        "description": "Partial update for the UI flags (PATCH).\n\nThe three booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
         "properties": {
           "course_last_stage": {
             "anyOf": [
@@ -12092,6 +12134,10 @@
           },
           "has_seen_welcome": {
             "title": "Has Seen Welcome",
+            "type": "boolean"
+          },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
             "type": "boolean"
           },
           "writing_session_habit_id": {
@@ -13220,7 +13266,7 @@
         "type": "object"
       },
       "VaultConnectionResponse": {
-        "description": "What a user may be told about their own vault connection.\n\nWhether one exists, and where it points. Not the credential -- see the\nmodule docstring -- and not the surrogate row id either, per the\nno-``user_id`` invariant :class:`OwnedResourcePublic` exists to state.\n\n``connected`` is carried explicitly rather than left to be inferred from a\nnull URL, so a client renders \"you have not connected a vault\" from a field\nthat says so instead of from an absence it has to interpret.\n\n``mcp_address`` is the address a person gives an agent they run elsewhere\n(#3534), and the audience every token for that vault names. A managed\nbinding keeps ``vault_url`` private. Its agent address is returned only\nafter authenticated per-allocation discovery reports the exact owned\nresource and this deployment's issuer. Legacy, disabled, malformed or\nunreachable discovery returns ``None``; the stored binding stays connected.\n\n``classification_key_rejected`` is true when the account's latest settled\nvault classification that tested the key failed because the writer's own\nprovider key was refused by its vendor (Creek contract 0.26, #3595). A pass\nthat failed ``busy`` (Creek 0.29, #3710) never reached a provider and is\nskipped, so it neither raises nor clears the flag. It is read from the\naccount's pipeline rows rather than from the connection row, so it holds\nfor the deployment-wide vault's owner too, and it carries no key material\nand no vendor text -- the client owns the sentence it renders.\n\n``classification_state`` answers a different question from a different row\n(#3577): has the writing had its full sort yet? It is the outcome of the\nlatest classification pass that *landed labels*, so a newer failed pass --\na refused key included -- leaves it where it was; the two fields can both\nstand at once and do not contradict, because one is about the sort the\nwriting has had and the other about why the latest attempt at more stopped.\n``None`` when the account has no vault the pipeline writes to: neither a\nstored connection nor the deployment-wide vault it owns. ``classification_message``\nis the server's sentence for the state, ``None`` except for ``incomplete``\n(:data:`VAULT_CLASSIFICATION_MESSAGES`). Neither carries a count or any\ncontent.\n\n``source`` says which kind of vault ``connected`` is about (#3608), and is\n``None`` exactly when ``connected`` is false. It follows the precedence the\npipeline routes by -- a stored connection first, then the deployment-wide\nvault for its one bound owner -- so ``connected`` is true for that owner,\nwhose writing really is sent to that vault. The deployment source carries\nno ``vault_url`` and no ``mcp_address``: that vault is the operator's\nconfiguration, and its address and credential are never said to anyone.\nAdditive and defaulted, so a client from before the field reads the owner\nas a vault with a private address, which is what it is.",
+        "description": "What a user may be told about their own vault connection.\n\nWhether one exists, and where it points. Not the credential -- see the\nmodule docstring -- and not the surrogate row id either, per the\nno-``user_id`` invariant :class:`OwnedResourcePublic` exists to state.\n\n``connected`` is carried explicitly rather than left to be inferred from a\nnull URL, so a client renders \"you have not connected a vault\" from a field\nthat says so instead of from an absence it has to interpret.\n\n``mcp_address`` is the address a person gives an agent they run elsewhere\n(#3534), and the audience every token for that vault names. A managed\nbinding keeps ``vault_url`` private. Its agent address is returned only\nafter authenticated per-allocation discovery reports the exact owned\nresource and this deployment's issuer. Legacy, disabled, malformed or\nunreachable discovery returns ``None``; the stored binding stays connected.\n\n``classification_key_rejected`` is true when the account's latest settled\npass that tested the key -- classification, or voice, which spends the same\nkey since ADR 0009's amendment of 2026-12-22 (#3816) -- failed because the\nwriter's own provider key was refused by its vendor (Creek contract 0.26,\n#3595). The name predates voice and is kept for older clients. A pass\nthat failed ``busy`` (Creek 0.29, #3710) never reached a provider and is\nskipped, so it neither raises nor clears the flag. It is read from the\naccount's pipeline rows rather than from the connection row, so it holds\nfor the deployment-wide vault's owner too, and it carries no key material\nand no vendor text -- the client owns the sentence it renders.\n\n``classification_state`` answers a different question from a different row\n(#3577): has the writing had its full sort yet? It is the outcome of the\nlatest classification pass that *landed labels*, so a newer failed pass --\na refused key included -- leaves it where it was; the two fields can both\nstand at once and do not contradict, because one is about the sort the\nwriting has had and the other about why the latest attempt at more stopped.\n``None`` when the account has no vault the pipeline writes to: neither a\nstored connection nor the deployment-wide vault it owns. ``classification_message``\nis the server's sentence for the state, ``None`` except for ``incomplete``\n(:data:`VAULT_CLASSIFICATION_MESSAGES`). Neither carries a count or any\ncontent.\n\n``source`` says which kind of vault ``connected`` is about (#3608), and is\n``None`` exactly when ``connected`` is false. It follows the precedence the\npipeline routes by -- a stored connection first, then the deployment-wide\nvault for its one bound owner -- so ``connected`` is true for that owner,\nwhose writing really is sent to that vault. The deployment source carries\nno ``vault_url`` and no ``mcp_address``: that vault is the operator's\nconfiguration, and its address and credential are never said to anyone.\nAdditive and defaulted, so a client from before the field reads the owner\nas a vault with a private address, which is what it is.",
         "properties": {
           "classification_key_rejected": {
             "default": false,
@@ -13582,6 +13628,17 @@
           "vault_waking": {
             "title": "Vault Waking",
             "type": "boolean"
+          },
+          "voice_offered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Offered"
           }
         },
         "required": [
@@ -13592,7 +13649,8 @@
           "vault",
           "vault_status",
           "vault_unreachable",
-          "vault_waking"
+          "vault_waking",
+          "voice_offered"
         ],
         "title": "VaultPipelineResponse",
         "type": "object"
@@ -13620,12 +13678,13 @@
         "type": "string"
       },
       "VaultPipelineStage": {
-        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has two routes and\nthis has four stages, because classification and each linker stage are\nseparately schedulable, separately debounced and separately recorded. The\nthree that also name a linker stage share :class:`VaultLinkStage`'s wire\nspellings, and the mapping between the two vocabularies is a table rather\nthan a branch -- so \"classification is not a link stage\" is expressed by its\nabsence from that table instead of by a condition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration; a retired one moves to\n:data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
+        "description": "One rung of the ontologization ladder adepthood drives a vault through.\n\nAdepthood's own vocabulary rather than Creek's: the wire has three routes\nand this has five stages, because classification, the voice pass and each\nlinker stage are separately schedulable, separately debounced and separately\nrecorded. The three that also name a linker stage share\n:class:`VaultLinkStage`'s wire spellings, and the mapping between the two\nvocabularies is a table rather than a branch -- so \"classification is not a\nlink stage\" is expressed by its absence from that table instead of by a\ncondition somebody could invert.\n\nValues are stored, so they are a persisted vocabulary and must not be\nreworded without a migration; a retired one moves to\n:data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.\n\nAttributes:\n    CLASSIFY: The whole-vault classification pass. First, always: the two\n        cluster stages read the labels it writes.\n    EMBEDDINGS: Durable vector preparation before either clustering stage.\n    EDDIES: The first of the two embedding stages.\n    THREADS: The second, and the one that most wants classification to have\n        landed already.",
         "enum": [
           "classify",
           "embeddings",
           "eddies",
-          "threads"
+          "threads",
+          "voice"
         ],
         "title": "VaultPipelineStage",
         "type": "string"
@@ -20257,6 +20316,130 @@
         ]
       }
     },
+    "/course/content/{content_id}/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a chapter shows, behind the chapter's own gate.\n\nA picture opens exactly when :func:`get_content_body` would serve the page\naround it; locked, unreleased and unknown are all ``content_not_found``.",
+        "operationId": "get_content_image_course_content__content_id__images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Content Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Content Image",
+        "tags": [
+          "course"
+        ]
+      }
+    },
     "/course/content/{content_id}/mark-read": {
       "post": {
         "description": "Mark a content item as read. Idempotent — repeated calls return existing record.\n\nThe pre-check is the fast path for the common retry / refresh case.\nTwo concurrent calls can both pass it; the\n``uq_contentcompletion_user_content`` constraint then catches the\nloser via ``IntegrityError`` and the existing row is returned —\ncloses the BUG-COURSE-002 TOCTOU.",
@@ -20995,6 +21178,130 @@
         ]
       }
     },
+    "/course/site-resources/{slug}/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a site resource shows; like its text, never stage-gated.",
+        "operationId": "get_site_resource_image_course_site_resources__slug__images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Site Resource Image",
+        "tags": [
+          "course"
+        ]
+      }
+    },
     "/course/site-resources/{slug}/mark-read": {
       "post": {
         "description": "Mark a Start Here resource as read. Idempotent — a repeat returns the existing mark.\n\nThe manifest is the gate on which slugs exist: an unknown slug is a\nplain ``content_not_found`` and writes nothing.  Mirrors\n:func:`mark_content_read`: the pre-check is the fast path, and two\nconcurrent calls that both pass it are collapsed onto one row by the\n``uq_resourcecompletion_user_slug`` constraint inside a savepoint.\nStart Here is ungated, so there is no stage or drip check.",
@@ -21508,6 +21815,130 @@
           }
         },
         "summary": "Get Stage Intro Body",
+        "tags": [
+          "course"
+        ]
+      }
+    },
+    "/course/stages/{stage_number}/intro/images/{image_id}": {
+      "get": {
+        "description": "Return a picture a stage introduction shows, once its stage is unlocked.",
+        "operationId": "get_stage_intro_image_course_stages__stage_number__intro_images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage_number",
+            "required": true,
+            "schema": {
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Stage Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "An upstream dependency this route relies on failed."
+          }
+        },
+        "summary": "Get Stage Intro Image",
         "tags": [
           "course"
         ]
@@ -43426,7 +43857,7 @@
     },
     "/vault/pipeline/stages/{stage}/run": {
       "post": {
-        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification spends it,\ninside this request, and it is never retained.",
+        "description": "Queue one stage, alone, over this account's own vault (a row's \"Retry\" / \"Complete\").\n\nReturns once the stage is handed to the durable pipeline, or was already\ngoing; it runs off-request, and ``GET /vault/pipeline`` shows it going.\nThe optional ``X-LLM-API-Key`` is sent only when the owner agreed, for\nthis press, to their own key (#3815); only a classification or a voice\npass spends it, inside this request, and it is never retained.",
         "operationId": "run_vault_pipeline_stage_vault_pipeline_stages__stage__run_post",
         "parameters": [
           {

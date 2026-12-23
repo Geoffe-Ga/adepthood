@@ -12,6 +12,18 @@ media: []
 
 ## The Practice of Blue: Metta Meditation
 
+> The thought manifests as the word; the word manifests as the deed; the deed develops into habit; and habit hardens into character. So watch the thought and its ways with care, and let it spring from love born out of concern for all beings.
+>
+> ~ Author unknown; often credited to the Buddha, but not found in the Buddhist scriptures. Sharon Salzberg opens chapter 6 of *Lovingkindness* (1995) with it
+
+Metta starts at the first line of that chain. You're choosing the thought on purpose and letting the rest follow.
+
+![Love is a Practice that can be pursued formally or conjured in the moment. A six-phase blue wave. Rising: sending phrases of metta, mentally: “I am Love through so and so, Word, I am Word.” Peaking: golden lava of love spreading from the chest; love influences words, perception, and decisions. Withdrawal: distraction from metta phrases; dissatisfaction, judgment or shame. Diminishing: forgetting your metta’s subject; reactivity from an ungenerous place. Bottoming Out: desire to practice metta forgotten; arguing or dominating. Restoration: remembering and refocusing.](assets/blue-practice-love.png)
+
+Love runs the same wave your breath did at Red. You send a phrase, it catches, and warmth spreads out from your chest and starts leaking into how you talk to people. Then you get distracted. You forget who you were sending it to. By the bottom you're winning an argument with somebody who isn't in the room.
+
+None of that disqualifies you. Box 6 is the same as it was last time: remember, and refocus. The phrase in box 1, "I am Love through so and so, Word, I am Word," is one way to say it. The traditional ones are below. Use whichever lands.
+
 If Purple was 5 minutes and Red was 10, Blue asks for **15 minutes of daily Metta meditation**—also known as loving-kindness practice. This is the foundational heart-opening practice of Buddhism, and it's *perfectly* suited to Blue's work: training your nervous system to extend love, first to yourself, then to others, then to the entire world.
 
 Metta is not a vague, feel-good exercise. It's a *technology*. A systematic method for rewiring your brain's default settings from fear and judgment to warmth and compassion. Neuroscience backs this up: regular Metta practice increases activity in brain regions associated with empathy and emotional regulation, and decreases reactivity in the amygdala (the fear center).

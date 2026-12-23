@@ -2,7 +2,7 @@
 id: clearlight-15
 stage: 10
 chapter: 15
-order: 15
+order: 18
 slug: the-final-integration-all-stages-always-available
 title: "The Whole Instrument: All Stages, Always Available"
 content_type: chapter
@@ -70,6 +70,12 @@ It isn't conformity. We did all of this inside a profoundly sick society, and fi
 The appropriate response is simply the true one, played with everything you've got.
 
 ### And then the laundry
+
+> We all know that after the honeymoon comes the marriage, after the election comes the hard task of governance. In spiritual life it is the same: After the ecstasy comes the laundry.
+>
+> ~ Jack Kornfield, *After the Ecstasy, the Laundry* (2000)
+
+This is the line that gives Kornfield's book its title. Think of everything you just read, the whole instrument in tune, as the ecstasy.
 
 You will lose this. Regularly.
 

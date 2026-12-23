@@ -66,6 +66,12 @@
   see "Amendment 2026-11-30" below. Item 1 still governs Adepthood's own
   stores, the selection stays Option BD, and this record still unlocks no
   public claim.
+- **Amended 2026-12-22 by the owner
+  ([#3816](https://github.com/Geoffe-Ga/adepthood/issues/3816), open question
+  1, answered yes).** The vault's voice pass relays the writer's own provider
+  key exactly as classification does; see "Amendment 2026-12-22" below.
+  Custody, storage and deletion of the stored key are unchanged, and this
+  record still unlocks no public claim.
 
 ## Context
 
@@ -558,6 +564,11 @@ for exactly this work.
    and every non-classification call carry none. Reflections, letters and
    completion detection keep the per-request relay
    (`services/creek_vault_relay.py`) and never read the stored copy.
+
+   **Amended 2026-12-22 (#3816; see
+   [the amendment](#amendment-2026-12-22-the-voice-pass-relays-the-writers-key-as-classification-does)).**
+   The voice pass is now used the way classification is. The item above is
+   kept as decided.
 6. **When it is deleted.** Each of these deletes the stored copy, after which
    the next background submit is keyless:
    - The writer removes or replaces the key on their device. The device calls
@@ -716,6 +727,80 @@ access is no longer routine or invisible.
 
 Nothing here is a public claim. Each claim waits for B24
 ([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
+
+## Amendment 2026-12-22: the voice pass relays the writer's key, as classification does
+
+- **Decider:** Geoff (owner), on 2026-12-22, answering yes to open question 1
+  of [#3816](https://github.com/Geoffe-Ga/adepthood/issues/3816): "Should
+  voice relay the writer's stored key at 0.50, as classification does?"
+- **Paired record:** Creek-Vault ADR-0015 is unchanged. Creek 0.50
+  (Creek-Vault#2161) already accepts a relayed key on
+  `POST /v1/voice-profiles` (`VOICE_REQUEST_KEY_SINCE_MINOR` in
+  `creek-tools/creek_mcp/api/models.py`). Creek's custody is the same as for
+  classification: it holds the key for one request and keeps nothing.
+- **What it amends:** item 5 of the 2026-10-16 amendment and items 4 and 5 of
+  the 2026-11-01 amendment, which name the classification pass as the only
+  pipeline pass that spends the writer's key. That text is kept as decided and
+  carries a pointer here.
+
+**Why.** From contract 0.50 the voice pass is a model's judgment. Creek
+deleted the keyword ranking it ran before, and a pass that no model can judge
+fails with `inference_unavailable`. On a managed vault without a model of its
+own, a voice pass that carries no key always fails. The owner rule of
+2026-12-22 says that a feature without AI asks for an AI key and never stands
+in for the model. The writer brought a key for the vault's own model work, and
+the voice pass is that work.
+
+**What changes.**
+
+1. **The voice pass spends the key the way classification does.** The
+   pipeline's voice submit (`POST /v1/voice-profiles`, declared at 0.50)
+   carries the writer's key in Creek's `X-Creek-Provider` /
+   `X-Creek-Provider-Key` headers, through the same relay
+   (`services/creek_vault_relay.py`). The vault client still attaches the key
+   only when the vault's handshake lists that vendor in
+   `request_key_providers`.
+2. **Which key.** It is the request's own key when the submit happens inside
+   a request that relays one: a voice row pressed with the owner's agreement
+   for that press (#3815), which is spent and not kept. Otherwise it is the
+   account's stored copy, read at the moment of sending, for the run's own
+   account only, as in item 5 of the 2026-11-01 amendment
+   (`services/vault_classification_key.py::classification_submit_key`, whose
+   `KEYED_STAGES` now names classification and voice). A voice pass is never
+   run on a journal write. Its keyless continuation (`keyless_context`) is
+   unchanged.
+3. **No new storage.** The voice pass reads the same one encrypted row. A key
+   is still kept only under the conditions of item 4 of the 2026-11-01
+   amendment (a vendor the vault advertises, at-rest encryption configured),
+   and a pressed row's key is never kept.
+4. **Deletion is unchanged and now also covers voice.** A vendor's
+   `request_key_rejected` on a voice job ends the run as `failed`, and it
+   deletes the stored copy in the same transaction, exactly as it does for
+   classification. A refused key is not spent again on either pass.
+5. **Without a key the pass is not faked.** If no key is on file and the vault
+   has no model, the voice job fails with `inference_unavailable`. "Your
+   Corpus" then asks for a key, as it does for classification. Nothing stands
+   in for the model.
+6. **Linkers still spend no key.** Embeddings, eddies and threads, polling,
+   and every other call carry none, until Creek advertises keyed links
+   (Creek-Vault#2154).
+7. **INTIMATE is unchanged.** The voice pass reads only what the vault holds,
+   and a managed vault holds no INTIMATE content (item 8 of the 2026-11-01
+   amendment).
+
+**The honest limit.** It is the same as the 2026-11-01 amendment's. The
+operator can decrypt the stored copy, and that copy now pays for one more of
+the vault's passes. The writing the voice pass reads leaves the vault for the
+writer's provider, as classification's does, and that is labelled where the
+writer gives the key.
+
+**Tests.** `backend/tests/test_creek_contract_0_50_voice_profiles.py` pins
+that the voice submit carries the relayed key only to a vault that advertises
+its vendor. `backend/tests/test_vault_pipeline_voice_stage.py` pins that a
+background voice pass relays the stored key while the linkers carry none, that
+a pass with no key on file goes keyless, that a refused key is final and
+deleted, and that a pressed voice row spends the press's key without keeping
+it.
 
 ## Threat actors
 
@@ -1400,6 +1485,11 @@ The B13 epic body that carries this plan is drafted at
   section, with the original text kept. Creek-Vault ADR 0014's supersession
   for journal content is withdrawn for the managed vault; Creek-Vault
   ADR-0019 records the vault's half.
+- **2026-12-22 (#3816, open question 1 answered yes):** the 2026-10-16
+  amendment's item 5 and the 2026-11-01 amendment's items 4 and 5 are widened
+  to the voice pass by the "Amendment 2026-12-22: the voice pass relays the
+  writer's key, as classification does" section, with the original text kept.
+  Creek-Vault ADR-0015 is unchanged.
 
 ## Reopen triggers
 

@@ -36,6 +36,7 @@ from tests.support.tick_vault import (
     EMBEDDING_JOB,
     JOBS_PREFIX,
     LINKS_PATH,
+    UNGATED_LADDER,
     TickVault,
     recover_on_ticks,
     tick_vault_client,
@@ -196,7 +197,7 @@ async def test_what_a_request_leaves_is_carried_to_the_end_by_ticks_alone(
 
     rows = await _rows(db_session)
     assert [(row.stage, row.outcome) for row in rows] == [
-        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in pipeline.LADDER
+        (stage.value, VaultPipelineOutcome.COMPLETED.value) for stage in UNGATED_LADDER
     ]
     assert scripted.count(CLASSIFICATIONS_PATH) == 1
-    assert scripted.count(LINKS_PATH) == len(pipeline.LADDER) - 1
+    assert scripted.count(LINKS_PATH) == len(UNGATED_LADDER) - 1

@@ -14,7 +14,10 @@ This folder contains the modular sections for the GREEN stage of the APTITUDE co
 - [What to Expect: The First Month of Shadow Work](./07-what-to-expect-the-first-month-of-shadow-work.md)
 - [Advanced Shadow Work: Going Deeper](./08-advanced-shadow-work-going-deeper.md)
 - [Alternatives for Green Practice](./09-alternatives-for-green-practice.md)
+- [Internal Family Systems: Another Way In at Green](./28-internal-family-systems-another-way-in-at-green.md)
 - [Green's Core Task: Find a Group to Practice Belonging With](./25-find-a-group-to-practice-belonging.md)
+- [Belonging in Practice: Help Yourself Fit In](./26-belonging-in-practice-help-yourself-fit-in.md)
+- [What Belonging Can Feel Like, and What to Beware Of](./27-what-belonging-can-feel-like-and-what-to-beware-of.md)
 - [The Default Habit of Green: Active Recovery](./10-the-default-habit-of-green-active-recovery.md)
 - [Why Active Recovery is Essential for Shadow Work](./11-why-active-recovery-is-essential-for-shadow-work.md)
 - [The Rhythm of Yang and Yin](./12-the-rhythm-of-yang-and-yin.md)
@@ -22,7 +25,7 @@ This folder contains the modular sections for the GREEN stage of the APTITUDE co
 - [Green's Gift: The Shadow as Teacher](./14-greens-gift-the-shadow-as-teacher.md)
 - [Three Shadow Integration Stories](./15-three-shadow-integration-stories.md)
 - [The Pattern: From Shadow to Gift](./16-the-pattern-from-shadow-to-gift.md)
-- [Green's Shadow: Spiritual Bypassing and Toxic Positivity](./17-greens-shadow-spiritual-bypassing-and-toxic-positivity.md)
+- [Green's Shadow: Shadow Glorification](./17-greens-shadow-spiritual-bypassing-and-toxic-positivity.md)
 - ["COLLABORATE (Feel)"—Full 6-Phase Wavelength Breakdown](./18-collaborate-feelfull-6-phase-wavelength-breakdown.md)
 - [The Descent of Inanna: The Mythic Template for Shadow Work](./19-the-descent-of-inanna-the-mythic-template-for-shadow-work.md)
 - [What the Myth Teaches About Green](./20-what-the-myth-teaches-about-green.md)
@@ -42,6 +45,6 @@ This folder contains the modular sections for the GREEN stage of the APTITUDE co
 
 Original monolithic file: `../6.GREEN.md` (preserved as backup)
 
-Total sections: 26
+Total sections: 29
 
-Note on numbering: chapter 25 (`25-find-a-group-to-practice-belonging.md`) is read after chapter 9 (`order: 10`). Chapter ids are stable once shipped, so the new chapter took the next free id and the `order` of chapters 10-24 moved up by one instead of renumbering them.
+Note on numbering: chapters 25-27 (the three group chapters: `25-find-a-group-to-practice-belonging.md`, `26-belonging-in-practice-help-yourself-fit-in.md`, `27-what-belonging-can-feel-like-and-what-to-beware-of.md`) are read after chapter 9 and chapter 28 (`order: 11`-`13`), and chapter 28 (Internal Family Systems) is read right after chapter 9 (`order: 10`). Chapter ids are stable once shipped, so new chapters take the next free id and the `order` of chapters 10-24 moves up instead of renumbering them. Chapters 26 and 27 were split out of chapter 25, which keeps its id and slug. Chapter 17 keeps the id, slug, and filename it shipped with, though its subject is now shadow glorification; spiritual bypassing and toxic positivity moved to [Ultraviolet's chapter 22](../09-ultraviolet/22-ultraviolets-shadow-spiritual-bypassing.md).

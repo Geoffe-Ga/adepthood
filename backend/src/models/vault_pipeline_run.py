@@ -279,7 +279,9 @@ class VaultPipelineRun(SQLModel, table=True):
     ``praxis_marked``, the one count only that pass carries. For a linker
     stage they are fragments loaded, links (or eddies, or threads) emitted, and
     fragments dropped to noise because their cluster stayed oversized after the
-    split budget was spent.
+    split budget was spent. For the voice pass (#3816) they are voice profiles
+    written, register samples written, and stale samples removed -- copies whose
+    fragment left the corpus.
 
     ``fragments_lost`` is the one worth reading twice. Creek publishes it rather
     than folding it away because a caller who cannot see it reads a lossy pass as

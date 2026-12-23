@@ -11,16 +11,20 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import Markdown from 'react-native-markdown-display';
+import Markdown, { type RenderRules } from 'react-native-markdown-display';
 
-import { course as courseApi, type ContentBody } from '../../api';
+import { course as courseApi, type ContentBody, type ContentImage } from '../../api';
 import { BottomFade } from '../../components/layout/BottomFade';
+import { ContentContainer } from '../../components/layout/ContentContainer';
 import { colors, rhythm, surface } from '../../design/tokens';
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 import QuoteSelectionSurface, { type CodePointSpan } from '../Journal/QuoteSelectionSurface';
+import { webRole } from '../Journal/ReadOnlyMarkdownText';
 
 import { resolveChapterHighlight, type ChapterHighlightSpan } from './chapterHighlight';
+import { ChapterPicture, ChapterPicturesProvider } from './ChapterPicture';
 import styles, { markdownStyles } from './Course.styles';
+import { chapterMarkdown, QUOTE_SOURCE_NODE } from './quoteSource';
 import RetryButton from './RetryButton';
 import { stripLeadingTitleHeading } from './stripLeadingTitleHeading';
 
@@ -105,19 +109,15 @@ function isExternalWebUrl(url: string): boolean {
 }
 
 /**
- * Markdown render rules: drop images whose source is not an absolute web
- * URL.  Vendored chapters may reference repo-relative assets
- * (``assets/diagram.png``); until the media-serving decision in the
- * content epic lands, those cannot resolve on-device, and rendering a
- * broken image placeholder is worse than rendering nothing.  This also
- * doubles as the defensive rendering limit the issue asks for — no
- * arbitrary URI schemes reach the native image loader.
+ * Markdown render rules. A picture is either the course's own, which the server
+ * hands out with the page, or an absolute web address; anything else draws
+ * nothing, so no arbitrary URI scheme reaches the native image loader.
  */
-const markdownRules = {
+const markdownRules: RenderRules = {
   image: (node: { key?: string; attributes?: { src?: string; alt?: string } }): React.ReactNode => {
     const src = node.attributes?.src ?? '';
     if (!isExternalWebUrl(src)) {
-      return null;
+      return <ChapterPicture key={node.key} src={src} alt={node.attributes?.alt ?? ''} />;
     }
     // RN's Image with bounded sizing instead of the library's FitImage
     // (which fetches dimensions eagerly and is flaky under jest).
@@ -133,6 +133,26 @@ const markdownRules = {
   },
   // Render a CommonMark soft break as a space (the library default emits '\n'), so hard-wrapped prose reflows.
   softbreak: (node: { key?: string }): React.ReactNode => <Text key={node.key}> </Text>,
+  // A quotation to a screen reader as well as to the eye.
+  blockquote: (node, children, _parents, sheet) => (
+    <View
+      key={node.key}
+      testID="chapter-quote"
+      role={webRole('blockquote')}
+      style={sheet._VIEW_SAFE_blockquote}
+    >
+      {children}
+    </View>
+  ),
+  [QUOTE_SOURCE_NODE]: (node, children, _parents, sheet) => (
+    <View
+      key={node.key}
+      testID="chapter-quote-source"
+      style={sheet[`_VIEW_SAFE_${QUOTE_SOURCE_NODE}`]}
+    >
+      {children}
+    </View>
+  ),
 };
 
 interface HeaderProps {
@@ -212,6 +232,17 @@ function fetchBody(source: ChapterReaderSource): Promise<ContentBody> {
   }
 }
 
+function fetchPicture(source: ChapterReaderSource, imageId: string): Promise<string> {
+  switch (source.kind) {
+    case 'content':
+      return courseApi.contentImage(source.id, imageId);
+    case 'resource':
+      return courseApi.siteResourceImage(source.slug, imageId);
+    case 'intro':
+      return courseApi.stageIntroImage(source.stageNumber, imageId);
+  }
+}
+
 /**
  * Stable primitive identity for a source.  Callers construct ``source`` as a
  * fresh inline literal on every render, so keying the fetch effect on the
@@ -230,6 +261,16 @@ function sourceKey(source: ChapterReaderSource): string {
       return `intro:${source.stageNumber}`;
   }
 }
+
+/** Loads a picture through the page that shows it; stable while the page is. */
+function usePictureLoader(source: ChapterReaderSource): (_imageId: string) => Promise<string> {
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  return useCallback((imageId: string) => fetchPicture(sourceRef.current, imageId), []);
+}
+
+/** A page with no pictures: one identity, so it never re-renders the Markdown. */
+const NO_PICTURES: ContentImage[] = [];
 
 function useContentBody(source: ChapterReaderSource): {
   body: ContentBody | null;
@@ -476,22 +517,29 @@ const ReadingSheet = ({
     scrollEventThrottle={SCROLL_EVENT_THROTTLE}
     contentOffset={initialScrollOffset != null ? { x: 0, y: initialScrollOffset } : undefined}
   >
-    <View style={styles.readerSheet}>
-      <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-      {canWriteNote && (
-        <TouchableOpacity
-          testID="reader-write-note-affordance"
-          onPress={onBeginNote}
-          accessibilityRole="button"
-          accessibilityLabel={WRITE_NOTE_AFFORDANCE_LABEL}
+    <ContentContainer testID="reader-column">
+      <View style={styles.readerSheet}>
+        <ReaderSheetHeader eyebrow={eyebrow} title={title} />
+        {canWriteNote && (
+          <TouchableOpacity
+            testID="reader-write-note-affordance"
+            onPress={onBeginNote}
+            accessibilityRole="button"
+            accessibilityLabel={WRITE_NOTE_AFFORDANCE_LABEL}
+          >
+            <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
+          </TouchableOpacity>
+        )}
+        <Markdown
+          style={markdownStyles}
+          rules={markdownRules}
+          markdownit={chapterMarkdown}
+          onLinkPress={isExternalWebUrl}
         >
-          <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
-        </TouchableOpacity>
-      )}
-      <Markdown style={markdownStyles} rules={markdownRules} onLinkPress={isExternalWebUrl}>
-        {markdown}
-      </Markdown>
-    </View>
+          {markdown}
+        </Markdown>
+      </View>
+    </ContentContainer>
   </ScrollView>
 );
 
@@ -514,21 +562,23 @@ const SelectingSheet = ({
       style={styles.readerScroll}
       contentContainerStyle={{ paddingBottom: rhythm.bottomFadeHeight }}
     >
-      <View style={styles.readerSheet}>
-        <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-        <QuoteSelectionSurface
-          body={markdown}
-          testID={PASSAGE_SELECT_TEST_ID}
-          confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
-          // A chapter keeps its footer confirm until it moves onto the
-          // floating pill with Promote beside Write a note (#3660).
-          confirmPlacement="footer"
-          onSelectionChange={selection.handleSelectionChange}
-          onCancel={selection.cancelSelection}
-          onConfirm={selection.openDialog}
-          initialSelection={selection.seed}
-        />
-      </View>
+      <ContentContainer testID="reader-column">
+        <View style={styles.readerSheet}>
+          <ReaderSheetHeader eyebrow={eyebrow} title={title} />
+          <QuoteSelectionSurface
+            body={markdown}
+            testID={PASSAGE_SELECT_TEST_ID}
+            confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
+            // A chapter keeps its footer confirm until it moves onto the
+            // floating pill with Promote beside Write a note (#3660).
+            confirmPlacement="footer"
+            onSelectionChange={selection.handleSelectionChange}
+            onCancel={selection.cancelSelection}
+            onConfirm={selection.openDialog}
+            initialSelection={selection.seed}
+          />
+        </View>
+      </ContentContainer>
     </ScrollView>
     <ConfirmDialog
       visible={selection.dialogVisible}
@@ -692,21 +742,24 @@ const ChapterReader = ({
   initialHighlight,
 }: ChapterReaderProps): React.JSX.Element => {
   const { body, loading, error, retry } = useContentBody(source);
+  const loadPicture = usePictureLoader(source);
   const controls = useChapterControls(sourceKey(source), loading, error);
 
   return (
     <View style={styles.viewerContainer} testID="chapter-reader">
       <ReaderHeader title={body?.title || fallbackTitle} onBack={onBack} />
-      <ReaderContent
-        body={body}
-        loading={loading}
-        error={error}
-        retry={retry}
-        onWriteNote={onWriteNote}
-        initialScrollOffset={initialScrollOffset}
-        initialHighlight={initialHighlight}
-        onEndReachedChange={controls.onEndReachedChange}
-      />
+      <ChapterPicturesProvider images={body?.images ?? NO_PICTURES} load={loadPicture}>
+        <ReaderContent
+          body={body}
+          loading={loading}
+          error={error}
+          retry={retry}
+          onWriteNote={onWriteNote}
+          initialScrollOffset={initialScrollOffset}
+          initialHighlight={initialHighlight}
+          onEndReachedChange={controls.onEndReachedChange}
+        />
+      </ChapterPicturesProvider>
       {renderFooter !== undefined && (
         <View pointerEvents="box-none" style={styles.readerFooterOverlay}>
           {renderFooter(controls.revealed)}

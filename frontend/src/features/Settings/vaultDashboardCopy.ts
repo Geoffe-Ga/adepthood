@@ -228,9 +228,10 @@ export function documentStageMark(outcome: DocumentOutcome): string {
  * Where one stage's newest pass stands, as the screen reads it. ``deferred`` is
  * a stage the server held back rather than send: another pass held the Corpus,
  * or the step it reads from had not finished. ``unrun`` is a stage of the
- * ladder no pass is recorded for yet. ``waitingForAi`` is a classification
- * that failed because no model could run it: nothing stands in for the model,
- * and the owner's own key is one that can. ``cannotYet`` is a linking stage
+ * ladder no pass is recorded for yet. ``waitingForAi`` is a classification or
+ * voice pass that failed because no model could run it: nothing stands in for
+ * the model, and the owner's own key is one that can (the voice pass spends it
+ * from ADR 0009's amendment of 2026-12-22). ``cannotYet`` is a linking stage
  * that failed for the same reason (#3813): no key is ever spent on linking, so
  * nothing the owner presses can run it, and the row says so plainly.
  * ``waitingOnLinks`` is eddies or threads held behind such a stage: they read
@@ -267,6 +268,7 @@ export const PRAXIS_STAGE = 'praxis';
 const PASS_STAGE_LABELS: Readonly<Record<string, string>> = {
   classify: 'Classified',
   [PRAXIS_STAGE]: 'Read for praxis',
+  voice: 'Voice',
   embeddings: 'Linked by meaning',
   eddies: 'Eddies',
   threads: 'Threads',
@@ -274,7 +276,7 @@ const PASS_STAGE_LABELS: Readonly<Record<string, string>> = {
 const PASS_STAGE_FALLBACK = 'Another pass';
 
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
-  request_key_rejected: 'your own provider key was refused',
+  request_key_rejected: 'your AI provider turned down your key, so add a new one in Settings',
   busy: 'your Corpus was busy, so it will try again',
   interrupted: 'your Corpus restarted partway through; its next pass picks up where it stopped',
 };
@@ -293,11 +295,27 @@ function failureReason(failureCode: string | null): string {
 export const PASS_WAITING_FOR_AI =
   'Waiting for AI: add your own AI key in Settings, or allow it when you upload.';
 
+/**
+ * The same ask for the Voice row (#3816). An upload's key sorts that upload
+ * and is not kept, so it never reaches a voice pass; the row's own Retry asks
+ * for the key and spends it on that press.
+ */
+export const PASS_VOICE_WAITING_FOR_AI =
+  'Waiting for AI: add your own AI key in Settings, or use it when you press Retry.';
+
+const VOICE_STAGE = 'voice';
+
+/** What one stage waiting for AI asks for, in full. */
+export function passWaitingForAi(stage: string): string {
+  return stage === VOICE_STAGE ? PASS_VOICE_WAITING_FOR_AI : PASS_WAITING_FOR_AI;
+}
+
 /** What follows a stage's name in its sentence, for every state whose words never vary. */
-const PASS_LINE_TAILS: Readonly<Record<Exclude<PassState, 'done' | 'unfinished'>, string>> = {
+const PASS_LINE_TAILS: Readonly<
+  Record<Exclude<PassState, 'done' | 'unfinished' | 'waitingForAi'>, string>
+> = {
   running: 'running',
   partly: 'partly done; some writing is still to be sorted',
-  waitingForAi: PASS_WAITING_FOR_AI,
   cannotYet: "your Corpus can't do this yet",
   unconfirmed: "may have finished; your Corpus didn't say",
   deferred: 'waiting on the steps before it to finish',
@@ -313,9 +331,10 @@ function praxisMarked(count: number): string {
 /**
  * What one stage's count counts (#3812), so no two counts read as one share:
  * classification's is the fragments it sorted that pass, Linked by meaning's
- * the links it made, the clusterers' the eddies or threads they found. Each
- * has its singular, its plural, and a short form for the table's status
- * column. A stage this app has no words for shows its count bare.
+ * the links it made, the clusterers' the eddies or threads they found, Voice's
+ * the register samples it wrote (#3816). Each has its singular, its plural,
+ * and a short form for the table's status column. A stage this app has no
+ * words for shows its count bare.
  */
 interface PassUnit {
   one: string;
@@ -330,6 +349,14 @@ const PASS_UNITS: Readonly<Record<string, PassUnit>> = {
     many: 'newly sorted this pass',
     shortOne: 'sorted',
     shortMany: 'sorted',
+  },
+  // What the voice pass wrote: copies of passages that sound like the owner,
+  // one register at a time (#3816).
+  voice: {
+    one: 'register sample',
+    many: 'register samples',
+    shortOne: 'sample',
+    shortMany: 'samples',
   },
   embeddings: { one: 'link', many: 'links', shortOne: 'link', shortMany: 'links' },
   eddies: { one: 'eddy', many: 'eddies', shortOne: 'eddy', shortMany: 'eddies' },
@@ -359,6 +386,7 @@ export function passLine(pass: PassSummary): string {
   if (pass.state === 'unfinished') {
     return `${label} — didn't finish: ${failureReason(pass.failureCode)}.`;
   }
+  if (pass.state === 'waitingForAi') return `${label} — ${passWaitingForAi(pass.stage)}`;
   return `${label} — ${PASS_LINE_TAILS[pass.state]}`;
 }
 

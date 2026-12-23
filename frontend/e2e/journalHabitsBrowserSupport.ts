@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { readBrowserLaneState } from './browserState';
 import { runBackendModule } from './laneDatabase';
@@ -482,4 +482,11 @@ export async function openPrompts(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
   await page.getByTestId('drawer-nav-Prompts').click();
   await expect(center).toBeVisible();
+}
+
+/** Reach a link as a keyboard does, and follow it with Enter (#3477). */
+export async function pressEnter(link: Locator): Promise<void> {
+  await link.focus();
+  await expect(link).toBeFocused();
+  await link.press('Enter');
 }

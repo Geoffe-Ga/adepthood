@@ -5,7 +5,11 @@ content-free :class:`~models.vault_pipeline_run.VaultPipelineRun` row; this
 module answers two questions from those rows, in one round trip, and they are
 about two different rows on purpose.
 
-**Was the writer's key refused?** (#3595) Read from the latest *settled* pass.
+**Was the writer's key refused?** (#3595) Read from the latest *settled* pass
+of any rung that spends the key (:data:`KEYED_STAGES`): classification, and
+voice since ADR 0009's amendment of 2026-12-22, so a key refused on a voice
+pass reads the same as one refused on a sort, and a later pass on either rung
+is the newer verdict.
 "Settled" excludes ``queued`` and ``attempted`` rows: a pass still in flight has
 not answered, so it neither raises nor clears the notice. Any later pass that
 lands -- completed, incomplete, failed for another reason, or ambiguous --
@@ -42,6 +46,7 @@ from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
 from domain.vault_job_failure import TRANSIENT_JOB_FAILURE_CODES
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from schemas.vault_config import VaultClassificationState
+from services.vault_classification_key import KEYED_STAGES
 
 #: Outcomes whose pass wrote labels the writing now carries.
 _LANDED: Final = frozenset(
@@ -60,7 +65,7 @@ class VaultClassificationStatus:
     """The two facts, each read from its own row.
 
     Attributes:
-        key_rejected: The latest settled pass that tested the key failed
+        key_rejected: The latest settled keyed pass (classify or voice) failed
             because the writer's own provider key was refused (Creek contract
             0.26). A pass that failed ``busy`` (0.29) never reached a provider
             and is not counted.
@@ -90,6 +95,10 @@ class VaultClassificationStatus:
 _SILENT_ON_THE_KEY: Final = tuple(code.value for code in TRANSIENT_JOB_FAILURE_CODES)
 
 
+#: The rungs whose pass tests the writer's key, as stored stage values.
+_KEYED_STAGE_VALUES: Final = tuple(sorted(stage.value for stage in KEYED_STAGES))
+
+
 def _classify_rows_in(user_id: int, outcomes: frozenset[str]) -> tuple[ColumnElement[bool], ...]:
     """The filter selecting ``user_id``'s own classify rows whose outcome is in ``outcomes``."""
     return (
@@ -99,13 +108,22 @@ def _classify_rows_in(user_id: int, outcomes: frozenset[str]) -> tuple[ColumnEle
     )
 
 
+def _keyed_rows_settled(user_id: int) -> tuple[ColumnElement[bool], ...]:
+    """The filter selecting ``user_id``'s own settled rows on any rung that spends the key."""
+    return (
+        col(VaultPipelineRun.user_id) == user_id,
+        col(VaultPipelineRun.stage).in_(_KEYED_STAGE_VALUES),
+        col(VaultPipelineRun.outcome).in_(_SETTLED),
+    )
+
+
 async def classification_status(session: AsyncSession, user_id: int) -> VaultClassificationStatus:
-    """Read both facts about ``user_id``'s own classification rows in one statement."""
+    """Read both facts about ``user_id``'s own pipeline rows in one statement."""
     newest_first = col(VaultPipelineRun.id).desc()
     settled_code = (
         select(col(VaultPipelineRun.failure_code))
         .where(
-            *_classify_rows_in(user_id, _SETTLED),
+            *_keyed_rows_settled(user_id),
             or_(
                 col(VaultPipelineRun.failure_code).is_(None),
                 col(VaultPipelineRun.failure_code).not_in(_SILENT_ON_THE_KEY),

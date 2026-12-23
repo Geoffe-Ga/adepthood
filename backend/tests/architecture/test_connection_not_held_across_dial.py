@@ -110,6 +110,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # the recovery step commits its read of the pending rows, and of the
         # account's stored connection, before it dials.
         "services.creek_vault_upload_staged_wire",
+        # The voice pass (#3816) imports httpx for the response type and dials
+        # only through the client's own pipeline sender, handed to it; the
+        # vault pipeline step commits its read of the run before it dials.
+        "services.creek_vault_voice_profiles_wire",
         # Operator grants (#3887) import ``jwt`` to sign the Creek operator-grant
         # token locally, as ``services.oauth_tokens`` does: no request leaves.
         # The owner's email goes through the injected sender, after the

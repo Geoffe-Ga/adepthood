@@ -76,41 +76,29 @@ const mockReleaseUris = jest.fn() as jest.MockedFunction<
   (_uris: readonly string[]) => Promise<void>
 >;
 
-jest.mock(
-  '../capture/prepareImage',
-  () => ({
-    MAX_TRANSCRIBE_IMAGE_BYTES: 5 * 1024 * 1024,
-    TRANSCRIBE_LONG_EDGE_PX: 1568,
-    TRANSCRIBE_JPEG_QUALITY: 0.8,
-    preparePageForTranscription: (...a: unknown[]) =>
-      (mockPrepare as unknown as (...x: unknown[]) => unknown)(...a),
-  }),
-  { virtual: true },
-);
+jest.mock('../capture/prepareImage', () => ({
+  MAX_TRANSCRIBE_IMAGE_BYTES: 5 * 1024 * 1024,
+  TRANSCRIBE_LONG_EDGE_PX: 1568,
+  TRANSCRIBE_JPEG_QUALITY: 0.8,
+  preparePageForTranscription: (...a: unknown[]) =>
+    (mockPrepare as unknown as (...x: unknown[]) => unknown)(...a),
+}));
 
-jest.mock(
-  '../capture/cleanupPageFiles',
-  () => ({
-    releasePageFiles: (...a: unknown[]) =>
-      (mockReleasePageFiles as unknown as (...x: unknown[]) => unknown)(...a),
-    releaseAllPageFiles: (...a: unknown[]) =>
-      (mockReleaseAllPageFiles as unknown as (...x: unknown[]) => unknown)(...a),
-    releaseUris: (...a: unknown[]) =>
-      (mockReleaseUris as unknown as (...x: unknown[]) => unknown)(...a),
-  }),
-  { virtual: true },
-);
+jest.mock('../capture/cleanupPageFiles', () => ({
+  releasePageFiles: (...a: unknown[]) =>
+    (mockReleasePageFiles as unknown as (...x: unknown[]) => unknown)(...a),
+  releaseAllPageFiles: (...a: unknown[]) =>
+    (mockReleaseAllPageFiles as unknown as (...x: unknown[]) => unknown)(...a),
+  releaseUris: (...a: unknown[]) =>
+    (mockReleaseUris as unknown as (...x: unknown[]) => unknown)(...a),
+}));
 
-jest.mock(
-  '../pickJournalPhoto',
-  () => ({
-    pickJournalPhotos: (...a: unknown[]) =>
-      (mockPick as unknown as (...x: unknown[]) => unknown)(...a),
-    captureJournalPhoto: (...a: unknown[]) =>
-      (mockCapture as unknown as (...x: unknown[]) => unknown)(...a),
-  }),
-  { virtual: true },
-);
+jest.mock('../pickJournalPhoto', () => ({
+  pickJournalPhotos: (...a: unknown[]) =>
+    (mockPick as unknown as (...x: unknown[]) => unknown)(...a),
+  captureJournalPhoto: (...a: unknown[]) =>
+    (mockCapture as unknown as (...x: unknown[]) => unknown)(...a),
+}));
 
 jest.mock('@/api', () => {
   const actual = jest.requireActual('@/api') as Record<string, unknown>;

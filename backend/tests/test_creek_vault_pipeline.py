@@ -2223,7 +2223,7 @@ def test_no_trigger_climbs_a_rung_that_is_not_a_models_judgment() -> None:
     every_rung = {
         stage.value for scope in pipeline_scope.STAGES_BY_TRIGGER.values() for stage in scope
     }
-    assert every_rung == {"classify", "embeddings", "eddies", "threads"}
+    assert every_rung == {"classify", "voice", "embeddings", "eddies", "threads"}
     assert pipeline_scope.STAGES_BY_TRIGGER[VaultPipelineTrigger.JOURNAL_WRITE] == frozenset(
         {VaultPipelineStage.CLASSIFY}
     )
@@ -2249,9 +2249,10 @@ async def test_no_pipeline_request_can_spell_retier(
 
 
 def test_the_stage_ladder_runs_classification_first_and_the_documented_link_order() -> None:
-    """Classification, then the vectors, then the two cluster stages that read them."""
+    """Classification, then voice, then the vectors, then the two cluster stages that read them."""
     assert pipeline.LADDER == (
         VaultPipelineStage.CLASSIFY,
+        VaultPipelineStage.VOICE,
         VaultPipelineStage.EMBEDDINGS,
         VaultPipelineStage.EDDIES,
         VaultPipelineStage.THREADS,
@@ -2259,9 +2260,12 @@ def test_the_stage_ladder_runs_classification_first_and_the_documented_link_orde
 
 
 def test_every_link_stage_has_a_wire_spelling_and_classification_has_none() -> None:
-    """The ladder's one non-link stage is expressed by absence, not by a branch."""
+    """The ladder's two non-link stages are expressed by absence, not by a branch."""
     mapping: Mapping[VaultPipelineStage, VaultLinkStage] = pipeline.LINK_STAGE_BY_PIPELINE_STAGE
-    assert set(mapping) == set(pipeline.LADDER) - {VaultPipelineStage.CLASSIFY}
+    assert set(mapping) == set(pipeline.LADDER) - {
+        VaultPipelineStage.CLASSIFY,
+        VaultPipelineStage.VOICE,
+    }
     assert set(mapping.values()) == set(VaultLinkStage)
 
 

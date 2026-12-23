@@ -21,12 +21,15 @@ from domain.creek_vault import VaultPipelineStage
 from models.vault_pipeline_run import VaultPipelineRun
 
 #: The ladder, in the order Creek documents it. Classification first because the
-#: thread stage reads the labels it writes; then the vectors both cluster
+#: thread stage reads the labels it writes; then the voice pass, which reads
+#: the voice register classification writes and nothing the linkers make, so a
+#: cold vector cache never holds it back (#3816); then the vectors both cluster
 #: stages read; then the clusters. Every rung is a model's judgment (#3817):
 #: Creek's ``temporal`` linker, which scored pairs by rule and wrote nothing,
 #: is not one.
 LADDER: tuple[VaultPipelineStage, ...] = (
     VaultPipelineStage.CLASSIFY,
+    VaultPipelineStage.VOICE,
     VaultPipelineStage.EMBEDDINGS,
     VaultPipelineStage.EDDIES,
     VaultPipelineStage.THREADS,
@@ -103,7 +106,7 @@ def strongest_trigger(*values: str | None) -> VaultPipelineTrigger:
 
 
 #: Which rungs each trigger is willing to pay for. The journal path's exclusion
-#: of the embedding and clustering stages is the single most load-bearing line
+#: of the voice, embedding and clustering stages is the single most load-bearing line
 #: in this module: those stages run a local sentence-transformer pass over every uncached
 #: fragment on a cold vault, which is minutes, and a journal save that could take
 #: minutes is a broken journal however well it is bounded.
@@ -167,10 +170,31 @@ _CLUSTERING_STAGE_INTERVAL = timedelta(hours=6)
 #: through an ``else``.
 _STAGE_INTERVAL: Mapping[VaultPipelineStage, timedelta] = {
     VaultPipelineStage.CLASSIFY: _CHEAP_STAGE_INTERVAL,
+    # Two whole-corpus walks and every sample copied: as costly as clustering,
+    # and an owner's voice does not change between one document and the next.
+    VaultPipelineStage.VOICE: _CLUSTERING_STAGE_INTERVAL,
     VaultPipelineStage.EMBEDDINGS: _CLUSTERING_STAGE_INTERVAL,
     VaultPipelineStage.EDDIES: _CLUSTERING_STAGE_INTERVAL,
     VaultPipelineStage.THREADS: _CLUSTERING_STAGE_INTERVAL,
 }
+
+
+#: The rungs a vault runs only when its handshake says it can (#3816). Every
+#: other rung needs only the pipeline itself; the voice pass needs Creek's
+#: model-judged ``voice-profiles`` (:mod:`domain.vault_voice_profiles`), and a
+#: vault without it records no voice row at all rather than a failed one.
+CAPABILITY_GATED_RUNGS: frozenset[VaultPipelineStage] = frozenset({VaultPipelineStage.VOICE})
+
+
+def offered_rungs(
+    stages: tuple[VaultPipelineStage, ...], *, voice: bool
+) -> tuple[VaultPipelineStage, ...]:
+    """``stages`` less the gated rungs this vault does not offer, order kept.
+
+    ``voice`` is whether the vault offers the model-judged voice pass. A pure
+    filter, so whatever asked the vault decides once and every plan reads it.
+    """
+    return tuple(stage for stage in stages if voice or stage not in CAPABILITY_GATED_RUNGS)
 
 
 def _due(stage: VaultPipelineStage, stamps: Mapping[str, datetime], now: datetime) -> bool:

@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { colors, SPACING } from '../design/tokens';
+import { colors, contentColumn, SPACING } from '../design/tokens';
 import { reportException } from '../observability/sentry';
 
 import { ErrorFallback } from './ErrorFallback';
@@ -100,6 +100,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.card,
   },
   content: {
+    ...contentColumn,
     padding: SPACING.xl,
     paddingTop: SPACING.xxl + SPACING.lg,
   },

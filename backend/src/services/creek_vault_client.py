@@ -142,6 +142,7 @@ from domain.creek_vault import (
     VaultVoiceDraftDeleteResult,
     VaultVoiceDraftRequest,
     VaultVoiceDraftResult,
+    VaultVoicePass,
     VaultWheelBalance,
     WireTierCeiling,
     wire_ceiling_for,
@@ -160,6 +161,7 @@ from domain.vault_upload_bundle import (
     upload_bundle_offered,
 )
 from domain.vault_upload_staged import VaultUploadJob, serves_staged_uploads
+from domain.vault_voice_profiles import VOICE_PROFILES_SINCE_MINOR
 from services.creek_vault_access_log_wire import access_log_minor, read_access_log
 from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
@@ -264,6 +266,7 @@ from services.creek_vault_pinned_transport import build_pinned_destination_trans
 from services.creek_vault_pipeline_answers import (
     _PIPELINE_WIRE_CEILING,
     _accepted_pipeline_job,
+    _admitted_voice_job,
     _classification_answer,
     _decoded_object,
     _durable_pipeline_result,
@@ -297,6 +300,11 @@ from services.creek_vault_url import (
     vault_base_url,
 )
 from services.creek_vault_url_user import classify_user_vault_url_host, vault_url_host
+from services.creek_vault_voice_profiles_wire import (
+    VOICE_PROFILES_PATH,
+    OffersVoiceProfiles,
+    submit_voice_pass,
+)
 from services.privacy_suspension import vault_send_suspended
 
 # Every name another module or a test imports from this one. Listing the names
@@ -711,7 +719,7 @@ def _voice_draft_path_segment(external_id: str) -> str:
     return quote(external_id, safe="").replace(".", _ENCODED_DOT)
 
 
-class HttpCreekVaultClient:
+class HttpCreekVaultClient(OffersVoiceProfiles):
     """A :class:`CreekVaultClient` that speaks plain HTTP/JSON to a configured vault.
 
     Handshakes with a single ``GET /v1/capabilities`` carrying a bearer
@@ -1621,13 +1629,15 @@ class HttpCreekVaultClient:
     async def _post_pipeline(
         self,
         path: str,
-        body: Mapping[str, object],
+        body: Mapping[str, object] | None,
         deadline: float | None,
         *,
         forwards_provider_key: bool = False,
         contract_minor: str = CONTRACT_MINOR,
     ) -> httpx.Response:
         """Ask for one pipeline pass, normalizing any transport failure.
+
+        ``body`` is ``None`` for the voice pass, whose route publishes none.
 
         One sender for both routes rather than one each: the two differ only in
         their URL and their body, and the failure normalization below is a
@@ -1647,10 +1657,11 @@ class HttpCreekVaultClient:
         ``read`` phase to the standing whole-request one rather than racing
         Creek's lock wait, and a stage's longer budget is kept.
 
-        ``forwards_provider_key`` is the classification pass's alone: it is the
-        one pipeline route that calls a model, so the only one that may carry a
-        writer's key (#3437). ``contract_minor`` departs from the pin only for
-        the scoped classification (#3859), whose body field 0.40 published.
+        ``forwards_provider_key`` is the classification and voice passes' alone:
+        they are the pipeline routes that spend a writer's key (#3437; the voice
+        pass from Creek 0.50, ADR 0009 amendment 2026-12-22). ``contract_minor``
+        departs from the pin for the scoped classification (#3859), whose body
+        field 0.40 published, and for the voice pass, declared at 0.50.
         """
         try:
             return await self._authorized_request(
@@ -1817,16 +1828,41 @@ class HttpCreekVaultClient:
         """Whether the handshake :meth:`_link_corpus` declares against admits link jobs (#3995)."""
         return self._last_handshake.serves_minor(LINK_JOBS_SINCE_MINOR)
 
+    async def voice_corpus(self) -> VaultPipelineJob:
+        """Ask for one voice pass, declared at 0.50 with no body (#3816).
+
+        It may carry the writer's own key, as the classification pass does (ADR
+        0009, amendment 2026-12-22): Creek honours a relayed key on this route
+        from 0.50, the minor declared here.
+        """
+
+        async def post() -> httpx.Response:
+            return await self._post_pipeline(
+                VOICE_PROFILES_PATH,
+                None,
+                None,
+                forwards_provider_key=True,
+                contract_minor=VOICE_PROFILES_SINCE_MINOR,
+            )
+
+        with _CountingOutcome(CreekCapability.PIPELINE):
+            return await submit_voice_pass(
+                post,
+                offered=self.offers_voice_profiles(),
+                read_failure=_read_failure,
+                admit=_admitted_voice_job,
+            )
+
     async def pipeline_job(
         self, job: VaultPipelineJob, /
-    ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+    ) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
         """Poll one durable job, counting this status request exactly once."""
         with _CountingOutcome(CreekCapability.PIPELINE):
             return await self._pipeline_job(job)
 
     async def _pipeline_job(
         self, job: VaultPipelineJob
-    ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+    ) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
         """Return one correlated status or counts-only result from the wire.
 
         Gated on the last handshake the vault answered, not the last one tried
