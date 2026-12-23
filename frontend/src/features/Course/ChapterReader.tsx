@@ -23,6 +23,7 @@ import { webRole } from '../Journal/ReadOnlyMarkdownText';
 
 import { resolveChapterHighlight, type ChapterHighlightSpan } from './chapterHighlight';
 import { ChapterPicture, ChapterPicturesProvider } from './ChapterPicture';
+import { chapterTableRules } from './ChapterTable';
 import styles, { markdownStyles } from './Course.styles';
 import { chapterMarkdown, QUOTE_SOURCE_NODE } from './quoteSource';
 import RetryButton from './RetryButton';
@@ -114,6 +115,7 @@ function isExternalWebUrl(url: string): boolean {
  * nothing, so no arbitrary URI scheme reaches the native image loader.
  */
 const markdownRules: RenderRules = {
+  ...chapterTableRules,
   image: (node: { key?: string; attributes?: { src?: string; alt?: string } }): React.ReactNode => {
     const src = node.attributes?.src ?? '';
     if (!isExternalWebUrl(src)) {

@@ -153,6 +153,22 @@ export const colors = {
   },
 
   /**
+   * The Course's Blissy Meditation table, in the author's own colors: one tint
+   * for each strand of the wave drawn beside it. ``ink.primary`` clears WCAG AA
+   * on every tint and ``onHeader`` on ``header``. The tint repeats what each
+   * row already says in words, so nothing is told by color alone.
+   */
+  blissyTable: {
+    header: '#666666',
+    onHeader: '#ffffff',
+    steadyState: '#e2d5b8',
+    breathCycle: '#cfe2f3',
+    intervention: '#a2c4c9',
+    interventionAlternate: '#819ca0',
+    restoration: '#d0e0e3',
+  },
+
+  /**
    * Subtle accent per margin-note kind. Used for the kind dot / rule beside a
    * note; each clears AA as text on the paper ground (>= 4.5:1 on #faf6ef).
    */

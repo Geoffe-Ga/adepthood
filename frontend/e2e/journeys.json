@@ -1487,6 +1487,18 @@
     "issue": 4083
   },
   {
+    "id": "course.chapter-tables-fit-the-page",
+    "description": "A reader opens a chapter that carries a table and can read every cell without sideways scrolling. With room for its columns it is a table, with named rows and columns to a screen reader; on a phone each row becomes a card titled by its first cell, with every other cell listed under its column's heading, in the same order; a table of one column is a titled panel. The Blissy Meditation table keeps its author's colors in both, and says in words everything the colors do. Pinned by ChapterTable.test.tsx through the real reader and Markdown parser. Uncovered in a browser: the workspace that made the change cannot run Chromium.",
+    "crosses": {
+      "screen": "frontend/src/features/Course/ChapterReader.tsx",
+      "client": ["course"],
+      "routes": ["GET /course/content/{content_id}/body"],
+      "tables": ["stagecontent"]
+    },
+    "status": "uncovered",
+    "issue": 4083
+  },
+  {
     "id": "course.start-here-is-first-for-new-readers",
     "description": "A new reader opens Course on ordered Start Here resources, reads actual served Markdown, marks resources through the reader, reloads to retain confirmed marks, and uses Read next through every resource into an unlocked chapter. Chromium covers phone and desktop with normal and targeted doubled rendered text; this is not native OS text-scale certification. A reader opens the served Energy Scaffolding resource from the Course drawer, then uses its separate action to open the existing Habits onboarding on both cold and mounted Habits tabs. The browser explicitly exits the existing discard confirmation, verifies a disabled Habits ring removes the Course action, and holds an unchanged real server-disabled preference response during cold hydration to prove the action cannot bypass an unconfirmed ring. It opens onboarding only; it does not claim to create or reorder habits. Phone and desktop inspect targeted doubled resource drawer/action text above the footer fade.",
     "crosses": {

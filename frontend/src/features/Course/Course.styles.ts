@@ -532,6 +532,19 @@ export default styles;
  * chrome ramp: that ramp's body is sans and shrinks to 15 on a narrow phone,
  * and this map is a static sheet handed to ``<Markdown>`` with no width.
  */
+/** A rung's size alone, so bold and italic words in a cell keep their own weight. */
+const sizeOf = ({ fontSize, lineHeight }: { fontSize: number; lineHeight: number }) => ({
+  fontSize,
+  lineHeight,
+});
+
+/** The sizes a table's words take: small in a grid, larger where a card has room. */
+export const tableTextSizes = StyleSheet.create({
+  grid: sizeOf(editorialType.caption),
+  text: sizeOf(editorialType.note),
+  title: sizeOf(editorialType.body),
+});
+
 export const markdownStyles = StyleSheet.create({
   body: {
     ...editorialType.body,
