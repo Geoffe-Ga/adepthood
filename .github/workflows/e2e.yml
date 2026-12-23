@@ -159,13 +159,15 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false') }}
     runs-on: ubuntu-latest
-    # 175 tests took 33.7 minutes on one worker (run 38637231314).
+    # Eight shards keep a whole run inside the 15-minute limit: 494 tests take
+    # 61 minutes on one worker (run 51401893285), dealt out evenly by
+    # frontend/e2e/browserShards.js, plus about two and a half to set each up.
     # Shard by file across runners: ports, lane state files and the fake vault's
     # owner are shared within a checkout, so extra workers there are unsafe.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # Keep the existing safety budget until sharded CI timings establish a new
     # bound. The former 35-minute cap cancelled a green suite during artifact
     # publication; individual Playwright test/action limits still apply.
@@ -231,9 +233,27 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # The browser needs 22 MB of fonts from Ubuntu's mirror, which some runners
+      # reach at 74 kB/s: about five minutes instead of twenty seconds, on 3 of the
+      # 23 runners measured. Keeping the packages means only a new version is
+      # downloaded. apt still checks each one against its signed index, so a stale
+      # or damaged copy is fetched again rather than installed.
+      - name: Restore the browser's system packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/browser-apt
+          key: browser-apt-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: browser-apt-${{ runner.os }}-
+
       - name: Install the browser runtime
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: |
+          mkdir -p "$HOME/.cache/browser-apt/partial"
+          printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' \
+            "$HOME/.cache/browser-apt" | sudo tee /etc/apt/apt.conf.d/90-browser-lane
+          npx playwright install --with-deps chromium
+          sudo rm -rf "$HOME/.cache/browser-apt/partial" "$HOME/.cache/browser-apt/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/browser-apt"
 
       - name: Run the real-browser journey
         working-directory: frontend

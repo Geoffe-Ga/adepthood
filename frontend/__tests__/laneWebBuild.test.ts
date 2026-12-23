@@ -77,6 +77,11 @@ describe('serveLaneWebBuild', () => {
     },
   );
 
+  it('answers 400 for a malformed path and keeps serving', async () => {
+    expect((await get('/%')).status).toBe(400);
+    expect((await get('/')).status).toBe(200);
+  });
+
   it('refuses a build with no placeholder, whose app would call nothing', async () => {
     writeFileSync(join(dist, SCRIPT), 'fetch("/health")');
 

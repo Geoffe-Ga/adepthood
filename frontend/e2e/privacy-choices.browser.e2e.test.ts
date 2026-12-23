@@ -11,6 +11,9 @@ import {
 import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 /** Real persistence/withdrawal observations are separate from explicitly controlled client refusals. */
 const BODY = 'The heron stood in the shallows.';

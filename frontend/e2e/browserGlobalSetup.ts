@@ -135,6 +135,9 @@ export default async function browserGlobalSetup(): Promise<() => Promise<void>>
     apiUrl = await bootBackend();
   } catch (error: unknown) {
     abort.abort();
+    // The export may have finished first, and then its folder is ours to remove.
+    const finished = await exporting.catch(() => null);
+    if (finished !== null) rmSync(finished, { recursive: true, force: true });
     throw error;
   }
 

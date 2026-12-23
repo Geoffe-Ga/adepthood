@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute

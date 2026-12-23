@@ -12,9 +12,11 @@ import {
 } from '@playwright/test';
 
 import { backendUrl, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending, ownerWallet } from './ownerWallet';
 import { withoutBackgroundReads } from './vaultBackgroundReads';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -271,12 +273,6 @@ async function vaultLedger(page: Page): Promise<VaultLedger> {
   });
   expect(response.status()).toBe(200);
   return (await response.json()) as VaultLedger;
-}
-
-function wallet(): { monthly_messages_used: number; offering_balance: number; rows: unknown[] } {
-  return JSON.parse(
-    runBackendModule('tests.e2e.wallet_audit', ['show', '--email', lane().vaultOwnerEmail]),
-  );
 }
 
 /** Control only affordability; the canonical route still comes from the real owner resolver. */
@@ -545,7 +541,7 @@ for (const width of WIDTHS) {
       );
       await reachable(proceed);
       await capture(page, `vault-reading-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`);
-      const before = wallet();
+      const before = ownerWallet();
       const providerBefore = await (
         await page.request.get(`${lane().providerUrl}/__lane/attempts`)
       ).json();
@@ -586,7 +582,7 @@ for (const width of WIDTHS) {
       ).toEqual(providerBefore);
       const note = payload.marginalia[0];
       expect(note).toBeDefined();
-      const after = wallet();
+      const after = ownerWallet();
       expect(after.monthly_messages_used).toBe(before.monthly_messages_used + 1);
       expect(after.offering_balance).toBe(before.offering_balance);
       expect(after.rows.length).toBe(before.rows.length + 1);
@@ -604,7 +600,7 @@ for (const width of WIDTHS) {
       const ask = page.getByTestId('essay-ask');
       await reachable(ask);
       await capture(page, `vault-letter-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`);
-      expect(wallet()).toEqual(after);
+      expect(ownerWallet()).toEqual(after);
       // Neither a stored key nor opening the offer consents to the one-unit charge.
       const vaultBefore = await vaultLedger(page);
       const letterResponse = page.waitForResponse((reply) =>
@@ -623,7 +619,7 @@ for (const width of WIDTHS) {
       await expect(page.getByTestId('essay-text')).toHaveText(
         'The lane vault wrote this letter back to you.',
       );
-      const paidLetter = wallet();
+      const paidLetter = ownerWallet();
       expect(paidLetter.monthly_messages_used).toBe(after.monthly_messages_used + 1);
       expect(paidLetter.offering_balance).toBe(after.offering_balance);
       expect(paidLetter.rows.length).toBe(after.rows.length + 1);
@@ -643,7 +639,7 @@ for (const width of WIDTHS) {
         'The lane vault wrote this letter back to you.',
       );
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
-      expect(wallet()).toEqual(paidLetter);
+      expect(ownerWallet()).toEqual(paidLetter);
       // Reopening the cached letter dials the vault for nothing; the backend's
       // own background reads of this owner's vault are set aside.
       const reopened = await vaultLedger(page);
@@ -680,7 +676,7 @@ for (const width of WIDTHS) {
       await page.getByTestId(`margin-note-open-${note!.id}`).click();
       const ask = page.getByTestId('essay-ask');
       await expect(page.getByTestId('essay-ask-cost')).toContainText('This letter spends one');
-      const before = wallet();
+      const before = ownerWallet();
       const vaultBefore = await vaultLedger(page);
       const providerBefore = await (
         await page.request.get(`${lane().providerUrl}/__lane/attempts`)
@@ -716,7 +712,7 @@ for (const width of WIDTHS) {
           page,
           `vault-letter-missing-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`,
         );
-        expect(wallet()).toEqual(before);
+        expect(ownerWallet()).toEqual(before);
         const ledger = await vaultLedger(page);
         expect(ledger.received.filter((item) => item.path.startsWith('/v1/letters/'))).toEqual(
           vaultBefore.received.filter((item) => item.path.startsWith('/v1/letters/')),
@@ -745,7 +741,7 @@ for (const width of WIDTHS) {
     const token = await loginVaultOwner(page);
     await storeOwnKey(page);
     const id = await createPage(page, token);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
     await serveEmptyVaultWallet(page);
@@ -799,7 +795,7 @@ for (const width of WIDTHS) {
     // funded, so the server refused to turn that ask into an undisclosed
     // charge (409), and the controlled reread still found it empty.
     await expectOneFreeExitsAsk(asks, 409);
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
   });
 }
@@ -832,7 +828,7 @@ for (const width of WIDTHS) {
       expect(reading.status()).toBe(200);
       const note = ((await reading.json()) as { marginalia: { id: number }[] }).marginalia[0];
       expect(note).toBeDefined();
-      const before = wallet();
+      const before = ownerWallet();
       const vaultBefore = await vaultReflections(page);
       const asks = recordEssayAsks(page, note!.id);
       await serveEmptyVaultWallet(page);
@@ -893,7 +889,7 @@ for (const width of WIDTHS) {
       await cancel.press('Enter');
       await expect(page.getByTestId('essay-modal')).toHaveCount(0);
       expect(asks).toHaveLength(0);
-      expect(wallet()).toEqual(before);
+      expect(ownerWallet()).toEqual(before);
       expect(await vaultReflections(page)).toEqual(vaultBefore);
     });
   }
@@ -920,7 +916,7 @@ for (const width of WIDTHS) {
       data: { classification: 'intimate' },
     });
     expect(narrowed.status()).toBe(200);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
 
@@ -936,7 +932,7 @@ for (const width of WIDTHS) {
       marginalia: [],
       private_message: INTIMATE_REASON,
     });
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     await completeCopy(reason);
     await capture(page, `vault-empty-intimate-${width}`, page.locator('body'));
@@ -963,7 +959,7 @@ for (const width of WIDTHS) {
     });
     expect(finished.status()).toBe(200);
     await serveEmptyVaultWallet(page);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
     await openPage(page, id);
@@ -978,7 +974,7 @@ for (const width of WIDTHS) {
     const answer = await asks[0]!.response().then((reply) => reply?.json());
     expect(answer).toMatchObject({ private: false, marginalia: [] });
     expect(answer.care).not.toBeNull();
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     await card.scrollIntoViewIfNeeded();
     await capture(page, `vault-empty-care-${width}`, page.locator('body'));
@@ -1069,7 +1065,7 @@ for (const width of WIDTHS) {
     );
     const providerAttempts = async (): Promise<unknown> =>
       (await page.request.get(`${lane().providerUrl}/__lane/attempts`)).json();
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const providerBefore = await providerAttempts();
 
@@ -1091,7 +1087,7 @@ for (const width of WIDTHS) {
     expect(await refusal.json()).toEqual({ detail: 'resonance_payment_unconfirmed' });
     expect(new URL(refusal.url()).searchParams.get('disclosed_route')).toBe('app_provider');
     await expect(cost).toContainText('BotMason');
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     expect(await providerAttempts()).toEqual(providerBefore);
     await payerChangedFrames(
@@ -1115,7 +1111,7 @@ for (const width of WIDTHS) {
     expect(reading.status()).toBe(200);
     expect(new URL(reading.url()).searchParams.get('disclosed_route')).toBe('vault_bound');
     expect(asks).toHaveLength(2);
-    const paid = wallet();
+    const paid = ownerWallet();
     expect(paid.monthly_messages_used).toBe(before.monthly_messages_used + 1);
     expect(paid.rows.length).toBe(before.rows.length + 1);
     const note = ((await reading.json()) as { marginalia: { id: number }[] }).marginalia[0];
@@ -1145,7 +1141,7 @@ for (const width of WIDTHS) {
       disclosed_route: 'app_provider',
     });
     await expect(letterCost).toContainText('This letter spends one');
-    expect(wallet()).toEqual(paid);
+    expect(ownerWallet()).toEqual(paid);
     await payerChangedFrames(
       page,
       `route-changed-letter-${width}`,
@@ -1167,7 +1163,7 @@ for (const width of WIDTHS) {
     await expect(page.getByTestId('essay-text')).toHaveText(
       'The lane vault wrote this letter back to you.',
     );
-    expect(wallet().monthly_messages_used).toBe(paid.monthly_messages_used + 1);
+    expect(ownerWallet().monthly_messages_used).toBe(paid.monthly_messages_used + 1);
     expect(await providerAttempts()).toEqual(providerBefore);
   });
 }

@@ -193,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -279,7 +279,7 @@ def test_the_browser_job_has_time_to_publish_every_screen() -> None:
 def _assert_isolated_sharding(workflow: str, config: str) -> None:
     """Shared ports/state require runner isolation; every shard must finish its review."""
     job = jobs(without_comment_lines(workflow)).get(_BROWSER_JOB, "")
-    assert "shard: [1, 2, 3, 4]" in job
+    assert "shard: [1, 2, 3, 4, 5, 6, 7, 8]" in job
     assert "fail-fast: false" in job
     command = "\n".join(step_body(job, "Run the real-browser journey"))
     expected = "npm run test:e2e:web -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}"
@@ -342,7 +342,7 @@ def test_sharding_and_diagnostics_accept_a_compliant_fixture() -> None:
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        ("shard: [1, 2, 3, 4]", "shard: [1]"),
+        ("shard: [1, 2, 3, 4, 5, 6, 7, 8]", "shard: [1]"),
         ("fail-fast: false", "fail-fast: true"),
         (" --shard=${{ matrix.shard }}/${{ strategy.job-total }}", ""),
         ("    strategy:", "    continue-on-error: true\n    strategy:"),
