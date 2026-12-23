@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet, TouchableOpacity } from 'react-native';
 
 import type { Goal, Habit } from '../Habits.types';
 import { HabitTile } from '../HabitTile';
@@ -107,6 +107,47 @@ describe('HabitTile star long-press fill', () => {
     expect(props.onLogUnit).toHaveBeenCalledWith(HABIT_ID, 3);
   });
 
+  it('does not open the goals when letting go of a held star clicks the tile', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const star = getByTestId(MARKER_STRETCH);
+    const tile = getByTestId('habit-tile');
+
+    // A mouse released where the star no longer is: the browser's click goes to
+    // the tile, in the same task as the release.
+    fireEvent(star, 'longPress');
+    advance(FULL_SWEEP_MS + 100);
+    fireEvent(star, 'pressOut');
+    fireEvent.press(tile);
+    expect(props.onOpenGoals).not.toHaveBeenCalled();
+
+    fireEvent.press(tile);
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the goals on the first press after a star hold that made no click', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const star = getByTestId(MARKER_STRETCH);
+
+    fireEvent(star, 'longPress');
+    fireEvent(star, 'pressOut');
+    advance(0);
+    fireEvent.press(getByTestId('habit-tile'));
+
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the goals on a new press even when the star never reported its release', () => {
+    const { getByTestId, props } = renderTile(makeHabit());
+    const tile = getByTestId('habit-tile');
+
+    fireEvent(getByTestId(MARKER_STRETCH), 'longPress');
+    advance(FULL_SWEEP_MS + 100);
+    fireEvent(tile, 'pressIn');
+    fireEvent.press(tile);
+
+    expect(props.onOpenGoals).toHaveBeenCalledTimes(1);
+  });
+
   it('fills to the clear star and logs the clear delta', () => {
     const { getByTestId, props } = renderTile(makeHabit());
 
@@ -182,6 +223,39 @@ describe('HabitTile star long-press fill', () => {
     expect(getByTestId(MARKER_LOW).props.accessibilityHint).toBe(
       'Hold to walk back to your Low Grit target.',
     );
+  });
+
+  describe('the hold hint on the web, which drops accessibilityHint (#3119)', () => {
+    const originalOS = Platform.OS;
+    const beyondStretch = () =>
+      makeHabit({ completions: [{ id: 't-1', timestamp: new Date(), completed_units: 6 }] });
+
+    /** Read off the element: the native host view drops the web-only prop. */
+    const describedBy = (pressables: Array<{ props: Record<string, unknown> }>) =>
+      pressables.find((node) => node.props.testID === MARKER_LOW)!.props['aria-describedby'];
+
+    afterEach(() => {
+      Platform.OS = originalOS;
+    });
+
+    it('describes the star by the same words, without painting them', () => {
+      Platform.OS = 'web';
+      const { UNSAFE_getAllByType, getByText } = renderTile(beyondStretch());
+
+      const text = getByText('Hold to walk back to your Low Grit target.', {
+        includeHiddenElements: true,
+      });
+      expect(describedBy(UNSAFE_getAllByType(TouchableOpacity))).toBe(text.props.nativeID);
+      expect(StyleSheet.flatten(text.props.style).display).toBe('none');
+    });
+
+    it('adds no extra text on native, where the hint is already read', () => {
+      Platform.OS = 'ios';
+      const { UNSAFE_getAllByType, queryByText } = renderTile(beyondStretch());
+
+      expect(describedBy(UNSAFE_getAllByType(TouchableOpacity))).toBeUndefined();
+      expect(queryByText(/^Hold to walk back/, { includeHiddenElements: true })).toBeNull();
+    });
   });
 
   it('shows the tooltip on a quick tap without arming a fill', () => {
