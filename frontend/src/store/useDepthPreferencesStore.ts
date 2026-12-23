@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { depthPreferences } from '../api';
@@ -5,6 +6,11 @@ import type { DepthPreferences, DepthPreferencesUpdate } from '../api';
 
 import { registerStoreReset } from './registry';
 
+import {
+  loadCachedDepthPreferences,
+  saveCachedDepthPreferences,
+} from '@/storage/depthPreferencesStorage';
+import { useActiveUserGeneration } from '@/storage/useActiveUser';
 import { getActiveUser, getActiveUserGeneration } from '@/storage/userScope';
 
 /**
@@ -16,6 +22,12 @@ import { getActiveUser, getActiveUserGeneration } from '@/storage/userScope';
  * The backend changes each submitted ring independently; per-field request
  * ordering keeps an old full response from undoing another confirmed choice.
  * A failed call leaves the current flags untouched.
+ *
+ * Every confirmed server answer is also remembered on the device, per account
+ * (``depthPreferencesStorage``). A cold start publishes that copy first
+ * (``hydrateFromCache``), so the shell opens on the screens the person kept
+ * rather than flashing the Journal home until the server answers; the server's
+ * answer then reconciles it through the usual fences.
  */
 export interface DepthPreferencesStoreState {
   enable_habits: boolean;
@@ -26,6 +38,10 @@ export interface DepthPreferencesStoreState {
   enable_journal: boolean;
   enable_prompts: boolean;
   enable_map: boolean;
+  /** The device's copy for this account has been read (published or absent). */
+  cacheReady: boolean;
+  /** The server has answered a read or write for this account since the last reset. */
+  serverConfirmed: boolean;
 
   /** Fetch the current ring toggles and replace local state with the result. */
   load: (_token?: string) => Promise<void>;
@@ -35,7 +51,7 @@ export interface DepthPreferencesStoreState {
   reset: () => void;
 }
 
-const INITIAL_STATE = {
+const INITIAL_FLAGS: DepthPreferences = {
   enable_habits: true,
   enable_practices: true,
   enable_course: true,
@@ -45,9 +61,11 @@ const INITIAL_STATE = {
   enable_map: true,
 };
 
+const INITIAL_STATE = { ...INITIAL_FLAGS, cacheReady: false, serverConfirmed: false };
+
 type Field = keyof DepthPreferences;
 type Revisions = Partial<Record<Field, number>>;
-const FIELDS = Object.keys(INITIAL_STATE) as Field[];
+const FIELDS = Object.keys(INITIAL_FLAGS) as Field[];
 /** Ordering invariants (all counters are process-local, never server versions):
  * - generation plus the account epoch invalidates every response after reset or
  *   account replacement, including A -> B -> A. requestSequence orders starts.
@@ -60,7 +78,7 @@ const FIELDS = Object.keys(INITIAL_STATE) as Field[];
  * - confirmedReads prevents backwards GET publication and records recovered
  *   unknown fields. A failed write publishes nothing and only releases its
  *   pending count; its issued revision still fences pre-write GET snapshots.
- * Every field in INITIAL_STATE -- rings and screen flags alike -- gets its own
+ * Every field in INITIAL_FLAGS -- rings and screen flags alike -- gets its own
  * fences, so a new flag is ordered the moment it is added there.
  * Reset clears the four maps and advances generation, never reusing old fences.
  */
@@ -77,6 +95,27 @@ function sessionGuard(): () => boolean {
   const ownerEpoch = getActiveUserGeneration();
   return () =>
     getActiveUser() === owner && getActiveUserGeneration() === ownerEpoch && generation === epoch;
+}
+
+/**
+ * A cached copy fills only fields the server has neither answered nor been
+ * asked to change this session: it is a guess, so any server word outranks it.
+ */
+function cachedFields(cached: DepthPreferences): DepthPreferencesUpdate {
+  const result: DepthPreferencesUpdate = {};
+  for (const field of FIELDS) {
+    if (written[field] === undefined && confirmedReads[field] === undefined) {
+      result[field] = cached[field];
+    }
+  }
+  return result;
+}
+
+/** The flags the store currently holds, as the device copy records them. */
+function currentFlags(state: DepthPreferencesStoreState): DepthPreferences {
+  const flags = { ...INITIAL_FLAGS };
+  for (const field of FIELDS) flags[field] = state[field];
+  return flags;
 }
 
 /** A read cannot know a field while its write is unsettled, or undo a later write. */
@@ -139,21 +178,25 @@ export const useDepthPreferencesStore = create<DepthPreferencesStoreState>((set)
   ...INITIAL_STATE,
 
   load: async (token) => {
+    const current = sessionGuard();
     const confirmedFields = readResponse();
     try {
       const prefs = await depthPreferences.get(token);
       set(confirmedFields(prefs));
+      if (current()) rememberConfirmed();
     } catch {
       // Leave the existing flags intact — a failed read must not flip a ring.
     }
   },
 
   update: async (partial, token) => {
+    const current = sessionGuard();
     const response = writeResponse(partial);
     try {
       const prefs = await depthPreferences.update(partial, token);
       // Only this request's submitted fields are authoritative in its full echo.
       set(response.apply(prefs));
+      if (current()) rememberConfirmed();
     } catch {
       // Leave the existing flags intact — a failed update must not flip a ring.
     } finally {
@@ -171,11 +214,48 @@ export const useDepthPreferencesStore = create<DepthPreferencesStoreState>((set)
   },
 }));
 
+/** Mark the server as heard from and keep what the store now holds on the device. */
+function rememberConfirmed(): void {
+  useDepthPreferencesStore.setState({ serverConfirmed: true });
+  void saveCachedDepthPreferences(currentFlags(useDepthPreferencesStore.getState()));
+}
+
+/**
+ * Publish the device's copy of this account's last-known choices, then mark
+ * the cache ready, so the shell can open on the screens the person kept. A copy
+ * read for an account that has since left, or before a reset, is dropped and
+ * readiness left unset: the next account's session reads its own copy.
+ */
+export async function hydrateFromCache(): Promise<void> {
+  const current = sessionGuard();
+  const cached = await loadCachedDepthPreferences();
+  if (!current()) return;
+  useDepthPreferencesStore.setState({
+    ...(cached ? cachedFields(cached) : {}),
+    cacheReady: true,
+  });
+}
+
 // Publish our reset to the shared registry so a single ``resetAllStores()``
 // call in AuthContext.logout clears every store, including this one.
 registerStoreReset(() => {
   useDepthPreferencesStore.getState().reset();
 });
+
+/**
+ * Whether the device copy of this account's choices has been read, reading it
+ * when not. The shell waits on this so it opens on the screens the person kept
+ * (#4047 follow-up). Re-runs when the account changes, because a read captured
+ * for the previous account is dropped and leaves readiness unset.
+ */
+export function useCachedDepthPreferencesReady(): boolean {
+  const ready = useDepthPreferencesStore(selectCacheReady);
+  const accountGeneration = useActiveUserGeneration();
+  useEffect(() => {
+    if (!ready) void hydrateFromCache();
+  }, [ready, accountGeneration]);
+  return ready;
+}
 
 // ---------------------------------------------------------------------------
 // Stable action exports — module-level bound references to the store actions so
@@ -209,3 +289,6 @@ export const selectEnableJournal = (state: DepthPreferencesStoreState): boolean 
 export const selectEnablePrompts = (state: DepthPreferencesStoreState): boolean =>
   state.enable_prompts;
 export const selectEnableMap = (state: DepthPreferencesStoreState): boolean => state.enable_map;
+export const selectCacheReady = (state: DepthPreferencesStoreState): boolean => state.cacheReady;
+export const selectServerConfirmed = (state: DepthPreferencesStoreState): boolean =>
+  state.serverConfirmed;
