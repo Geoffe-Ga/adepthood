@@ -40,6 +40,8 @@ The six phases of Yellow's Wavelength map the rhythm of structure—how it gets 
 
 This is the rhythm of a systems-seer at work. You refuse a structure that's stopped serving, sit in the open space that follows, build something truer, let it harden into a working order—and then, when it's done its job, take it apart on purpose before it takes you apart.
 
+If the ODs sound like they came as a set, they did. I drew them from **Discordianism**, the religion that worships Eris, the Greek goddess of strife, and keeps a straight face about as often as it doesn't. Its holy book, the *Principia Discordia*, divides the year into five seasons: Chaos, Discord, Confusion, Bureaucracy, and The Aftermath. Discordians give each one a holy day. Yellow gives each one a warning label, and puts Mischief in front of them for Rising. There's more on where the names come from, and what I changed, at the end of this stage's full 6-phase breakdown.
+
 We'll break down each phase in detail. But first, notice: Yellow's Wavelength is about *structure*. Where Orange's Collaborate was about external systems and Green's was about relational fields, Yellow's is about the architectures you build to live inside—schedules, frameworks, practices, the stories you tell about yourself—and the nerve to tear them down when they stop fitting.
 
 You're learning to work with your own life the way a musician works with an instrument. With precision. With care. With the understanding that this takes years, and that every moment of practice matters.
