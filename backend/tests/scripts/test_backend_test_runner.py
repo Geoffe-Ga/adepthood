@@ -40,9 +40,11 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
+import textwrap
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -1028,3 +1030,135 @@ def test_all_preserves_postgres_environment_and_lock_through_second_phase(
     assert pg_probe.read_text().splitlines() == [pg_url, pg_url]
     assert lock_probe.read_text().strip().isdigit()
     assert not runner.lock_path().exists()
+
+
+# --- slices: the whole suite split across machines, for Backend CI ---
+
+_SHARD_ARGS = ("--all", "--coverage-data", "--shard")
+_BACKEND_CI = _REPO_ROOT / ".github" / "workflows" / "backend-ci.yml"
+
+
+def _stage_test_files(runner: _Runner, names: list[str]) -> set[str]:
+    """Replace the fixture's tests with these files, returned as runner targets."""
+    tests = runner.root / "backend" / "tests"
+    shutil.rmtree(tests)
+    for name in names:
+        path = tests / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    return {f"tests/{name}" for name in names}
+
+
+def _slice_targets(call: list[str]) -> list[str]:
+    """The test files one pytest call was handed."""
+    return [arg for arg in call if arg.startswith("tests/")]
+
+
+def test_the_slices_cover_every_test_file_exactly_once(runner: _Runner) -> None:
+    """A file in no slice is a test CI silently stops running."""
+    expected = _stage_test_files(
+        runner,
+        [
+            "test_a.py",
+            "test_b.py",
+            "deep/er/test_c.py",
+            "suffix_test.py",
+            "routers/test_d.py",
+            "routers/test_e.py",
+            "services/test_f.py",
+        ],
+    )
+    (runner.root / "backend" / "tests" / "helper.py").write_text("")
+    integration = runner.root / "backend" / "tests" / "integration" / "test_pg.py"
+    integration.parent.mkdir()
+    integration.write_text("")
+
+    for index in (1, 2, 3):
+        result = runner.run(*_SHARD_ARGS, f"{index}/3")
+        assert result.returncode == _PASSED_EXIT_CODE, result.stdout + result.stderr
+
+    calls = runner.invocations()
+    sqlite = [call for call in calls if "--ignore=tests/integration" in call]
+    ran = [target for call in sqlite for target in _slice_targets(call)]
+    assert sorted(ran) == sorted(expected)
+    assert all("--cov-fail-under=0" in call for call in sqlite)
+    postgres = [call for call in calls if call not in sqlite]
+    assert [_slice_targets(call) for call in postgres] == [["tests/integration"]]
+
+
+def test_a_failing_slice_fails(runner: _Runner) -> None:
+    """A slice is still a gate over the files it holds."""
+    _stage_test_files(runner, ["test_a.py", "test_b.py"])
+
+    result = runner.run(*_SHARD_ARGS, "2/2", extra_env={_PHASE_FAILURE_ENV: "sqlite"})
+
+    assert result.returncode == _TESTS_FAILED_EXIT_CODE, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param((*_SHARD_ARGS, "0/3"), id="zero"),
+        pytest.param((*_SHARD_ARGS, "4/3"), id="past-the-end"),
+        pytest.param((*_SHARD_ARGS, "1"), id="no-count"),
+        pytest.param(_SHARD_ARGS, id="missing"),
+        pytest.param(("--all", "--coverage", "--shard", "1/2"), id="threshold-on-a-slice"),
+        pytest.param(("--unit", "--coverage-data", "--shard", "1/2"), id="not-the-whole-suite"),
+        pytest.param((*_SHARD_ARGS, "9/9"), id="an-empty-slice"),
+    ],
+)
+def test_a_slice_that_cannot_be_honest_is_a_usage_error(
+    runner: _Runner, args: tuple[str, ...]
+) -> None:
+    """An empty, malformed or separately graded slice must never look green."""
+    _stage_test_files(runner, ["test_a.py", "test_b.py"])
+
+    result = runner.run(*args)
+
+    assert result.returncode == _USAGE_ERROR_EXIT_CODE, result.stdout + result.stderr
+    assert runner.invocations() == []
+
+
+def _ci_job(name: str) -> str:
+    """One job's text from Backend CI, from its key to the next job's."""
+    body = _BACKEND_CI.read_text().split(f"\n  {name}:\n", 1)[1]
+    return re.split(r"\n  [a-z][a-z-]*:\n", body, maxsplit=1)[0]
+
+
+def test_backend_ci_runs_every_slice_and_waits_for_all_of_them() -> None:
+    """The matrix is 1..N, and the job that grades coverage expects those N."""
+    matrix = re.search(r"slice: \[(?P<slices>[^\]]+)\]", _ci_job("backend-tests"))
+    expected = re.search(r'SLICES: "(?P<count>\d+)"', _ci_job("backend-quality"))
+
+    assert matrix, "backend-tests declares no slice matrix"
+    assert expected, "backend-quality does not say how many slices it expects"
+    slices = [int(item) for item in matrix.group("slices").split(",")]
+    assert slices == list(range(1, int(expected.group("count")) + 1))
+
+
+@pytest.mark.parametrize(
+    ("static", "tests", "passes"),
+    [
+        ("success", "success", True),
+        ("failure", "success", False),
+        ("success", "failure", False),
+        ("cancelled", "success", False),
+        ("success", "skipped", False),
+    ],
+)
+def test_the_required_check_is_red_unless_everything_it_stands_for_passed(
+    static: str, tests: str, *, passes: bool
+) -> None:
+    """Runs the workflow's own command, the way Actions runs it."""
+    step = _ci_job("backend-quality").split("run: |\n", 1)[1].split("\n\n", 1)[0]
+
+    result = subprocess.run(
+        [_bash_executable(), "-e", "-c", textwrap.dedent(step)],
+        env={"STATIC_RESULT": static, "TESTS_RESULT": tests},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_SUBPROCESS_TIMEOUT_SECONDS,
+    )
+
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
