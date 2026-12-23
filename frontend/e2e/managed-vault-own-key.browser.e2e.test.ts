@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { backendUrl, bearer, frontendUrl, signUp } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending, ownerWallet } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -64,12 +66,6 @@ async function setAdvertised(page: Page, advertised: boolean): Promise<void> {
     headers: bearer(lane().vaultApiKey),
   });
   expect(response.status()).toBe(200);
-}
-
-function wallet(): { monthly_messages_used: number; offering_balance: number } {
-  return JSON.parse(
-    runBackendModule('tests.e2e.wallet_audit', ['show', '--email', lane().vaultOwnerEmail]),
-  );
 }
 
 async function loginVaultOwner(page: Page): Promise<string> {
@@ -163,7 +159,7 @@ for (const width of [390, 1280]) {
 
     await setAdvertised(page, true);
     const id = await writeFinishedPage(page, token);
-    const before = wallet();
+    const before = ownerWallet();
     const keyedBefore = (await keyedRequests(page)).length;
 
     await page.goto(`${frontendUrl()}/journal`);
@@ -207,7 +203,7 @@ for (const width of [390, 1280]) {
     await fits(payer);
     await frame(page, `receipt-${width}-200-percent`, payer);
 
-    expect(wallet()).toMatchObject({
+    expect(ownerWallet()).toMatchObject({
       monthly_messages_used: before.monthly_messages_used,
       offering_balance: before.offering_balance,
     });

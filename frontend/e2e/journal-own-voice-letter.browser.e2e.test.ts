@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { expect, test, type APIResponse, type Page } from '@playwright/test';
 
 import { backendUrl, bearer, frontendUrl } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 /**
  * A letter in the writer's own voice, the threads their entry belongs to, and
@@ -29,11 +31,6 @@ import { readLaneState } from './laneState';
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
-
-interface OwnerWallet {
-  monthly_messages_used: number;
-  offering_balance: number;
-}
 
 interface PraxisPage {
   title: string;
@@ -102,13 +99,6 @@ function lane() {
   return state;
 }
 
-/** The bound owner's real wallet, read out of band (`tests.e2e.wallet_audit`). */
-function ownerWallet(): OwnerWallet {
-  return JSON.parse(
-    runBackendModule('tests.e2e.wallet_audit', ['show', '--email', lane().vaultOwnerEmail]),
-  ) as OwnerWallet;
-}
-
 async function vaultControl(
   page: Page,
   method: 'GET' | 'POST',
@@ -124,32 +114,11 @@ async function vaultControl(
 }
 
 /**
- * Each pass and letter here is charged to the shared vault owner's real
- * allowance, so the wallet is recorded first and given back afterwards (on
- * failure too); and the vault is returned to a pre-0.35 vault, so no later
- * spec on the shared owner hears an own-voice answer it did not ask for.
+ * Return the vault to a pre-0.35 vault, so no later spec on the shared owner
+ * hears an own-voice answer it did not ask for.
  */
-let recordedWallet: OwnerWallet | undefined;
-
-test.beforeEach(() => {
-  recordedWallet = ownerWallet();
-});
-
 test.afterEach(async ({ page }) => {
   await vaultControl(page, 'POST', '/__lane/withdraw-own-voice');
-  const recorded = recordedWallet;
-  recordedWallet = undefined;
-  if (recorded !== undefined) {
-    runBackendModule('tests.e2e.restore_allowance', [
-      'restore',
-      '--email',
-      lane().vaultOwnerEmail,
-      '--monthly-messages-used',
-      String(recorded.monthly_messages_used),
-      '--offering-balance',
-      String(recorded.offering_balance),
-    ]);
-  }
 });
 
 /** Every generation call the lane vault answered under ``path``, in order. */

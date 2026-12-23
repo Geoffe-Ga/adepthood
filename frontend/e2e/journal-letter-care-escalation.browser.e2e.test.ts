@@ -5,6 +5,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { backendUrl, frontendUrl } from './journalHabitsBrowserSupport';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 /**
  * A vault-bound writer asks for a margin note's first letter and the vault's

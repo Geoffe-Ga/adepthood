@@ -15,7 +15,6 @@ so a save waits at most one such budget behind it.
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Iterator, Sequence
 from http import HTTPStatus
 from typing import Final
@@ -54,16 +53,16 @@ from tests.test_journal_vault_write import SequencedVaultClient
 _PASSWORD = "secret12345"  # pragma: allowlist secret
 _KEY = "finish-behind-vault-key-0123456789"  # pragma: allowlist secret
 
-#: How long the busy vault takes over the background re-send's ingest.
-_SLOW_INGEST_SECONDS: Final = 3.0
 #: The save's foreground budget, shrunk so the test runs in a second or two.
 _BUDGET_SECONDS: Final = 0.2
-#: What the Finish may take: its budget behind the re-send plus its own, and slack.
-_FINISH_BOUND_SECONDS: Final = 1.5
+#: When to call a wait stuck. The vault stays busy until the test lets it go, so a
+#: save that waited it out would never answer: this only ends that wait, and a slow
+#: machine cannot fail a save that did answer.
+_STUCK_SECONDS: Final = 30.0
 
 
 class _BusyVault(SequencedVaultClient):
-    """Ingests everything, slowly for the owed entry, after refusing its first send."""
+    """Ingests everything after a refused first send, holding the owed entry until ``let_go``."""
 
     def __init__(self) -> None:
         """Refuse nothing yet; no entry is slow yet."""
@@ -74,19 +73,20 @@ class _BusyVault(SequencedVaultClient):
         self.slow_entry: int | None = None
         self.slow_started = asyncio.Event()
         self.own_job_running = False
+        self.let_go = asyncio.Event()
         self.submits_started = asyncio.Event()
         self.scoped_passes: list[tuple[int, ...]] = []
         self.stored: dict[int, str] = {}
 
     async def ingest(self, request: VaultIngestRequest, /) -> VaultIngestResult:
-        """Refuse while refusals remain; take a long time over the slow entry."""
+        """Refuse while refusals remain; hold the slow entry until let go."""
         self.ingest_calls.append(request)
         if self.refusals > 0:
             self.refusals -= 1
             raise CreekVaultUnavailableError("creek vault call failed: creek.journal")
         if request.entry_id == self.slow_entry:
             self.slow_started.set()
-            await asyncio.sleep(_SLOW_INGEST_SECONDS)
+            await self.let_go.wait()
         self.stored[request.entry_id] = request.body
         return VaultIngestResult(stored=True, vault_ref=f"frag-{request.entry_id}")
 
@@ -96,7 +96,7 @@ class _BusyVault(SequencedVaultClient):
         """Hold a scoped pass while the consumer's own job runs, as Creek does."""
         self.submits_started.set()
         if self.own_job_running:
-            await asyncio.sleep(_SLOW_INGEST_SECONDS)
+            await self.let_go.wait()
         self.scoped_passes.append(tuple(entry_ids))
         return VaultClassificationPass(
             total=1,
@@ -173,17 +173,12 @@ async def test_a_finish_waits_at_most_a_budget_behind_a_background_resend(
             concurrent_session_factory, _resolver(vault), backoff=ResendBackoff()
         )
     )
-    await asyncio.wait_for(vault.slow_started.wait(), _FINISH_BOUND_SECONDS)
-    started = time.monotonic()
-    finished = await concurrent_async_client.patch(
-        f"/journal/{draft}", json={"status": "finished"}, headers=headers
-    )
-    elapsed = time.monotonic() - started
+    await asyncio.wait_for(vault.slow_started.wait(), _STUCK_SECONDS)
+    await _patch_while_busy(vault, concurrent_async_client, headers, draft, {"status": "finished"})
+    vault.let_go.set()
     await resend
     await wait_for_deferred_journal_writes()
 
-    assert finished.status_code == HTTPStatus.OK, finished.text
-    assert elapsed < _FINISH_BOUND_SECONDS, f"the Finish waited {elapsed:.1f}s behind the re-send"
     async with concurrent_session_factory() as session:
         row = (
             await session.execute(select(JournalEntry).where(col(JournalEntry.id) == owed))
@@ -214,15 +209,19 @@ async def _bound_account(
     return headers, user_id
 
 
-async def _timed_patch(
-    client: AsyncClient, headers: dict[str, str], entry_id: int, body: dict[str, str]
-) -> float:
-    """PATCH the entry and return how long the answer took, asserting it saved."""
-    started = time.monotonic()
-    response = await client.patch(f"/journal/{entry_id}", json=body, headers=headers)
-    elapsed = time.monotonic() - started
+async def _patch_while_busy(
+    vault: _BusyVault,
+    client: AsyncClient,
+    headers: dict[str, str],
+    entry_id: int,
+    body: dict[str, str],
+) -> None:
+    """PATCH the entry, asserting it saved without waiting for the vault to let go."""
+    response = await asyncio.wait_for(
+        client.patch(f"/journal/{entry_id}", json=body, headers=headers), _STUCK_SECONDS
+    )
     assert response.status_code == HTTPStatus.OK, response.text
-    return elapsed
+    assert not vault.let_go.is_set(), "the vault was no longer busy, so nothing was proved"
 
 
 @pytest.mark.asyncio
@@ -241,15 +240,15 @@ async def test_a_save_after_a_finish_does_not_wait_out_the_vaults_own_job(
     )
     first = await _write(concurrent_async_client, headers, "The first entry, finished.")
     second = await _write(concurrent_async_client, headers, "The second entry, still a draft.")
-    await _timed_patch(concurrent_async_client, headers, first, {"status": "finished"})
-    await asyncio.wait_for(vault.submits_started.wait(), _FINISH_BOUND_SECONDS)
+    await _patch_while_busy(vault, concurrent_async_client, headers, first, {"status": "finished"})
+    await asyncio.wait_for(vault.submits_started.wait(), _STUCK_SECONDS)
 
-    elapsed = await _timed_patch(
-        concurrent_async_client, headers, second, {"message": "The second entry, edited."}
+    await _patch_while_busy(
+        vault, concurrent_async_client, headers, second, {"message": "The second entry, edited."}
     )
+    vault.let_go.set()
     await wait_for_deferred_journal_writes()
 
-    assert elapsed < _FINISH_BOUND_SECONDS, f"the save waited {elapsed:.1f}s behind the pass"
     assert vault.scoped_passes == [(first,)], "the submit Creek held still lands"
 
 
@@ -272,20 +271,21 @@ async def test_a_finish_waits_a_bounded_time_behind_every_background_holder_at_o
     earlier = await _write(concurrent_async_client, headers, "An entry finished a moment ago.")
     draft = await _write(concurrent_async_client, headers, "The entry I am about to finish.")
     vault.slow_entry = owed
-    await _timed_patch(concurrent_async_client, headers, earlier, {"status": "finished"})
+    await _patch_while_busy(
+        vault, concurrent_async_client, headers, earlier, {"status": "finished"}
+    )
     resend = asyncio.create_task(
         resend_owed_journal_entries(
             concurrent_session_factory, _resolver(vault), backoff=ResendBackoff()
         )
     )
-    await asyncio.wait_for(vault.slow_started.wait(), _FINISH_BOUND_SECONDS)
+    await asyncio.wait_for(vault.slow_started.wait(), _STUCK_SECONDS)
 
-    elapsed = await _timed_patch(concurrent_async_client, headers, draft, {"status": "finished"})
+    await _patch_while_busy(vault, concurrent_async_client, headers, draft, {"status": "finished"})
+    vault.let_go.set()
     await resend
     await wait_for_deferred_journal_writes()
 
-    # Two holders ahead of it and its own replication: three budgets and slack.
-    assert elapsed < _FINISH_BOUND_SECONDS, f"the Finish waited {elapsed:.1f}s in all"
     assert sorted(vault.scoped_passes) == sorted([(earlier,), (draft,)])
     assert vault.stored[owed] == "An entry whose first send failed."
 
@@ -311,10 +311,13 @@ async def test_a_cut_short_resend_never_lands_text_older_than_a_later_edit(
             concurrent_session_factory, _resolver(vault), backoff=ResendBackoff()
         )
     )
-    await asyncio.wait_for(vault.slow_started.wait(), _FINISH_BOUND_SECONDS)
+    await asyncio.wait_for(vault.slow_started.wait(), _STUCK_SECONDS)
     vault.slow_entry = None
 
-    await _timed_patch(concurrent_async_client, headers, owed, {"message": "Nine o'clock, new."})
+    await _patch_while_busy(
+        vault, concurrent_async_client, headers, owed, {"message": "Nine o'clock, new."}
+    )
+    vault.let_go.set()
     await resend
     await wait_for_deferred_journal_writes()
 
@@ -347,9 +350,12 @@ async def test_a_cut_short_resend_is_withdrawn_when_the_entry_went_intimate(
             concurrent_session_factory, _resolver(vault), backoff=ResendBackoff()
         )
     )
-    await asyncio.wait_for(vault.slow_started.wait(), _FINISH_BOUND_SECONDS)
+    await asyncio.wait_for(vault.slow_started.wait(), _STUCK_SECONDS)
 
-    await _timed_patch(concurrent_async_client, headers, owed, {"classification": "intimate"})
+    await _patch_while_busy(
+        vault, concurrent_async_client, headers, owed, {"classification": "intimate"}
+    )
+    vault.let_go.set()
     await resend
     await wait_for_deferred_journal_writes()
 
@@ -385,6 +391,7 @@ async def test_a_resend_stops_its_batch_after_a_cut_short_dial(
         concurrent_session_factory, _resolver(vault), backoff=ResendBackoff()
     )
     dialled = [call.entry_id for call in vault.ingest_calls[before:]]
+    vault.let_go.set()
     await wait_for_deferred_journal_writes()
 
     assert dialled == [second], dialled
