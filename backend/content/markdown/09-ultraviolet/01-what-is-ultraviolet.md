@@ -12,6 +12,12 @@ media: []
 
 ## What is Ultraviolet?
 
+> We are as gods and might as well get good at it.
+>
+> ~ Stewart Brand, *Whole Earth Catalog*, as quoted in *Time*, November 21, 1969
+
+The first edition, in 1968, said "get used to it." Ultraviolet means both: the wholeness was already here, and you still practice.
+
 If the journey so far has been about *becoming* whole—building the foundation, integrating the shadow, training attention, resting in awareness—Ultraviolet is where you stop becoming and start *recognizing*.
 
 Recognizing what?

@@ -22,6 +22,8 @@
 
 [Ultraviolet's Shadow: Spiritual Superiority](#ultraviolets-shadow-spiritual-superiority)
 
+[Ultraviolet's Shadow: Spiritual Bypassing](#ultraviolets-shadow-spiritual-bypassing)
+
 ["ABSORB (Do/Feel)"—Full 6-Phase Wavelength Breakdown](#absorb-dofeel-full-6-phase-wavelength-breakdown)
 
 [Practicing the Chord Off the Cushion](#practicing-the-chord-off-the-cushion)

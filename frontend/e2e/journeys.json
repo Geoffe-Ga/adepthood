@@ -77,15 +77,15 @@
   },
   {
     "id": "navigation.links-open-with-the-keyboard",
-    "description": "Someone using only a keyboard on the web moves to a link and presses Enter, and it opens (#3477): the sign-in screens' links to each other and to the licence-key help page, the API key, time zone, Program start and Corpus settings links, a Praxis page's sources, and a highlighted or promoted passage in a Journal entry. A link out of the app is a real <a href> in its own tab, limited to https: and mailto:; a link within it answers Enter and Space. Before this each took focus and ignored the key, because react-native-web leaves a link's Enter to the browser and the browser follows only an anchor. Uncovered because the change was built where no browser could run; the drafted spec is in the issue. Pinned meanwhile by AppLinkWeb.test.tsx, which renders through react-native-web itself, and linkPrimitiveGuard.test.ts, which fails on any link drawn another way.",
+    "description": "Someone using only a keyboard on the web moves to a link and presses Enter, and it opens (#3477): the sign-in screens' links to each other and to the licence-key help page, the API key, time zone, Program start and Corpus settings links, a Praxis page's sources, and a highlighted or promoted passage in a Journal entry. A link out of the app is a real <a href> in its own tab, limited to https: and mailto:; a link within it answers Enter and Space. Before this each took focus and ignored the key, because react-native-web leaves a link's Enter to the browser and the browser follows only an anchor. At 390px and 1280px the spec focuses each of these links and presses Enter: the sign-in screens and a password-reset address, the licence-key help, provider key page and run-your-own page (each opening its own tab, with the destination stubbed), the time zone and Program start ways back, and a highlighted passage. A Praxis page's source is followed the same way in vault-dashboard-praxis.browser.e2e.test.ts. Pinned below the seam by AppLinkWeb.test.tsx, which renders through react-native-web itself, and linkPrimitiveGuard.test.ts, which fails on any link drawn another way.",
     "crosses": {
       "screen": "frontend/src/features/Auth/LoginScreen.tsx",
       "client": ["auth", "journal"],
       "routes": ["POST /auth/signup", "GET /journal/{entry_id}"],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4100
+    "status": "covered",
+    "coveredBy": "frontend/e2e/link-keyboard.browser.e2e.test.ts"
   },
   {
     "id": "welcome.first-run-walkthrough-to-journal",
@@ -152,15 +152,15 @@
   },
   {
     "id": "habits.walk-back-from-beyond-stretch",
-    "description": "A user whose additive progress has run far beyond Stretch still sees separately operable tier controls: the visual scale stops compressing before the distinct targets overlap, a long press names the negative walk-back adjustment it will make, releasing that press restores the server-backed fill, and dragging Low or Clear cannot cross the displayed Stretch marker. The current live-wire habit journey proves signed corrections and day-total reconciliation but does not operate the tile or GoalModal marker gestures in a browser, so #3119 tracks this missing seam. Pinned meanwhile by HabitUtils.test.ts for extreme and equal-adjacent marker geometry plus inverse target math, starFill.test.ts and HabitTileStarLongPress.test.tsx for over-Stretch walk-back and fill release, and GoalModal.markerDrag.test.tsx for the displayed drag ceiling and persisted target.",
+    "description": "A user whose additive progress has run far beyond Stretch still sees separately operable tier controls: the visual scale stops compressing before the distinct targets overlap, a long press names the negative walk-back adjustment it will make, releasing that press restores the server-backed fill, and dragging Low or Clear cannot cross the displayed Stretch marker. The browser spec logs a day at 500 minutes against 10/20/45 at 390px: the stars do not overlap and each answers at its own centre, each tile star carries the hold hint through aria-describedby (react-native-web drops accessibilityHint), holding Stretch on the tile and Low in the modal logs the correction the server answers with, and the targets two drags set are still in order after a reload. Pinned below the seam by HabitUtils.test.ts for extreme and equal-adjacent marker geometry plus inverse target math, starFill.test.ts and HabitTileStarLongPress.test.tsx for over-Stretch walk-back and fill release, and GoalModal.markerDrag.test.tsx for the displayed drag ceiling and persisted target.",
     "crosses": {
       "screen": "frontend/src/features/Habits/components/GoalModal.tsx",
       "client": ["goals", "goalCompletions"],
       "routes": ["PUT /goals/{goal_id}", "POST /goal_completions/"],
       "tables": ["goal", "goalcompletion"]
     },
-    "status": "uncovered",
-    "issue": 3119
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-walk-back.browser.e2e.test.ts"
   },
   {
     "id": "habits.log-unit-operation-selector",
@@ -503,15 +503,15 @@
   },
   {
     "id": "journal.inline-marks-and-links",
-    "description": "A writer marks a phrase with ~~strikethrough~~, ==highlight== or `code`, links it with [text](url), drops in a bare https:// address or a #tag, and sees each styled in the live mirror while typing and in read mode after a reload (#3253). Strikethrough (Cmd/Ctrl+Shift+X), highlight (+Shift+H), code (+E), link (+K, which leaves the caret where the address goes, or fills it from a clipboard that holds one) and heading levels 1-3 (+Alt+1/2/3) run the same commands from the keyboard and the toolbar (#3255). Only http, https and mailto addresses become links, so a javascript: address stays prose, and pressing a link opens it outside the entry. Uncovered because the browser specs were drafted in a workspace with no browser to run them; the linked issue carries the drafts. Pinned meanwhile by journalMarkdownInline.test.ts (grammar, scheme allow-list, anchors across hidden addresses), markdownInlineToggle.test.ts, markdownLinkToggle.test.ts and markdownCommands.test.ts (every toggle and chord), LiveMarkdownBody.test.tsx and LiveMarkdownStyles.test.ts (mirror, commands, clipboard, advance-neutral styles), ReadOnlyMarkdownText.test.tsx, HighlightedBody.test.tsx and entryLink.test.ts (read mode and link opening).",
+    "description": "A writer marks a phrase with ~~strikethrough~~, ==highlight== or `code`, links it with [text](url), drops in a bare https:// address or a #tag, and sees each styled in the live mirror while typing and in read mode after a reload (#3253). Strikethrough (Cmd/Ctrl+Shift+X), highlight (+Shift+H), code (+E), link (+K, which leaves the caret where the address goes, or fills it from a clipboard that holds one) and heading levels 1-3 (+Alt+1/2/3) run the same commands from the keyboard and the toolbar (#3255). Only http, https and mailto addresses become links, so a javascript: address stays prose, and pressing a link opens it outside the entry. The spec types one of each mark and reads the elements, their styles and each href back after a reload, follows a link into its own tab, and drives strike, link and heading from both the keyboard and the toolbar; journal-live-markdown.browser.e2e.test.ts clicks glyphs past each mark to hold the mirror to the caret. Pinned below the seam by journalMarkdownInline.test.ts (grammar, scheme allow-list, anchors across hidden addresses), markdownInlineToggle.test.ts, markdownLinkToggle.test.ts and markdownCommands.test.ts (every toggle and chord), LiveMarkdownBody.test.tsx and LiveMarkdownStyles.test.ts (mirror, commands, clipboard, advance-neutral styles), ReadOnlyMarkdownText.test.tsx, HighlightedBody.test.tsx and entryLink.test.ts (read mode and link opening).",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["journal"],
       "routes": ["POST /journal/", "PATCH /journal/{entry_id}", "GET /journal/{entry_id}"],
       "tables": ["journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4080
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-inline-marks.browser.e2e.test.ts"
   },
   {
     "id": "journal.format-toolbar-scroll",
@@ -1039,7 +1039,7 @@
   },
   {
     "id": "journal.vault-letter-care-escalation",
-    "description": "A vault-bound writer opens a margin note the lane vault wrote, sees the priced offer, and asks for its first letter; the lane vault answers that one request with Creek's own published letters care-escalation cell, read verbatim from the vendored bundle (#3380). The essay route answers 200 with essay null and care set to adepthood's own reviewed care surface -- the same domain.care payload a resonance escalation returns -- and the modal renders exactly that through CareSupportNote: the server's heading, message and resources, with no blank-letter error, no retry nudge, and none of Creek's own care prose. The ask costs nothing (GET /user/usage is unchanged). Because the vault stored no letter, the staged Voice Draft intent is released (#3379): after a reload the same note is offered again, and the next ask is written by the vault. Captured at 390px and 1280px, normal and doubled text. Pinned at the route by backend/tests/test_vault_written_letters.py (care surface, refund, released intent, retry to a newly bound vault, an owed earlier offer kept owed) and in Jest by ResonanceEssayModal.test.tsx and resonance.test.ts.",
+    "description": "A vault-bound writer opens a margin note the lane vault wrote, sees the priced offer, and asks for its first letter; the lane vault answers that one request with Creek's own published letters care-escalation cell, read verbatim from the vendored bundle (#3380). The essay route answers 200 with essay null and care set to adepthood's own reviewed care surface -- the same domain.care payload a resonance escalation returns -- and the modal renders exactly that through CareSupportNote: the server's heading, message and resources, with no blank-letter error, no retry nudge, and none of Creek's own care prose. The ask costs nothing (GET /user/usage is unchanged). Because the vault stored no letter, the staged Voice Draft intent is released (#3379): after a reload the same note is offered again, and the next ask is written by the vault. At 390px and 1280px, at normal and doubled text, the crisis line is in view before anything is scrolled and every resource can be scrolled into view (#3480). Pinned at the route by backend/tests/test_vault_written_letters.py (care surface, refund, released intent, retry to a newly bound vault, an owed earlier offer kept owed) and in Jest by ResonanceEssayModal.test.tsx and resonance.test.ts.",
     "crosses": {
       "screen": "frontend/src/features/Journal/ResonanceEssayModal.tsx",
       "client": ["resonance", "botmasonUsage"],
@@ -1057,7 +1057,7 @@
   },
   {
     "id": "journal.care-support-dismiss-reopen",
-    "description": "A writer's page screens as acute distress, and the resonance pass returns the care surface beside the reading (NORTH-STAR §10). The card opens on a short heading -- \"You're not alone in this\" -- with the four resources in server order, the 988 line first and Crisis Text Line second; the 988 row is asserted as a compact row that joins name and contact on one line and still says what the line is. An icon-only X in the card's corner removes the whole card: the journal page rises by at least the card's height less the one \"Support options\" line that stays in its place, and keyboard focus lands on that line instead of dropping to the page. That line restores all four resources in a single tap and puts focus back inside the card. Dismissing again and running a second distress-flagged pass re-shows the full card, because the dismissal is held in memory against that one care payload. Settings -> Support & care still lists all four resources afterwards. The care copy is the server's own reviewed payload crossing the real route on the lane's stub provider -- nothing about it is mocked -- and the page's rise and the focus handoff are measured in the browser because Jest has no layout or DOM focus.",
+    "description": "A writer's page screens as acute distress, and the resonance pass returns the care surface beside the reading (NORTH-STAR §10). The card opens on a short heading -- \"You're not alone in this\" -- with the four resources in server order, the 988 line first and Crisis Text Line second; the 988 row is asserted as a compact row that joins name and contact on one line and still says what the line is. An icon-only X in the card's corner removes the whole card: the journal page rises by at least the card's height less the one \"Support options\" line that stays in its place, and keyboard focus lands on that line instead of dropping to the page. That line restores all four resources in a single tap and puts focus back inside the card. Dismissing again and running a second distress-flagged pass re-shows the full card, because the dismissal is held in memory against that one care payload. Settings -> Support & care still lists all four resources afterwards. At 390px and 1280px, at normal and doubled text, the 988 line is in view before anything is scrolled, the other resources scroll into view within the card's share of the screen, and the page stays in sight (#3480). The care copy is the server's own reviewed payload crossing the real route on the lane's stub provider -- nothing about it is mocked -- and the page's rise and the focus handoff are measured in the browser because Jest has no layout or DOM focus.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["journal", "resonance"],
@@ -1069,7 +1069,7 @@
   },
   {
     "id": "journal.keyless-writer-reaches-the-free-answers",
-    "description": "A writer with no saved key, on the app's own provider, presses Get Resonance at 390px and 1280px (#3427). The browser controls only the usage read's demo capability, so the client sees a production keyless writer. Before any key-required note the client sends one keyless POST ?free_only=true: a page in distress gets the server's reviewed care with the 988 line in view at normal and doubled text, a page made intimate elsewhere after it loaded gets the server's privacy reason, and an ordinary page's refusal (controlled here as 402 llm_key_required, proved against the real route in backend/tests/test_resonance_free_only.py) keeps the key-required note with its way to Settings. GET /user/usage is unchanged throughout, and no other ask is sent. Uncovered because its browser spec has not been run yet; #4082 holds it. Pinned meanwhile by JournalEntryScreenResonanceExplainer.test.tsx.",
+    "description": "A writer with no saved key, on the app's own provider, presses Get Resonance at 390px and 1280px (#3427). The browser controls only the usage read's demo capability, so the client sees a production keyless writer. Before any key-required note the client sends one keyless POST ?free_only=true: a page in distress gets the server's reviewed care with the 988 line in view at normal and doubled text, a page made intimate elsewhere after it loaded gets the server's privacy reason, and an ordinary page's refusal (controlled here as 402 llm_key_required, proved against the real route in backend/tests/test_resonance_free_only.py) keeps the key-required note with its way to Settings. GET /user/usage is unchanged throughout, and no other ask is sent. Pinned in Jest by JournalEntryScreenResonanceExplainer.test.tsx.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["botmasonUsage", "resonance"],
@@ -1081,8 +1081,8 @@
       ],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4082
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-keyless-free-answers.browser.e2e.test.ts"
   },
   {
     "id": "journal.told-what-resonance-costs-before-it-charges",
@@ -1441,6 +1441,18 @@
         "GET /course/content/{content_id}/body"
       ],
       "tables": ["stagecontent", "coursestage"]
+    },
+    "status": "uncovered",
+    "issue": 4083
+  },
+  {
+    "id": "course.chapter-quotes-name-their-source",
+    "description": "A reader opens a chapter that begins with a quote and sees three things apart: the quote in its box, who said it and where (upright and quieter, inside the same box, whether the course wrote the source as the quote's last paragraph or as the paragraph after it), and the author's own words below in body text. On the web the box is a blockquote to a screen reader. Pinned by ChapterReaderQuotes.test.tsx through the real reader and Markdown parser. Uncovered in a browser: the workspace that made the change cannot run Chromium.",
+    "crosses": {
+      "screen": "frontend/src/features/Course/ChapterReader.tsx",
+      "client": ["course"],
+      "routes": ["GET /course/content/{content_id}/body"],
+      "tables": ["stagecontent"]
     },
     "status": "uncovered",
     "issue": 4083
@@ -2931,15 +2943,15 @@
   },
   {
     "id": "map.stage-colour-follows-the-coursestage-row",
-    "description": "A traveller sees each stage's Spiral colour -- the Map tile's fill and the colour named in its spoken label, and the same name on the Journal hero, the Practice stage picker and story, the Course pills, the Habits story and ledger and the Progress ribbon -- and it is the colour the coursestage row holds, not a frontend copy. Since #2666 stageService.toStageData colours a stage from the served spiral_dynamics_color through resolveStageColor (the legacy Turquoise reads as Teal), and every stage-number-to-colour-name reader goes through store/stageColorName.ts: the served row first, the pinned offline STAGE_ORDER only when no served row is in hand. GET /stages/correspondence carries the same field for the visit-free Journal chord. tests.e2e.stage_copy set-field can rewrite spiral_dynamics_color, but the browser spec that rewrites a row's colour out of band, reloads, and requires the magnifier's aria-label and the stage sheet's coloured edge to follow has not been run yet; its draft is in #4083. Pinned meanwhile by stageService.test.ts, store/__tests__/stageColorName.test.ts, the served-first cases in each reader's suite, stageOntologyDrift.test.ts (the fallback equals stage_correspondence.json) and stageCanonDrift.test.ts (no second colour list, no STAGE_ORDER lookup outside its readers).",
+    "description": "A traveller sees each stage's Spiral colour -- the Map tile's fill and the colour named in its spoken label, and the same name on the Journal hero, the Practice stage picker and story, the Course pills, the Habits story and ledger and the Progress ribbon -- and it is the colour the coursestage row holds, not a frontend copy. Since #2666 stageService.toStageData colours a stage from the served spiral_dynamics_color through resolveStageColor (the legacy Turquoise reads as Teal), and every stage-number-to-colour-name reader goes through store/stageColorName.ts: the served row first, the pinned offline STAGE_ORDER only when no served row is in hand. GET /stages/correspondence carries the same field for the visit-free Journal chord. The browser spec reads the colour the magnifier speaks for stage 1, requires it to be the row's own, rewrites the row out of band (tests.e2e.stage_copy set-field), reloads, and requires the magnifier's aria-label and the stage sheet's coloured edge to follow. Pinned below the seam by stageService.test.ts, store/__tests__/stageColorName.test.ts, the served-first cases in each reader's suite, stageOntologyDrift.test.ts (the fallback equals stage_correspondence.json) and stageCanonDrift.test.ts (no second colour list, no STAGE_ORDER lookup outside its readers).",
     "crosses": {
       "screen": "frontend/src/features/Map/MapScreen.tsx",
       "client": ["stages"],
       "routes": ["GET /stages", "GET /stages/correspondence"],
       "tables": ["coursestage"]
     },
-    "status": "uncovered",
-    "issue": 3697
+    "status": "covered",
+    "coveredBy": "frontend/e2e/map-stage-colour.browser.e2e.test.ts"
   },
   {
     "id": "journal.higher-self-does-not-repeat-itself",
@@ -3717,31 +3729,31 @@
   },
   {
     "id": "journal.running-timer-can-be-dragged",
-    "description": "A writer at 1280x720 starts the writing timer and a grip appears on the running pill, which the idle one does not have (#3132). Dragging the grip 300px moves the pill exactly that far without scrolling or selecting the page beneath; the entry body is still typed into and Finish is still hit-testable. A pull past every edge stops the pill at the edges of the screen, below the navigation header; the arrow keys move it too; narrowing the window brings it back into view; and the next session starts on the default rail. Native keeps the fixed rail and draws no grip, which WritingTimerDrag.test.tsx pins with the responder arithmetic. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "description": "A writer at 1280x720 starts the writing timer and a grip appears on the running pill, which the idle one does not have (#3132). Dragging the grip 300px moves the pill exactly that far without scrolling or selecting the page beneath; the entry body is still typed into and Finish is still hit-testable. A pull past every edge stops the pill at the edges of the screen, below the navigation header; the arrow keys move it too; narrowing the window brings it back into view; and the next session starts on the default rail. Native keeps the fixed rail and draws no grip, which WritingTimerDrag.test.tsx pins with the responder arithmetic.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["auth", "journal"],
       "routes": ["POST /auth/signup", "GET /journal/"],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4082
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-timer-drag.browser.e2e.test.ts"
   },
   {
     "id": "journal.header-keeps-the-page-theme-on-a-dark-system",
-    "description": "With the browser reporting prefers-color-scheme: dark, a writer opens a journal entry and then Settings at 390x844 and 1280x720 (#3834). The app ships one light palette, so the navigation header stays on it with the page: the painted title clears WCAG AA against the bar actually behind it, and the bar and the page's own ground are both light. It used to go dark alone, under a title still in dark ink. Uncovered because its browser spec has not been run yet; #4082 holds it. Pinned meanwhile by ThemeContext.test.tsx.",
+    "description": "With the browser reporting prefers-color-scheme: dark, a writer opens a journal entry and then Settings at 390x844 and 1280x720 (#3834). The app ships one light palette, so the navigation header stays on it with the page: the painted title clears WCAG AA against the bar actually behind it, and the bar and the page's own ground are both light. It used to go dark alone, under a title still in dark ink. Pinned in Jest by ThemeContext.test.tsx.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["auth", "journal"],
       "routes": ["POST /auth/signup", "GET /journal/"],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4082
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-dark-system-header.browser.e2e.test.ts"
   },
   {
     "id": "journal.writing-offer-belongs-to-the-signed-in-account",
-    "description": "Account A runs out a timed writing session and declines the offer to keep it (#3319). A's credential is really revoked on the server, A's next autosave is refused, and account B signs in through the re-auth sheet over the still-mounted page. The same standing note then makes B an offer of B's own, with A's stored answer untouched and nothing stored for B until B declines, which adds B's own account-scoped record. Late A callbacks, including across A to B to A, are pinned by WritingSessionOfferOwnership.test.tsx. Uncovered because its browser spec has not been run yet; #4082 holds it.",
+    "description": "Account A runs out a timed writing session and declines the offer to keep it (#3319). A's credential is really revoked on the server, A's next autosave is refused, and account B signs in through the re-auth sheet over the still-mounted page. The same standing note then makes B an offer of B's own, with A's stored answer untouched and nothing stored for B until B declines, which adds B's own account-scoped record. Late A callbacks, including across A to B to A, are pinned by WritingSessionOfferOwnership.test.tsx. B lands on that page rather than the welcome, because the first-run flag is read only once B's token arrives (useWelcomeStore.test.tsx).",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
       "client": ["auth", "journal"],
@@ -3753,8 +3765,8 @@
       ],
       "tables": ["user", "journalentry"]
     },
-    "status": "uncovered",
-    "issue": 4082
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-writing-offer-account-switch.browser.e2e.test.ts"
   },
   {
     "id": "journal.minimized-writing-timer-waits-in-the-header",
@@ -3858,7 +3870,7 @@
   },
   {
     "id": "journal.readings-and-target-tiles",
-    "description": "A writer sees, beside the habits and practices tiles on the Journal home and in Prompts, how many of the current stage's readings they have read ('1/12 read', from GET /stages/program-calendar and GET /course/stages/{stage_number}/progress) and how today's writing compares with the clear tier of the habit linked to the writing timer ('12 of 20 min today'), which stays absent until a habit is linked (#3144). Before a program exists the Readings tile says 'Not started yet' and sends no Course read, because the Course router would start the program. Uncovered by a browser spec, which is drafted in the linked issue. Pinned meanwhile by Jest beside the tiles: both counts, the return refresh, and that a linked habit's row is needed before the target shows. The locked-stage and failed-read variants, weekly goals, the account's own day and the account switch are pinned there too.",
+    "description": "A writer sees, beside the habits and practices tiles on the Journal home and in Prompts, how many of the current stage's readings they have read ('1/12 read', from GET /stages/program-calendar and GET /course/stages/{stage_number}/progress) and how today's writing compares with the clear tier of the habit linked to the writing timer ('12 of 20 min today'), which stays absent until a habit is linked (#3144). Before a program exists the Readings tile says 'Not started yet' and sends no Course read, because the Course router would start the program. Pinned by Jest beside the tiles: both counts, the return refresh, and that a linked habit's row is needed before the target shows. The locked-stage and failed-read variants, weekly goals, the account's own day and the account switch are pinned there too.",
     "crosses": {
       "screen": "frontend/src/features/Journal/StatTileRow.tsx",
       "client": ["stages", "course", "uiFlags", "habits"],
@@ -3877,12 +3889,12 @@
         "goalcompletion"
       ]
     },
-    "status": "uncovered",
-    "issue": 4081
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-readings-and-target-tiles.browser.e2e.test.ts"
   },
   {
     "id": "journal.write-from-a-past-prompt",
-    "description": "A writer scrolls below current Prompts to answered and unanswered past weekly questions. A week-24 account with only one answer sees skipped questions, loads a second page and writes a new plain entry from an unanswered prompt without changing weekly response history. Only weeks that have passed in a recorded calendar supply unanswered cards. After a real API begin-again resets the calendar, a fresh browser read still shows all 36 questions from the recorded prior cycle and its single original answer, across both pages. The early-review explanation remains visible above the history.",
+    "description": "A writer scrolls below current Prompts to answered and unanswered past weekly questions. A week-24 account with only one answer sees skipped questions, loads a second page and writes a new plain entry from an unanswered prompt without changing weekly response history. Only weeks that have passed in a recorded calendar supply unanswered cards. After a real API begin-again resets the calendar, a fresh browser read still shows all 36 questions from the recorded prior cycle and its single original answer, across both pages. The early-review explanation remains visible above the history. Coming back from 'Write about this' on a second-page card keeps both pages loaded and that card in view (#3489).",
     "crosses": {
       "screen": "frontend/src/features/Journal/NotificationCenterScreen.tsx",
       "client": ["prompts", "journal", "stages"],

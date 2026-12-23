@@ -5227,6 +5227,18 @@ function EntryCorpusInvitation({
 }
 
 /**
+ * Nothing is offered beside the crisis-support card. The invitation is also long
+ * enough to push the page off a screen that cannot scroll (#3480). Unmounted
+ * rather than hidden, so an offer that returns asks the server again first.
+ */
+function EntryCorpusOffers(props: {
+  ctl: Controller;
+  navigation: ScreenNavigation;
+}): React.JSX.Element | null {
+  return props.ctl.resonance.care === null ? <EntryCorpusInvitation {...props} /> : null;
+}
+
+/**
  * This page's end of the Promoted quotes hand-off (#2885). A selection folds
  * only into a review (the server marks a quote included nowhere else, #1458),
  * and only while that review is hydrated and editable. Returns the drawer's
@@ -5278,7 +5290,7 @@ function JournalEntryScreen({
     <SafeAreaView style={styles.safeArea} testID="journal-screen">
       <EntryCareSurfaces ctl={ctl} />
       <EntryCreekSurface ctl={ctl} />
-      <EntryCorpusInvitation ctl={ctl} navigation={navigation} />
+      <EntryCorpusOffers ctl={ctl} navigation={navigation} />
       <EntryNotices autosave={ctl.autosave} />
       <EntryExits
         ctl={ctl}

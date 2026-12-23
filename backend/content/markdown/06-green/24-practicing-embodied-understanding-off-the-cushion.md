@@ -2,7 +2,7 @@
 id: green-24
 stage: 6
 chapter: 24
-order: 25
+order: 28
 slug: practicing-embodied-understanding-off-the-cushion
 title: "Practicing Embodied Understanding Off the Cushion"
 content_type: chapter
@@ -58,13 +58,19 @@ And when someone offers *you* feedback, you receive it. You don't defend. You sa
 
 This is collaborative feeling. You're navigating the relational field together, honoring both individual experience and collective impact.
 
-**Recognizing Spiritual Bypassing**
+**When There's No Lesson: Staying With Pain**
 
 You're about to say, "Everything happens for a reason," to someone in crisis. Stop. Ask yourself: Am I saying this to help them, or to avoid feeling uncomfortable with their pain?
 
-The Green practice is to *stay* with discomfort. To not rush to meaning-making. To let the grief, the rage, the confusion be what it is.
+The Green practice is to *stay* with discomfort. To not rush to meaning-making. To let the grief, the rage, the confusion be what it is. (Rushing to the lesson is a form of spiritual bypassing, and Ultraviolet has a chapter on it.)
 
 Sometimes the most spiritual thing you can do is admit, "This sucks. I don't know why. I'm here with you."
+
+**Recognizing Shadow Glorification**
+
+A friend tells you something good. A promotion, a new love, a month of feeling well. You notice an urge to ask what they're avoiding. Stop. Ask yourself: Am I looking after them, or have I started to distrust anything bright?
+
+The same thing can happen in the circle, when the person with the hardest story is the only one anybody listens to. The Green practice is to make room for that story *and* for the person who's doing fine. Everybody at the table gets to be a whole person, including you.
 
 **The Core Principle:**
 

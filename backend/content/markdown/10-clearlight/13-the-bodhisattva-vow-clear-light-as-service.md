@@ -12,6 +12,12 @@ media: []
 
 ## The Bodhisattva Vow: Clear Light as Service
 
+> Nobody cares.
+>
+> ~ Wavy Gravy, campaigning for Nobody for President; quoted in *The Michigan Daily*, February 15, 1984
+
+It's a clown's joke about politicians, and it's also decent dharma. Once there's nobody in there left to protect, that nobody is free to care.
+
 Clear Light is where practice stops being about you and becomes about everyone.
 
 The Bodhisattva Vow, in Mahayana Buddhism, is the commitment to postpone one's own final enlightenment until all beings are liberated. It sounds impossible. Grandiose. How can one person liberate all beings?

@@ -57,21 +57,21 @@ beforeEach(() => {
 describe('useFirstRun', () => {
   it('returns isFirstRun true once the flag hydrates to unset', async () => {
     mockAsyncStorage.getItem.mockResolvedValueOnce(null);
-    const { result } = renderHook(() => useFirstRun());
+    const { result } = renderHook(() => useFirstRun('server-tok'));
     await waitFor(() => expect(result.current.hydrated).toBe(true));
     expect(result.current.isFirstRun).toBe(true);
   });
 
   it('returns isFirstRun false once the flag is set (returning user)', async () => {
     mockAsyncStorage.getItem.mockResolvedValueOnce('true');
-    const { result } = renderHook(() => useFirstRun());
+    const { result } = renderHook(() => useFirstRun('server-tok'));
     await waitFor(() => expect(result.current.hydrated).toBe(true));
     expect(result.current.isFirstRun).toBe(false);
   });
 
   it('markSeen persists the flag and flips isFirstRun to false', async () => {
     mockAsyncStorage.getItem.mockResolvedValueOnce(null);
-    const { result } = renderHook(() => useFirstRun());
+    const { result } = renderHook(() => useFirstRun('server-tok'));
     await waitFor(() => expect(result.current.isFirstRun).toBe(true));
     act(() => result.current.markSeen());
     expect(result.current.isFirstRun).toBe(false);
@@ -135,6 +135,32 @@ describe('useFirstRun — server hydration', () => {
     // Pins that the server path was actually attempted (with the token) before
     // the fallback ran, not that the hook skipped straight to local storage.
     expect(mockUiFlags.get).toHaveBeenCalledWith('server-tok');
+  });
+
+  // An account switch at the re-auth sheet wipes the stores while no token is
+  // held (#3319). Asking then is a 401, and the emptied cache reads "unset".
+  it('asks nothing without a token, then hydrates once one arrives', async () => {
+    mockUiFlags.get.mockResolvedValueOnce({
+      has_seen_welcome: true,
+      energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
+    });
+    const { result, rerender } = renderHook(
+      ({ token }: { token: string | null }) => useFirstRun(token),
+      { initialProps: { token: null as string | null } },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockUiFlags.get).not.toHaveBeenCalled();
+    expect(mockAsyncStorage.getItem).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({ hydrated: false, isFirstRun: false });
+
+    rerender({ token: 'incoming-tok' });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    expect(mockUiFlags.get).toHaveBeenCalledTimes(1);
+    expect(mockUiFlags.get).toHaveBeenCalledWith('incoming-tok');
+    expect(result.current.isFirstRun).toBe(false);
   });
 
   it('markSeen flips state synchronously and fires uiFlags.update with the token, best-effort', async () => {
