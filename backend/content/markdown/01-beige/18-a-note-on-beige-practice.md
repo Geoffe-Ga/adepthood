@@ -28,10 +28,9 @@ For now, start small. 1-3 minutes. But do it as often as necessary.
 
 
 
-Imagine splitting your mind into two parts: the general and the foot soldier. Once the general gives an order, the foot soldier doesn’t need to think for himself. He just has to do what he’s told.”
-
-
-~ Holly Black, The Prisoner's Throne
+> Imagine splitting your mind into two parts: the general and the foot soldier. Once the general gives an order, the foot soldier doesn’t need to think for himself. He just has to do what he’s told.
+>
+> ~ Holly Black, *The Prisoner’s Throne* (2024)
 
 Beige is the foot soldier. We will develop the general over the course of this work, I promise. But until we do, with an underdeveloped Root, the default is that our biology calls the shots and our meat unthinkingly follows its reactionary, instinctual orders.
 

@@ -11,7 +11,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import Markdown from 'react-native-markdown-display';
+import Markdown, { type RenderRules } from 'react-native-markdown-display';
 
 import { course as courseApi, type ContentBody } from '../../api';
 import { BottomFade } from '../../components/layout/BottomFade';
@@ -19,9 +19,11 @@ import { ContentContainer } from '../../components/layout/ContentContainer';
 import { colors, rhythm, surface } from '../../design/tokens';
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 import QuoteSelectionSurface, { type CodePointSpan } from '../Journal/QuoteSelectionSurface';
+import { webRole } from '../Journal/ReadOnlyMarkdownText';
 
 import { resolveChapterHighlight, type ChapterHighlightSpan } from './chapterHighlight';
 import styles, { markdownStyles } from './Course.styles';
+import { chapterMarkdown, QUOTE_SOURCE_NODE } from './quoteSource';
 import RetryButton from './RetryButton';
 import { stripLeadingTitleHeading } from './stripLeadingTitleHeading';
 
@@ -114,7 +116,7 @@ function isExternalWebUrl(url: string): boolean {
  * doubles as the defensive rendering limit the issue asks for — no
  * arbitrary URI schemes reach the native image loader.
  */
-const markdownRules = {
+const markdownRules: RenderRules = {
   image: (node: { key?: string; attributes?: { src?: string; alt?: string } }): React.ReactNode => {
     const src = node.attributes?.src ?? '';
     if (!isExternalWebUrl(src)) {
@@ -134,6 +136,26 @@ const markdownRules = {
   },
   // Render a CommonMark soft break as a space (the library default emits '\n'), so hard-wrapped prose reflows.
   softbreak: (node: { key?: string }): React.ReactNode => <Text key={node.key}> </Text>,
+  // A quotation to a screen reader as well as to the eye.
+  blockquote: (node, children, _parents, sheet) => (
+    <View
+      key={node.key}
+      testID="chapter-quote"
+      role={webRole('blockquote')}
+      style={sheet._VIEW_SAFE_blockquote}
+    >
+      {children}
+    </View>
+  ),
+  [QUOTE_SOURCE_NODE]: (node, children, _parents, sheet) => (
+    <View
+      key={node.key}
+      testID="chapter-quote-source"
+      style={sheet[`_VIEW_SAFE_${QUOTE_SOURCE_NODE}`]}
+    >
+      {children}
+    </View>
+  ),
 };
 
 interface HeaderProps {
@@ -490,7 +512,12 @@ const ReadingSheet = ({
             <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
           </TouchableOpacity>
         )}
-        <Markdown style={markdownStyles} rules={markdownRules} onLinkPress={isExternalWebUrl}>
+        <Markdown
+          style={markdownStyles}
+          rules={markdownRules}
+          markdownit={chapterMarkdown}
+          onLinkPress={isExternalWebUrl}
+        >
           {markdown}
         </Markdown>
       </View>

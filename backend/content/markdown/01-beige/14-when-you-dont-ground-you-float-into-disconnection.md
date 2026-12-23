@@ -12,6 +12,12 @@ media: []
 
 ## When You Don't Ground, You Float Into Disconnection
 
+> As far as we ascend, so far can we fall.
+>
+> ~ Jack Kornfield, *After the Ecstasy, the Laundry* (2000)
+
+Kornfield is writing about people who crash after their most powerful experiences. The drop isn’t a punishment. It’s the same distance, traveled the other way.
+
 The Overconsumption Offramp leads to a high-frequency feedback loop. I have learned to recognize the feeling of being lifted too far from my body. Synchronicities abound at first, but then I get to looking for them too intensely. I end up with the psychotic obsessions with coincidence that the psychiatrists call delusions of reference.
 
 

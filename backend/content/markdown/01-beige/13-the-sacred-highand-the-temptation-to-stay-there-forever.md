@@ -12,6 +12,12 @@ media: []
 
 ## The Sacred High—and the Temptation to Stay There Forever
 
+> One student asked, “What is life like in the realm of the hungry ghosts?” Thich Nhat Hanh replied, “America.”
+>
+> ~ A story told by Lama Surya Das in *Buddha Is as Buddha Does* (2007), chapter 1
+
+In Buddhist teaching, hungry ghosts have enormous bellies and throats too thin to ever fill them. If you’ve reached for one more of anything at the top of a good day, you’ve visited.
+
 ![](../images/images/image1.png)
 
 The temptation to not embrace the cycle is less of a slippery slope, and more of a slippery loop.
