@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { backendUrl, frontendUrl } from './journalHabitsBrowserSupport';
 import { readLaneState } from './laneState';
@@ -32,9 +32,15 @@ interface CareResource {
   what_it_is: string;
 }
 
+interface CareSurface {
+  title: string;
+  message: string;
+  resources: CareResource[];
+}
+
 interface EssayAnswer {
   essay: string | null;
-  care: { title: string; message: string; resources: CareResource[] } | null;
+  care: CareSurface | null;
 }
 
 function lane() {
@@ -146,6 +152,28 @@ async function doubleText(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The crisis line stands in view before anything is scrolled, and every other
+ * resource can be brought into view (#3480). At 390px with doubled text it used
+ * to sit below the fold with nothing on screen to say there was more.
+ */
+async function expectCareInReach(card: Locator, care: CareSurface): Promise<void> {
+  const [crisisLine] = care.resources;
+  const lead = card
+    .getByTestId(`care-resource-${crisisLine!.kind}`)
+    .getByText(crisisLine!.name, { exact: false })
+    .first();
+  await expect(lead).toBeInViewport({ ratio: 1 });
+  for (const resource of care.resources) {
+    const row = card.getByTestId(`care-resource-${resource.kind}`);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport();
+  }
+  await card.evaluate((node) => {
+    node.scrollIntoView({ block: 'start' });
+  });
+}
+
 async function capture(page: Page, name: string): Promise<void> {
   await mkdir(ARTIFACTS, { recursive: true });
   await page.screenshot({ path: join(ARTIFACTS, `${name}.png`), fullPage: false });
@@ -172,15 +200,14 @@ for (const viewport of VIEWPORTS) {
     await expect(card).toBeVisible();
     await expect(card.getByRole('heading', { name: care.title })).toBeVisible();
     await expect(card.getByText(care.message, { exact: true })).toBeVisible();
-    for (const resource of care.resources) {
-      await expect(card.getByText(resource.name, { exact: false }).first()).toBeAttached();
-    }
+    await expectCareInReach(card, care);
     await expect(dialog.getByText(await creekCareMessage(page))).toHaveCount(0);
     await expect(dialog.getByTestId('essay-error')).toHaveCount(0);
     await expect(dialog.getByTestId('essay-retry')).toHaveCount(0);
     expect(await monthlyUsed(page, token)).toBe(usedBefore);
     await capture(page, `after-${viewport.width}-care`);
     await doubleText(page);
+    await expectCareInReach(card, care);
     await capture(page, `after-${viewport.width}-care-200-percent`);
 
     // Nothing was stored, so nothing is owed: after a reload the same note is

@@ -133,8 +133,10 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   test.setTimeout(180_000);
   await page.setViewportSize(PHONE);
   await loginVaultOwner(page);
-  await vaultControl(page, 'enable-pipeline');
+  // Arranged first: it closes earlier journeys' upload runs, whose passes the
+  // server could otherwise start here the moment the pipeline is on (#3810).
   arrangedFrom = (stageRows('arrange') as { from_id: number }).from_id;
+  await vaultControl(page, 'enable-pipeline');
   await page.goto(`${frontendUrl()}/settings`);
   await page.getByTestId('settings-row-vault').click();
   await page.getByTestId('vault-open-dashboard').click();

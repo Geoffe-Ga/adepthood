@@ -1,7 +1,16 @@
 import React from 'react';
-import { View, type DimensionValue, type ViewStyle } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type DimensionValue,
+  type ViewProps,
+  type ViewStyle,
+} from 'react-native';
 
 import { TierStar } from '../../components/TierStar';
+import { webDescribedBy } from '../../components/webAria';
 
 import { centeredTranslateX, tooltipBoxStyle, type TierType } from './goalMarker';
 import { clampPercentage, getTierColor } from './HabitUtils';
@@ -24,12 +33,34 @@ export interface TierMarkerSpec {
  * How a marker wraps and wires its press/pan interaction. `Wrapper` is the
  * element type (e.g. `TouchableOpacity` for tap tooltips, `View` for pan
  * drag), and `interactionProps` are spread onto it. The overlay layers its
- * own hover handlers on top, so mouse enter/leave always win.
+ * own hover handlers on top, so mouse enter/leave always win. ``webHint`` is
+ * what the gesture will do, for the web only: native reads the same words from
+ * ``accessibilityHint``, which react-native-web drops.
  */
 export interface MarkerInteraction {
   Wrapper: React.ComponentType<Record<string, unknown>>;
   interactionProps: Record<string, unknown>;
+  webHint?: MarkerHint;
 }
+
+/** A marker's description, and the page-unique id its star points at. */
+export interface MarkerHint {
+  id: string;
+  text: string;
+}
+
+const hintStyles = StyleSheet.create({ hidden: { display: 'none' } });
+
+/**
+ * The description's own node. Hidden from sight and from the reading order;
+ * ``aria-describedby`` reads a hidden target all the same.
+ */
+const WebHintText = ({ hint }: { hint: MarkerHint | undefined }) =>
+  Platform.OS === 'web' && hint !== undefined ? (
+    <Text nativeID={hint.id} style={hintStyles.hidden}>
+      {hint.text}
+    </Text>
+  ) : null;
 
 /** Center a tier star on its bar position and vertically on the bar height. */
 const markerContainerStyle = (
@@ -85,12 +116,13 @@ export function TierMarkerOverlay<T extends TierMarkerSpec>({
       {markers
         .filter((m) => m.visible)
         .map((m) => {
-          const { Wrapper, interactionProps } = resolveInteraction(m);
+          const { Wrapper, interactionProps, webHint } = resolveInteraction(m);
           return (
             <Wrapper
               key={m.tier}
               testID={`${markerTestIDPrefix}-${m.tier}`}
               {...interactionProps}
+              {...webDescribedBy<ViewProps>(webHint?.id)}
               onMouseEnter={() => setTooltip(m.tier)}
               onMouseLeave={() => setTooltip(null)}
               style={markerContainerStyle(m.position, m.zIndex, starSize, barHeight)}
@@ -104,6 +136,7 @@ export function TierMarkerOverlay<T extends TierMarkerSpec>({
                 </View>
               )}
               <TierStar tier={m.tier} met={m.met} size={starSize} />
+              <WebHintText hint={webHint} />
             </Wrapper>
           );
         })}

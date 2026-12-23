@@ -78,6 +78,15 @@ FINISH_CLASSIFY_SECONDS: Final = 15.0
 #: it the pass is abandoned, logged, and the entry stays finished unclassified.
 FINISH_PASS_DEADLINE_SECONDS: Final = 30.0
 
+#: The longest the pass holds the account barrier while its submit is out
+#: (2026-12-22). Every save on the account waits on that barrier, so a submit
+#: Creek holds for its own job (up to ten seconds) held the writer's next save
+#: or Finish for as long. Past this the dial, already started under the
+#: barrier, finishes outside it, as a save's cut-short ingest does (#3905):
+#: the barrier ordered its start against an erasure, and a scoped pass sends
+#: no text that a later write could need ordering against.
+FINISH_PASS_BARRIER_SECONDS: Final = 5.0
+
 _SUBMITTED_EVENT: Final = "journal_finish_classify_submitted"
 _UNSCOPED_VAULT_EVENT: Final = "journal_finish_classify_unsupported"
 _FAILED_EVENT: Final = "journal_finish_classify_failed"
@@ -141,25 +150,55 @@ async def _classify_off_request(
 ) -> None:
     """Submit one Finished entry's scoped pass under the account barrier.
 
-    The barrier orders the submit against the account's erasure, as it did
-    when the Finish request held it. :data:`FINISH_PASS_DEADLINE_SECONDS`
-    bounds the whole task, the barrier wait included, so a relayed key never
-    outlives the response by more than that. The entry is re-read inside it: one that
-    was deleted, or moved to Intimate, after the Finish answered is not
-    classified. A refused barrier or a database fault is logged by entry id;
-    the entry stays saved and finished either way.
+    The barrier orders the submit's start against the account's erasure, as it
+    did when the Finish request held it, and is held at most
+    :data:`FINISH_PASS_BARRIER_SECONDS` while the submit is out.
+    :data:`FINISH_PASS_DEADLINE_SECONDS` bounds the whole task, the barrier
+    wait included, so a relayed key never outlives the response by more than
+    that. The entry is re-read inside it: one that was deleted, or moved to
+    Intimate, after the Finish answered is not classified. A refused barrier
+    or a database fault is logged by entry id; the entry stays saved and
+    finished either way.
     """
+    started: list[asyncio.Task[None]] = []
     try:
-        async with (
-            asyncio.timeout(FINISH_PASS_DEADLINE_SECONDS),
-            factory() as session,
-            hold_account(session, user_id),
-        ):
-            await _classify_if_still_due(session, vault_client, user_id=user_id, entry_id=entry_id)
+        async with asyncio.timeout(FINISH_PASS_DEADLINE_SECONDS):
+            await _start_under_barrier(
+                factory, vault_client, user_id=user_id, entry_id=entry_id, started=started
+            )
+            # The barrier is free here: a submit still out finishes on its own bound.
+            await asyncio.gather(*started)
     except TimeoutError:
         logger.warning(_FAILED_EVENT, extra={"entry_id": entry_id, "error": "TimeoutError"})
     except (SQLAlchemyError, HTTPException, OSError):
         logger.warning(_FAULT_EVENT, extra={"entry_id": entry_id})
+    finally:
+        # The deadline or a shutdown ends the submit with the pass, so the key
+        # it relays never outlives FINISH_PASS_DEADLINE_SECONDS.
+        for submit in started:
+            submit.cancel()
+
+
+async def _start_under_barrier(
+    factory: async_sessionmaker[AsyncSession],
+    vault_client: _ScopingVaultClient,
+    *,
+    user_id: int,
+    entry_id: int,
+    started: list[asyncio.Task[None]],
+) -> None:
+    """Take the barrier, start the submit if due, and hold the barrier a bounded while.
+
+    The started submit is appended to ``started`` before any wait, so the
+    caller can cancel it whatever ends the pass.
+    """
+    async with factory() as session, hold_account(session, user_id):
+        submit = await _classify_if_still_due(
+            session, vault_client, user_id=user_id, entry_id=entry_id
+        )
+        if submit is not None:
+            started.append(submit)
+            await asyncio.wait({submit}, timeout=FINISH_PASS_BARRIER_SECONDS)
 
 
 async def _classify_if_still_due(
@@ -168,20 +207,23 @@ async def _classify_if_still_due(
     *,
     user_id: int,
     entry_id: int,
-) -> None:
-    """Under the caller's barrier: re-check the account and the entry, then submit.
+) -> asyncio.Task[None] | None:
+    """Under the caller's barrier: re-check the account and the entry, then start the submit.
 
     Commits after the reads, so no pooled connection is held while the key's
-    handshake and the submit dial.
+    handshake and the submit dial. Returns the started submit, or ``None`` when
+    nothing is due; the caller decides how long the barrier waits on it. The
+    task is created inside :func:`relaying`, so it carries exactly the key that
+    block relays.
     """
     if not await account_is_live(session, user_id):
-        return
+        return None
     if not await _still_classifiable(session, user_id=user_id, entry_id=entry_id):
-        return
+        return None
     await session.commit()
     stored = await _submit_key(session, vault_client, user_id)
     with relaying(stored):
-        await _submit(vault_client, entry_id)
+        return asyncio.create_task(_submit(vault_client, entry_id))
 
 
 async def _still_classifiable(session: AsyncSession, *, user_id: int, entry_id: int) -> bool:

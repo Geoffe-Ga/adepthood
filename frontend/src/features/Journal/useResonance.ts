@@ -181,7 +181,8 @@ export interface UseResonanceResult {
   relatedThreads: RelatedThread[];
   /**
    * How many generate passes have resolved on this screen, excluding any the
-   * privacy floor withheld (``private: true``). A signal, not a thing to show:
+   * privacy floor withheld (``private: true``) and any that came back with the
+   * crisis-support card (``care``). A signal, not a thing to show:
    * ``CorpusInvitationNote`` asks the server whether a moment has arrived when
    * it moves (#2407). It starts at zero on every mount and never counts the
    * load-on-open read or a rejected pass.
@@ -433,7 +434,7 @@ interface LatestPassState {
   relatedPraxis: RelatedPraxis[];
   relatedEddies: RelatedEddy[];
   relatedThreads: RelatedThread[];
-  /** Resolved, non-intimate passes so far; survives ``clear`` because it counts history. */
+  /** Resolved passes that may prompt an offer; survives ``clear`` because it counts history. */
   completedPasses: number;
   clear: () => void;
   receive: (_result: ResonanceResponse) => void;
@@ -446,6 +447,10 @@ function receivedPassProvenance(result: ResonanceResponse): ResonanceResponse['p
   const parsed = readPassProvenance(result.provenance);
   return parsed.success ? parsed.data : null;
 }
+
+/** Whether a resolved pass is a moment for a corpus offer: neither private nor in distress. */
+const mayPromptOffer = (result: ResonanceResponse): boolean =>
+  result.private !== true && !result.care;
 
 /** Own every surface that describes only the latest completed resonance pass. */
 function useLatestPassState(): LatestPassState {
@@ -483,7 +488,9 @@ function useLatestPassState(): LatestPassState {
     // The server never counts an intimate pass, and neither does this: a
     // client that did would ask for an offer and render "sent once to the
     // language-model provider" beneath the line saying this entry stays put.
-    if (result.private !== true) setCompletedPasses((n) => n + 1);
+    // A pass that raised the crisis-support card is no moment for an offer
+    // either: the server still holds it for a later one.
+    if (mayPromptOffer(result)) setCompletedPasses((n) => n + 1);
   }, []);
 
   return {

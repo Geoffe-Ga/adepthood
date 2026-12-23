@@ -35,6 +35,10 @@ module.exports = tseslint.config(
         project: path.join(process.cwd(), 'tsconfig.eslint.json'),
         tsconfigRootDir: process.cwd(),
         ecmaFeatures: { jsx: true },
+        // Our files import React beside JSX. Newer typescript-eslint parsers
+        // read tsconfig's "react-jsx" as "JSX uses no variable" and report
+        // each of those imports as unused; naming the pragma counts them.
+        jsxPragma: 'React',
       },
       globals: { ...globals.browser, ...globals.node, __DEV__: true },
     },
