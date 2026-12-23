@@ -742,11 +742,12 @@ describe('SettingsHubScreen — the sorting switches under Your writing', () => 
     expect(queryByTestId('corpus-consent-note-import')).toBeNull();
   });
 
-  test('the sorting lead states the send, the Intimate guarantee, and the default', () => {
+  test('the sorting lead states where sorting happens, the Intimate guarantee, and the default', () => {
     const { getByTestId } = render(<SettingsHubScreen />);
     const lead = getByTestId('settings-corpus-sorting-lead').props.children as string;
 
-    expect(lead).toMatch(/sent once/);
+    expect(lead).toMatch(/only where your Corpus is kept/);
+    expect(lead).not.toMatch(/language-model provider/);
     expect(lead).toMatch(/Intimate never/);
     expect(lead).toMatch(/Off unless you turn it on/);
   });

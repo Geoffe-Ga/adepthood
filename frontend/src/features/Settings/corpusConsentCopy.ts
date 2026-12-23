@@ -37,8 +37,8 @@ export const CORPUS_CONSENT_TITLE = 'Writing reflections can draw on';
 /** The offer, with declining stated as a whole answer rather than a deferral. */
 export const CORPUS_CONSENT_LEAD =
   'A reflection can quote a few passages of your own earlier writing back to you. For that, ' +
-  'your writing has to be sorted first — and nothing is sorted unless you turn it on here. ' +
-  'Leaving it off is a complete answer: reflections read your recent entries instead, and the ' +
+  'your writing has to be sorted first, and it is sorted only where your Corpus is kept. ' +
+  'Leaving this off is a complete answer: reflections read your recent entries instead, and the ' +
   'rest of the app is unchanged.';
 
 /**
@@ -50,10 +50,17 @@ export const CORPUS_CONSENT_GAIN = HIGHER_SELF_GAIN;
 /** Heading over the two consequences, so neither is discovered afterwards. */
 export const CORPUS_CONSENT_CONSEQUENCE_HEADING = 'What turning one on does';
 
-/** The first consequence: sorting is a model call, once per save. */
+/**
+ * The first consequence: what turning it on sends, for a writer without a
+ * Corpus and with one (#4002). Since ADR 0009 phase (a) the app's own
+ * classifier is never given a key, so without a Corpus nothing is sent to be
+ * sorted; with one, a grant lets the sort run (services/corpus_sort_run.py)
+ * send the Corpus the entries it does not have yet.
+ */
 export const CORPUS_CONSENT_CONSEQUENCE_SENDING =
-  'Each entry you save is sent once to the AI service that sorts it, as it is saved — and once ' +
-  'more if you go back and change its wording or its privacy setting.';
+  'Without storage for your Corpus, turning it on sends nothing anywhere and sorts nothing; ' +
+  'your choice is kept for when you set it up. With storage, it lets “Sort the rest of your ' +
+  'writing” send your Corpus the entries it does not have yet, so they can be sorted there.';
 
 /** The second: withdrawing is a deletion, not a preference. */
 export const CORPUS_CONSENT_CONSEQUENCE_REMOVAL =
@@ -91,11 +98,11 @@ export const CORPUS_CONSENT_FAILURE =
 
 /**
  * Over the switches on the Settings hub: the three facts somebody needs
- * before moving one, in one breath — what sorting is for, what it sends, and
- * that Intimate is never sent — with the full account one row below.
+ * before moving one, in one breath — what sorting is for, where it happens,
+ * and that Intimate is never sent — with the full account one row below.
  */
 export const CORPUS_SORTING_HUB_LEAD =
-  'Sorted for reflections to quote. Each entry is sent once to the language-model provider; an entry marked Intimate never is. Off unless you turn it on.';
+  'Sorted for reflections to quote, only where your Corpus is kept; an entry marked Intimate never is. Off unless you turn it on.';
 
 /** The Settings row that leads here, under the switches, for the full account. */
 export const CORPUS_CONSENT_ROW_LABEL = 'What reflections draw on';
@@ -108,13 +115,15 @@ export const CORPUS_CONSENT_ROW_DESCRIPTION =
  * It reuses ``CORPUS_CONSENT_LEAD`` and ``CORPUS_CONSENT_CONSEQUENCE_SENDING``
  * verbatim, so the journal and Settings cannot drift apart on what agreeing
  * does, and adds one sentence Settings does not need: that a yes reaches back
- * over what is already written, because ``backfill_after_consent`` runs on a
- * grant and an invitation vague about that would be vague about egress.
+ * over what is already written, because a grant lets the sort run send a Corpus
+ * the entries it does not have yet (``services/corpus_sort_run.py``), and an invitation vague
+ * about that would be vague about egress. Without a Corpus a grant sends
+ * nothing (#4002), and the sentence says that too.
  */
 export const CORPUS_INVITATION_REACH =
-  'Saying yes also sorts the entries you have already written, apart from any you marked ' +
-  'Intimate — each one sent once, the same as a new entry — so a reflection can draw on all of ' +
-  'it and not only on what comes after.';
+  'With storage for your Corpus, saying yes also lets you send it the entries you have already ' +
+  'written that it does not have, apart from any you marked Intimate, so a reflection can draw ' +
+  'on all of it and not only on what comes after. Without storage, nothing is sent.';
 
 /** Leads to the decision itself; matches the shelf band's wording. */
 export const CORPUS_INVITATION_OPEN_LABEL = 'Look at the decision';
