@@ -76,15 +76,15 @@ jobs:
       contents: read
     uses: ./.github/workflows/_affected.yml
 
-  # Repository guards read docs, tooling and frontend configuration too. Keep
-  # this gate on every existing trigger; the runtime lanes below are narrower.
-  backend-quality:
+  # Static checks: lint, types, security, complexity, docstrings. Apart from the
+  # suite so neither waits for the other.
+  #
+  # Repository guards read docs, tooling and frontend configuration too, so this
+  # job and the suite run on every trigger above; the runtime lanes below are
+  # narrower.
+  backend-static:
     runs-on: ubuntu-latest
-    # A whole green run takes 30-53 min. A stalled test now ends itself after
-    # 5 min (faulthandler_timeout in backend/pyproject.toml); this ceiling is
-    # the backstop for a stall outside any test, which would otherwise hold
-    # the runner for GitHub's 6-hour default.
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -115,43 +115,144 @@ jobs:
         run: |
           pre-commit run --hook-stage pre-commit --files $(git ls-files 'backend')
 
-      - name: Run pre-push hooks (complexity + maintainability + tests)
-        # backend-complexity/backend-tests-coverage moved to pre-push locally
-        # to keep `git commit` fast. CI still runs them so nothing escapes
-        # review.
-        env:
-          SKIP: no-commit-to-branch
+      - name: Run the complexity gate (pre-push stage)
+        # By id: the whole pre-push stage would run every hook above a second
+        # time. The stage's other backend hook is the suite, in backend-tests.
         run: |
-          pre-commit run --hook-stage pre-push --files $(git ls-files 'backend')
+          pre-commit run backend-complexity --hook-stage pre-push --files $(git ls-files 'backend')
 
       - name: Docstring coverage (interrogate)
         working-directory: backend
         run: |
           interrogate -c pyproject.toml src/
 
+      - name: Security (pip-audit)
+        run: |
+          uv pip install --system pip-audit
+          pip-audit -r backend/requirements.txt
+
+  # The whole suite under coverage, one slice of its test files per machine: on
+  # one machine it takes 20 minutes. Every slice only collects data; the 90% and
+  # 80% thresholds are applied to all of it together in backend-quality.
+  backend-tests:
+    runs-on: ubuntu-latest
+    # A slice takes under 12 min. A stalled test ends itself after 5 min
+    # (faulthandler_timeout in backend/pyproject.toml); this ceiling is the
+    # backstop for a stall outside any test, which would otherwise hold the
+    # runner for GitHub's 6-hour default.
+    timeout-minutes: 25
+    strategy:
+      # Every slice reports, so one push shows every failure.
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1
+        with:
+          # Cache uv's download/build cache, keyed on the requirements files so
+          # a dependency change busts it (audit-ci-05).
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
+
+      - name: Install backend deps
+        run: |
+          uv pip install --system -r backend/requirements-lock.txt
+          uv pip install --system -r backend/requirements-dev.txt
+
+      - name: Run this slice of the suite, collecting coverage
+        env:
+          SLICE: ${{ matrix.slice }}/${{ strategy.job-total }}
+        run: |
+          scripts/backend/with-venv.sh ./scripts/backend/test.sh --all --coverage-data --shard "$SLICE"
+
+      - name: Name this slice's coverage data
+        working-directory: backend
+        env:
+          SLICE: ${{ matrix.slice }}
+        run: mv .coverage ".coverage.slice-$SLICE"
+
+      - name: Upload the coverage data
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backend-coverage-${{ matrix.slice }}
+          path: backend/.coverage.slice-*
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # The required check. It fails unless the static checks and every slice passed,
+  # then applies both coverage thresholds to the slices' combined data.
+  backend-quality:
+    needs: [backend-static, backend-tests]
+    # A skipped required job is green, so run whatever became of the others and
+    # let the first step turn anything but success red.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the static checks and every slice to pass
+        env:
+          STATIC_RESULT: ${{ needs.backend-static.result }}
+          TESTS_RESULT: ${{ needs.backend-tests.result }}
+        run: |
+          echo "backend-static: $STATIC_RESULT, backend-tests: $TESTS_RESULT"
+          test "$STATIC_RESULT" = success
+          test "$TESTS_RESULT" = success
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1
+        with:
+          # Cache uv's download/build cache, keyed on the requirements files so
+          # a dependency change busts it (audit-ci-05).
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
+
+      - name: Install backend deps
+        run: |
+          uv pip install --system -r backend/requirements-lock.txt
+          uv pip install --system -r backend/requirements-dev.txt
+
+      - name: Download every slice's coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-coverage-*
+          path: backend
+          merge-multiple: true
+
+      - name: Line coverage ≥90% of all slices together
+        working-directory: backend
+        env:
+          SLICES: "4"
+        run: |
+          # A missing slice would read as uncovered code, or pass unnoticed.
+          found="$(find . -maxdepth 1 -name '.coverage.slice-*' | wc -l)"
+          if [ "$found" -ne "$SLICES" ]; then
+            echo "::error::expected coverage data from $SLICES slices, found $found"
+            exit 1
+          fi
+          coverage combine
+          ../scripts/backend/coverage.sh --report-only
+
       - name: Branch coverage ≥80%
         working-directory: backend
         run: |
-          # Verify branch coverage meets the threshold by parsing coverage.xml.
           # Threshold starts at 80% (current baseline ~82%); tighten as test
           # coverage improves, especially in services/botmason.py (70%).
-          #
-          # The report is regenerated from the coverage data the pre-push-hook
-          # step above already collected (backend-tests-coverage runs the whole
-          # suite under --cov), rather than by running the suite a second time
-          # in the same job. Staleness is not reachable here: the checkout is
-          # fresh and both .coverage and coverage.xml are gitignored, so no
-          # artifact can predate this job. A pytest crash (collection/import/
-          # plugin error) fails the step that ran it, and coverage data that
-          # never arrived fails the guard below - never a silent skip.
-          # The --include filter reproduces the {src, scripts} file set that
-          # step measured (verified identical: 190 files either way, and a
-          # branch rate of 92.33% vs 92.44% - run-to-run jitter, against an
-          # 80% gate).
-          if [ ! -f .coverage ]; then
-            echo "::error::.coverage not found - the test step collected no coverage data"
-            exit 1
-          fi
           coverage xml -o coverage.xml --include="src/*,scripts/*"
           python3 -c "
           import os, sys, xml.etree.ElementTree as ET
@@ -167,19 +268,14 @@ jobs:
               sys.exit(1)
           "
 
-      - name: Security (pip-audit)
-        run: |
-          uv pip install --system pip-audit
-          pip-audit -r backend/requirements.txt
-
   # Cross-version compatibility: verify tests pass on 3.11 and 3.13
-  # (3.12 is already covered by the backend-quality job).
+  # (3.12 is already covered by the backend-tests job).
   backend-compat:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.compat != 'false') }}
     runs-on: ubuntu-latest
-    # A green leg takes 14-22 min; see backend-quality's ceiling for why.
-    timeout-minutes: 45
+    # A green leg takes 8-10 min; see backend-tests' ceiling for why.
+    timeout-minutes: 25
     strategy:
       # This job is the transitive-dependency canary: a red leg must not cancel
       # the other before it reports (#2923). Guarded by test_backend_compat_matrix.py.

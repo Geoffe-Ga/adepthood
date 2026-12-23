@@ -2,6 +2,7 @@
 # scripts/test.sh - Run tests with Pytest
 # Usage: ./scripts/test.sh [--unit|--integration|--e2e|--all] [--coverage]
 #                          [--reuse-verified-unit] [--skip-unaffected-push]
+#                          [--shard K/N]
 #                          [--verbose] [--help] [PATH...]
 
 set -euo pipefail
@@ -65,6 +66,7 @@ COVERAGE_DATA=false
 REUSE_VERIFIED_UNIT=false
 REUSING_UNIT_VERDICT=false
 SKIP_UNAFFECTED_PUSH=false
+SHARD=""
 VERBOSE=false
 TARGETS=()
 LOCK_HELD=false
@@ -111,6 +113,15 @@ while [[ $# -gt 0 ]]; do
         --skip-unaffected-push)
             SKIP_UNAFFECTED_PUSH=true
             shift
+            ;;
+        --shard)
+            SHARD="${2:-}"
+            if ! [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
+                || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+                echo "Error: --shard needs K/N with 1 <= K <= N, got: '$SHARD'" >&2
+                exit "$USAGE_EXIT_CODE"
+            fi
+            shift 2
             ;;
         --verbose)
             VERBOSE=true
@@ -159,6 +170,10 @@ OPTIONS:
                     with where it left the remote's main, is under
                     frontend/src/ or frontend/e2e/. Anything else, including
                     not being able to tell, runs the suite.
+    --shard K/N     Only with --all --coverage-data (Backend CI). Run the Kth of
+                    N slices of the test files, so N machines run the whole
+                    suite between them. The caller combines their coverage data
+                    and applies the threshold (coverage.sh --report-only).
     --verbose       Show detailed output
     --help          Display this help message
 
@@ -441,6 +456,13 @@ if [ ${#TARGETS[@]} -gt 0 ] && { $COVERAGE || $COVERAGE_DATA; }; then
     exit "$USAGE_EXIT_CODE"
 fi
 
+if [ -n "$SHARD" ] \
+    && { [ "$TEST_TYPE" != "all" ] || ! $COVERAGE_DATA || $COVERAGE || [ ${#TARGETS[@]} -gt 0 ]; }; then
+    echo "Error: --shard applies only to the whole-suite --all --coverage-data run." >&2
+    echo "A slice measures a slice of the coverage, so no threshold can apply to it." >&2
+    exit "$USAGE_EXIT_CODE"
+fi
+
 if $SKIP_UNAFFECTED_PUSH && push_cannot_affect_suite; then
     exit 0
 fi
@@ -451,6 +473,26 @@ cd "$PROJECT_ROOT"
 if $VERBOSE; then
     set -x
 fi
+
+select_shard_files() {
+    # Every Nth file of the sorted list, so each file is in exactly one slice and
+    # a new one lands in a slice without anybody assigning it. Whole files, never
+    # tests: --dist loadfile keeps a file's module-scoped fixtures together.
+    local index=${SHARD%/*} count=${SHARD#*/} position=0 file
+    PYTEST_TARGETS=()
+    while IFS= read -r file; do
+        if [ $((position % count + 1)) -eq "$index" ]; then
+            PYTEST_TARGETS+=("$file")
+        fi
+        position=$((position + 1))
+    done < <(find tests \( -name 'test_*.py' -o -name '*_test.py' \) \
+        -not -path 'tests/integration/*' | LC_ALL=C sort)
+    if [ ${#PYTEST_TARGETS[@]} -eq 0 ]; then
+        echo "Error: slice $SHARD holds no test files; use fewer slices." >&2
+        exit "$USAGE_EXIT_CODE"
+    fi
+    echo "Slice $SHARD: ${#PYTEST_TARGETS[@]} of $position test files"
+}
 
 # Build pytest arguments. A targeted run inherits none of the whole-suite argv:
 # xdist would shard one file across workers whose module-scoped database
@@ -485,6 +527,9 @@ else
             SQLITE_ARGS=("${PYTEST_ARGS[@]}" --ignore=tests/integration)
             ;;
     esac
+    if [ -n "$SHARD" ]; then
+        select_shard_files
+    fi
     # Decided under the lock, so no check-all in this tree is mid-run while the
     # receipt is read.
     if $REUSE_VERIFIED_UNIT && unit_verdict_is_reusable; then
@@ -576,6 +621,12 @@ elif [ "$TEST_TYPE" = "all" ] && [ ${#TARGETS[@]} -eq 0 ]; then
         SQLITE_ARGS+=(--cov --cov-branch --cov-report= --cov-fail-under=0)
     fi
     run_pytest "${SQLITE_ARGS[@]}" "${PYTEST_TARGETS[@]}"
+
+    # tests/integration stays one process, so it belongs to the first slice.
+    if [ -n "$SHARD" ] && [ "${SHARD%/*}" -ne 1 ]; then
+        echo "✓ Tests passed"
+        exit 0
+    fi
 
     POSTGRES_ARGS=("${PYTEST_ARGS[@]}")
     if $COVERAGE || $COVERAGE_DATA; then
