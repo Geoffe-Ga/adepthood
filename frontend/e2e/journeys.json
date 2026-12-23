@@ -4325,5 +4325,17 @@
     },
     "status": "uncovered",
     "issue": 3722
+  },
+  {
+    "id": "settings.rejected-key-notice",
+    "description": "A writer's AI provider refuses the key their Corpus last spent on a sort or a voice pass (Creek contract 0.26 request_key_rejected; voice spends the same key since ADR 0009's amendment, #3816). Settings then shows the API key row as turned down, and the API key screen shows one calm notice: it names sorting and learning your voice, says the writing is safe, and asks for a working key. The newest settled pass on either keyed rung decides, a busy pass is skipped, and a later landed pass clears the notice. Uncovered because no lane drives a provider refusal over the wire. It is pinned meanwhile at the route by backend/tests/test_vault_connection_key_rejected.py and client-side by ApiKeySettingsScreenKeyRejected.test.tsx and SettingsHubScreen.test.tsx.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/ApiKeySettingsScreen.tsx",
+      "client": ["vault"],
+      "routes": ["GET /vault/connection"],
+      "tables": ["vaultpipelinerun"]
+    },
+    "status": "uncovered",
+    "issue": 4132
   }
 ]
