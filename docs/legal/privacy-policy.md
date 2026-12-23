@@ -233,10 +233,11 @@ Adepthood's own server sorts nothing: it never sends an entry to a language
 model to be sorted. So without a vault, turning the switch on sends nothing
 anywhere and sorts nothing; your decision is kept, dated, for when you have
 one. With a vault, sorting is the vault's work: each non-Intimate entry you
-save is sent to it, and each one you finish is sorted there into the ten
-frequencies, whichever way this switch is set, by the model your vault uses
-(see "Your Creek Vault's model provider" below). Nothing else in Adepthood
-sorts your writing.
+save is sent to it to be kept, and, only while this switch is on, each one you
+finish is sorted there into the ten frequencies by the model your vault uses
+(see "Your Creek Vault's model provider" below). With the switch off, your
+vault keeps your entries and is asked to sort none of them. Nothing else in
+Adepthood sorts your writing.
 
 The second is that, **with a vault, it reaches back over what you have
 already written.** The switch is permission for your journal, not only for

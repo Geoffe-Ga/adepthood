@@ -111,9 +111,10 @@ been sorted, and otherwise from your most recent entries. Your entries are
 sorted only in your vault, the storage where your Corpus is kept; Adepthood's own
 server sends no entry to a language model to be sorted. So without a vault,
 saying yes sends nothing anywhere and sorts nothing, and your answer is kept
-for when you have one. With a vault, each entry you finish is sorted there
-whichever way that switch is set, and saying yes also lets **Sort the rest of
-your writing** send it the entries it does not have yet. An Intimate entry is
+for when you have one. With a vault, saying yes means each entry you finish
+is sorted there, and lets **Sort the rest of your writing** send it the entries
+it does not have yet; with the switch off, your vault keeps your entries and is
+asked to sort none of them. An Intimate entry is
 never sorted and never sent. Two things
 do change while a vault is connected: a vault that can answer reflections
 itself may answer them from its own copy, and documents you bring in have

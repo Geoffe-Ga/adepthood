@@ -54,13 +54,16 @@ export const CORPUS_CONSENT_CONSEQUENCE_HEADING = 'What turning one on does';
  * The first consequence: what turning it on sends, for a writer without a
  * Corpus and with one (#4002). Since ADR 0009 phase (a) the app's own
  * classifier is never given a key, so without a Corpus nothing is sent to be
- * sorted; with one, a grant lets the sort run (services/corpus_sort_run.py)
- * send the Corpus the entries it does not have yet.
+ * sorted; with one, a grant is what lets a Finish be sorted there
+ * (services/journal_finish_classify.py) and lets the sort run
+ * (services/corpus_sort_run.py) send the Corpus the entries it does not have
+ * yet.
  */
 export const CORPUS_CONSENT_CONSEQUENCE_SENDING =
   'Without storage for your Corpus, turning it on sends nothing anywhere and sorts nothing; ' +
-  'your choice is kept for when you set it up. With storage, it lets “Sort the rest of your ' +
-  'writing” send your Corpus the entries it does not have yet, so they can be sorted there.';
+  'your choice is kept for when you set it up. With storage, each entry you finish is sorted ' +
+  'there, and "Sort the rest of your writing" can send your Corpus the entries it does not ' +
+  'have yet.';
 
 /** The second: withdrawing is a deletion, not a preference. */
 export const CORPUS_CONSENT_CONSEQUENCE_REMOVAL =

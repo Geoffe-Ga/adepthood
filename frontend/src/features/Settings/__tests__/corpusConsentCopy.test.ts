@@ -139,7 +139,9 @@ describe('the corpus-consent copy, as an invitation', () => {
     expect(CORPUS_CONSENT_CONSEQUENCE_SENDING).toMatch(
       /Without storage for your Corpus[^.]*sends nothing/u,
     );
-    expect(CORPUS_CONSENT_CONSEQUENCE_SENDING).toMatch(/With storage/u);
+    expect(CORPUS_CONSENT_CONSEQUENCE_SENDING).toMatch(
+      /With storage, each entry you finish is sorted/u,
+    );
   });
 
   test('sweeps every line the Resonance-moment invitation adds (#2407)', () => {
