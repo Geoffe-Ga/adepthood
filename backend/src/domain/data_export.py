@@ -585,7 +585,11 @@ MANIFEST: Mapping[str, ExportRule] = {
         "The one-time interface flags on the same row (which tips have been "
         "seen) are the app's memory of a session, not the account, and stay "
         "behind.",
-        drop_columns=("has_seen_welcome", "energy_scaffolding_archived"),
+        drop_columns=(
+            "has_seen_welcome",
+            "energy_scaffolding_archived",
+            "screen_chooser_pending",
+        ),
     ),
     "uservaultconfig": Omitted(
         "What the account connected to keep its Corpus, and the key that opens "

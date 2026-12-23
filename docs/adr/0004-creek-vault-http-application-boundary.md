@@ -1702,7 +1702,7 @@ and still bill the pass as key-paid.
 letter answers. It is surfaced on `VaultReflection` / `VaultLetter`, and any
 value outside the published vocabulary reads as no receipt. Only
 `request_key:<vendor>` naming the vendor adepthood relayed counts as the key
-paying (`domain.creek_vault.spent_request_key`). `paid_by: own_key` and
+paying (`domain.vault_inference_route.spent_request_key`). `paid_by: own_key` and
 `own_key_vendor` are decided from that receipt. A pass or letter that relayed a
 key, and so took no credit, but comes back with any other receipt is refused:
 the reflection raises `KEY_NOT_SPENT` and settles as the retryable

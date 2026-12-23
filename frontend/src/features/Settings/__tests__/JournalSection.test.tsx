@@ -101,6 +101,7 @@ const HABITS = [habit(31, 'Morning pages'), habit(32, 'Stretch')];
 const flags = (habitId: number | null): UiFlags => ({
   has_seen_welcome: true,
   energy_scaffolding_archived: false,
+  screen_chooser_pending: false,
   course_last_stage: null,
   writing_session_habit_id: habitId,
 });

@@ -2,7 +2,7 @@
 
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -27,11 +27,14 @@ import type { ScreenFlags } from './features/Depth/screens';
 import { useProgramAnchorSync } from './features/Program/useProgramAnchorSync';
 import { UploadQueueIndicator } from './features/Seed/UploadQueueIndicator';
 import { completeWelcome } from './features/Welcome/completeWelcome';
+import { useReturningScreenChooser } from './features/Welcome/useReturningScreenChooser';
 import { WelcomeScreen } from './features/Welcome/WelcomeScreen';
 import { useLockPortraitUp } from './hooks/useLockPortraitUp';
 import { linking } from './navigation/linking';
 import RootStack from './navigation/RootStack';
 import { navThemeFor } from './navigation/theme';
+import { useScreenFlags } from './navigation/useScreenFlags';
+import { useCachedDepthPreferencesReady } from './store/useDepthPreferencesStore';
 import { useHydrateProgramStore } from './store/useProgramStore';
 import { useFirstRun } from './store/useWelcomeStore';
 
@@ -92,18 +95,73 @@ function AuthNavigator() {
  * shell, which lands on the first screen still shown — the Journal home unless
  * it was set aside. Returning users (flag set) never see it; before hydration
  * ``isFirstRun`` is false, so the shell renders without a flash.
+ *
+ * The shell itself waits, on the cold-start splash, for the device's copy of
+ * the account's last-known screen choices (#4047 follow-up), so it opens on
+ * the screens the person kept instead of flashing the Journal home until the
+ * server answers. A device with no copy opens on the defaults, as before.
+ *
+ * An account that saw the welcome before the chooser existed is offered the
+ * chooser once, on its own (#4047 follow-up), with its switches where the
+ * account already has them; Begin or Skip records it answered for good.
  */
 function WelcomeGate(): React.JSX.Element {
   const { token } = useAuth();
-  const { isFirstRun, markSeen } = useFirstRun(token);
+  const { isFirstRun, markSeen, needsScreenChooser, markScreenChooserSeen } = useFirstRun(token);
+  const screenChoicesReady = useCachedDepthPreferencesReady();
+  const chooser = useReturningScreenChooser(token, needsScreenChooser);
   const onComplete = useCallback(
     (choices: ScreenFlags | null) => void completeWelcome(choices, token ?? undefined, markSeen),
     [token, markSeen],
   );
+  const onChooserComplete = useCallback(
+    (choices: ScreenFlags | null) =>
+      void completeWelcome(choices, token ?? undefined, markScreenChooserSeen),
+    [token, markScreenChooserSeen],
+  );
+  const waiting = !screenChoicesReady || chooser === 'pending';
+  const shellShown = useLatch(!isFirstRun && !waiting && chooser !== 'show');
   if (isFirstRun) {
     return <WelcomeScreen onComplete={onComplete} />;
   }
+  // The splash is the cold start's only. Once the shell has opened, an account
+  // switched over a mounted screen (the reauth sheet) re-reads its choices
+  // under the shell rather than tearing it down, which would remount every
+  // screen and drop the person on the landing tab.
+  if (waiting && !shellShown) {
+    return (
+      <View style={styles.loading} testID="screen-choices-loading">
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+  if (chooser === 'show') {
+    return <ReturningScreenChooser onComplete={onChooserComplete} />;
+  }
   return <RootStack key="auth" />;
+}
+
+/** True from the first render where ``value`` is true, and for good after. */
+function useLatch(value: boolean): boolean {
+  const [latched, setLatched] = useState(value);
+  // Adjusting state while rendering, React's pattern for state derived from a
+  // prop: the next render already carries the latch, with no effect between.
+  if (value && !latched) setLatched(true);
+  return latched || value;
+}
+
+/** The chooser on its own, its switches seeded from the account's confirmed choices. */
+function ReturningScreenChooser({
+  onComplete,
+}: {
+  onComplete: (_choices: ScreenFlags | null) => void;
+}): React.JSX.Element {
+  const current = useScreenFlags();
+  // Seeded once: the draft is the chooser's own from here on.
+  const [initialChoices] = useState(current);
+  return (
+    <WelcomeScreen onComplete={onComplete} variant="returning" initialChoices={initialChoices} />
+  );
 }
 
 export function RootNavigator(): React.JSX.Element {

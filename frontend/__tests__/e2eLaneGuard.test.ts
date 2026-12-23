@@ -160,6 +160,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-unlinked-timer-nudge.browser.e2e.test.ts',
   'journal-writing-timer.browser.e2e.test.ts',
   'managed-agent-address-unconfirmed.browser.e2e.test.ts',
+  'managed-vault-check-now.browser.e2e.test.ts',
   'managed-vault-own-key.browser.e2e.test.ts',
   'map-clear-light-mode.browser.e2e.test.ts',
   'map-continue-course.browser.e2e.test.ts',
@@ -188,6 +189,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-mode.browser.e2e.test.ts',
   'return-relaunch.browser.e2e.test.ts',
   'restart-program.browser.e2e.test.ts',
+  'screen-choices-returning.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
   'seed-folder-bundles.browser.e2e.test.ts',
   'seed-folder-import.browser.e2e.test.ts',
@@ -201,6 +203,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'seed-skip-unsupported.browser.e2e.test.ts',
   'seed-upload-offline-pause.browser.e2e.test.ts',
   'seed-upload-own-key.browser.e2e.test.ts',
+  'seed-upload-staged.browser.e2e.test.ts',
   'seed-upload-unconfirmed.browser.e2e.test.ts',
   'seed-upload-vault-busy.browser.e2e.test.ts',
   'settings-corpus-sharing.browser.e2e.test.ts',
@@ -208,6 +211,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'settings-gain-copy.browser.e2e.test.ts',
   'text-order.browser.e2e.test.ts',
   'vault-dashboard-every-receipt.browser.e2e.test.ts',
+  'vault-dashboard-fix-now.browser.e2e.test.ts',
   'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
@@ -712,6 +716,20 @@ describe('the external Creek boundary stays protocol-shaped and secret hostile',
     expect(fake).not.toContain('passphrase_wrapped');
     expect(fake).not.toContain('recovery_wrapped');
   });
+
+  it('moves one handoff to an address nothing resolves, only when a journey arms it', () => {
+    // Off by default and spent by the handoff it changes, so every other
+    // journey's managed vault keeps its address. `.invalid` is reserved, so the
+    // dial guard refuses it on any network: no SSRF control is relaxed for it.
+    const fake = read(FAKE_CREEK, 'The Check now journey needs an undialable allocation.');
+
+    expect(fake).toContain('let unresolvableHandoffArmed = false;');
+    expect(fake).toContain(
+      'if (!unresolvableHandoffArmed) return CLIENT_VAULT_URL;\n  unresolvableHandoffArmed = false;',
+    );
+    expect(fake).toMatch(/const UNRESOLVABLE_VAULT_URL = 'https:\/\/[a-z.-]+\.invalid';/u);
+    expect(fake).toContain("pathname === '/__lane/unresolvable-next-handoff'");
+  });
 });
 
 describe('the external Creek Vault boundary stays protocol-shaped and narrowly advertised', () => {
@@ -786,6 +804,27 @@ describe('the external Creek Vault boundary stays protocol-shaped and narrowly a
     expect(fake).toContain('shapedLike(EXPORT_SUCCESS.documents[0], {');
     expect(fake).toContain('shapedLike(EXPORT_SUCCESS.fragments[0], {');
     expect(fake).toContain("['/__lane/withdraw-export', 'absent']");
+  });
+
+  it("stages a busy upload only when armed, over Creek's own 0.59 schemas", () => {
+    // A vault that lists 0.59 is declared 0.59 on every single-file upload
+    // (#4006), so listing it by default would change every seed journey's
+    // wire. Off by default: only the staged-upload journey (#4074) lists it,
+    // holds the content lock, and puts both back after each test. Every
+    // staged answer and job status is checked against the vendored 0.59
+    // schemas, so contract drift fails the journey rather than serving a
+    // shape Creek never published.
+    const fake = read(FAKE_VAULT, 'The staged-upload journey needs a vault that stages.');
+
+    expect(fake).toContain("const UPLOAD_STAGED_MINOR = '0.59';");
+    expect(fake).toContain('let uploadStagedServed = false;');
+    expect(fake).toContain('let contentLockHeld = false;');
+    expect(fake).toContain('.concat(uploadStagedServed ? [UPLOAD_STAGED_MINOR] : [])');
+    expect(fake).toContain('creek_upload_staged_v059/schemas/${model}.schema.json');
+    expect(fake).toContain("publishedAs(STAGED_SCHEMA, 'UploadStagedResponse', staged)");
+    expect(fake).toContain("publishedAs(JOB_STATUS_SCHEMA, 'JobStatusResponse', status)");
+    expect(fake).toContain("'/__lane/withdraw-upload-staged'");
+    expect(fake).toContain('if (!uploadStagedServed) contentLockHeld = false;');
   });
 
   it('serves reflections on the published request shape and an admitted ceiling only', () => {

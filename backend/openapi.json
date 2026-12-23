@@ -12049,6 +12049,10 @@
             "title": "Has Seen Welcome",
             "type": "boolean"
           },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
+            "type": "boolean"
+          },
           "writing_session_habit_id": {
             "anyOf": [
               {
@@ -12064,6 +12068,7 @@
         "required": [
           "has_seen_welcome",
           "energy_scaffolding_archived",
+          "screen_chooser_pending",
           "writing_session_habit_id",
           "course_last_stage"
         ],
@@ -12071,7 +12076,7 @@
         "type": "object"
       },
       "UiFlagsUpdate": {
-        "description": "Partial update for the UI flags (PATCH).\n\nThe two booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
+        "description": "Partial update for the UI flags (PATCH).\n\nThe three booleans are plain, non-nullable fields defaulting to their\ncolumn's own default, so an explicit ``null`` is refused by the annotation\nat a ``loc`` naming the flag rather than reaching a NOT NULL column. Only\nthe fields the caller sets are applied -- unspecified flags keep their\nstored value, because the domain dumps with ``exclude_unset=True`` and no\ndefault here is ever written on its own. An empty payload is rejected (422)\nby :class:`~schemas.partial_update.PartialUpdateModel`.\n\n``writing_session_habit_id`` and ``course_last_stage`` are exceptions to that\nbase's non-null doctrine. Its column *is* nullable -- \"no habit linked\" is\na real state -- so an explicit ``null`` is a legitimate value meaning\n\"clear the link\", not a defect to refuse. The three states still stay\napart through ``model_fields_set``: omitted leaves the link alone, ``null``\nclears it, and an id sets it once the caller is shown to own that habit.\nThe id is bounded like every other row id, so ``0``, a negative or a value\npast int32 is a 422 rather than a database lookup.\nThe reading position is similarly nullable and bounded to the ten stages.",
         "properties": {
           "course_last_stage": {
             "anyOf": [
@@ -12092,6 +12097,10 @@
           },
           "has_seen_welcome": {
             "title": "Has Seen Welcome",
+            "type": "boolean"
+          },
+          "screen_chooser_pending": {
+            "title": "Screen Chooser Pending",
             "type": "boolean"
           },
           "writing_session_habit_id": {

@@ -775,6 +775,7 @@ export default async function globalSetup(): Promise<void> {
   const fixtureState = {
     ...serverLog,
     creekPid: creek.pid,
+    creekUrl: `http://127.0.0.1:${creek.port}`,
     databaseUrl,
     adminUrl,
     credentialDir: creek.credentialDir,
