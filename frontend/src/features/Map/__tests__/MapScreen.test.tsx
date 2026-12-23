@@ -195,6 +195,71 @@ describe('MapScreen', () => {
     }
   });
 
+  it('offers no Practice link while the Practice screen is turned off', () => {
+    useDepthPreferencesStore.setState({ enable_practices: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'practice-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'course-link' })).toBeTruthy();
+      expect(tree.root.findByProps({ testID: 'journal-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_practices: true });
+    }
+  });
+
+  it('offers no Continue link into the Course while the Course screen is turned off', () => {
+    useDepthPreferencesStore.setState({ enable_course: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'course-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'practice-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_course: true });
+    }
+  });
+
+  it('drops the stage actions entirely when Practice, Course and Journal are all off', () => {
+    useDepthPreferencesStore.setState({
+      enable_practices: false,
+      enable_course: false,
+      enable_journal: false,
+    });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'stage-actions' })).toHaveLength(0);
+      expect(tree.root.findAllByProps({ testID: 'stage-secondary-actions' })).toHaveLength(0);
+    } finally {
+      useDepthPreferencesStore.setState({
+        enable_practices: true,
+        enable_course: true,
+        enable_journal: true,
+      });
+    }
+  });
+
+  it('keeps the secondary row only while one of its links is shown', () => {
+    useDepthPreferencesStore.setState({ enable_practices: false, enable_journal: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'stage-secondary-actions' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'course-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_practices: true, enable_journal: true });
+    }
+  });
+
   it('navigates to the Journal tab when Journal is tapped', () => {
     const tree = create(<MapScreen />);
     act(() => {

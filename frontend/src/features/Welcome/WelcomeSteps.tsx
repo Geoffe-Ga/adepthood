@@ -26,6 +26,8 @@ const StepHeading = ({ step }: { step: WelcomeStep }): React.JSX.Element => (
 );
 
 export interface WelcomeScreensStepProps {
+  /** The heading and intro: the first-run chooser's, or the returning account's. */
+  step?: WelcomeStep;
   choices: ScreenFlags;
   onChange: (_flag: ScreenFlag, _value: boolean) => void;
   onContinue: () => void;
@@ -33,6 +35,7 @@ export interface WelcomeScreensStepProps {
 
 /** The chooser: a short intro, then Journaling, Praxis and APTITUDE with their switches. */
 export const WelcomeScreensStep = ({
+  step = WELCOME_SCREENS_STEP,
   choices,
   onChange,
   onContinue,
@@ -45,8 +48,8 @@ export const WelcomeScreensStep = ({
     >
       <ShowcaseCard>
         <View style={s.hero}>
-          <StepHeading step={WELCOME_SCREENS_STEP} />
-          <Text style={s.body}>{WELCOME_SCREENS_STEP.body}</Text>
+          <StepHeading step={step} />
+          <Text style={s.body}>{step.body}</Text>
           <ScreenToggleGroups
             values={choices}
             onChange={onChange}
