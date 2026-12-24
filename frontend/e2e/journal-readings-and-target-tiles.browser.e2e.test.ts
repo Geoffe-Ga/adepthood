@@ -3,7 +3,6 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import {
   backendUrl,
   bearer,
-  openPrompts,
   seedTimerHabit,
   signUp,
   tokenFor,
@@ -87,13 +86,13 @@ test('the stat tiles count the stage’s readings and today’s writing against 
   await linkAndLog(page.request, token);
   await page.reload();
   await expect(readings).toContainText(`1/${total} read`);
-  await expect(home(page).getByTestId('journal-target-tile')).toContainText(
-    `${LOGGED_MINUTES} of ${CLEAR_MINUTES} min today`,
-  );
+  const target = home(page).getByTestId('journal-target-tile');
+  await expect(target).toContainText(`${LOGGED_MINUTES} of ${CLEAR_MINUTES} min today`);
 
-  // Prompts hosts the same tiles.
-  await openPrompts(page);
+  // The writing tile opens Prompts, which hosts the same tiles.
+  await target.click();
   const center = page.getByTestId('journal-notification-center');
+  await expect(center).toBeVisible();
   await expect(center.getByTestId('journal-readings-tile')).toContainText(`1/${total} read`);
   await expect(center.getByTestId('journal-target-tile')).toContainText(
     `${LOGGED_MINUTES} of ${CLEAR_MINUTES} min today`,
