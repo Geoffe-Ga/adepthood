@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { withCurrentBells } from '../engine/bellConfig';
 import type { ModeConfig } from '../engine/types';
 import { CUSTOM_NAME_MAX, validateCustomName, validateModeConfig } from '../engine/validation';
 import RecipePickerModal from '../recipes/RecipePickerModal';
@@ -162,7 +163,10 @@ interface EditState {
   dirty: boolean;
 }
 
-function useEditState(initialName: string, initialConfig: ModeConfig): EditState {
+function useEditState(initialName: string, storedConfig: ModeConfig): EditState {
+  // A config saved before the recorded bells may name a retired tone; open it
+  // on the bell that tone now means, and measure "dirty" from there too.
+  const initialConfig = useMemo(() => withCurrentBells(storedConfig), [storedConfig]);
   const [name, setName] = useState(initialName);
   const [config, setConfig] = useState<ModeConfig>(initialConfig);
   const dirty = useMemo(

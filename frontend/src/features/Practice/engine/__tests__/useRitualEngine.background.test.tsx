@@ -23,6 +23,8 @@ import type {
 } from '../types';
 import { useRitualEngine } from '../useRitualEngine';
 
+import { DEFAULT_BELL_SOUND } from '@/features/Practice/engine/bells';
+
 const MIN = 60_000;
 
 type PlayFn = (kind: CueKind, tone?: IntervalBellConfig['bell_tone']) => void;
@@ -69,7 +71,7 @@ const tenBells: IntervalBellConfig = {
   mode: 'interval_bell',
   duration_minutes: 10,
   interval_minutes: 1,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 describe('useRitualEngine — missed cues after a background trip', () => {
@@ -83,7 +85,7 @@ describe('useRitualEngine — missed cues after a background trip', () => {
     act(() => h.tick());
 
     expect(h.play).toHaveBeenCalledTimes(1);
-    expect(h.play).toHaveBeenCalledWith('interval_bell', 'bowl');
+    expect(h.play).toHaveBeenCalledWith('interval_bell', 'tibetan_bell');
     expect(result.current[0].cuesStruck).toBe(7);
   });
 
@@ -92,7 +94,7 @@ describe('useRitualEngine — missed cues after a background trip', () => {
     const { result } = renderEngine(tenBells, h.deps);
     act(() => result.current[1].start());
     expect(h.play).toHaveBeenCalledTimes(1);
-    expect(h.play).toHaveBeenCalledWith('start_bell');
+    expect(h.play).toHaveBeenCalledWith('start_bell', DEFAULT_BELL_SOUND.start);
   });
 
   it('sounds each cue in ordinary foreground ticking', () => {

@@ -55,7 +55,7 @@ const presetB: PracticeItem = {
     duration_minutes: 20,
     min_interval_seconds: 30,
     max_interval_seconds: 180,
-    bell_tone: 'bowl',
+    bell_tone: 'tibetan_bell',
   },
 };
 
@@ -73,7 +73,7 @@ const myDraft: PracticeItem = {
     duration_minutes: 15,
     min_interval_seconds: 20,
     max_interval_seconds: 60,
-    bell_tone: 'chime',
+    bell_tone: 'tingsha',
   },
 };
 

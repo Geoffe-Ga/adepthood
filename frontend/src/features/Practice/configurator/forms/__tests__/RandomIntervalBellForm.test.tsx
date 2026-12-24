@@ -11,7 +11,7 @@ const base: RandomIntervalBellConfig = {
   duration_minutes: 20,
   min_interval_seconds: 30,
   max_interval_seconds: 180,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 describe('RandomIntervalBellForm — core fields', () => {
@@ -20,9 +20,7 @@ describe('RandomIntervalBellForm — core fields', () => {
     expect(getByTestId('random-interval-bell-duration').props.value).toBe('20');
     expect(getByTestId('random-interval-bell-min').props.value).toBe('30');
     expect(getByTestId('random-interval-bell-max').props.value).toBe('180');
-    expect(getByTestId('random-interval-bell-tone-bowl')).toBeTruthy();
-    expect(getByTestId('random-interval-bell-tone-chime')).toBeTruthy();
-    expect(getByTestId('random-interval-bell-tone-gong')).toBeTruthy();
+    expect(getByTestId('random-interval-bell-tone-value').props.children).toBe('Tibetan bell');
   });
 
   it('updates the duration', () => {
@@ -44,7 +42,8 @@ describe('RandomIntervalBellForm — core fields', () => {
   it('changes the bell tone', () => {
     const onChange = jest.fn();
     const { getByTestId } = render(<RandomIntervalBellForm value={base} onChange={onChange} />);
-    fireEvent.press(getByTestId('random-interval-bell-tone-gong'));
+    fireEvent.press(getByTestId('random-interval-bell-tone-trigger'));
+    fireEvent.press(getByTestId('random-interval-bell-tone-option-gong'));
     expect(onChange).toHaveBeenCalledWith({ ...base, bell_tone: 'gong' });
   });
 });
@@ -146,7 +145,7 @@ describe('validateRandomIntervalBell', () => {
       ...base,
       bell_tone: 'kazoo' as RandomIntervalBellConfig['bell_tone'],
     });
-    expect(errors).toContain('Unknown bell tone');
+    expect(errors).toContain('Unknown bell sound');
   });
 
   it('rejects a duration outside the allowed range', () => {

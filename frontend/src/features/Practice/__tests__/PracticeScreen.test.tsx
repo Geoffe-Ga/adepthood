@@ -391,7 +391,7 @@ const modeFixtures: ModeFixture[] = [
         mode: 'interval_bell',
         duration_minutes: 10,
         interval_minutes: 2,
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       },
     }),
     mountTestId: 'interval-bell-view',
