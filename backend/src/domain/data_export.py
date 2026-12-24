@@ -623,6 +623,11 @@ MANIFEST: Mapping[str, ExportRule] = {
         "continuing the app's copy of it. You see them in Settings; they hold no "
         "writing.",
     ),
+    "vaultaccesscopy": Omitted(
+        "Scheduling state: when the record of who reached the account's Corpus "
+        "was last copied, and whether it is due again. It describes this app's "
+        "housekeeping and holds no writing.",
+    ),
     "vaultaccessrow": Omitted(
         "The app's copy of who reached the account's Corpus and when: audit "
         "stamps, tool names and digests, never writing. The owner reads it in "

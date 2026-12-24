@@ -853,6 +853,24 @@ WHERE table_name = 'vaultaccessrow' AND grantee = current_user;
 -- Expect INSERT, SELECT (and REFERENCES / TRIGGER) -- no UPDATE, DELETE or TRUNCATE.
 ```
 
+**When a copy is taken (#4151).** Only after something reaches the vault, so a
+managed vault nobody is using hears nothing from Adepthood and can stop itself
+after its five quiet minutes. `vaultaccesscopy` holds who is owed one:
+
+- one copy follows a stretch of use, about three minutes after the last call,
+  while the vault is still awake from it; in use without a pause, one every
+  quarter of an hour. None starts beside a call known to be in progress;
+- a call an agent or an operator grant makes straight to a managed vault counts
+  as use when the vault checks agent tokens on every call (Creek's
+  `agent-token-status` settings, off by default), because it asks Adepthood
+  first;
+- a call Adepthood neither makes nor is asked about (a vault that does not check
+  tokens, a self-hosted vault's own keys, a shell on the vault) is copied with
+  the next owed copy, or when the owner opens "Who has read your Corpus". Until
+  then the vault holds the only record of it;
+- a vault that does not answer is tried again after 1 minute, then 2, 4 and so
+  on, up to 6 hours.
+
 ## Journal Encryption at Rest
 
 Journal text is encrypted in the database columns with Fernet keys read from

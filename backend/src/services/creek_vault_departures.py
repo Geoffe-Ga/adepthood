@@ -107,6 +107,11 @@ class _CallDepartures:
         waits_on_content_lock: Whether the route is one of Creek's content-lock
             participants, whose busy answer arrives after the standing ``read``
             phase (:mod:`services.creek_vault_lock_wait`, #3860).
+        owes_access_copy: Whether this call owes the vault's access log a copy
+            (:mod:`services.vault_access_due`, #4151). ``True`` by default, so a
+            capability added later is copied without anyone remembering. The
+            handshake and the log read opt out: they are all a copy sends, and
+            a copy that owed the next one would keep an idle vault awake.
     """
 
     contract_minor: str = CONTRACT_MINOR
@@ -114,13 +119,14 @@ class _CallDepartures:
     deadline: float | None = None
     forwards_provider_key: bool = False
     waits_on_content_lock: bool = False
+    owes_access_copy: bool = True
 
 
 #: The departures of a call that departs from nothing, and of the one call that
 #: opts out of the contract header. Module constants rather than constructions at
 #: each site, so the common case allocates nothing and reads as the default it is.
 _STANDING_CALL = _CallDepartures()
-_UNVERSIONED_CALL = _CallDepartures(contract_versioned=False)
+_UNVERSIONED_CALL = _CallDepartures(contract_versioned=False, owes_access_copy=False)
 _READING_CALL = _CallDepartures(contract_minor="0.25", deadline=30.0)
 # A call onto a content-lock participant (#3860): the journal write and
 # withdrawal, the Voice Draft write and delete, and every pipeline admission.
@@ -145,7 +151,7 @@ _PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
 # The access-log read (#3886), by the minor it declares: 0.54, whose grant rows
 # carry their reason, to a vault listing it, else 0.53.
 _ACCESS_LOG_CALLS: Final = {
-    minor: _CallDepartures(contract_minor=minor)
+    minor: _CallDepartures(contract_minor=minor, owes_access_copy=False)
     for minor in (OPERATOR_GRANT_SINCE_MINOR, ACCESS_LOG_SINCE_MINOR)
 }
 

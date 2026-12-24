@@ -144,6 +144,7 @@ from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
 from services.staged_uploads import settle_staged_uploads
 from services.upload_run_sweep import finish_quiet_upload_runs
+from services.vault_access_due import record_contacts
 from services.vault_access_ingest import ingest_vault_access_logs
 from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
 from services.vault_operator_grants import GrantMailer, advance_operator_grants
@@ -252,8 +253,9 @@ async def _recover_provisioning_until_shutdown() -> None:
             resend_owed_journal_entries(async_session_factory, resolve_creek_vault_client),
             "journal vault re-send could not read its durable state",
         )
-        # Each vault-bound account's vault access log is copied into the app's
-        # append-only table, chain-checked, a few accounts a tick (#3886).
+        # A vault's access log is copied into the app's append-only table,
+        # chain-checked (#3886), only once something has reached that vault: a
+        # vault nobody is using is never dialled, so it can sleep (#4151).
         await _recover_step(
             ingest_vault_access_logs(async_session_factory, resolve_creek_vault_client),
             "vault access log copy could not read its durable state",
@@ -1295,6 +1297,12 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # dial, is what the next recovery loop reconciles -- withdrawn again if the
     # entry is Intimate or deleted by then, sent again if it is still owed.
     await close_deferred_journal_writes()
+    # After everything that dials a vault has stopped: the contacts this worker
+    # noted since its last tick, so another worker takes the copies they owe.
+    await _recover_step(
+        record_contacts(async_session_factory),
+        "vault contacts could not be recorded at shutdown",
+    )
 
     # The pooled Creek Vault connection must not outlive the app: closing it on
     # shutdown releases its sockets deterministically instead of leaving an open

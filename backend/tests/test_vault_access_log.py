@@ -19,30 +19,23 @@ with the producer's own arithmetic, behind the real adapter. Pinned here:
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from http import HTTPStatus
-from pathlib import Path
-from typing import Any, Final
-from urllib.parse import parse_qs
+from typing import Final
 
-import httpx
 import jwt
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from dependencies.creek_vault import get_creek_vault_client
-from domain.creek_vault import CreekVaultPipelineClient
 from domain.vault_access_log import (
-    GENESIS_HASH,
     VaultAccessOutcome,
     VaultAccessRow,
     VaultOperatorReason,
-    canonical_fields,
     row_hash,
     spell_at,
 )
@@ -50,7 +43,6 @@ from main import app
 from models.vault_access_row import VaultAccessChainBreak
 from models.vault_access_row import VaultAccessRow as StoredRow
 from routers.auth import session_signing_secret
-from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_on_behalf_of import session_on_behalf_of
 from services.user_vault_config import store_vault_config
 from services.vault_access_copy import (
@@ -59,92 +51,25 @@ from services.vault_access_copy import (
     ACCESS_SUPPORT,
     ACCESS_YOU,
 )
+from services.vault_access_due import QUIET_BEFORE_COPY, VaultContacts
 from services.vault_access_ingest import (
     CHAIN_BROKEN_EVENT,
     IngestOutcome,
-    ResolveClient,
     ingest_vault_access_logs,
 )
 from services.vault_agent_activity_copy import ACTIVITY_SOMETHING_ELSE
+from tests.support.access_log_vault import (
+    ACCESS_LOG_VAULT_KEY,
+    ACCESS_LOG_VAULT_URL,
+    AccessLogVault,
+    TickClock,
+    access_chain,
+    factory_on,
+    resolving,
+)
 
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
-_KEY: Final = "access-log-vault-key-0123456789"  # pragma: allowlist secret
-_VAULT_URL: Final = "https://access.vaults.example"
-_START: Final = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
-_MINORS: Final = ["0.54", "0.53", "0.22"]
-_CAPABILITIES: Final = (
-    Path(__file__).parent
-    / "fixtures"
-    / "creek_access_log_v054"
-    / "examples"
-    / "capabilities"
-    / "success.json"
-)
 _FOREIGN_SESSION: Final = "s_00000000000000000000000000000000"
-
-
-def _handshake(*, offered: bool = True) -> dict[str, Any]:
-    """The vendored 0.54 capability document, with or without ``access-log``."""
-    document: dict[str, Any] = json.loads(_CAPABILITIES.read_bytes())
-    names = [name for name in document["capabilities"] if offered or name != "access-log"]
-    return document | {"capabilities": names, "supported_contract_minors": _MINORS}
-
-
-def _chain(specs: list[dict[str, Any]], *, start_prev: str = GENESIS_HASH) -> list[VaultAccessRow]:
-    """Rows with consecutive ``seq`` and a correct ``prev`` chain, from field overrides."""
-    rows: list[VaultAccessRow] = []
-    prev = start_prev
-    for index, spec in enumerate(specs, start=1):
-        row = VaultAccessRow(
-            seq=spec.get("seq", index),
-            at=_START + timedelta(minutes=index),
-            consumer=spec.get("consumer", "adepthood"),
-            tool=spec.get("tool", "creek.reflect"),
-            outcome=spec.get("outcome", VaultAccessOutcome.ADMITTED),
-            returns_content=spec.get("returns_content", True),
-            on_behalf_of=spec.get("on_behalf_of", "background"),
-            prev=prev,
-            operator_reason=spec.get("operator_reason"),
-        )
-        rows.append(row)
-        prev = row_hash(row)
-    return rows
-
-
-class _Creek:
-    """A vault whose access log is ``rows``, served by cursor, behind a real handshake."""
-
-    def __init__(self, rows: list[VaultAccessRow], *, offered: bool = True) -> None:
-        """Serve ``rows`` as the whole log."""
-        self.rows = rows
-        self.offered = offered
-        self.cursors: list[int] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Answer the handshake, or one page of the log after ``after``."""
-        if request.url.path == "/v1/capabilities":
-            return httpx.Response(HTTPStatus.OK, json=_handshake(offered=self.offered))
-        query = parse_qs(request.url.query.decode())
-        after, limit = int(query["after"][0]), int(query["limit"][0])
-        self.cursors.append(after)
-        page = [row for row in self.rows if row.seq > after][:limit]
-        last = self.rows[-1] if self.rows else None
-        head = (
-            {"seq": 0, "hash": GENESIS_HASH}
-            if last is None
-            else {"seq": last.seq, "hash": row_hash(last)}
-        )
-        body = {"status": "ok", "rows": [canonical_fields(row) for row in page], "head": head}
-        return httpx.Response(HTTPStatus.OK, json=body)
-
-    def client(self) -> CreekVaultPipelineClient:
-        """A real adapter over this vault."""
-        return HttpCreekVaultClient(
-            _VAULT_URL,
-            _KEY,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(self)),
-            managed=True,
-        )
 
 
 async def _signup(client: AsyncClient, name: str) -> tuple[dict[str, str], int, str]:
@@ -163,22 +88,26 @@ async def _signup(client: AsyncClient, name: str) -> tuple[dict[str, str], int, 
 
 async def _connect(session: AsyncSession, user_id: int) -> None:
     """Give the account a vault of its own."""
-    await store_vault_config(session, user_id, vault_url=_VAULT_URL, api_key=_KEY)
+    await store_vault_config(
+        session, user_id, vault_url=ACCESS_LOG_VAULT_URL, api_key=ACCESS_LOG_VAULT_KEY
+    )
     await session.commit()
 
 
-def _factory(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
-    """A session factory on the test's own engine."""
-    return async_sessionmaker(session.bind, class_=AsyncSession, expire_on_commit=False)
+_CLOCK: Final = TickClock()
 
 
-def _resolver(vaults: dict[int, _Creek]) -> ResolveClient:
-    """Resolve each account to a fresh adapter over its own scripted vault."""
-
-    async def _resolve(_session: AsyncSession, user_id: int) -> CreekVaultPipelineClient:
-        return vaults[user_id].client()
-
-    return _resolve
+async def _tick(session: AsyncSession, vaults: dict[int, AccessLogVault]) -> None:
+    """The recovery tick that copies, once this app has called each of ``vaults``."""
+    _CLOCK.advance(timedelta(minutes=1))
+    contacts = VaultContacts(clock=_CLOCK)
+    for user_id in vaults:
+        with contacts.calling(user_id):
+            pass
+    _CLOCK.advance(QUIET_BEFORE_COPY)
+    await ingest_vault_access_logs(
+        factory_on(session), resolving(vaults), contacts=contacts, now=_CLOCK()
+    )
 
 
 async def _stored(session: AsyncSession, user_id: int) -> list[StoredRow]:
@@ -207,7 +136,7 @@ def _clear_overrides() -> Iterator[None]:
     app.dependency_overrides.pop(get_creek_vault_client, None)
 
 
-def _serve(creek: _Creek) -> None:
+def _serve(creek: AccessLogVault) -> None:
     """Make every request's vault an adapter over ``creek``."""
     app.dependency_overrides[get_creek_vault_client] = creek.client
 
@@ -222,11 +151,11 @@ async def test_one_tick_copies_the_log_and_the_next_asks_only_for_what_is_new(
     """Every row is kept with its own hash; the second tick starts after the stored head."""
     _, user_id, _ = await _signup(async_client, "copy_new")
     await _connect(db_session, user_id)
-    creek = _Creek(_chain([{}, {"tool": "creek.journal", "returns_content": False}]))
+    creek = AccessLogVault(access_chain([{}, {"tool": "creek.journal", "returns_content": False}]))
 
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
-    creek.rows = _chain([{}, {"tool": "creek.journal", "returns_content": False}, {}])
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+    await _tick(db_session, {user_id: creek})
+    creek.rows = access_chain([{}, {"tool": "creek.journal", "returns_content": False}, {}])
+    await _tick(db_session, {user_id: creek})
 
     stored = await _stored(db_session, user_id)
     assert [row.seq for row in stored] == [1, 2, 3]
@@ -242,15 +171,15 @@ async def test_a_rewritten_history_stores_nothing_and_is_recorded_once(
     """Row 2 deleted and every later hash recomputed: nothing new is kept."""
     _, user_id, _ = await _signup(async_client, "rewritten")
     await _connect(db_session, user_id)
-    original = _chain([{}, {}, {}])
-    creek = _Creek(original[:2])
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+    original = access_chain([{}, {}, {}])
+    creek = AccessLogVault(original[:2])
+    await _tick(db_session, {user_id: creek})
 
-    rewritten = _chain([{}, {"tool": "creek.wheel"}, {}, {}])
+    rewritten = access_chain([{}, {"tool": "creek.wheel"}, {}, {}])
     creek.rows = rewritten
     with caplog.at_level(logging.WARNING):
-        await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
-        await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+        await _tick(db_session, {user_id: creek})
+        await _tick(db_session, {user_id: creek})
 
     assert [row.seq for row in await _stored(db_session, user_id)] == [1, 2]
     (broken,) = await _breaks(db_session, user_id)
@@ -268,11 +197,11 @@ async def test_a_log_that_shrank_under_the_stored_head_is_a_break(
     """A truncated vault log answers no rows and a lower head: recorded, nothing stored."""
     _, user_id, _ = await _signup(async_client, "truncated")
     await _connect(db_session, user_id)
-    creek = _Creek(_chain([{}, {}]))
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+    creek = AccessLogVault(access_chain([{}, {}]))
+    await _tick(db_session, {user_id: creek})
 
     creek.rows = creek.rows[:1]
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+    await _tick(db_session, {user_id: creek})
 
     assert len(await _stored(db_session, user_id)) == 2
     assert [b.stored_seq for b in await _breaks(db_session, user_id)] == [2]
@@ -285,9 +214,9 @@ async def test_a_vault_not_offering_the_log_is_asked_nothing(
     """No capability, no read, no break."""
     _, user_id, _ = await _signup(async_client, "unoffered")
     await _connect(db_session, user_id)
-    creek = _Creek(_chain([{}]), offered=False)
+    creek = AccessLogVault(access_chain([{}]), offered=False)
 
-    await ingest_vault_access_logs(_factory(db_session), _resolver({user_id: creek}))
+    await _tick(db_session, {user_id: creek})
 
     assert creek.cursors == []
     assert await _stored(db_session, user_id) == []
@@ -303,9 +232,12 @@ async def test_each_account_copies_only_its_own_vaults_log(
     _, beta, _ = await _signup(async_client, "beta_copy")
     await _connect(db_session, alpha)
     await _connect(db_session, beta)
-    vaults = {alpha: _Creek(_chain([{}, {}])), beta: _Creek(_chain([{"tool": "creek.wheel"}]))}
+    vaults = {
+        alpha: AccessLogVault(access_chain([{}, {}])),
+        beta: AccessLogVault(access_chain([{"tool": "creek.wheel"}])),
+    }
 
-    await ingest_vault_access_logs(_factory(db_session), _resolver(vaults))
+    await _tick(db_session, vaults)
 
     assert [r.tool for r in await _stored(db_session, alpha)] == ["creek.reflect"] * 2
     assert [r.tool for r in await _stored(db_session, beta)] == ["creek.wheel"]
@@ -316,7 +248,7 @@ async def test_each_account_copies_only_its_own_vaults_log(
 
 def _mixed_log(session_id: str) -> list[VaultAccessRow]:
     """A log with one row of every kind the list words differently."""
-    return _chain(
+    return access_chain(
         [
             {"on_behalf_of": session_id},
             {"on_behalf_of": "background"},
@@ -345,7 +277,7 @@ async def test_the_list_names_every_reader_in_plain_words_newest_first(
     """You, the background, an unknown stamp, a stranger's session, and two grants."""
     headers, user_id, session_id = await _signup(async_client, "list_words")
     await _connect(db_session, user_id)
-    _serve(_Creek(_mixed_log(session_id)))
+    _serve(AccessLogVault(_mixed_log(session_id)))
 
     response = await async_client.get("/vault/access-log", headers=headers)
 
@@ -391,7 +323,7 @@ async def test_the_list_pages_back_with_before(
     """Two rows a page, then the rest, then nothing more."""
     headers, user_id, _ = await _signup(async_client, "list_pages")
     await _connect(db_session, user_id)
-    _serve(_Creek(_chain([{}, {}, {}])))
+    _serve(AccessLogVault(access_chain([{}, {}, {}])))
 
     first = (await async_client.get("/vault/access-log?limit=2", headers=headers)).json()
     second = (
@@ -413,7 +345,7 @@ async def test_the_check_carries_the_heads_row_and_the_rows_after_it_in_publishe
     """``since`` 2: row 2 as ``link`` and rows 3-4 as ``tail``, each re-hashable."""
     headers, user_id, _ = await _signup(async_client, "check")
     await _connect(db_session, user_id)
-    log = _chain(
+    log = access_chain(
         [
             {},
             {},
@@ -424,7 +356,7 @@ async def test_the_check_carries_the_heads_row_and_the_rows_after_it_in_publishe
             },
         ]
     )
-    _serve(_Creek(log))
+    _serve(AccessLogVault(log))
 
     body = (await async_client.get("/vault/access-log?since=2", headers=headers)).json()
 
@@ -446,11 +378,11 @@ async def test_a_broken_chain_is_shown_to_its_owner(
     """The view's own copy pass finds the rewrite and says so; the stored rows stand."""
     headers, user_id, _ = await _signup(async_client, "shown_break")
     await _connect(db_session, user_id)
-    creek = _Creek(_chain([{}, {}]))
+    creek = AccessLogVault(access_chain([{}, {}]))
     _serve(creek)
     await async_client.get("/vault/access-log", headers=headers)
 
-    creek.rows = _chain([{"tool": "creek.wheel"}, {}, {}])
+    creek.rows = access_chain([{"tool": "creek.wheel"}, {}, {}])
     body = (await async_client.get("/vault/access-log", headers=headers)).json()
 
     assert body["chain_broken_at"] is not None
@@ -464,11 +396,11 @@ async def test_the_notice_clears_once_the_vault_log_continues_the_copy_again(
     """A break is current only until a pass finds the log extending the copy again."""
     headers, user_id, _ = await _signup(async_client, "healed_break")
     await _connect(db_session, user_id)
-    original = _chain([{}, {}])
-    creek = _Creek(original)
+    original = access_chain([{}, {}])
+    creek = AccessLogVault(original)
     _serve(creek)
     await async_client.get("/vault/access-log", headers=headers)
-    creek.rows = _chain([{"tool": "creek.wheel"}, {}, {}])
+    creek.rows = access_chain([{"tool": "creek.wheel"}, {}, {}])
     broken = (await async_client.get("/vault/access-log", headers=headers)).json()
 
     creek.rows = original
@@ -504,15 +436,20 @@ async def test_the_rows_kept_while_the_vault_sleeps_are_still_shown(
     """A vault that stops answering does not empty the list: it is read from the copy."""
     headers, user_id, _ = await _signup(async_client, "asleep")
     await _connect(db_session, user_id)
-    _serve(_Creek(_chain([{}])))
+    _serve(AccessLogVault(access_chain([{}])))
     await async_client.get("/vault/access-log", headers=headers)
 
-    _serve(_Creek(_chain([{}]), offered=False))
+    _serve(AccessLogVault(access_chain([{}]), offered=False))
     body = (await async_client.get("/vault/access-log", headers=headers)).json()
 
     assert [row["seq"] for row in body["rows"]] == [1]
 
 
 def test_the_ingest_outcomes_are_a_closed_set() -> None:
-    """Three ways a pass ends, and no more."""
-    assert {outcome.value for outcome in IngestOutcome} == {"copied", "broken", "unoffered"}
+    """Four ways a pass ends, and no more."""
+    assert {outcome.value for outcome in IngestOutcome} == {
+        "copied",
+        "broken",
+        "unoffered",
+        "unanswered",
+    }

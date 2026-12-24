@@ -55,6 +55,7 @@ from services.journal_vault_resend import (
     resend_owed_journal_entries,
 )
 from services.journal_withdrawal_obligation import record_obligation
+from services.privacy_suspension import VAULT_SEND_SUSPEND_ENV_VAR
 from services.user_vault_config import store_vault_config
 from tests.test_journal_vault_write import SequencedVaultClient
 
@@ -344,6 +345,33 @@ async def test_a_vault_that_cannot_take_writing_is_backed_off_then_tried_again(
     await resend_owed_journal_entries(_factory(db_session), resolve, backoff=backoff)
     assert not _owed(await _row(db_session, entry_id))
     assert user_id not in backoff.waiting()
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_asked_of_a_vault_while_sends_are_switched_off(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every send would be refused, so not even a handshake wakes the vault (#4151)."""
+    headers, user_id = await _signup(async_client, "resend_suspended")
+    await _vault_bound(db_session, user_id, "resend-suspended")
+    vault = _RefusesNext()
+    vault.refusals = 1
+    entry_id = await _write(async_client, headers, vault, _FIRST)
+    asked: list[int] = []
+
+    async def _resolve(_session: AsyncSession, account: int) -> CreekVaultClient:
+        asked.append(account)
+        return vault
+
+    with monkeypatch.context() as switched_off:
+        switched_off.setenv(VAULT_SEND_SUSPEND_ENV_VAR, "on")
+        await resend_owed_journal_entries(_factory(db_session), _resolve, backoff=ResendBackoff())
+    assert asked == []
+    assert _owed(await _row(db_session, entry_id))
+
+    await resend_owed_journal_entries(_factory(db_session), _resolve, backoff=ResendBackoff())
+    assert asked == [user_id]
+    assert not _owed(await _row(db_session, entry_id))
 
 
 @pytest.mark.asyncio

@@ -42,6 +42,7 @@ from services.email import RecordingEmailSender
 from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
 from services.oauth_tokens import AgentTokenClaims, TokenStatus, agent_subject
 from services.user_vault_config import store_vault_config
+from services.vault_access_due import VaultContacts
 from services.vault_operator_grants import (
     MAX_TOKEN_LIFETIME,
     OPERATOR_REQUEST_DELAY,
@@ -478,6 +479,34 @@ async def test_an_open_grant_ends_at_its_end_and_its_token_with_it(
     ended = await grant(db_session, view.grant_id)
     assert ended is not None
     assert ended.state is GrantState.ENDED
+
+
+@pytest.mark.asyncio
+async def test_an_operators_token_check_owes_the_owner_a_copy_of_the_read(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vault asks before it serves an operator, and a yes owes a log copy (#4151)."""
+    user_id = await _bound_account(db_session, async_client, "operator_contact")
+    request = GrantRequest(
+        user_id=user_id, reason=VaultOperatorReason.OWNER_REQUESTED_SUPPORT, hours=2
+    )
+    mailer = GrantMailer(sender=RecordingEmailSender())
+    view = await start_grant(db_session, request, now=_T0, mailer=mailer)
+    claims = AgentTokenClaims(
+        subject=await agent_subject(db_session, user_id, secret=_SECRET),
+        client_id=f"operator-grant:{view.grant_id}",
+        issued_at=_T0 + timedelta(minutes=1),
+    )
+    contacts = VaultContacts()
+    monkeypatch.setattr(vault_operator_grants, "VAULT_CONTACTS", contacts)
+
+    late = _T0 + timedelta(hours=3)
+    await operator_token_status(db_session, claims, secret=_SECRET, now=late)
+    assert contacts.take() == {}
+
+    during = _T0 + timedelta(minutes=2)
+    await operator_token_status(db_session, claims, secret=_SECRET, now=during)
+    assert list(contacts.take()) == [user_id]
 
 
 @pytest.mark.asyncio

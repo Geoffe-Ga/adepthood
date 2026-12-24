@@ -83,6 +83,7 @@ from services.oauth_authorization import (
     parse_scope,
 )
 from services.oauth_signing_keys import SIGNING_ALGORITHM, SigningKey
+from services.vault_access_due import VAULT_CONTACTS
 
 logger = logging.getLogger(__name__)
 
@@ -734,7 +735,9 @@ async def agent_token_status(
     lifetime, ``sub`` is an account this server signs for, that account's grant
     to ``client_id`` is unrevoked and not re-approved since ``iat``
     (:func:`_grant_covers`), and the account may still authorize
-    (:func:`account_may_authorize`). Read-only: nothing is stamped or written.
+    (:func:`account_may_authorize`). Nothing is stamped or written; a yes notes
+    in memory that the account's vault is about to be reached
+    (:mod:`services.vault_access_due`).
     """
     if ensure_aware(claims.issued_at) + ACCESS_TOKEN_TTL <= ensure_aware(now):
         return TokenStatus.EXPIRED
@@ -743,7 +746,12 @@ async def agent_token_status(
         user_id = await _derived_account(session, claims.subject, claims.client_id, secret)
     if user_id is None:
         return TokenStatus.UNKNOWN_SUBJECT
-    return await _grant_status(session, user_id, claims.client_id, claims.issued_at)
+    status = await _grant_status(session, user_id, claims.client_id, claims.issued_at)
+    if status is TokenStatus.ACTIVE:
+        # The vault asks this just before it serves the agent, so it is how the
+        # app hears of a call it did not make (#4151).
+        VAULT_CONTACTS.reached_directly(user_id)
+    return status
 
 
 async def agent_token_active(
