@@ -13,12 +13,12 @@ from domain.frequencies import FREQUENCY_COLORS
 from domain.streaks import PERIOD_UNITS, PeriodCadence
 
 if TYPE_CHECKING:
+    from domain.practice_insights import PracticeSit
     from models.goal import Goal
     from models.goal_completion import GoalCompletion
     from models.habit import Habit
     from models.habit_unlock_event import HabitUnlockEvent
     from models.metta_return_arc import MettaReturnArc
-    from models.practice_session import PracticeSession
     from models.program_pass import ProgramPass
     from models.stage_progress import StageProgress
 
@@ -47,7 +47,7 @@ class OverviewInput:
     habits: Sequence[Habit] = ()
     goals: Sequence[Goal] = ()
     completions: Sequence[GoalCompletion] = ()
-    practice_sessions: Sequence[PracticeSession] = ()
+    practice_sessions: Sequence[PracticeSit] = ()
     aspects: dict[int, str] = field(default_factory=dict)
     practice_asks: dict[int, float] = field(default_factory=dict)
     habit_contexts: dict[int, OverviewHabitContext] = field(default_factory=dict)

@@ -196,7 +196,7 @@ async def _stage_responses_with_progress(
     """Overlay batched progress onto a page of stages (issue #473).
 
     Computes unlock state once, batches progress for the unlocked stages in
-    three grouped queries, then assembles a response per stage. Locked stages
+    a fixed set of queries, then assembles a response per stage. Locked stages
     report ``0.0`` without entering the batch.
     """
     progress = await get_user_progress(session, user_id)
@@ -236,7 +236,7 @@ async def list_stages(
     """List all stages with per-user progress overlay.
 
     Each stage's ``progress`` field is populated from
-    ``compute_stage_progress_batch`` — three grouped queries for the whole
+    ``compute_stage_progress_batch`` — a fixed set of queries for the whole
     list regardless of stage count — so the frontend can render progress bars
     without a follow-up call and the endpoint no longer scales N-by-M with
     course length (issue #473). Only unlocked stages feed the batch; locked

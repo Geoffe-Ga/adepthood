@@ -20,6 +20,7 @@ from dependencies.timezone import current_user_timezone
 from domain.constants import STAGE_START_WEEKS, WEEKS_PER_STAGE
 from domain.dates import ensure_aware
 from domain.frequencies import FREQUENCY_COLORS, Frequency
+from domain.metta_sits import counted_metta_sits
 from domain.pass_rescaffold import settle_pending_pass
 from domain.practice_insights import build_insights
 from domain.practice_resolution import effective_config, effective_duration_minutes
@@ -396,8 +397,9 @@ async def get_insights(
 ) -> PracticeInsightsResponse:
     """Return the mode-aware analytics rollup for the authenticated user.
 
-    Single query fetches the last :data:`_INSIGHTS_LOOKBACK_DAYS` of the
-    user's sessions; :func:`domain.practice_insights.build_insights` does
+    Two bounded reads fetch the last :data:`_INSIGHTS_LOOKBACK_DAYS` of the
+    user's sessions and of their Return metta sits, which count as practice
+    (#4157); :func:`domain.practice_insights.build_insights` does
     the bucketing in memory (cheap — a heavy user accrues hundreds of
     rows in this window, not millions).
 
@@ -421,7 +423,8 @@ async def get_insights(
         .scalars()
         .all()
     )
-    insights = build_insights(rows, tz=user_tz)
+    sits = await counted_metta_sits(session, current_user, since=cutoff)
+    insights = build_insights([*rows, *sits], tz=user_tz)
     return PracticeInsightsResponse.model_validate(insights, from_attributes=True)
 
 
@@ -565,6 +568,8 @@ async def week_count(
     BUG-PRACTICE-009: the week boundary is derived from the user's stored
     ``timezone`` field (``User.timezone``) so a user in ``America/Los_Angeles``
     sees their Monday-through-Sunday window, not the UTC equivalent.
+
+    A finished Return metta sit is one of the week's practices (#4157).
     """
     start_of_week = _start_of_week_utc(user_tz)
     statement = select(func.count()).where(
@@ -572,5 +577,5 @@ async def week_count(
         PracticeSession.timestamp >= start_of_week,
     )
     result = await session.execute(statement)
-    count = result.scalar_one()
-    return WeekCountResponse(count=count)
+    sits = await counted_metta_sits(session, current_user, since=start_of_week)
+    return WeekCountResponse(count=result.scalar_one() + len(sits))

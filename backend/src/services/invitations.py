@@ -49,6 +49,7 @@ from domain.invitations import (
     filter_candidates_by_depth,
     target_types_for_rings,
 )
+from domain.metta_sits import counted_metta_sits
 from domain.practice_insights import build_insights
 from models.goal_completion import GoalCompletion
 from models.habit import Habit
@@ -133,9 +134,9 @@ async def _gather_practice_signals(
 async def _active_timestamps(
     session: AsyncSession, user_id: int, since: datetime
 ) -> list[datetime]:
-    """Fetch cross-feature activity timestamps since ``since`` in three grouped queries.
+    """Fetch cross-feature activity timestamps since ``since`` in one query per source.
 
-    One query per source (goal completions, practice sessions, journal entries),
+    The sources are goal completions, practice sessions, metta sits and journal entries,
     each already narrowed to the engagement window so the day-bucketing in
     Python stays cheap regardless of history depth.
     """
@@ -158,10 +159,12 @@ async def _active_timestamps(
             col(JournalEntry.timestamp) >= since,
         )
     )
+    metta_sits = await counted_metta_sits(session, user_id, since=since)
     return [
         *goal_rows.scalars().all(),
         *practice_rows.scalars().all(),
         *journal_rows.scalars().all(),
+        *(sit.timestamp for sit in metta_sits),
     ]
 
 

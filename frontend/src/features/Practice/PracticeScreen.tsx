@@ -115,6 +115,9 @@ import {
 } from '@/features/Practice/components/PracticeHabitSessionProvider';
 import PracticeIdentityHeader from '@/features/Practice/components/PracticeIdentityHeader';
 import QuickLaunchWriting from '@/features/Practice/components/QuickLaunchWriting';
+import ReturnPracticeRecord, {
+  useNotedSit,
+} from '@/features/Practice/components/ReturnPracticeRecord';
 import type { RitualState } from '@/features/Practice/engine/types';
 import { useActivePractice } from '@/features/Practice/hooks/useActivePractice';
 import {
@@ -342,7 +345,7 @@ interface PracticeScreenProps {
  * The Practice tab: the person's own practice, or — while a Return runs —
  * this week's metta in its place (#3973). The choice waits on the Return's
  * first read, so the tab never flashes the practice the Return replaces; the
- * person's own practice is untouched throughout and is back once the arc ends.
+ * person's own practice is never changed and is back once the arc ends.
  */
 const PracticeScreen = (props: PracticeScreenProps = {}): React.JSX.Element => {
   const ret = useReturnPractice();
@@ -356,6 +359,7 @@ const PracticeScreen = (props: PracticeScreenProps = {}): React.JSX.Element => {
   if (ret.arc !== null && ret.week !== null) {
     return (
       <ReturnPracticeScreen
+        {...props}
         arc={ret.arc}
         week={ret.week}
         satToday={ret.satToday}
@@ -390,13 +394,41 @@ const PracticeShell = ({ children }: { children: React.ReactNode }): React.JSX.E
 /**
  * This week of a running Return in the player (#3973), with a drawer that
  * opens its details. No tab switcher: the catalog would change the person's
- * own practice, which waits untouched until the arc ends.
+ * own practice, which waits until the arc ends. That practice is read only for
+ * its linked habit: the metta sits in its place, so a sit fills the same week
+ * and logs to the same habit (#4157, #4158).
  */
-const ReturnPracticeScreen = (props: ReturnPracticePlayerProps): React.JSX.Element => {
+const ReturnPracticeScreen = ({
+  habitBindings,
+  ...props
+}: ReturnPracticePlayerProps & PracticeScreenProps): React.JSX.Element => {
   const drawer = useScreenDrawer('Practice');
+  const { userTimezone } = useAuth();
+  const active = useActivePractice(useStageResolution().stageNumber);
+  useFocusRefresh(active.refresh);
+  const weekly = useWeeklyProgress();
+  const sit = useNotedSit({
+    arc: props.arc,
+    timezone: userTimezone,
+    record: props.onSitComplete,
+    refreshWeek: weekly.refresh,
+  });
   return (
     <PracticeShell>
-      <ReturnPracticePlayer {...props} />
+      <ReturnPracticePlayer
+        {...props}
+        onSitComplete={sit.onSitComplete}
+        renderFooter={(sitting) => (
+          <ReturnPracticeRecord
+            active={active}
+            timezone={userTimezone}
+            weekCount={weekly.count}
+            sit={sit}
+            sitting={sitting}
+            bindings={habitBindings}
+          />
+        )}
+      />
       <ScreenDrawer
         visible={drawer.isOpen}
         onClose={drawer.close}

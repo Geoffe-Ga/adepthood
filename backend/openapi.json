@@ -34761,7 +34761,7 @@
     },
     "/practice-sessions/insights": {
       "get": {
-        "description": "Return the mode-aware analytics rollup for the authenticated user.\n\nSingle query fetches the last :data:`_INSIGHTS_LOOKBACK_DAYS` of the\nuser's sessions; :func:`domain.practice_insights.build_insights` does\nthe bucketing in memory (cheap — a heavy user accrues hundreds of\nrows in this window, not millions).\n\nThe response is marked ``private, no-store``: the weekly bar reads this\nendpoint immediately after logging a session, so a cached copy would show\nthe practitioner a count their own save has already falsified.",
+        "description": "Return the mode-aware analytics rollup for the authenticated user.\n\nTwo bounded reads fetch the last :data:`_INSIGHTS_LOOKBACK_DAYS` of the\nuser's sessions and of their Return metta sits, which count as practice\n(#4157); :func:`domain.practice_insights.build_insights` does\nthe bucketing in memory (cheap — a heavy user accrues hundreds of\nrows in this window, not millions).\n\nThe response is marked ``private, no-store``: the weekly bar reads this\nendpoint immediately after logging a session, so a cached copy would show\nthe practitioner a count their own save has already falsified.",
         "operationId": "get_insights_practice_sessions_insights_get",
         "parameters": [
           {
@@ -34992,7 +34992,7 @@
     },
     "/practice-sessions/week-count": {
       "get": {
-        "description": "Return the number of sessions the authenticated user completed this week.\n\nBUG-PRACTICE-009: the week boundary is derived from the user's stored\n``timezone`` field (``User.timezone``) so a user in ``America/Los_Angeles``\nsees their Monday-through-Sunday window, not the UTC equivalent.",
+        "description": "Return the number of sessions the authenticated user completed this week.\n\nBUG-PRACTICE-009: the week boundary is derived from the user's stored\n``timezone`` field (``User.timezone``) so a user in ``America/Los_Angeles``\nsees their Monday-through-Sunday window, not the UTC equivalent.\n\nA finished Return metta sit is one of the week's practices (#4157).",
         "operationId": "week_count_practice_sessions_week_count_get",
         "parameters": [
           {
@@ -38443,7 +38443,7 @@
     },
     "/stages": {
       "get": {
-        "description": "List all stages with per-user progress overlay.\n\nEach stage's ``progress`` field is populated from\n``compute_stage_progress_batch`` — three grouped queries for the whole\nlist regardless of stage count — so the frontend can render progress bars\nwithout a follow-up call and the endpoint no longer scales N-by-M with\ncourse length (issue #473). Only unlocked stages feed the batch; locked\nstages report ``0.0`` progress as before.\n\nBUG-INFRA-016: returns ``Page[StageResponse]`` when ``?paginate=true``\nis set; otherwise the legacy bare list is returned for one release while\nthe frontend migrates to the envelope.\n\nListing the stages is a visit, so it records entry into whatever window\nthe calendar has opened before the unlock overlay is computed.",
+        "description": "List all stages with per-user progress overlay.\n\nEach stage's ``progress`` field is populated from\n``compute_stage_progress_batch`` — a fixed set of queries for the whole\nlist regardless of stage count — so the frontend can render progress bars\nwithout a follow-up call and the endpoint no longer scales N-by-M with\ncourse length (issue #473). Only unlocked stages feed the batch; locked\nstages report ``0.0`` progress as before.\n\nBUG-INFRA-016: returns ``Page[StageResponse]`` when ``?paginate=true``\nis set; otherwise the legacy bare list is returned for one release while\nthe frontend migrates to the envelope.\n\nListing the stages is a visit, so it records entry into whatever window\nthe calendar has opened before the unlock overlay is computed.",
         "operationId": "list_stages_stages_get",
         "parameters": [
           {

@@ -14,6 +14,7 @@ from sqlmodel import col, select
 from domain.constants import TOTAL_STAGES
 from domain.course import course_open_through
 from domain.dates import ensure_aware, to_user_date
+from domain.metta_sits import metta_sits_by_stage
 from domain.program_calendar import resolve_program_anchor
 from domain.program_pass import first_pass
 from models.content_completion import ContentCompletion
@@ -262,10 +263,13 @@ async def compute_stage_progress(
             UserPractice.stage_number == stage_number,
         )
     )
-    practice_count: int = ps_result.scalar() or 0
+    metta_sits = await metta_sits_by_stage(session, user_id)
+    practice_count: int = (ps_result.scalar() or 0) + metta_sits[stage_number]
 
     habits_progress, habits_present = await _compute_habits_progress(session, user_id, stage_number)
-    practice_present = await _count_user_practices(session, user_id, stage_number) > 0
+    practice_present = (
+        practice_count > 0 or await _count_user_practices(session, user_id, stage_number) > 0
+    )
     course_items = await _compute_course_items_completed(session, user_id, stage_number)
     course_total = await _compute_course_items_total(session, stage_number)
 
@@ -324,7 +328,8 @@ async def _batch_practice_metrics(
     Based on ``UserPractice`` (outer-joined to sessions) so the practice
     component's *presence* is "the user selected a practice for this stage",
     independent of whether any session was logged — matching the per-stage
-    :func:`_count_user_practices` presence signal.
+    :func:`_count_user_practices` presence signal. The Return's metta sits are
+    added to the stage that held them, and count as its practice (#4157).
     """
     result = await session.execute(
         select(
@@ -341,7 +346,12 @@ async def _batch_practice_metrics(
         .where(UserPractice.user_id == user_id)
         .group_by(col(UserPractice.stage_number))
     )
-    return {row.stage_number: (row.selected, row.sessions) for row in result.all()}
+    own = {row.stage_number: (row.selected, row.sessions) for row in result.all()}
+    metta_sits = await metta_sits_by_stage(session, user_id)
+    return {
+        stage: (own.get(stage, (0, 0))[0], own.get(stage, (0, 0))[1] + metta_sits[stage])
+        for stage in own.keys() | metta_sits.keys()
+    }
 
 
 async def _batch_course_metrics(session: AsyncSession, user_id: int) -> dict[int, tuple[int, int]]:
@@ -384,7 +394,7 @@ def _assemble_stage_progress(
     overall = _average_present(
         [
             (habits_progress, total_habits > 0),
-            (1.0 if sessions > 0 else 0.0, selected > 0),
+            (1.0 if sessions > 0 else 0.0, selected > 0 or sessions > 0),
             (course_progress, total_course > 0),
         ]
     )
@@ -403,8 +413,8 @@ async def compute_stage_progress_batch(
 ) -> dict[int, dict[str, float | int]]:
     """Batched equivalent of :func:`compute_stage_progress` for many stages.
 
-    Issues exactly three grouped queries (habits, practice sessions, course
-    items) regardless of stage count, then assembles a per-stage mapping with
+    Issues a fixed set of queries (habits, practice sessions, metta sits,
+    course items) regardless of stage count, then assembles a per-stage mapping with
     values identical to calling :func:`compute_stage_progress` per stage —
     eliminating the N+1 on ``list_stages`` (issue #473). Returns ``{}`` for an
     empty ``stage_numbers``.

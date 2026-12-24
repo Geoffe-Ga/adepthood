@@ -8,6 +8,7 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { Text } from 'react-native';
 
 jest.mock('@/hooks/useReducedMotion', () => ({
   useReducedMotion: () => true,
@@ -276,6 +277,25 @@ describe('ReturnPracticePlayer — the week as the active practice (#3973)', () 
     expect(getByTestId('meditation-time-remaining')).toHaveTextContent('20:00');
     expect(getByTestId('ritual-start')).toBeTruthy();
     expect(queryByText(METTA_SESSION_NOTED)).toBeNull();
+  });
+
+  it('keeps its foot mounted across Done, so a habit log still on its way lands (#4158)', async () => {
+    const left = jest.fn<() => void>();
+    const Foot = ({ sitting }: { sitting: boolean }): React.JSX.Element => {
+      React.useEffect(() => () => left(), []);
+      return <Text testID="foot">{sitting ? 'sitting' : 'at rest'}</Text>;
+    };
+    const { getByTestId, findByText } = renderPlayer({
+      renderFooter: (sitting) => <Foot sitting={sitting} />,
+    });
+    expect(getByTestId('foot')).toHaveTextContent('at rest');
+    fireEvent.press(getByTestId('ritual-start'));
+    expect(getByTestId('foot')).toHaveTextContent('sitting');
+    sitFor(SIT_MS);
+    await findByText(METTA_SESSION_NOTED);
+    expect(getByTestId('foot')).toHaveTextContent('at rest');
+    fireEvent.press(getByTestId('return-practice-done'));
+    expect(left).not.toHaveBeenCalled();
   });
 
   it('marks a day already sat with a quiet check, and says nothing on a day not yet sat', () => {

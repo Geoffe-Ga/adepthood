@@ -12,13 +12,14 @@
  * reminder. The full instructions live where any practice's do: Practice
  * details, from the drawer.
  *
- * A sit that runs its full length is noted once on the arc (never as one of
- * the person's own practice sessions); a note that fails says the sit still
- * happened and offers to try again. Cancelling, or leaving the tab mid-sit,
+ * A sit that runs its full length is noted once on the arc. It counts as one of
+ * the week's practices (#4157) without ever being filed as a session of the
+ * person's own practice; a note that fails says the sit still happened and
+ * offers to try again. Cancelling, or leaving the tab mid-sit,
  * notes nothing and costs nothing. "Done" after a finished sit opens a fresh
  * one. Tokens only.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -57,6 +58,9 @@ export interface ReturnPracticePlayerProps {
   satToday: boolean;
   /** Note one finished sit; rejects when the note could not be made. */
   onSitComplete: OnSitComplete;
+  /** What sits at the player's foot, told whether a sit holds the screen. It stays
+   *  mounted across "Done", so work a finished sit began there is not cut short. */
+  renderFooter?: (_sitting: boolean) => React.ReactNode;
   /** Clock and adapters for tests; real bells and haptics by default. */
   engineDeps?: EngineDeps;
 }
@@ -195,6 +199,12 @@ function SatTodayMark(): React.JSX.Element {
   );
 }
 
+type ReturnSitProps = Omit<ReturnPracticePlayerProps, 'renderFooter'> & {
+  /** Told whenever a sit takes or gives back the screen. */
+  onSitting: (_sitting: boolean) => void;
+  onDone: () => void;
+};
+
 /** One sit, from the opening to its rest; remounted fresh by "Done". */
 function ReturnSit({
   arc,
@@ -202,10 +212,12 @@ function ReturnSit({
   satToday,
   onSitComplete,
   engineDeps,
+  onSitting,
   onDone,
-}: ReturnPracticePlayerProps & { onDone: () => void }): React.JSX.Element {
+}: ReturnSitProps): React.JSX.Element {
   const { state, controls, note } = useMettaSit(onSitComplete, engineDeps);
   const sitting = state.status === 'running' || state.status === 'paused';
+  useEffect(() => onSitting(sitting), [onSitting, sitting]);
   return (
     <>
       <Identity arc={arc} focus={week.focus} collapsed={sitting} />
@@ -222,9 +234,13 @@ function ReturnSit({
   );
 }
 
-function ReturnPracticePlayer(props: ReturnPracticePlayerProps): React.JSX.Element {
+function ReturnPracticePlayer({
+  renderFooter,
+  ...sit
+}: ReturnPracticePlayerProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [round, setRound] = useState(0);
+  const [sitting, setSitting] = useState(false);
   return (
     <View style={styles.leaf}>
       <ContentContainer fill>
@@ -237,7 +253,13 @@ function ReturnPracticePlayer(props: ReturnPracticePlayerProps): React.JSX.Eleme
             style={[styles.body, { paddingBottom: insets.bottom }]}
             testID="return-practice-player"
           >
-            <ReturnSit key={round} {...props} onDone={() => setRound((n) => n + 1)} />
+            <ReturnSit
+              key={round}
+              {...sit}
+              onSitting={setSitting}
+              onDone={() => setRound((n) => n + 1)}
+            />
+            {renderFooter?.(sitting)}
           </View>
         </ScrollView>
       </ContentContainer>

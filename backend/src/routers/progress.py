@@ -17,6 +17,7 @@ from sqlmodel import col, select
 from database import get_session
 from dependencies.timezone import current_user_timezone
 from domain.dates import today_in_tz
+from domain.metta_sits import counted_metta_sits
 from domain.pass_rescaffold import settle_pending_pass
 from domain.progress_overview import (
     OverviewHabitContext,
@@ -218,7 +219,7 @@ async def _read_values(session: AsyncSession, owner: int, timezone: str) -> Over
         habits=habits,
         goals=goals,
         completions=completions,
-        practice_sessions=sits,
+        practice_sessions=[*sits, *await counted_metta_sits(session, owner)],
         aspects=await aspect_labels_by_stage(session, list(STAGE_TO_PRESET_NAME)),
         practice_asks=await _practice_asks(session),
         habit_contexts=_habit_contexts(habits, goals),

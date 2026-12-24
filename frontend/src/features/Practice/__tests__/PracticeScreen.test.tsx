@@ -2526,7 +2526,7 @@ describe('PracticeScreen manual log', () => {
       await waitFor(() =>
         expect(
           view.getByText(
-            "This sitting wasn't logged to Breath habit: it is no longer a habit that counts minutes or sessions. Your practice is saved.",
+            "This sitting wasn't logged to Breath habit: it isn't an open habit that counts minutes or sessions. Your practice is saved.",
           ),
         ).toBeTruthy(),
       );

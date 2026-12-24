@@ -6,8 +6,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   backendUrl,
   bearer,
+  isoDaysAgo,
   reachReturnEligibility,
   readReturnState,
+  setProgramAnchorDaysAgo,
   signUp,
   tokenFor,
 } from './journalHabitsBrowserSupport';
@@ -31,6 +33,11 @@ import {
  * forward through the sit by the test alone, so readouts are exact and the
  * `ended_at` the browser sends never lands in the server's future (the route
  * refuses a sit that ends beyond its clock-skew allowance).
+ *
+ * A sit is the person's practice for the day, so it also fills the week's
+ * practices (#4157) and logs to the habit linked to the practice the metta
+ * stands in for (#4158). One arm links a habit first and follows the sit into
+ * both records.
  *
  * The arc is begun over the wire: beginning a Return from the Journal entry is
  * its own journey (`journal-return-offer.browser.e2e.test.ts`). Every arrange
@@ -64,7 +71,7 @@ const artifacts = join(process.cwd(), 'e2e/artifacts/return-3973');
  * Sign up on a clock that starts behind real time, reach the Return, begin an
  * arc, and land on the Journal, whose hero is now the Return's card.
  */
-async function beginAnArc(page: Page, prefix: string): Promise<string> {
+async function beginAnArc(page: Page, prefix: string): Promise<{ token: string; email: string }> {
   await page.clock.install({ time: Date.now() - CLOCK_LEAD_MS });
   const email = await signUp(page, prefix);
   const token = await tokenFor(page.request, email);
@@ -78,7 +85,7 @@ async function beginAnArc(page: Page, prefix: string): Promise<string> {
   await page.reload();
   await expect(page.getByTestId('return-arc-card')).toBeVisible();
   await expect(page.getByTestId('journal-hero')).toHaveCount(0);
-  return token;
+  return { token, email };
 }
 
 /**
@@ -121,7 +128,7 @@ async function shoot(target: Locator | Page, name: string): Promise<void> {
 test('a full sit on the Practice tab is timed, noted on today, and the card says so', async ({
   page,
 }) => {
-  const token = await beginAnArc(page, 'return-sit');
+  const { token } = await beginAnArc(page, 'return-sit');
   const card = page.getByTestId('return-arc-card');
   await expect(card.getByText('The Return · Week 1 of 5', { exact: true })).toBeVisible();
   await expect(page.getByTestId('return-arc-sat-today')).toHaveCount(0);
@@ -230,7 +237,7 @@ for (const width of [1280, PHONE.width] as const) {
 }
 
 test('cancelling a sit notes nothing, and the next one starts fresh', async ({ page }) => {
-  const token = await beginAnArc(page, 'return-sit-early');
+  const { token } = await beginAnArc(page, 'return-sit-early');
   const sitPosts: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === SIT_ROUTE) {
@@ -256,4 +263,118 @@ test('cancelling a sit notes nothing, and the next one starts fresh', async ({ p
   expect((await readReturnState(page.request, token)).arc?.last_sat_on).toBeNull();
   await backToJournal(page);
   await expect(page.getByTestId('return-arc-sat-today')).toHaveCount(0);
+});
+
+/** Orange, the first stage a Return opens at. */
+const RETURN_STAGE = 5;
+/**
+ * Well inside that stage's 21 days (84 to 104). `reachReturnEligibility` lands on
+ * its first day, and the page's clock runs behind real time, so just after
+ * midnight the page would still read the stage before.
+ */
+const MID_RETURN_STAGE_DAYS = 94;
+
+/** Adopt a practice for the current stage and link a habit that counts sessions to it. */
+async function linkSessionHabit(page: Page, token: string): Promise<number> {
+  const headers = bearer(token);
+  const catalog = await page.request.get(
+    `${backendUrl()}/practices/?stage_number=${String(RETURN_STAGE)}`,
+    { headers },
+  );
+  expect(catalog.status()).toBe(OK);
+  const [practice] = (await catalog.json()) as Array<{ id: number }>;
+  if (practice === undefined) throw new Error('no seeded practice for the Return stage');
+  const adopted = await page.request.post(`${backendUrl()}/user-practices/`, {
+    headers,
+    data: { practice_id: practice.id, stage_number: RETURN_STAGE },
+  });
+  expect(adopted.ok(), await adopted.text()).toBe(true);
+  const habit = await page.request.post(`${backendUrl()}/habits/`, {
+    headers,
+    data: {
+      name: 'Morning sit',
+      icon: '★',
+      energy_cost: 2,
+      energy_return: 4,
+      start_date: isoDaysAgo(2),
+      revealed: true,
+      goals: {
+        target_unit: 'sessions',
+        frequency: 1,
+        frequency_unit: 'per_day',
+        low: 1,
+        clear: 1,
+        stretch: 1,
+      },
+    },
+  });
+  expect(habit.ok(), await habit.text()).toBe(true);
+  const habitId = ((await habit.json()) as { id: number }).id;
+  const adoptionId = ((await adopted.json()) as { id: number }).id;
+  const linked = await page.request.patch(
+    `${backendUrl()}/user-practices/${String(adoptionId)}/habit`,
+    { headers, data: { habit_id: habitId } },
+  );
+  expect(linked.ok(), await linked.text()).toBe(true);
+  return habitId;
+}
+
+/** Every week's practice count, oldest first, as the weekly bar reads it. */
+async function weeklyCounts(page: Page, token: string): Promise<number[]> {
+  const response = await page.request.get(`${backendUrl()}/practice-sessions/insights`, {
+    headers: bearer(token),
+  });
+  expect(response.status()).toBe(OK);
+  const body = (await response.json()) as { weekly_counts: Array<{ count: number }> };
+  return body.weekly_counts.map((week) => week.count);
+}
+
+const total = (counts: number[]): number => counts.reduce((sum, count) => sum + count, 0);
+
+test('a noted sit fills the week and marks off the habit linked to the practice', async ({
+  page,
+}) => {
+  const { token, email } = await beginAnArc(page, 'return-sit-habit');
+  setProgramAnchorDaysAgo(email, MID_RETURN_STAGE_DAYS);
+  const habitId = await linkSessionHabit(page, token);
+  await page.reload();
+  expect(total(await weeklyCounts(page, token))).toBe(0);
+
+  const sit = await sitToday(page);
+  await expect(page.getByTestId('practice-linked-habit')).toContainText('Morning sit');
+  await expect(sit.getByTestId('week-count-text')).toHaveText('0 of 4');
+
+  await holdTheClock(page);
+  await sit.getByTestId('ritual-start').click();
+  const logged = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/goal_completions/',
+  );
+  await page.clock.fastForward('19:59');
+  await page.clock.runFor('00:01');
+  await expect(sit.getByText("Today's sit is noted.")).toBeVisible();
+  await page.clock.resume();
+
+  const log = await logged;
+  expect(log.ok(), await log.text()).toBe(true);
+  expect(log.request().postDataJSON()).toMatchObject({ completed_units: 1 });
+  await expect(page.getByText('Logged a session to Morning sit', { exact: true })).toBeVisible();
+  const read = await page.request.get(`${backendUrl()}/habits/${String(habitId)}`, {
+    headers: bearer(token),
+  });
+  expect(read.status()).toBe(OK);
+  const habit = (await read.json()) as {
+    goals: Array<{ completions?: Array<{ completed_units: number | null }> }>;
+  };
+  const units = habit.goals
+    .flatMap((goal) => goal.completions ?? [])
+    .map((completion) => completion.completed_units ?? 0);
+  expect(total(units)).toBe(1);
+
+  // Summed over the weeks, so a sit that ends just before the week turns still counts once.
+  const counts = await weeklyCounts(page, token);
+  expect(total(counts)).toBe(1);
+  await expect(sit.getByTestId('week-count-text')).toHaveText(`${String(counts.at(-1))} of 4`);
+  await shoot(page, 'practice-sit-counted-1280.png');
 });
