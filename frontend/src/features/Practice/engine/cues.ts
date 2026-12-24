@@ -1,3 +1,4 @@
+import { resolveBellSound } from './bells';
 import type {
   CardMeditationConfig,
   Cue,
@@ -43,9 +44,24 @@ export function scheduledCues(config: ModeConfig): readonly Cue[] {
 function cuesForMeditation(config: MeditationTimerConfig): readonly Cue[] {
   const totalMs = config.duration_minutes * MS_PER_MINUTE;
   const cues: Cue[] = [];
-  if (config.start_bell ?? true) cues.push({ atMs: 0, kind: 'start_bell' });
-  if (config.halfway_bell ?? false) cues.push({ atMs: totalMs / 2, kind: 'halfway_bell' });
-  if (config.end_bell ?? true) cues.push({ atMs: totalMs, kind: 'end_bell' });
+  if (config.start_bell ?? true) {
+    cues.push({
+      atMs: 0,
+      kind: 'start_bell',
+      bell: resolveBellSound(config.start_bell_sound, 'start'),
+    });
+  }
+  if (config.halfway_bell ?? false) {
+    const bell = resolveBellSound(config.halfway_bell_sound, 'halfway');
+    cues.push({ atMs: totalMs / 2, kind: 'halfway_bell', bell });
+  }
+  if (config.end_bell ?? true) {
+    cues.push({
+      atMs: totalMs,
+      kind: 'end_bell',
+      bell: resolveBellSound(config.end_bell_sound, 'end'),
+    });
+  }
   return sortCues(cues);
 }
 
@@ -65,10 +81,11 @@ function cuesForMetronome(config: MetronomeConfig): readonly Cue[] {
 function cuesForIntervalBell(config: IntervalBellConfig): readonly Cue[] {
   const totalMs = config.duration_minutes * MS_PER_MINUTE;
   const offsets = computeIntervalOffsets(config, totalMs);
+  const strike = resolveBellSound(config.bell_tone, 'interval');
   return sortCues([
-    { atMs: 0, kind: 'start_bell' },
-    ...offsets.map((atMs): Cue => ({ atMs, kind: 'interval_bell', tone: config.bell_tone })),
-    { atMs: totalMs, kind: 'end_bell' },
+    { atMs: 0, kind: 'start_bell', bell: resolveBellSound(config.start_bell_sound, 'start') },
+    ...offsets.map((atMs): Cue => ({ atMs, kind: 'interval_bell', bell: strike })),
+    { atMs: totalMs, kind: 'end_bell', bell: resolveBellSound(config.end_bell_sound, 'end') },
   ]);
 }
 
@@ -85,12 +102,16 @@ function computeIntervalOffsets(config: IntervalBellConfig, totalMs: number): re
 
 function cuesForTarot(config: TarotConfig): readonly Cue[] {
   const totalMs = (config.per_card_minutes ?? DEFAULT_TAROT_MINUTES) * MS_PER_MINUTE;
-  return [{ atMs: totalMs, kind: 'end_bell' }];
+  return [
+    { atMs: totalMs, kind: 'end_bell', bell: resolveBellSound(config.end_bell_sound, 'end') },
+  ];
 }
 
 function cuesForCardMeditation(config: CardMeditationConfig): readonly Cue[] {
   const totalMs = (config.per_card_minutes ?? DEFAULT_CARD_MEDITATION_MINUTES) * MS_PER_MINUTE;
-  return [{ atMs: totalMs, kind: 'end_bell' }];
+  return [
+    { atMs: totalMs, kind: 'end_bell', bell: resolveBellSound(config.end_bell_sound, 'end') },
+  ];
 }
 
 function sortCues(cues: Cue[]): readonly Cue[] {

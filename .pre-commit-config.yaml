@@ -88,6 +88,11 @@ repos:
             # guard for every file; this hook exists to catch an accidental
             # binary, and this is a deliberate, reviewed, gated artifact.
             |^backend/openapi\.json$
+            # The practice bells: five full-length recordings (130-440KB each),
+            # chosen and credited in frontend/assets/sounds/bells/CREDITS.md and
+            # gated by bellAssets.test.ts, which pins the folder to exactly these
+            # five files under a 600KB ceiling each.
+            |^frontend/assets/sounds/bells/[a-z-]+\.mp3$
           )
       - id: no-commit-to-branch
         args: ["--branch", "main"]

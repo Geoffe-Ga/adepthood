@@ -475,7 +475,7 @@ async def _create_typed_user_practice(
             "mode": "interval_bell",
             "duration_minutes": 20,
             "interval_minutes": 5,
-            "bell_tone": "bowl",
+            "bell_tone": "tibetan_bell",
         },
         "sense_grounding": {
             "mode": "sense_grounding",

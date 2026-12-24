@@ -1408,7 +1408,7 @@
   },
   {
     "id": "practice.meditation-timer-strikes-audible-bells",
-    "description": "A practitioner starts a meditation timer from the Practice screen and hears the session open, pass its halfway mark, and close, then logs the sitting. Uncovered, for two reasons rather than the usual one. The first is the familiar one: this lane runs on the node environment with node_modules untransformed and cannot mount a screen at all (#2324). The second is specific and is the reason this entry exists at all -- audibility is not assertable anywhere in this repository. There is no frontend/ios and no frontend/android, so nothing here runs on a device, and the two surviving acceptance criteria of #1419 (\"a session audibly strikes start/half/end on device\" and \"bowl/chime/gong are three distinguishable sounds\") are owner sign-off items. What ships in their place are substitutes, and they are named as substitutes: a peak-amplitude assertion on the rendered PCM, and a Goertzel dominant-frequency separation between all six timbres, in bellSynth.test.ts. Those prove the bytes are not silence and not the same bell twice; they do not prove a human in a room hears a bell. The bug this journey was written against is exactly the gap between those two claims -- six 0-byte mp3s resolved to valid modules, constructed players without throwing, and played nothing, so the failure was invisible to the user and to the logs alike, and the component test that was meant to guard it asserted only that a player had been constructed.",
+    "description": "A practitioner starts a meditation timer from the Practice screen and hears the session open, pass its halfway mark, and close, then logs the sitting. Uncovered, for two reasons rather than the usual one. The first is the familiar one: this lane runs on the node environment with node_modules untransformed and cannot mount a screen at all (#2324). The second is specific and is the reason this entry exists at all -- audibility is not assertable anywhere in this repository. There is no frontend/ios and no frontend/android, so nothing here runs on a device, and whether a session audibly strikes start, half and end on a device is an owner sign-off item. Since 2026-12 the bells are five recorded CC0 bells bundled as MP3s (frontend/assets/sounds/bells, credited in CREDITS.md there), replacing the bells that were synthesized in code. What ships in place of hearing them are substitutes, and they are named as substitutes: bellAssets.test.ts walks every bundled file frame by frame, so each must be a real MPEG-1 Layer III stream of the length the app plans around and not a 0-byte placeholder, and audio.test.ts proves each cue builds its player from its own bundled file. Those prove the files are real audio and the right file per cue; they do not prove a human in a room hears a bell. The bug this journey was written against is exactly the gap between those two claims -- six 0-byte mp3s resolved to valid modules, constructed players without throwing, and played nothing, so the failure was invisible to the user and to the logs alike, and the component test that was meant to guard it asserted only that a player had been constructed.",
     "crosses": {
       "screen": "frontend/src/features/Practice/PracticeScreen.tsx",
       "client": ["practiceSessions"],
@@ -4411,5 +4411,17 @@
     },
     "status": "uncovered",
     "issue": 4132
+  },
+  {
+    "id": "practice.choose-a-bell-for-each-place",
+    "description": "A practitioner opens Adjust your practice on a practice that rings bells and chooses, for each place a bell rings, one of five recorded bells (Meditation bell, Tibetan bell, Tingsha, Gong, Singing bowl), listening to any of them first with its own preview button, then saves. The places are a meditation timer's start, halfway and end bells (each shown only while that bell is on, and the same rows inside a metronome's timer), an interval bell's opening, interval and closing bells, a random interval bell's interval bell plus its start and end bells under Advanced, and the closing bell of a tarot or card meditation sit. Each place starts on its own default (start Meditation bell, halfway Tingsha, interval Tibetan bell, end Singing bowl). Only one preview plays at a time, a second press stops it, and closing the sheet stops it. A practice saved before the recorded bells may still name a retired synthesized tone (bowl, chime): the server rewrites it on every read and the sheet opens on the bell it now means, with no validation error. Uncovered: no browser spec drives the configurator's bell rows yet (#4146). Jest covers the picker, its preview and every form that carries it (BellSoundPicker.test.tsx), the bell library and legacy mapping (bells.test.ts) and the legacy-config open (RitualConfiguratorSheet.test.tsx); the backend covers the schema, the legacy rewrite and the customize round trip.",
+    "crosses": {
+      "screen": "frontend/src/features/Practice/configurator/RitualConfiguratorSheet.tsx",
+      "client": ["userPractices"],
+      "routes": ["PATCH /user-practices/{user_practice_id}/customize"],
+      "tables": ["userpractice"]
+    },
+    "status": "uncovered",
+    "issue": 4146
   }
 ]

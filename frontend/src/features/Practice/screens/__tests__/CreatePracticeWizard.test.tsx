@@ -33,7 +33,7 @@ const createdPractice: PracticeItem = {
     duration_minutes: 20,
     min_interval_seconds: 30,
     max_interval_seconds: 180,
-    bell_tone: 'bowl',
+    bell_tone: 'tibetan_bell',
   },
 };
 
@@ -306,7 +306,7 @@ describe('CreatePracticeWizard — prefill mode (name step first)', () => {
         duration_minutes: 25,
         min_interval_seconds: 30,
         max_interval_seconds: 90,
-        bell_tone: 'chime',
+        bell_tone: 'tingsha',
       },
       name: 'Awareness bells',
       duration: 25,

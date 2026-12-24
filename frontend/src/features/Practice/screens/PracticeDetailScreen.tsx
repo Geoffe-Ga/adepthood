@@ -15,6 +15,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { BELL_LABELS, resolveBellSound } from '../engine/bells';
 import { CARD_MEDITATION_CUSTOM_DECK_ID, type ModeConfig } from '../engine/types';
 
 import { type PracticeItem, practices, userPractices } from '@/api';
@@ -610,12 +611,12 @@ const SUMMARIZERS: {
         ? `${c.cue_offsets_minutes.length} custom cues`
         : `every ${c.interval_minutes ?? 5} min`
     }`,
-    `Tone: ${c.bell_tone}`,
+    `Bell: ${BELL_LABELS[resolveBellSound(c.bell_tone, 'interval')]}`,
   ],
   random_interval_bell: (c) => [
     `Duration: ${c.duration_minutes} min`,
     `Interval: ${c.min_interval_seconds}-${c.max_interval_seconds}s`,
-    `Tone: ${c.bell_tone}`,
+    `Bell: ${BELL_LABELS[resolveBellSound(c.bell_tone, 'interval')]}`,
   ],
   rep_counter: (c) => [`Target: ${c.target_reps} ${c.unit_label}`],
   sense_grounding: (c) => [`${c.prompts.length} prompts across the senses`],
