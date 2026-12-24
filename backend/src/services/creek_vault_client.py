@@ -153,6 +153,7 @@ from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_export import VaultExportPage
 from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
+from domain.vault_past_notes import PAST_NOTES_SINCE_MINOR
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from domain.vault_upload_bundle import (
@@ -239,7 +240,11 @@ from services.creek_vault_journal_revision import (
     withdraw_failure_for,
     withdraw_url,
 )
-from services.creek_vault_key_rejected import key_rejected_or, keyed_generation_minor
+from services.creek_vault_key_rejected import (
+    key_rejected_or,
+    keyed_generation_minor,
+    reflection_minor,
+)
 from services.creek_vault_lock_wait import call_budget
 from services.creek_vault_on_behalf_of import on_behalf_of_headers
 from services.creek_vault_payload import (
@@ -1519,10 +1524,13 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         """Refuse classification, naming the capability and nothing else."""
         _refuse_unratified(CreekCapability.CLASSIFY)
 
-    async def _post_reflection(self, body: str, ceiling: WireTierCeiling) -> httpx.Response:
+    async def _post_reflection(
+        self, body: str, ceiling: WireTierCeiling, entry_id: int | None
+    ) -> httpx.Response:
         """Ask the collection for a reflection, normalizing any transport failure.
 
-        One ``POST`` of the ratified two-field request and nothing else: no
+        One ``POST`` of the ratified request and nothing else: the entry's own
+        id beside its text only where the vault lists 0.63, no
         ``entry_ref``, since adepthood reflects on an ad-hoc body rather than on a
         fragment the vault already stores, and no tier-ceiling *field* under any
         spelling, since the published request is ``additionalProperties: false``
@@ -1549,23 +1557,28 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         telemetry can tell apart. Its clause is ordered first for the reason
         :meth:`_put_journal_entry` gives.
         """
+        minor = reflection_minor(self._last_handshake, CONTRACT_MINOR)
+        external_id = (
+            None
+            if entry_id is None or minor != PAST_NOTES_SINCE_MINOR
+            else _journal_external_id(entry_id)
+        )
         try:
             return await self._authorized_request(
                 "POST",
                 f"{self._url}{_REFLECTIONS_PATH}",
-                _reflection_request_body(body),
+                _reflection_request_body(body, external_id),
                 ceiling=ceiling,
-                departures=replace(
-                    _REFLECTION_CALL,
-                    contract_minor=keyed_generation_minor(self._last_handshake, CONTRACT_MINOR),
-                ),
+                departures=replace(_REFLECTION_CALL, contract_minor=minor),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_REFLECT_FAILED_MESSAGE) from None
         except _HTTP_CALL_FAILED_ERRORS:
             raise CreekVaultUnavailableError(_REFLECT_FAILED_MESSAGE) from None
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Ask the vault to reflect on ``body``, requiring the REFLECT capability.
 
         A thin wrapper over :meth:`_reflect`, counted exactly once the way
@@ -1575,9 +1588,11 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         counted.
         """
         with _CountingOutcome(CreekCapability.REFLECT):
-            return await self._reflect(body, tier_ceiling)
+            return await self._reflect(body, tier_ceiling, entry_id)
 
-    async def _reflect(self, body: str, tier_ceiling: VaultTierCeiling) -> VaultReflection:
+    async def _reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, entry_id: int | None
+    ) -> VaultReflection:
         """Ask the vault for a reflection and report how the exchange ended.
 
         Gated on the cached handshake first, exactly as :meth:`_ingest` and
@@ -1603,7 +1618,7 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         """
         if not self.supports(CreekCapability.REFLECT):
             raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.REFLECT))
-        response = await self._post_reflection(body, wire_ceiling_for(tier_ceiling))
+        response = await self._post_reflection(body, wire_ceiling_for(tier_ceiling), entry_id)
         if not response.is_success:
             raise key_rejected_or(
                 CreekCapability.REFLECT, response, partial(_read_failure, CreekCapability.REFLECT)
@@ -2142,8 +2157,11 @@ class LocalFallbackCreekVaultClient:
         record_vault_outcome(self._outcome, CreekCapability.CLASSIFY)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.CLASSIFY))
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Raise: reflection has no local vault to serve it."""
+        del entry_id
         record_vault_outcome(self._outcome, CreekCapability.REFLECT)
         raise CreekCapabilityUnsupportedError(_unsupported_message(CreekCapability.REFLECT))
 

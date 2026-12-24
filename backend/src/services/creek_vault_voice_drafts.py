@@ -69,6 +69,7 @@ from services.creek_vault_withdraw import (
     withdraw_unconfirmed_copy,
 )
 from services.journal_withdrawal_obligation import open_obligation, settle_confirmed
+from services.past_notes import forget_past_note
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import voice_draft_privacy
 
@@ -1045,6 +1046,7 @@ async def _finish_pending_delete(
     if entry.deleted_at is None:
         entry.deleted_at = moment
         session.add(entry)
+        await forget_past_note(session, user_id=target.user_id, entry_id=target.entry_id)
     return True
 
 

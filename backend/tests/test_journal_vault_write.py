@@ -151,7 +151,9 @@ class SequencedVaultClient(NoPipelineVaultDouble):
         """Return a fixed classification tag set."""
         return VaultClassification(tags=("courage",))
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection (unused by the write path)."""
         return _empty_reflection()
 

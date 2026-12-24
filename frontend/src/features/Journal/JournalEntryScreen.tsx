@@ -4917,17 +4917,34 @@ function useOpenSettingsFromEssay(onCloseNote: () => void, onOpenApiKey: () => v
   }, [onCloseNote, onOpenApiKey]);
 }
 
+/** Leave the open note for the past page its words are from. */
+function useOpenPastPage(
+  onCloseNote: () => void,
+  onSelectEntry: EntryScreenDrawer['onSelectEntry'],
+): (_entryId: number) => void {
+  return useCallback(
+    (entryId: number) => {
+      onCloseNote();
+      onSelectEntry(entryId);
+    },
+    [onCloseNote, onSelectEntry],
+  );
+}
+
 /** A note's letter, priced for whoever pays, with the pass's own refill remedy. */
 function EssayOverlay({
   modal,
   explainer,
   onOpenApiKey,
+  onSelectEntry,
 }: {
   modal: Controller['modal'];
   explainer: Controller['explainer'];
   onOpenApiKey: () => void;
+  onSelectEntry: EntryScreenDrawer['onSelectEntry'];
 }): React.JSX.Element {
   const { apiKey } = useApiKey();
+  const onOpenPage = useOpenPastPage(modal.onCloseNote, onSelectEntry);
   const onEssayFundingRequired = useEssayFundingRequired(
     modal.onCloseNote,
     explainer.showRefillFor,
@@ -4942,6 +4959,7 @@ function EssayOverlay({
       ownKeyVendor={vaultKeyVendorFor(apiKey)}
       onFundingRequired={onEssayFundingRequired}
       onOpenSettings={openSettingsFromEssay}
+      onOpenPage={onOpenPage}
     />
   );
 }
@@ -4966,7 +4984,12 @@ function EntryOverlays({
   return (
     <>
       <ResonanceOverlays explainer={explainer} onOpenApiKey={onOpenApiKey} />
-      <EssayOverlay modal={modal} explainer={explainer} onOpenApiKey={onOpenApiKey} />
+      <EssayOverlay
+        modal={modal}
+        explainer={explainer}
+        onOpenApiKey={onOpenApiKey}
+        onSelectEntry={entryDrawer.onSelectEntry}
+      />
       <EditConfirmDialog
         visible={editGate.confirmOpen}
         carriedWords={editGate.carriedWords}

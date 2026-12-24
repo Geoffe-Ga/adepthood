@@ -47,6 +47,7 @@ from uuid import UUID
 
 from domain.vault_access_log import CreekVaultAccessLogClient
 from domain.vault_export import VaultExportPage
+from domain.vault_past_notes import VaultPastNote
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import (
     CreekVaultPraxisClient,
@@ -1155,11 +1156,14 @@ class VaultReflectionNote:
     nothing downstream has to know Creek's ontology or risk rendering a note as
     something the user never wrote. ``quote`` is carried verbatim, because the
     resonance pass anchors it character-for-character against the entry body.
+    ``past_note`` is the writer's own earlier note this one draws on (contract
+    0.63), or ``None`` when it draws on none.
     """
 
     kind: str
     quote: str
     note: str
+    past_note: VaultPastNote | None = None
 
 
 @dataclass(frozen=True)
@@ -1653,8 +1657,13 @@ class CreekVaultClient(Protocol):
         earlier pass already landed.
         """
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Produce a Higher Self reflection grounded in the user's own corpus.
+
+        ``entry_id`` names the journal entry ``body`` is the text of, so a vault
+        that speaks 0.63 does not read the entry beside its own saved copy.
 
         Answers with a structured :class:`VaultReflection` so the vault's real
         outcome survives the seam. A vault that had nothing to say answers

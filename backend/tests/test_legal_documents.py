@@ -156,6 +156,7 @@ _ENCRYPTED_COLUMNS = frozenset(
         "marginalia.essay",
         "marginalia.essay_related",
         "marginalia.note",
+        "marginalia.past_note",
         "practicesession.insight",
         "practicesession.reflection",
         "promotedquote.anchor_text",

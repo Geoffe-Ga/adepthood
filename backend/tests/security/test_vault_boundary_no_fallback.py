@@ -609,7 +609,9 @@ class _ConnectionChangesMidReflect(ReflectingVaultClient):
         self._change = change
         self.change_status: int | None = None
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the call, change the connection through the route, then fail as unavailable."""
         self.reflect_calls.append((body, tier_ceiling))
         self.change_status = (await self._change()).status_code

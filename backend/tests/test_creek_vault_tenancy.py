@@ -396,7 +396,9 @@ class _SharedCorpusVaultClient(NoPipelineVaultDouble):
         """Raise: adepthood never calls classify, and a fake that answered would hide that."""
         raise CreekCapabilityUnsupportedError("creek vault capability unsupported: creek.classify")
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the read and answer a note quoting the earliest body in the corpus."""
         del tier_ceiling
         self.reflect_calls.append(body)

@@ -6,7 +6,8 @@
  * A caption under the note says which side answered it, as the server recorded
  * it (#3062) -- "Source not recorded" when it did not. A second, optional line
  * names a reported provider or model only when it adds to that label; the card
- * never spends a line on an identity that was not recorded.
+ * never spends a line on an identity that was not recorded. A note that draws
+ * on one of the writer's own past notes quotes it under its text.
  */
 import React from 'react';
 import { Animated, Platform, StyleSheet, Text, TouchableOpacity } from 'react-native';
@@ -15,6 +16,7 @@ import type { TextStyle, TouchableOpacityProps } from 'react-native';
 import { useMarginNavigation } from './marginNavigation';
 import { usePressScale } from './motion';
 import { PAPER_STRIPE_WIDTH, paperMarginCard } from './noteCards';
+import PastNoteQuote from './PastNoteQuote';
 import { reportedIdentityCaption, sourceLabel } from './sourceLabel';
 import { STALE_OPACITY } from './staleTreatment';
 
@@ -106,6 +108,7 @@ function NoteContent({
     <>
       <Text style={[styles.kind, { color: colors.marginalia[note.kind] }]}>{note.kind}</Text>
       <Text style={styles.note}>{note.note}</Text>
+      <PastNoteQuote note={note} />
       {isStale ? (
         <Text style={styles.staleCaption} testID={`margin-note-stale-${note.id}`}>
           The passage this noted has changed.

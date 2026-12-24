@@ -155,6 +155,9 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   // card; the tap target is the whole card, as with the stale caption.
   'features/Journal/MarginNote.tsx::sourceCaption',
   'features/Journal/MarginNote.tsx::staleCaption',
+  // Audited: where a margin note's past words are from is read, never tapped;
+  // its own button's label uses editorialType.action.
+  'features/Journal/PastNoteQuote.tsx::from',
   // The stale-quote row's caption is metadata beside the snapshot text; the
   // tap target is the whole row (touchTarget.minimum), as with MarginNote.
   'features/Journal/StaleQuoteNotes.tsx::staleCaption',

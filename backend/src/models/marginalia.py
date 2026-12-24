@@ -136,6 +136,7 @@ class Marginalia(SQLModel, table=True):
         # Index the denormalized owner FK so "all marginalia for a user" is a
         # range scan, not a full-table scan (the reason the column exists).
         Index("ix_marginalia_user_id", "user_id"),
+        Index("ix_marginalia_past_note_entry_id", "past_note_entry_id"),
         _kind_check(),
         _status_check(),
         CheckConstraint("anchor_start >= 0", name="ck_marginalia_anchor_start_nonneg"),
@@ -212,4 +213,16 @@ class Marginalia(SQLModel, table=True):
         default=None, sa_column=Column(EncryptedString(), nullable=True)
     )
 
-    entry: "JournalEntry" = Relationship(back_populates="marginalia")
+    # The writer's own past note this one draws on (Creek 0.63), as the JSON
+    # :mod:`services.past_notes` writes. Encrypted: its quote is their words.
+    past_note: str | None = Field(default=None, sa_column=Column(EncryptedString(), nullable=True))
+    # The journal entry that past note is, when it is one, so deleting that page
+    # also removes its words from this margin. An id, never content.
+    past_note_entry_id: int | None = Field(
+        default=None, foreign_key="journalentry.id", ondelete="SET NULL"
+    )
+
+    entry: "JournalEntry" = Relationship(
+        back_populates="marginalia",
+        sa_relationship_kwargs={"foreign_keys": "Marginalia.journal_entry_id"},
+    )

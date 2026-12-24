@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from domain.care import CareKind
 from domain.contraction import ContractionVariant
 from domain.creek_vault import VaultPraxisKind, VaultPraxisStatus
+from domain.vault_past_notes import VaultPastNoteRelation
 from domain.vault_related import VaultReplyVoice, VaultThreadStatus
 from models.marginalia import (
     InferenceProvider,
@@ -39,6 +40,20 @@ class OperationSource(StrEnum):
     NONE = "none"
 
 
+class PastNoteResponse(BaseModel):
+    """One of the writer's own past notes, as the margin note drawing on it shows it.
+
+    ``quote`` is their words, copied from that note and checked by their vault.
+    ``relation`` says why it was read beside the entry. ``title`` is ``None`` for
+    a page nobody named.
+    """
+
+    title: str | None
+    written_on: date
+    relation: VaultPastNoteRelation
+    quote: str
+
+
 class MarginaliaResponse(BaseModel):
     """A single margin note returned to clients.
 
@@ -52,6 +67,9 @@ class MarginaliaResponse(BaseModel):
     existed -- "source not recorded" -- and none is ever inferred from the
     account's current vault connection. ``source_model`` is the answering
     side's own report, never an attestation.
+
+    ``past_note`` is the writer's own earlier note this one draws on, and
+    ``past_note_entry_id`` the page it is in this journal, when it is one.
     """
 
     id: int
@@ -73,14 +91,16 @@ class MarginaliaResponse(BaseModel):
     receipt_version: int | None = None
     essay_voice: VaultReplyVoice | None = None
     essay_related: LetterRelatedResponse | None = None
+    past_note: PastNoteResponse | None = None
+    past_note_entry_id: int | None = None
 
-    @field_validator("essay_related", mode="before")
+    @field_validator("essay_related", "past_note", mode="before")
     @classmethod
-    def _stored_related(cls, value: object) -> object:
-        """Read the encrypted JSON a letter's pages are stored as (#3778).
+    def _stored_json(cls, value: object) -> object:
+        """Read the encrypted JSON a letter's pages (#3778) or a past note is stored as.
 
-        The row holds the pages as a JSON string; anything that will not decode
-        is read as no pages rather than failing the whole note.
+        The row holds a JSON string; anything that will not decode is read as
+        none rather than failing the whole note.
         """
         if not isinstance(value, str):
             return value

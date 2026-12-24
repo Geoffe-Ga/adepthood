@@ -371,7 +371,11 @@ class JournalEntry(SQLModel, table=True):
     user: "User" = Relationship(back_populates="journals")
     marginalia: list["Marginalia"] = Relationship(
         back_populates="entry",
-        sa_relationship_kwargs={"cascade": "all, delete-orphan"},
+        sa_relationship_kwargs={
+            "cascade": "all, delete-orphan",
+            # A margin note may also name the page its past note is.
+            "foreign_keys": "Marginalia.journal_entry_id",
+        },
     )
     suggestions: list["CompletionSuggestion"] = Relationship(
         back_populates="entry",

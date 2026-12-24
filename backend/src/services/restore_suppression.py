@@ -82,6 +82,7 @@ from services.account_deletion import (
 from services.corpus_ingest import withdraw_journal_entry as withdraw_local_journal_entry
 from services.creek_vault_voice_drafts import mark_entry_retractions_pending
 from services.journal_withdrawal_obligation import open_obligation, record_obligation
+from services.past_notes import forget_past_note
 
 logger = logging.getLogger(__name__)
 
@@ -626,6 +627,7 @@ async def _reapply_entry(
         entry.vault_ref = None
         entry.deleted_at = tombstone.deleted_at
         session.add(entry)
+        await forget_past_note(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
         await session.commit()
         tally.entries_reapplied += 1
 

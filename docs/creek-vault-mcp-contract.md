@@ -544,6 +544,20 @@ capability is still used for the others it supports:
   `backend/tests/test_creek_contract_0_36_related_voice.py` pins the
   negotiation and projection against the vendored `creek_related_voice_v036`
   snapshot.
+- **Past notes on REFLECT (0.63 extension; content pin stays 0.22).** Creek 0.63
+  (Creek-Vault#2288) reads a reflection beside at most three of the writer's own
+  past notes and names the one a margin note draws on (`past_note`: title, day,
+  relation, a checked quote, and the entry's own id when it is a page of this
+  journal). The call declares `0.63` only to a vault whose handshake lists it
+  (`reflection_minor`) and then sends `journal_external_id`, the id the journal
+  write used; a letter stays on 0.36. The past note is kept on the margin note
+  (`marginalia.past_note`, encrypted JSON, and `past_note_entry_id`; migration
+  `c7e2a9f41b60`) and served on `MarginaliaResponse`. It is a copy of another
+  page, so `services/past_notes.py` keeps one only from a page that is neither
+  deleted nor Intimate, and removes it from every margin when that page is
+  deleted or made Intimate. `backend/tests/test_creek_contract_0_63_past_notes.py`
+  pins the negotiation and projection against the vendored
+  `creek_past_notes_v063` snapshot.
 - **WHEEL** — if absent, or if the vault does not advertise it,
   `fetch_vault_wheel` returns `None` before any call is made
   (`backend/src/services/creek_vault_wheel.py:128-147`). A malformed or

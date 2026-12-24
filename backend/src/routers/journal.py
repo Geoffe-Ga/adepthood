@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -63,6 +63,7 @@ from domain.resonance import (
     generate_marginalia,
 )
 from domain.stage_progress import get_user_progress, is_stage_unlocked
+from domain.vault_past_notes import VaultPastNote
 from error_responses import build_router
 from errors import (
     bad_gateway,
@@ -162,6 +163,7 @@ from services.creek_vault_letters import (
 from services.creek_vault_reflect import (
     VaultRelatedSurfaces,
     pass_reaches_vault,
+    past_notes_of,
     reflection_receipt,
     related_surfaces,
     select_reflection_llm,
@@ -234,6 +236,7 @@ from services.marginalia import (
     reanchor_entry_suggestions,
     receipt_since,
 )
+from services.past_notes import attach_past_notes, forget_if_restricted
 from services.practice_session_idempotency import record_session, recorded_session_id
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.privacy_suspension import require_external_ai_available
@@ -1185,6 +1188,7 @@ async def _persist_entry_update(
         raise not_found("journal_entry")
     await refuse_if_deletion_pending(session, entry)
     await _apply_entry_update(entry, payload, session)
+    await forget_if_restricted(session, entry)
     if withdraw_if_denied:
         await _stage_local_withdrawal(session, entry, payload)
     session.add(entry)
@@ -1817,6 +1821,7 @@ async def _reflection_source(
         vault_client,
         body=request.message,
         classification=request.classification,
+        entry_id=request.entry_id,
         probed=request.vault_probed,
     )
 
@@ -1895,6 +1900,7 @@ class _PassSettlementInput:
     the rows it stages; it is empty when no app provider was dialled at all.
     ``key`` is the pass's generation, stamped on every usage row it meters.
     ``receipt`` is which side answered the notes, stamped on every row (#3062).
+    ``past_notes`` are the writer's own past notes the vault drew on, by passage.
     """
 
     entry_id: int
@@ -1905,6 +1911,7 @@ class _PassSettlementInput:
     usage: Sequence[LLMResponse]
     key: GenerationKey
     receipt: InferenceReceipt | None
+    past_notes: Mapping[str, VaultPastNote]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1989,6 +1996,7 @@ async def _persist_settle_commit(
             prepared.anchored.notes,
             receipt=prepared.receipt,
         )
+        await attach_past_notes(session, rows, user_id=prepared.user_id, notes=prepared.past_notes)
         suggestions = _stage_suggestions(session, prepared.entry_id, prepared.user_id, fresh_hits)
         spent, no_notes_message, refund = await _settle_empty_pass(
             session, prepared.user_id, spent, prepared.anchored
@@ -2515,6 +2523,7 @@ async def _run_admitted_resonance(
                 usage=usage,
                 key=key,
                 receipt=notes_receipt,
+                past_notes=past_notes_of(reflection_llm),
             ),
         )
         await _refresh_persisted(session, settled.rows, settled.suggestions)
