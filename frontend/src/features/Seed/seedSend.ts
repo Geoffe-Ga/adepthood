@@ -170,7 +170,10 @@ function startingStatus(document: PickedDocument, managedVault: boolean): SeedEn
   return 'queued';
 }
 
-/** Pair each picked document with a run entry, already settled if it is skipped. */
+/**
+ * Pair each picked document with a run entry, already settled if it is skipped.
+ * One marked with a privacy level of its own goes at that level, not at `tier`.
+ */
 export function toQueuedDocuments(
   documents: readonly PickedDocument[],
   from: number,
@@ -185,7 +188,7 @@ export function toQueuedDocuments(
       status: startingStatus(document, managedVault),
     },
     document,
-    tier,
+    tier: document.tier ?? tier,
   }));
 }
 

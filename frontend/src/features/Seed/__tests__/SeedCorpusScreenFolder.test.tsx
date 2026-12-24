@@ -13,7 +13,8 @@ import {
   SEED_FOLDER_NAMESPACE_INVALID,
   SEED_FOLDER_START_LABEL,
 } from '../seedFolderCopy';
-import { SEED_FOLDER_PREVIEW_LIMIT } from '../SeedFolderReview';
+import { SEED_FILE_INTIMATE_NOTE } from '../seedLevelCopy';
+import { SEED_LEVEL_LIST_STEP } from '../SeedLevelList';
 
 import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
@@ -256,18 +257,21 @@ describe('choosing a folder on the seeding screen', () => {
     for (const stat of stats) expect(stat.arrayBuffer).not.toHaveBeenCalled();
   });
 
-  test('lists the first paths of a large folder and sums up the rest', async () => {
-    nextFolder = Array.from({ length: SEED_FOLDER_PREVIEW_LIMIT + 3 }, (_value, index) =>
+  test('lists the first paths of a large folder and shows the rest when asked', async () => {
+    nextFolder = Array.from({ length: SEED_LEVEL_LIST_STEP + 3 }, (_value, index) =>
       file(`My Vault/notes/${String(index).padStart(3, '0')}.md`),
     );
     const screen = render(<SeedCorpusScreen />);
     await openReview(screen);
 
-    expect(screen.getByTestId(`seed-folder-path-${SEED_FOLDER_PREVIEW_LIMIT - 1}`)).toBeTruthy();
-    expect(screen.queryByTestId(`seed-folder-path-${SEED_FOLDER_PREVIEW_LIMIT}`)).toBeNull();
-    expect(screen.getByText('…and 3 more')).toBeTruthy();
+    expect(screen.getByTestId(`seed-folder-path-${SEED_LEVEL_LIST_STEP - 1}`)).toBeTruthy();
+    expect(screen.queryByTestId(`seed-folder-path-${SEED_LEVEL_LIST_STEP}`)).toBeNull();
     expect(screen.queryByTestId('seed-folder-attachments')).toBeNull();
     expect(screen.queryByTestId('seed-folder-skipped')).toBeNull();
+
+    fireEvent.press(screen.getByText('…and 3 more'));
+    expect(screen.getByTestId(`seed-folder-path-${SEED_LEVEL_LIST_STEP + 2}`)).toBeTruthy();
+    expect(screen.queryByTestId('seed-folder-show-more')).toBeNull();
   });
 
   test('sends nothing when the review is put aside', async () => {
@@ -345,6 +349,53 @@ describe('choosing a folder on the seeding screen', () => {
     expect(VAULT[3]?.arrayBuffer).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('Work/Index.md')).toBeTruthy());
     expect(screen.getByText('Home/Index.md')).toBeTruthy();
+  });
+
+  test('sends a file marked on its own at its level, and the rest at the one for everything', async () => {
+    const screen = render(<SeedCorpusScreen />);
+    await openReview(screen);
+
+    fireEvent.press(screen.getByTestId('seed-folder-level-1'));
+    fireEvent.press(screen.getByTestId('seed-folder-level-1-public'));
+    // Marked alone, it no longer follows the choice for everything.
+    fireEvent.press(screen.getByTestId('privacy-tier-intimate'));
+    expect(screen.getByTestId('seed-folder-level-0')).toHaveTextContent('Intimate');
+    expect(screen.getByTestId('seed-folder-level-1')).toHaveTextContent('Public');
+    fireEvent.press(screen.getByTestId('privacy-tier-personal'));
+    expect(screen.getByTestId('seed-folder-level-0')).toHaveTextContent('Personal');
+
+    await act(async () => {
+      fireEvent.press(screen.getByText(SEED_FOLDER_START_LABEL));
+    });
+
+    await waitFor(() => expect(mockImportFetch).toHaveBeenCalledTimes(2));
+    expect(sentBodies().map((body) => [body.source_relative_path, body.classification])).toEqual([
+      ['Home/Index.md', 'personal'],
+      ['Work/Index.md', 'public'],
+    ]);
+  });
+
+  test('opens one file at a time, and says an Intimate file stays out of the Corpus', async () => {
+    const screen = render(<SeedCorpusScreen />);
+    await openReview(screen);
+    expect(screen.queryByTestId('seed-folder-level-0-intimate')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('seed-folder-level-0'));
+    expect(screen.getByLabelText('Privacy for Home/Index.md')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('seed-folder-level-1'));
+    expect(screen.queryByTestId('seed-folder-level-0-intimate')).toBeNull();
+    expect(screen.queryByTestId('seed-folder-intimate-1')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('seed-folder-level-1-intimate'));
+    expect(screen.queryByTestId('seed-folder-level-1-intimate')).toBeNull();
+    expect(screen.getByTestId('seed-folder-intimate-1')).toHaveTextContent(SEED_FILE_INTIMATE_NOTE);
+    expect(screen.queryByTestId('seed-folder-intimate-0')).toBeNull();
+    expect(screen.getByLabelText('Intimate privacy for Work/Index.md. Change it')).toBeTruthy();
+
+    // Pressing an open file's level again puts its choices away.
+    fireEvent.press(screen.getByTestId('seed-folder-level-0'));
+    fireEvent.press(screen.getByTestId('seed-folder-level-0'));
+    expect(screen.queryByTestId('seed-folder-level-0-intimate')).toBeNull();
   });
 
   test('counts what was skipped at once, says why on each row, and sends none of it (#3771)', async () => {

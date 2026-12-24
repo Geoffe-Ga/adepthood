@@ -6,7 +6,8 @@
  * many notes are selected and their size, the attachments as one switch that
  * starts off, what was left out by reason, and the paths themselves so two
  * `Index.md` files read as two. The privacy choice sits above it on the screen
- * and applies to everything sent, attachments included.
+ * and applies to everything sent, attachments included, except a file marked
+ * here with a level of its own.
  *
  * Starting is refused, with the reason said, while nothing is selected, the
  * selection is past the size bound, or the name would be refused. It also
@@ -18,7 +19,6 @@ import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-nativ
 
 import {
   folderAttachmentsLabel,
-  folderMoreLine,
   folderNotesLine,
   folderSelectedSizeLine,
   folderSkippedLine,
@@ -28,14 +28,13 @@ import {
   SEED_FOLDER_REVIEW_TITLE,
   SEED_FOLDER_START_LABEL,
 } from './seedFolderCopy';
+import { SeedLevelList } from './SeedLevelList';
 import type { SeedFolderController, SeedFolderReview as Review } from './useSeedFolder';
 
+import type { JournalClassification } from '@/api';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { accent, BORDER_RADIUS, ink, SPACING, surface, touchTarget } from '@/design/tokens';
 import { SettingsSwitch } from '@/features/Settings/shared/SettingsSwitch';
-
-/** How many paths the review lists before summing up the rest. */
-export const SEED_FOLDER_PREVIEW_LIMIT = 50;
 
 const NAMESPACE_FONT_SIZE = 16;
 
@@ -87,37 +86,38 @@ const AttachmentsSwitch = ({
   );
 };
 
-/** The selected paths, the first {@link SEED_FOLDER_PREVIEW_LIMIT} of them. */
-const PathList = ({ review }: { review: Review }): React.JSX.Element => {
-  const entries = review.selection.entries;
-  const shown = entries.slice(0, SEED_FOLDER_PREVIEW_LIMIT);
-  const more = folderMoreLine(entries.length - shown.length);
+interface FolderReviewProps {
+  folder: SeedFolderController;
+  review: Review;
+  /** The level chosen for everything, which an unmarked file goes at. */
+  classification: JournalClassification;
+}
+
+/** The selected files by path, each with the level it goes at. */
+const FolderLevels = ({ folder, review, classification }: FolderReviewProps): React.JSX.Element => {
+  const paths = review.selection.entries.map((entry) => entry.relativePath);
   return (
-    <View style={styles.paths}>
-      {shown.map((entry, index) => (
-        <Text
-          key={entry.relativePath}
-          style={styles.path}
-          numberOfLines={1}
-          testID={`seed-folder-path-${index}`}
-        >
-          {entry.relativePath}
-        </Text>
-      ))}
-      {more ? <Text style={styles.hint}>{more}</Text> : null}
-    </View>
+    <SeedLevelList
+      names={paths}
+      levelOf={(index) => review.levels.get(paths[index] ?? '')}
+      classification={classification}
+      onChoose={(index, level) => folder.setLevel(paths[index] ?? '', level)}
+      testIDPrefix="seed-folder"
+    />
   );
 };
 
 /** Start and put aside, with start inert while something is in its way. */
-const ReviewActions = ({
+export const ReviewActions = ({
   blocked,
   onStart,
   onDismiss,
+  testIDPrefix = 'seed-folder',
 }: {
   blocked: boolean;
   onStart: () => void;
   onDismiss: () => void;
+  testIDPrefix?: string;
 }): React.JSX.Element => (
   <View style={styles.actions}>
     <TouchableOpacity
@@ -127,7 +127,7 @@ const ReviewActions = ({
       accessibilityRole="button"
       accessibilityLabel={SEED_FOLDER_START_LABEL}
       accessibilityState={{ disabled: blocked }}
-      testID="seed-folder-start"
+      testID={`${testIDPrefix}-start`}
     >
       <Text style={styles.startText}>{SEED_FOLDER_START_LABEL}</Text>
     </TouchableOpacity>
@@ -136,7 +136,7 @@ const ReviewActions = ({
       onPress={onDismiss}
       accessibilityRole="button"
       accessibilityLabel={SEED_FOLDER_DISMISS_LABEL}
-      testID="seed-folder-dismiss"
+      testID={`${testIDPrefix}-dismiss`}
     >
       <Text style={styles.dismissText}>{SEED_FOLDER_DISMISS_LABEL}</Text>
     </TouchableOpacity>
@@ -150,10 +150,8 @@ const ReviewActions = ({
 export const SeedFolderReview = ({
   folder,
   review,
-}: {
-  folder: SeedFolderController;
-  review: Review;
-}): React.JSX.Element => {
+  classification,
+}: FolderReviewProps): React.JSX.Element => {
   const skipped = folderSkippedLine(review.manifest.skipped);
   return (
     <EditorialSection title={SEED_FOLDER_REVIEW_TITLE} testID="seed-folder-review">
@@ -174,7 +172,7 @@ export const SeedFolderReview = ({
           {skipped}
         </Text>
       ) : null}
-      <PathList review={review} />
+      <FolderLevels folder={folder} review={review} classification={classification} />
       {review.blocker ? (
         <Text style={styles.blocker} testID="seed-folder-blocker" accessibilityLiveRegion="polite">
           {review.blocker}
@@ -223,13 +221,6 @@ const styles = StyleSheet.create({
   switchLabel: {
     color: ink.primary,
     flex: 1,
-  },
-  paths: {
-    marginTop: SPACING.md,
-  },
-  path: {
-    color: ink.soft,
-    marginTop: SPACING.xs,
   },
   blocker: {
     color: ink.primary,

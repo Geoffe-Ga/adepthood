@@ -33,6 +33,7 @@ import {
   type SeedStatusCounts,
 } from './seedRun';
 import { expandSeedExports } from './splitSeedExport';
+import { useSeedFileReview, type SeedFileReviewController } from './useSeedFileReview';
 
 import type { JournalClassification } from '@/api';
 import {
@@ -89,12 +90,17 @@ export interface SeedRunController {
   landedInVault: number;
   /** Those documents' names, read when asked rather than on every update. */
   landedInVaultNames: () => string[];
-  /** The tier every document in the next pick will be stored at. */
+  /** The tier a document goes at unless it was marked with one of its own. */
   classification: JournalClassification;
   /** Choose the tier — always before a pick, never after the fact. */
   chooseClassification: (_tier: JournalClassification) => void;
-  /** Open the picker and queue whatever comes back; open while a run is going (#3772). */
+  /**
+   * Open the picker and queue whatever comes back, or hold it in `fileReview`
+   * when the person sets levels file by file; open while a run is going (#3772).
+   */
   choose: () => Promise<void>;
+  /** Loose files waiting to be given a level each, and the switch that asks for it. */
+  fileReview: SeedFileReviewController;
   /**
    * Queue already-chosen documents and send them one at a time, at the tier
    * chosen now. How a reviewed folder import enters the same run as a pick.
@@ -287,23 +293,29 @@ export interface SeedRunOptions {
 /** The tier never sent to a model, so never asked about a key. */
 const NEVER_SENT_TIER: JournalClassification = 'intimate';
 
-/** The owner's key answer for documents about to be queued at `tier`. */
+/** The owner's key answer for documents about to be queued, `tier` where a document has none. */
 async function keyAnswerFor(
   tier: JournalClassification,
-  count: number,
+  documents: readonly PickedDocument[],
   askKeyConsent: SeedRunOptions['askKeyConsent'],
 ): Promise<boolean> {
   // A batch joining the run going keeps that run's own answer.
-  if (count === 0 || tier === NEVER_SENT_TIER || useUploadQueueStore.getState().isSending) {
-    return false;
-  }
+  if (useUploadQueueStore.getState().isSending) return false;
+  const anyIsSent = documents.some((document) => (document.tier ?? tier) !== NEVER_SENT_TIER);
+  if (!anyIsSent) return false;
   return (await askKeyConsent?.()) ?? false;
 }
 
 /** What a pick or a retry does: the screen's own choices and the queue actions they drive. */
 type SeedRunActions = Pick<
   SeedRunController,
-  'classification' | 'chooseClassification' | 'choose' | 'sendDocuments' | 'retryFailed' | 'notice'
+  | 'classification'
+  | 'chooseClassification'
+  | 'choose'
+  | 'fileReview'
+  | 'sendDocuments'
+  | 'retryFailed'
+  | 'notice'
 >;
 
 /** The picker, the privacy choice, and the retry, bound to the queue. */
@@ -323,11 +335,13 @@ function useSeedRunActions(
       // A large conversation export is opened here and queued as its parts;
       // everything else is queued exactly as it was chosen.
       const expanded = await expandSeedExports(documents, setNotice);
-      const useKey = await keyAnswerFor(classification, expanded.length, askKeyConsent);
+      const useKey = await keyAnswerFor(classification, expanded, askKeyConsent);
       await enqueue(expanded, classification, useKey, managedVault);
     },
     [enqueue, classification, askKeyConsent, managedVault],
   );
+
+  const { controller: fileReview, take } = useSeedFileReview(sendDocuments);
 
   const choose = useCallback(async () => {
     const picked = await pickSeedDocuments();
@@ -336,8 +350,8 @@ function useSeedRunActions(
       return;
     }
     setNotice(null);
-    await sendDocuments(picked.documents);
-  }, [sendDocuments]);
+    await take(picked.documents);
+  }, [take]);
 
   const retryFailed = useCallback(() => retry(retryableIds), [retry, retryableIds]);
 
@@ -345,6 +359,7 @@ function useSeedRunActions(
     classification,
     chooseClassification: setClassification,
     choose,
+    fileReview,
     sendDocuments,
     retryFailed,
     notice,

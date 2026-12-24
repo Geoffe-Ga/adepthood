@@ -127,6 +127,81 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+describe('choosing a privacy level file by file', () => {
+  const sentLevels = (): Array<[string, string]> =>
+    mockFetch.mock.calls.map(([, init]) => {
+      const body = JSON.parse(String(init.body)) as { filename: string; classification: string };
+      return [body.filename, body.classification];
+    });
+
+  test('holds the chosen files until they are started, then sends each at its level', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('one.md'), asset('two.md'), asset('three.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(result.current.fileReview.waiting).toHaveLength(3);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    act(() => result.current.fileReview.setLevel(1, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(sentLevels()).toEqual([
+      ['one.md', 'personal'],
+      ['two.md', 'public'],
+      ['three.md', 'personal'],
+    ]);
+    expect(result.current.fileReview.waiting).toBeNull();
+  });
+
+  test('a file sent again goes at the level it was marked with', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValueOnce(serverError()).mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(0, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+    await act(async () => {
+      await result.current.retryFailed();
+    });
+
+    expect(sentLevels()).toEqual([
+      ['one.md', 'public'],
+      ['one.md', 'public'],
+    ]);
+  });
+
+  test('sends nothing when the files are put aside, and ignores a late mark or start', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.dismiss());
+    act(() => result.current.fileReview.setLevel(0, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(result.current.fileReview.waiting).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('choosing a privacy tier', () => {
   test('starts on personal and travels with the upload', async () => {
     getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
@@ -663,6 +738,46 @@ describe("asking about the owner's key (#3815)", () => {
 
     expect(askKeyConsent).not.toHaveBeenCalled();
     expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+
+  test('asks when any file is not Intimate, whatever the choice for everything is', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('one.md'), asset('two.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+    act(() => {
+      result.current.chooseClassification('intimate');
+      result.current.fileReview.setPerFile(true);
+    });
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(1, 'personal'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not ask when every file is marked Intimate on its own', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(0, 'intimate'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(askKeyConsent).not.toHaveBeenCalled();
   });
 
   test('a pick that joins the run going is not asked again', async () => {

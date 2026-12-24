@@ -375,6 +375,8 @@ function toPartDocument(original: PickedDocument, zip: Uint8Array, index: number
           },
         }
       : {}),
+    // A part is the same writing, so it keeps the level its export was marked with.
+    ...(original.tier === undefined ? {} : { tier: original.tier }),
   };
 }
 
