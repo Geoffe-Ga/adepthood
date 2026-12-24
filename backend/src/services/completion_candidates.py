@@ -24,8 +24,10 @@ from models.user_practice import UserPractice
 logger = logging.getLogger(__name__)
 
 # Upper bound on the candidate list handed to the LLM, to keep the prompt (and
-# its cost) bounded for users with many habits + practices (shared budget).
-MAX_CANDIDATES = 25
+# its cost) bounded for users with many habits + practices (shared budget). One
+# short line each, so it is set well past a full set of tracked habits: a habit
+# beyond it is never offered however plainly the writer names it (#4162).
+MAX_CANDIDATES = 60
 
 _HABIT_TARGET = "habit"
 _PRACTICE_TARGET = "practice"
@@ -44,11 +46,11 @@ def _pick_representative(goals: list[Goal]) -> Goal | None:
     return clear if clear is not None else goals[0]
 
 
-def _habit_candidates(habits: list[Habit]) -> list[DetectionCandidate]:
+def _habit_candidates(habits: list[Habit], *, start_index: int) -> list[DetectionCandidate]:
     """Dense, ordered habit candidates keyed by the representative goal.
 
-    Goal-less habits are skipped; surviving habits get dense 0-based indices in
-    the order given (the caller sorts deterministically by habit id).
+    Goal-less habits are skipped; surviving habits get dense indices from
+    ``start_index`` in the order given (the caller sorts by habit id).
     """
     candidates: list[DetectionCandidate] = []
     for habit in habits:
@@ -57,7 +59,7 @@ def _habit_candidates(habits: list[Habit]) -> list[DetectionCandidate]:
             continue  # goal-less habits have nothing to check off
         candidates.append(
             DetectionCandidate(
-                index=len(candidates),
+                index=start_index + len(candidates),
                 target_type=_HABIT_TARGET,
                 target_id=goal.id,
                 name=habit.name,
@@ -101,7 +103,7 @@ async def _practice_candidates(
 
 
 def _capped(candidates: list[DetectionCandidate], user_id: int) -> list[DetectionCandidate]:
-    """Truncate to :data:`MAX_CANDIDATES`, warning when habits are dropped."""
+    """Truncate to :data:`MAX_CANDIDATES`, warning when any are dropped."""
     if len(candidates) <= MAX_CANDIDATES:
         return candidates
     logger.warning(
@@ -121,11 +123,13 @@ async def gather_candidates(
 
     Loads habits with their goals eager (no N+1), picks the representative goal
     per habit (clear-tier, else first), skips goal-less habits, stamps dense
-    0-based indices in habit-id order, and truncates to :data:`MAX_CANDIDATES`.
+    0-based indices, and truncates to :data:`MAX_CANDIDATES`. Open habits lead,
+    in habit-id order; habits the program still holds locked come last, so they
+    are the first to go when the budget is spent.
 
-    With ``include_practices`` (default off), the user's active practices are
-    appended after the habits, sharing the same :data:`MAX_CANDIDATES` budget and
-    continuing the dense index, so accept can log a journal-attested
+    With ``include_practices`` (default off), the user's active practices follow
+    the open habits, sharing the same :data:`MAX_CANDIDATES` budget and
+    the dense index, so accept can log a journal-attested
     PracticeSession against the resolved UserPractice (#821).
     """
     result = await session.execute(
@@ -135,7 +139,9 @@ async def gather_candidates(
         .order_by(col(Habit.id)),
     )
     habits = list(result.scalars().all())
-    candidates = _habit_candidates(habits)
+    candidates = _habit_candidates([h for h in habits if h.revealed], start_index=0)
     if include_practices:
         candidates += await _practice_candidates(session, user_id, start_index=len(candidates))
+    locked = [habit for habit in habits if not habit.revealed]
+    candidates += _habit_candidates(locked, start_index=len(candidates))
     return _capped(candidates, user_id)
