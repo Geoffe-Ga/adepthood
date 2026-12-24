@@ -602,7 +602,14 @@ async def _classify(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx
 
 
 async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> httpx.Response:
-    """Create a personal entry, then press Finish on it, both under ``headers``."""
+    """Turn sorting on, create a personal entry, then press Finish on it, all under ``headers``.
+
+    A Finish asks the vault to sort only under a standing journal grant (#4002),
+    so the switch is turned on first: this is the classification pass.
+    """
+    granted = await client.put("/corpus/consent/journal", json={"granted": True}, headers=headers)
+    if granted.status_code != HTTPStatus.OK:
+        return granted
     created = await client.post(
         "/journal/", json={"message": _BODY, "classification": "personal"}, headers=headers
     )

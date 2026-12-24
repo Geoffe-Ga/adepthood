@@ -671,6 +671,11 @@ async def test_a_finish_relays_the_key_to_its_scoped_classification(
 ) -> None:
     """Finishing re-onboards the entry, so its own scoped pass carries the key too (#3859)."""
     headers = await _signup(async_client, "finish_relay")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
     entry_id = await _saved_entry(async_client, db_session, headers, "finish_relay")
     managed_vault.sends.clear()
 

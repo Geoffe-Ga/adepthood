@@ -371,8 +371,9 @@ async def classify_frequencies(
     refusal still comes first, ahead of the boundary.
 
     ``api_key`` is the caller's own key (BYOK), threaded to
-    :func:`services.botmason.generate_response` exactly as the chat path does;
-    ``None`` falls back to the server-side key.
+    :func:`services.botmason.generate_response` exactly as the chat path does.
+    ``None`` reaches no cloud provider: there has been no server-side key since
+    #3096, and the corpus writers pass none (ADR 0009 phase (a)).
 
     ``timeout_seconds`` is a hard ceiling on the provider interaction as a
     whole, for a caller that has a wall-clock promise of its own to keep;

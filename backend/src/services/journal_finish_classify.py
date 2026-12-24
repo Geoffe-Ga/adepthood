@@ -14,6 +14,12 @@ not list 0.40 is asked nothing: a Finish there classifies nothing rather than
 the whole corpus. Whole-corpus classification stays where a person asked for it
 ("Try to fix now") or a bulk import occasioned it.
 
+**Only under the switch (#4002).** The owner's rule of 2026-12-22 is that
+sorting follows "What reflections draw on": a Finish asks for a pass only while
+the writer has a standing yes for their journal, re-read under the account
+barrier. Without it the entry is still replicated and finished, and the vault is
+asked to sort nothing.
+
 Best-effort, like the replication before it: the entry is already saved, so a
 vault that refuses, sheds or does not answer within
 :data:`FINISH_CLASSIFY_SECONDS` is logged by entry id and the Finish still
@@ -58,8 +64,10 @@ from domain.creek_vault import (
     tier_ceiling_for,
 )
 from domain.vault_classification_scope import CreekVaultScopedClassifyClient
+from models.corpus_fragment import CorpusSource
 from models.journal_entry import JournalEntry
 from services.account_egress_barrier import account_is_live, hold_account
+from services.corpus_consent import load_consent
 from services.vault_classification_key import classification_submit_key, relaying
 
 logger = logging.getLogger(__name__)
@@ -155,8 +163,9 @@ async def _classify_off_request(
     :data:`FINISH_PASS_BARRIER_SECONDS` while the submit is out.
     :data:`FINISH_PASS_DEADLINE_SECONDS` bounds the whole task, the barrier
     wait included, so a relayed key never outlives the response by more than
-    that. The entry is re-read inside it: one that was deleted, or moved to
-    Intimate, after the Finish answered is not classified. A refused barrier
+    that. The entry and the writer's journal corpus grant are re-read inside
+    it: an entry deleted or moved to Intimate, or a grant withdrawn, after the
+    Finish answered is not classified (#4002). A refused barrier
     or a database fault is logged by entry id; the entry stays saved and
     finished either way.
     """
@@ -218,12 +227,25 @@ async def _classify_if_still_due(
     """
     if not await account_is_live(session, user_id):
         return None
+    if not await _sorting_is_on(session, user_id):
+        return None
     if not await _still_classifiable(session, user_id=user_id, entry_id=entry_id):
         return None
     await session.commit()
     stored = await _submit_key(session, vault_client, user_id)
     with relaying(stored):
         return asyncio.create_task(_submit(vault_client, entry_id))
+
+
+async def _sorting_is_on(session: AsyncSession, user_id: int) -> bool:
+    """Whether the writer has a standing yes to sorting their journal (#4002).
+
+    The owner's rule (2026-12-22): sorting follows the switch under "What
+    reflections draw on". Read under the barrier, as the sort run re-reads it
+    per entry (:mod:`services.corpus_sort_run`), so a withdrawal that lands
+    after the Finish answered still stops the pass.
+    """
+    return (await load_consent(session, user_id=user_id, source=CorpusSource.JOURNAL)).granted
 
 
 async def _still_classifiable(session: AsyncSession, *, user_id: int, entry_id: int) -> bool:

@@ -97,6 +97,15 @@ issues that implement it.
    [#3881](https://github.com/Geoffe-Ga/adepthood/issues/3881) (an entry whose
    vault copy is missing or stale is marked and re-sent). What the floor
    reflects with no vault is open (#3880, below).
+
+   *Note, 2026-12-23 ([#4002](https://github.com/Geoffe-Ga/adepthood/issues/4002)):*
+   the owner answered #3880 on 2026-12-22, and it is closed. **There is no
+   reflection without AI:** a writer with no vault and no key of their own
+   is asked for an AI key (#4001), and nothing word-matched or rule-based
+   stands in for one. **Entries are sorted only in a Corpus:** Adepthood's
+   own server sends no entry to a model to be sorted, so the floor without
+   a vault keeps and shows the writer's journal but sorts nothing. The
+   privacy policy and the consent copy say so as of #4002.
 4. **Fleet to design for: about 100 activated vaults.** This is a design
    target, not a cap. ADR 0007 Decision 7's review triggers stay. The pilot
    allowlist already accepts 1 to 100 account ids
@@ -158,7 +167,7 @@ These are not decided by this record. Each is still open where it is filed.
   ([#3880](https://github.com/Geoffe-Ga/adepthood/issues/3880),
   `needs-spec`). Since ADR 0009 phase (a), an account with no vault and no
   key gets no classification: frequency classification and corpus backfill
-  "degrade to unclassified with no cloud call" (`DEPLOYMENT.md:949`).
+  "degrade to unclassified with no cloud call" (`DEPLOYMENT.md:1015`).
   Decision 3 says the floor reflects without a vault; how it does so is open.
 - **Uploading a 10,000-file folder**
   ([#3884](https://github.com/Geoffe-Ga/adepthood/issues/3884), `needs-spec`:

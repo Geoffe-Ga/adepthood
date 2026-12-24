@@ -19,7 +19,9 @@ alone. Pinned here, through the routes:
 - the off-request pass outlasts the hold Creek puts on a submit while the
   consumer's own job runs, inside the deadline that bounds a relayed key;
 - a Finish whose replication outruns the foreground budget still classifies
-  once the continuation lands it, and an autosave's continuation does not.
+  once the continuation lands it, and an autosave's continuation does not;
+- a Finish classifies only under a standing journal corpus grant, re-read
+  under the barrier, so "What reflections draw on" decides it (#4002).
 """
 
 from __future__ import annotations
@@ -54,7 +56,8 @@ from services import journal_finish_classify as finish_classify
 from services.creek_vault_telemetry import VaultCallTimedOutError
 from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_write import wait_for_deferred_journal_writes
-from tests.test_journal_vault_write import SequencedVaultClient, _signup
+from tests.test_journal_vault_write import SequencedVaultClient
+from tests.test_journal_vault_write import _signup as _signup_without_consent
 from tests.vault_client_doubles import bind_every_account_to_a_recorded_vault
 
 _JOURNAL: Final = "/journal/"
@@ -142,6 +145,27 @@ def _recorded_vault(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     bind_every_account_to_a_recorded_vault(monkeypatch)
     yield
     app.dependency_overrides.pop(get_creek_vault_client, None)
+
+
+_CONSENT: Final = "/corpus/consent/journal"
+
+
+async def _signup(client: AsyncClient, username: str) -> dict[str, str]:
+    """Sign up a writer who has turned on sorting for their journal (#4002).
+
+    A Finish classifies only under that grant, so every test here that expects
+    a pass starts from a consenting writer; the tests of the gate itself use
+    :func:`_signup_without_consent` or revoke.
+    """
+    headers = await _signup_without_consent(client, username)
+    await _decide(client, headers, granted=True)
+    return headers
+
+
+async def _decide(client: AsyncClient, headers: dict[str, str], *, granted: bool) -> None:
+    """Record the writer's journal corpus decision."""
+    resp = await client.put(_CONSENT, json={"granted": granted}, headers=headers)
+    assert resp.status_code == HTTPStatus.OK, resp.text
 
 
 def _serve(vault: SequencedVaultClient) -> None:
@@ -510,6 +534,50 @@ async def test_an_unchanged_entry_is_classified_once_the_barrier_frees(
     await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
 
     assert vault.scoped_passes == [(entry_id,)]
+
+
+@pytest.mark.asyncio
+async def test_a_finish_without_the_switch_on_asks_the_vault_nothing(
+    async_client: AsyncClient,
+) -> None:
+    """Sorting follows the switch (#4002): no grant, no pass, and the Finish still lands."""
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup_without_consent(async_client, "finisher_without_consent")
+    entry_id = await _create(async_client, headers)
+
+    resp = await async_client.patch(
+        f"{_JOURNAL}{entry_id}",
+        json={"message": _MORE, "title": "Done", "status": "finished"},
+        headers=headers,
+    )
+    await wait_for_deferred_journal_writes()
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert resp.json()["status"] == "finished"
+    assert vault.ingest_calls, "the save itself still replicates"
+    assert vault.scoped_passes == []
+    assert vault.corpus_passes == 0
+
+
+@pytest.mark.asyncio
+async def test_a_switch_turned_off_before_the_pass_stops_it(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The grant is re-read under the barrier: one withdrawn after the Finish is honoured."""
+    gate = _BarrierGate()
+    gate.install(monkeypatch)
+    vault = _ScopedVault()
+    _serve(vault)
+    headers = await _signup(async_client, "revoked_before_pass")
+    entry_id = await _create(async_client, headers)
+    await _patch(async_client, headers, entry_id, {"message": _MORE, "status": "finished"})
+
+    await _decide(async_client, headers, granted=False)
+    gate.open()
+    await asyncio.wait_for(wait_for_deferred_journal_writes(), _RE_READ_SECONDS)
+
+    assert vault.scoped_passes == []
 
 
 #: A deadline the test can outlast quickly.

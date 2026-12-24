@@ -272,6 +272,11 @@ async def test_a_journal_save_schedules_no_stage_and_its_finish_only_its_own_ent
 ) -> None:
     """A save reaches no rung of the ladder; a Finish asks only for its entry (#3859)."""
     headers = await _signup(async_client, "pipeline-writer")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
 
     response = await async_client.post(
         _JOURNAL_PATH, json={"message": _ENTRY_BODY}, headers=headers
@@ -309,6 +314,11 @@ async def test_the_entry_persists_across_every_pipeline_failure_mode(
 ) -> None:
     """A Finish whose pass the vault refuses, or never answers, still costs nobody their writing."""
     headers = await _signup(concurrent_async_client, "pipeline-degrader")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await concurrent_async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
 
     response = await concurrent_async_client.post(
         _JOURNAL_PATH, json={"message": _ENTRY_BODY}, headers=headers

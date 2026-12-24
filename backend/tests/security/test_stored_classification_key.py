@@ -620,6 +620,11 @@ async def test_a_keyed_journal_finish_on_a_managed_vault_keeps_the_key(
     retains the key is the Finish's scoped pass, served by a vault listing 0.40.
     """
     headers, writer_id, _email = await _signup(async_client, "keeper")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
     vault = _Vault(extra_minors=("0.40",))
     keyed = {**headers, "X-LLM-API-Key": _WRITER_KEY}
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:

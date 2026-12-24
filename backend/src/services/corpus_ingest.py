@@ -30,12 +30,14 @@ deployment can actually do, and it is what the vault write path at
 :func:`routers.journal._record_vault_outcome` already does with a thirty-second
 network dependency on the same request.
 
-**Cost.** :data:`CLASSIFICATION_CALLS_PER_INGEST` — one provider call per
-ingest, and an ingest happens on a create and on an edit that changes the body
-or the tier. A title, a status or a chord edit costs nothing. Nothing else in
-the deployment classifies, so an account's whole classification bill is one
-call per thing they wrote plus one per time they rewrote it. The per-call input
-is bounded by the classifier's own ``MAX_FRAGMENT_CHARS``.
+**Cost.** :data:`CLASSIFICATION_CALLS_PER_INGEST` — at most one provider call
+per ingest, and in production none: since ADR 0009 phase (a) the ingest passes
+no key, so the classifier reaches no provider and the entry stays unsorted
+here (sorting happens only in the writer's vault, #4002). The ceiling still
+holds for any caller that does pass one: an ingest happens on a create and on
+an edit that changes the body or the tier, and a title, a status or a chord
+edit costs nothing. The per-call input is bounded by the classifier's own
+``MAX_FRAGMENT_CHARS``.
 
 **One entry is one fragment, and it is the whole entry.** No chunking: a
 journal entry is already a bounded unit somebody wrote in one sitting, and the

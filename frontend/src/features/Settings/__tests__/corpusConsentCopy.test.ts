@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import {
+  CORPUS_CONSENT_CONSEQUENCE_SENDING,
   CORPUS_CONSENT_COPY_ENTRIES,
   CORPUS_CONSENT_GAIN,
   CORPUS_CONSENT_LEAD,
@@ -124,8 +125,23 @@ describe('the corpus-consent copy, as an invitation', () => {
   test('says both consequences of agreeing before anything is agreed to', () => {
     const said = CORPUS_CONSENT_COPY_ENTRIES.join(' ');
 
-    expect(said).toMatch(/sent once/i);
+    expect(said).toMatch(/only where your Corpus is kept/i);
     expect(said).toMatch(/deletes/i);
+  });
+
+  test('promises no sending that cannot happen for a writer with no storage for their Corpus (#4002)', () => {
+    // ADR 0009 phase (a): the app's own classifier is never given a key, so a
+    // writer with no Corpus has nothing sent anywhere to be sorted.
+    // test_byok_only_cloud.py pins that; this copy must not say otherwise.
+    for (const line of [CORPUS_CONSENT_LEAD, CORPUS_CONSENT_CONSEQUENCE_SENDING]) {
+      expect(line).not.toMatch(/AI service that sorts|language-model provider/i);
+    }
+    expect(CORPUS_CONSENT_CONSEQUENCE_SENDING).toMatch(
+      /Without storage for your Corpus[^.]*sends nothing/u,
+    );
+    expect(CORPUS_CONSENT_CONSEQUENCE_SENDING).toMatch(
+      /With storage, each entry you finish is sorted/u,
+    );
   });
 
   test('sweeps every line the Resonance-moment invitation adds (#2407)', () => {
@@ -143,11 +159,13 @@ describe('the corpus-consent copy, as an invitation', () => {
   });
 
   test('the reach sentence says the grant sweeps what was already written', () => {
-    // routers/corpus.py runs backfill_after_consent on a grant; an invitation
-    // that omitted that would be vague about egress in exactly the way the
-    // issue forbids.
+    // A grant sends a Corpus the entries it does not have yet
+    // (services/corpus_sort_run.py); an invitation that omitted that would be
+    // vague about egress in exactly the way the issue forbids. Without a
+    // Corpus a grant sends nothing (#4002), and the sentence says so.
     expect(CORPUS_INVITATION_REACH).toMatch(/already written/i);
     expect(CORPUS_INVITATION_REACH).toMatch(/intimate/i);
+    expect(CORPUS_INVITATION_REACH).toMatch(/Without storage, nothing is sent/u);
   });
 });
 

@@ -227,21 +227,25 @@ any language model, and turning off "Documents you bring in" deletes them.
 
 Turning it on has three consequences worth knowing before you do.
 
-The first is that **each entry is sent once to the language-model provider
-to be sorted** — one call per entry you write, and one more if you go back
-and change its wording or its tier. That call reads the entry and answers
-with which of the ten frequencies it speaks in; the answer, and your text,
-are then stored in the corpus. Nothing else in Adepthood does this, so with
-the switch off no entry of yours is ever sent anywhere at save time.
+The first is that **your entries are sorted only in your Creek Vault**, the
+storage where the app keeps your Corpus, managed or one you connected.
+Adepthood's own server sorts nothing: it never sends an entry to a language
+model to be sorted. So without a vault, turning the switch on sends nothing
+anywhere and sorts nothing; your decision is kept, dated, for when you have
+one. With a vault, sorting is the vault's work: each non-Intimate entry you
+save is sent to it to be kept, and, only while this switch is on, each one you
+finish is sorted there into the ten frequencies by the model your vault uses
+(see "Your Creek Vault's model provider" below). With the switch off, your
+vault keeps your entries and is asked to sort none of them. Nothing else in
+Adepthood sorts your writing.
 
-The second is that **it reaches back over what you have already written.**
-The switch is permission for your journal, not only for the part of it you
-have not written yet, so entries that were already there are sorted on the
-same terms as a new one — one call each, and never an Intimate entry, and
-never an entry you have deleted. This happens while you wait, and it is
-bounded: a long journal is sorted as far as one request can reasonably go,
-and whatever is past that is simply left unsorted rather than sent
-somewhere later.
+The second is that, **with a vault, it reaches back over what you have
+already written.** The switch is permission for your journal, not only for
+the part of it you have not written yet, so with it on, "Sort the rest of
+your writing" sends your vault the entries it does not have yet: ones saved
+before it was connected, or whose save never reached it. Never an Intimate
+entry, and never an entry you have deleted. Without a vault there is nothing
+for it to send, and nothing is sent.
 
 The third is that **turning it back off deletes what it collected.** The
 corpus copies of your writing are removed, not merely hidden, and the
@@ -268,11 +272,9 @@ entries they were written about, sent back only so that the same thing is
 not said to you twice and never as a voice to imitate; never one written
 about an Intimate entry, and never one about an entry you have deleted —
 the photograph of a
-handwritten page when you ask for it to be transcribed, and, **only if you
-have turned the corpus on**, the body of each non-Intimate entry once as it
-is saved — and once for each non-Intimate entry that was already in your
-journal on the day you turned it on — so that it can be sorted into the ten
-frequencies. It never receives an Intimate entry, and Adepthood does not
+handwritten page when you ask for it to be transcribed, and nothing
+to be sorted: Adepthood never sends it an entry for sorting, which happens
+only in your Creek Vault. It never receives an Intimate entry, and Adepthood does not
 send it a document you bring in.
 
 Your key is kept on your device, and how it travels depends on the feature.

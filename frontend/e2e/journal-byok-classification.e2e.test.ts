@@ -8,6 +8,7 @@ import { readLaneState } from './laneState';
 import {
   auth,
   corpus,
+  corpusConsent,
   journal,
   resetLlmApiKey,
   setLlmApiKeyGetter,
@@ -112,12 +113,15 @@ async function signIn(): Promise<void> {
  * writer's explicit Finish classifies, and only that entry: one keyed
  * `POST /v1/classifications` naming its id in `journal_external_ids`, declared
  * at contract 0.40 to a vault that lists it. No whole-corpus pass is queued.
- * The submit goes out just after the Finish has answered (#4038).
+ * The submit goes out just after the Finish has answered (#4038), and only
+ * while the writer's journal sorting switch is on (#4002).
  */
 describe('a managed vault classifies a journal entry only when it is finished', () => {
   it('sends nothing for a save or an autosave, and one keyed scoped pass on Finish', async () => {
     await signIn();
+    const journalSwitch = (await corpusConsent.list()).find((row) => row.source === 'journal');
     try {
+      await corpusConsent.set('journal', true);
       await control('advertise-request-keys');
       await control('enable-pipeline');
       await control('release-pipeline-jobs');
@@ -163,6 +167,7 @@ describe('a managed vault classifies a journal entry only when it is finished', 
       // The scoped pass is not a whole-corpus stage: no pipeline run was queued for it.
       expect(run('show').run_id).toBe(runBefore.run_id);
     } finally {
+      if (journalSwitch?.granted !== true) await corpusConsent.set('journal', false);
       setLlmApiKeyGetter(null);
       setTokenGetter(null);
       await control('disable-pipeline');
