@@ -51,6 +51,16 @@ const DEMO_TILE_JOURNEY = 'habits-demo-tile.browser.e2e.test.ts';
  * each import so the real "Create account" click is still proven to exist.
  */
 const SHARED_BROWSER_SUPPORT = ['journalHabitsBrowserSupport', 'welcomeBrowserSupport'];
+
+/**
+ * The support a journey uses to act as the lane's vault-bound account. That one
+ * account exists before any spec runs, so its real door is the login screen.
+ */
+const VAULT_OWNER_SUPPORT = 'seedBrowserSupport';
+
+const SIGN_UP_BUTTON = "getByRole('button', { name: 'Create account' })";
+const LOG_IN_BUTTON = "getByRole('button', { name: 'Log in' })";
+
 /**
  * Sorted, because `e2eFiles` is a bare `readdirSync` filter and directory order
  * is not guaranteed: an unsorted two-element comparison is an order-dependent
@@ -208,6 +218,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'seed-large-export.browser.e2e.test.ts',
   'seed-leave-mid-run.browser.e2e.test.ts',
   'seed-long-name-row.browser.e2e.test.ts',
+  'seed-privacy-level-per-file.browser.e2e.test.ts',
   'seed-same-name-different-file.browser.e2e.test.ts',
   'seed-settle-after-drain.browser.e2e.test.ts',
   'seed-skip-subscriber-data.browser.e2e.test.ts',
@@ -532,7 +543,13 @@ describe('the real-browser journey is wired as a separate mandatory lane', () =>
       ].join('\n');
 
       expect(spec).toContain("from '@playwright/test'");
-      expect(signupDriver).toContain("getByRole('button', { name: 'Create account' })");
+      if (signupDriver.includes(SIGN_UP_BUTTON)) continue;
+      // No sign-up: only the vault owner may skip it, and only by logging in.
+      expect(spec).toContain('loginVaultOwner(page)');
+      expect(spec).toContain(`'./${VAULT_OWNER_SUPPORT}'`);
+      expect(
+        read(join(E2E_DIR, `${VAULT_OWNER_SUPPORT}.ts`), 'The vault owner support is missing.'),
+      ).toContain(LOG_IN_BUTTON);
     }
   });
 

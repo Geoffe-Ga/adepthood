@@ -64,6 +64,10 @@ export interface PrivacyTierControlProps {
    * capture flow's transcription gate) passes ``false`` to avoid a duplicate.
    */
   showExplainer?: boolean;
+  /** What a screen reader calls the group; a host judging a file names the file. */
+  groupLabel?: string;
+  /** Prefix of each option's test id, for a host that shows more than one control. */
+  testIDPrefix?: string;
 }
 
 /**
@@ -75,10 +79,12 @@ function PrivacyTierControl({
   onChange,
   disabled = false,
   showExplainer = true,
+  groupLabel = 'Entry privacy',
+  testIDPrefix = 'privacy-tier',
 }: PrivacyTierControlProps): React.JSX.Element {
   return (
     <View style={styles.privacyTierControl}>
-      <RadioGroup style={styles.privacyTierRow} accessibilityLabel="Entry privacy">
+      <RadioGroup style={styles.privacyTierRow} accessibilityLabel={groupLabel}>
         {TIER_OPTIONS.map((option) => (
           <RadioOption
             key={option.tier}
@@ -88,7 +94,7 @@ function PrivacyTierControl({
               if (!disabled) onChange(option.tier);
             }}
             disabled={disabled}
-            testID={`privacy-tier-${option.tier}`}
+            testID={`${testIDPrefix}-${option.tier}`}
             accessibilityHint={option.hint}
             style={styles.privacyTierOption}
             selectedStyle={styles.privacyTierOptionSelected}

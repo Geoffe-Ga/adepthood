@@ -411,4 +411,15 @@ describe('expandSeedExports', () => {
     });
     expect(onNotice.mock.calls.at(-1)?.[0]).toContain('as one smaller file');
   });
+
+  test('each part keeps the privacy level its export was marked with, and gains none', async () => {
+    const zip = storedZip([
+      { path: 'conversations.json', bytes: bytesOf(JSON.stringify(conversations(1, 900_000))) },
+    ]);
+    const marked = { ...picked(zip, 'marked.zip'), tier: 'public' as const };
+
+    const expanded = await expandSeedExports([marked, picked(zip, 'plain.zip')], jest.fn());
+
+    expect(expanded.map((document) => document.tier)).toEqual(['public', undefined]);
+  });
 });

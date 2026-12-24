@@ -53,6 +53,7 @@ import {
   seedSummaryLine,
   seedUnconfirmedLine,
 } from './seedCopy';
+import { SeedFileReview, SeedPerFileSwitch } from './SeedFileReview';
 import { SEED_CHOOSE_FOLDER_LABEL } from './seedFolderCopy';
 import { SeedFolderReview } from './SeedFolderReview';
 import { SEED_JSON_EXPORT_NOTE } from './seedJsonExport';
@@ -65,6 +66,7 @@ import { useKeyConsent } from './useKeyConsent';
 import { useSeedFolder, type SeedFolderController } from './useSeedFolder';
 import { useSeedRun, type SeedRunController } from './useSeedRun';
 
+import type { JournalClassification } from '@/api';
 import { BottomFade } from '@/components/layout/BottomFade';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
@@ -77,7 +79,8 @@ import type { RootStackParamList } from '@/navigation/RootStack';
 import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
 /** Sits above the tier control, so the choice reads as a choice. */
-const TIER_PROMPT = 'Everything you choose now is kept at the privacy level you pick here.';
+const TIER_PROMPT =
+  'Everything you choose now is kept at the privacy level you pick here, unless you give a file its own.';
 
 /**
  * A run this tab marked as going that never finished in its page: the browser
@@ -157,8 +160,10 @@ const ChooseButton = ({
  */
 const SeedFolderSection = ({
   folder,
+  classification,
 }: {
   folder: SeedFolderController;
+  classification: JournalClassification;
 }): React.JSX.Element | null => {
   if (!folder.supported) return null;
   return (
@@ -174,7 +179,9 @@ const SeedFolderSection = ({
           {folder.notice}
         </Text>
       ) : null}
-      {folder.review ? <SeedFolderReview folder={folder} review={folder.review} /> : null}
+      {folder.review ? (
+        <SeedFolderReview folder={folder} review={folder.review} classification={classification} />
+      ) : null}
     </>
   );
 };
@@ -349,6 +356,23 @@ const SeedConsentInvitation = ({
   />
 );
 
+/** The file picker, and the review its files wait in while each is given a level. */
+const SeedFilesSection = ({ run }: { run: SeedRunController }): React.JSX.Element => {
+  const { waiting } = run.fileReview;
+  return (
+    <>
+      <ChooseButton onPress={() => void run.choose()} disabled={waiting !== null} />
+      {waiting ? (
+        <SeedFileReview
+          review={run.fileReview}
+          waiting={waiting}
+          classification={run.classification}
+        />
+      ) : null}
+    </>
+  );
+};
+
 /** Everything above the run: the picker, the privacy choice, and how the run stands. */
 const SeedCorpusTopMatter = ({
   run,
@@ -361,14 +385,15 @@ const SeedCorpusTopMatter = ({
       <EditorialSection title="Privacy" testID="seed-privacy">
         <Text style={styles.tierPrompt}>{TIER_PROMPT}</Text>
         <PrivacyTierControl value={run.classification} onChange={run.chooseClassification} />
+        <SeedPerFileSwitch review={run.fileReview} />
       </EditorialSection>
       <Text style={styles.notice} testID="seed-json-export-note">
         {SEED_JSON_EXPORT_NOTE}
       </Text>
       <SeedStoppedRunNotice />
-      <ChooseButton onPress={() => void run.choose()} disabled={false} />
+      <SeedFilesSection run={run} />
       <SeedKeepTabOpenNote />
-      <SeedFolderSection folder={folder} />
+      <SeedFolderSection folder={folder} classification={run.classification} />
       <SeedProgress
         line={seedProgressLine(
           run.tally,

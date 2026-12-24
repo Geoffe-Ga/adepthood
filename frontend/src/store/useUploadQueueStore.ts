@@ -223,7 +223,8 @@ export interface UploadQueueState {
    */
   resumedAfterAway: boolean;
   /**
-   * Queue documents as a new batch at `tier`; resolves when all of them settle.
+   * Queue documents as a new batch at `tier`, or at a document's own where it
+   * was marked with one; resolves when all of them settle.
    * `useKey` is the owner's answer about their key, for a batch that starts a
    * new run; a batch that joins the run going keeps that run's answer.
    * `managedVault` says the account's vault is a managed one, which takes far
@@ -554,23 +555,29 @@ interface BundledDocument extends SeedBundleItem {
   kept: HeldDocument;
 }
 
+/** Whether a held document may ride in `lead`'s bundle: small enough, and at its privacy level. */
+function mayShareBundle(kept: HeldDocument, lead: HeldDocument | undefined): boolean {
+  return kept.tier === lead?.tier && isSeedBundleCandidate(kept.document);
+}
+
 /**
  * The queued documents that may share a bundle with `id`, in run order from it:
  * its own batch's, each an ordinary small folder document not marked to go
- * alone. Lazy, so planning reads only as far as one bundle takes.
+ * alone, and each at `id`'s own privacy level: a bundle goes over at one level,
+ * so a file marked Intimate must never ride in another's. Lazy, so planning reads only as far as one bundle takes.
  */
 function* bundleCompanions(
   rt: QueueRuntime,
   run: SeedRunState,
   id: string,
 ): Generator<BundledDocument> {
-  const group = run.groupOf[id];
+  const lead = rt.held.get(id);
   for (let index = run.order.indexOf(id); index < run.order.length; index += 1) {
     const other = run.order[index] ?? '';
     const kept = rt.held.get(other);
     if (kept === undefined || run.items[other]?.status !== 'queued') continue;
-    if (run.groupOf[other] !== group || rt.alone.has(other)) continue;
-    if (isSeedBundleCandidate(kept.document)) yield { id: other, document: kept.document, kept };
+    if (run.groupOf[other] !== run.groupOf[id] || rt.alone.has(other)) continue;
+    if (mayShareBundle(kept, lead)) yield { id: other, document: kept.document, kept };
   }
 }
 
@@ -831,8 +838,8 @@ async function enqueueDocuments(
       .map(({ entry }) => entry.id),
   };
   rt.batchesMinted += 1;
-  for (const { entry, document } of queued) {
-    if (entry.status === 'queued') rt.held.set(entry.id, { document, tier, retries: 0 });
+  for (const { entry, document, tier: level } of queued) {
+    if (entry.status === 'queued') rt.held.set(entry.id, { document, tier: level, retries: 0 });
   }
   set((state) => ({
     run: seedRunReducer(state.run, {

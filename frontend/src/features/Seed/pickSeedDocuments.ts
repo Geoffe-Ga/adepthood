@@ -18,7 +18,7 @@ import { SEED_DOCUMENT_EXTENSIONS } from './seedDocumentTypes';
 import type { SeedSkipStatus } from './seedRun';
 import { isSubstackSubscriberCsv } from './substackSubscriberCsv';
 
-import type { ImportDocumentSource } from '@/api';
+import type { ImportDocumentSource, JournalClassification } from '@/api';
 
 /**
  * The extensions the vault has an ingestor for, re-exported from the one list
@@ -77,6 +77,11 @@ export interface PickedDocument {
    * with the upload so `Work/Index.md` and `Home/Index.md` stay two documents.
    */
   source?: ImportDocumentSource;
+  /**
+   * The privacy level marked for this document alone. Absent when the person
+   * left it at the level chosen for everything, which it then goes at.
+   */
+  tier?: JournalClassification;
   /**
    * Set when the document was skipped before anything was sent (#3771): a file
    * a chosen folder held that will not go, with the reason. It carries no

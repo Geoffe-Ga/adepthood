@@ -168,3 +168,39 @@ describe('a folder holding every kind of skipped file (#3993)', () => {
     expect([...zipped, ...alone]).toEqual(sendable.map((path) => ({ path, text: SENDABLE[path] })));
   });
 });
+
+describe('a folder whose files were marked with different levels', () => {
+  test('never puts files of two levels in one bundle, or an Intimate one in any', async () => {
+    const files = ['a', 'b', 'c', 'd', 'e'].map((name) => picked(`${ROOT}/${name}.md`, name));
+    const { result } = renderHook(() =>
+      useSeedFolder(
+        (documents: readonly PickedDocument[]) =>
+          useUploadQueueStore.getState().enqueue(documents, 'personal'),
+        hostAnswering(files),
+      ),
+    );
+    await act(async () => {
+      await result.current.chooseFolder();
+    });
+    act(() => {
+      result.current.setLevel('b.md', 'public');
+      result.current.setLevel('c.md', 'intimate');
+      result.current.setLevel('d.md', 'public');
+    });
+    await act(async () => {
+      const run = result.current.start();
+      await jest.runAllTimersAsync();
+      await run;
+    });
+
+    const sent = mockFetch.mock.calls.map(([url, init]) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return [url === BUNDLE_URL ? body.members : body.source_relative_path, body.classification];
+    });
+    expect(sent).toEqual([
+      [['a.md', 'e.md'], 'personal'],
+      [['b.md', 'd.md'], 'public'],
+      ['c.md', 'intimate'],
+    ]);
+  });
+});
