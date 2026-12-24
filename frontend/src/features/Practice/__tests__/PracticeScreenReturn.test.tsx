@@ -17,8 +17,10 @@ import type {
 import PracticeScreen from '../PracticeScreen';
 
 import type { ReturnArc, ReturnWeek } from '@/api';
+import { installSessionTokenGetter } from '@/api/sessionToken';
 import { METTA_PRACTICE_NAMES } from '@/features/Return/returnWeekPractice';
 import type { ReturnPractice } from '@/features/Return/useReturnPractice';
+import { setActiveUser } from '@/storage/userScope';
 import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 
 jest.mock('react-native-safe-area-context', () => {
@@ -280,9 +282,31 @@ describe('the Return on the Practice tab (#3973)', () => {
     // On the umber ground, under the top inset, with no catalog switcher.
     expect(getByTestId('practice-screen-safe-area')).toBeTruthy();
     expect(queryByTestId('practice-tab-switcher')).toBeNull();
-    // The person's own practice is untouched: never read, never assigned.
-    expect(mockUserPracticesList).not.toHaveBeenCalled();
+    // The person's own practice is untouched: read only for its habit link, never assigned.
     expect(mockUserPracticesCreate).not.toHaveBeenCalled();
+  });
+
+  it("shows the week's practices at the foot, and moves them when a sit is noted (#4157)", async () => {
+    const claims = Buffer.from(JSON.stringify({ sub: '1', exp: 4102444800 }));
+    installSessionTokenGetter(
+      () => `eyJhbGciOiJIUzI1NiJ9.${claims.toString('base64url')}.signature`,
+    );
+    setActiveUser(1);
+    jest.useFakeTimers();
+    try {
+      const { getByTestId } = render(<PracticeScreen />);
+      await waitFor(() => expect(getByTestId('week-count-text')).toHaveTextContent('2 of 4'));
+      mockWeekCount.mockResolvedValue({ count: 3 });
+      fireEvent.press(getByTestId('ritual-start'));
+      act(() => {
+        jest.advanceTimersByTime(21 * 60_000);
+      });
+      await waitFor(() => expect(getByTestId('week-count-text')).toHaveTextContent('3 of 4'));
+    } finally {
+      jest.useRealTimers();
+      setActiveUser(null);
+      installSessionTokenGetter(null);
+    }
   });
 
   it("opens the week's practice details from the drawer, and nothing else", () => {

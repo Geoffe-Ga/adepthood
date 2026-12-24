@@ -61,10 +61,11 @@ from tests.vault_client_doubles import NoPipelineVaultDouble
 # ---------------------------------------------------------------------------
 
 # The readiness gather issues a fixed SELECT budget, independent of habit count:
-# one for habit streaks, one for practice sessions, and three for the
+# one for habit streaks, one for practice sessions, and four for the
 # cross-feature active-days window (goal completions, practice sessions,
-# journal entries).  A per-habit N+1 would push this to 5 + N.
-_EXPECTED_GATHER_SELECTS = 5
+# journal entries, the Return's metta sits).  A per-habit N+1 would push this
+# to 6 + N.
+_EXPECTED_GATHER_SELECTS = 6
 
 _SUSTAINED_STREAK = 21  # mirrors SUSTAINED_HABIT_STREAK_DAYS
 _SUSTAINED_WEEKS = 4  # mirrors SUSTAINED_PRACTICE_WEEKS

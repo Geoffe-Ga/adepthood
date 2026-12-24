@@ -1,6 +1,6 @@
 /* eslint-env jest */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 
 const mockNavigate = jest.fn();
@@ -14,18 +14,23 @@ interface WeeklyProgressMock {
   error: Error | null;
 }
 
+const mockRefresh = jest.fn(() => Promise.resolve());
 let mockWeeklyProgress: WeeklyProgressMock = { count: 0, isLoading: false, error: null };
 
 jest.mock('@/features/Practice/hooks/useWeeklyProgress', () => ({
-  useWeeklyProgress: () => mockWeeklyProgress,
+  useWeeklyProgress: () => ({ refresh: mockRefresh, ...mockWeeklyProgress }),
 }));
 
 import PracticesStatTile from '../PracticesStatTile';
 
+import { captureAuthScope } from '@/api/sessionToken';
 import { WEEKLY_TARGET } from '@/features/Practice/constants';
+import { notifyPracticeRecordSaved } from '@/features/Practice/practiceRecordEvents';
+import { setActiveUser } from '@/storage/userScope';
 
 beforeEach(() => {
   mockNavigate.mockClear();
+  mockRefresh.mockClear();
   mockWeeklyProgress = { count: 0, isLoading: false, error: null };
 });
 
@@ -56,6 +61,18 @@ describe('PracticesStatTile', () => {
     const { getByTestId, queryByText } = render(<PracticesStatTile />);
     expect(getByTestId('journal-practices-tile-skeleton')).toBeTruthy();
     expect(queryByText(/this week/)).toBeNull();
+  });
+
+  it('re-reads the week when a sitting is saved while the shelf stays mounted (#4157)', () => {
+    setActiveUser(1);
+    try {
+      render(<PracticesStatTile />);
+      expect(mockRefresh).not.toHaveBeenCalled();
+      act(() => notifyPracticeRecordSaved(captureAuthScope()));
+      expect(mockRefresh).toHaveBeenCalledTimes(1);
+    } finally {
+      setActiveUser(null);
+    }
   });
 
   it('degrades to a countless, still-pressable tile on error', () => {

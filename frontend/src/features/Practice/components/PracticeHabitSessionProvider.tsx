@@ -17,8 +17,10 @@ import { usePracticeHabitLink } from '@/features/Practice/hooks/usePracticeHabit
 import type { UseSaveSessionMutationParams } from '@/features/Practice/hooks/useSaveSessionMutation';
 import {
   logCompletedPracticeHabit,
-  type PracticeHabitLogInput,
+  type ConfirmedSitting,
+  type PracticeHabitLogOptions,
   type PreparedPracticeHabitLog,
+  type SittingWindow,
   type TimerHabitLogService,
 } from '@/features/Practice/practiceHabitLogging';
 import { useActiveUserGeneration } from '@/storage/useActiveUser';
@@ -53,6 +55,8 @@ interface Props {
 }
 interface Controller {
   onConfirmed: NonNullable<UseSaveSessionMutationParams['onConfirmed']>;
+  /** A Return sit the server has noted, sat in this practice's place (#4158). */
+  onSat: (_sit: SittingWindow) => Promise<void>;
   openPicker: () => void;
   linked: PracticeHabitOption | null;
   completed: boolean;
@@ -110,8 +114,7 @@ function useControllerScope(props: Props): Scope {
 }
 
 interface Sitting {
-  session: PracticeSessionResponse;
-  payload: PracticeSessionCreate;
+  confirmed: ConfirmedSitting;
   viaTimer: boolean;
   /** The habit's name as this screen last knew it, for a notice when it cannot be read now. */
   name: string;
@@ -122,7 +125,7 @@ const SAVED = 'Your practice is saved.';
 const unavailableNotice = (name: string) =>
   `Couldn't confirm the current goal for ${name}, so this sitting isn't logged there yet. ${SAVED}`;
 const ineligibleNotice = (name: string) =>
-  `This sitting wasn't logged to ${name}: it is no longer a habit that counts minutes or sessions. ${SAVED}`;
+  `This sitting wasn't logged to ${name}: it isn't an open habit that counts minutes or sessions. ${SAVED}`;
 const changedNotice = (name: string) =>
   `This sitting wasn't logged to ${name}: its goal unit changed after the first try. ${SAVED}`;
 
@@ -137,7 +140,7 @@ async function refreshedOption(
 }
 
 type Tell = (_message: string, _again?: () => void) => void;
-type TimerHabit = PracticeHabitLogInput['habit'];
+type TimerHabit = PracticeHabitLogOptions['habit'];
 
 /** The sitting the server saved for this adoption, as a completed one. */
 function ownsSitting(
@@ -175,10 +178,9 @@ function logInput(
   scope: Scope,
   sitting: Sitting,
   habit: TimerHabit,
-): Omit<PracticeHabitLogInput, 'onNotice' | 'onFailed'> {
+): Omit<PracticeHabitLogOptions, 'onNotice' | 'onFailed'> & ConfirmedSitting {
   return {
-    session: sitting.session,
-    payload: sitting.payload,
+    ...sitting.confirmed,
     habit,
     timezone: props.timezone,
     viaTimer: sitting.viaTimer,
@@ -234,21 +236,28 @@ function useCompletedHabit(props: Props, scope: Scope) {
   const notice = useHabitNotice(scope);
   const attempt = useSittingLog(props, scope, notice);
   const habitId = props.userPractice.habit_id ?? null;
-  const onConfirmed: Controller['onConfirmed'] = async (session, payload, source = 'timer') => {
-    if (!scope.current() || !ownsSitting(session, payload, props.userPractice.id)) return;
+  const finish = async (confirmed: ConfirmedSitting, viaTimer: boolean): Promise<void> => {
     if (habitId === null) {
       setCompleted(true);
       return;
     }
     const known = scope.latest().bindings.options.find((item) => item.habit.id === habitId);
     const name = known?.habit.name ?? 'your linked habit';
-    await attempt({ session, payload, viaTimer: source === 'timer', name });
+    await attempt({ confirmed, viaTimer, name });
+  };
+  const onConfirmed: Controller['onConfirmed'] = async (session, payload, source = 'timer') => {
+    if (!scope.current() || !ownsSitting(session, payload, props.userPractice.id)) return;
+    await finish({ session, payload }, source === 'timer');
+  };
+  const onSat: Controller['onSat'] = async (sit) => {
+    if (scope.current()) await finish({ sit }, true);
   };
   return {
     completed,
     notice: notice.notice,
     retry: notice.retry,
     onConfirmed,
+    onSat,
     clearNotice: notice.clear,
   };
 }
@@ -341,8 +350,39 @@ export default function PracticeHabitSessionProvider(props: Props): React.JSX.El
   );
 }
 
-/** Inline facts and the once-per-adoption offer; the modal preserves the session engine. */
-export function PracticeHabitSessionControls(): React.JSX.Element | null {
+/** The way to a link: always there where no drawer row offers one, else once per adoption. */
+function LinkInvitation({
+  controller,
+  standing,
+}: {
+  controller: Controller;
+  standing: boolean;
+}): React.JSX.Element | null {
+  if (standing) {
+    return controller.linked ? null : (
+      <OfferAction
+        label="Link a habit"
+        a11yLabel="Choose a habit for this practice"
+        testID="practice-habit-link"
+        onPress={controller.openPicker}
+      />
+    );
+  }
+  return controller.completed && !controller.hasLink ? (
+    <PracticeHabitOffer adoptionId={controller.adoptionId} onLink={controller.openPicker} />
+  ) : null;
+}
+
+/**
+ * Inline facts and the link invitation; the modal preserves the session engine.
+ * ``standingLink`` keeps "Link a habit" on show, for the Return's player, whose
+ * drawer has no such row (#4158).
+ */
+export function PracticeHabitSessionControls({
+  standingLink = false,
+}: {
+  standingLink?: boolean;
+} = {}): React.JSX.Element | null {
   const controller = usePracticeHabitSession();
   if (!controller) return null;
   return (
@@ -376,9 +416,7 @@ export function PracticeHabitSessionControls(): React.JSX.Element | null {
           />
         </>
       )}
-      {controller.completed && !controller.hasLink && (
-        <PracticeHabitOffer adoptionId={controller.adoptionId} onLink={controller.openPicker} />
-      )}
+      <LinkInvitation controller={controller} standing={standingLink} />
     </View>
   );
 }
