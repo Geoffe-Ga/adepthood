@@ -80,6 +80,7 @@ _JOURNAL_TEXT_COLUMNS: frozenset[str] = frozenset(
         # written about it (both quote and paraphrase that passage).
         "marginalia.anchor_text",
         "marginalia.note",
+        "marginalia.past_note",
         "marginalia.essay",
         # The writer's own vault pages a vault letter's entry touched (#3778):
         # praxis excerpts are their words verbatim, and every title names them.
@@ -174,6 +175,10 @@ _OTHER_ENCRYPTED_COLUMNS: frozenset[str] = frozenset(
 _ANCHOR = "the willow bending without breaking"
 _NOTE = "A recurring image of yielding strength."
 _ESSAY = "The willow is this entry's whole argument, in one plant."
+_PAST_NOTE = (
+    '{"title": "Low water", "written_on": "2026-03-04", '
+    '"relation": "same_place", "quote": "I bent before I broke."}'
+)
 _ESSAY_RELATED = (
     '{"praxis": [], "eddies": [], '
     '"threads": [{"id": "t-1", "title": "Bending", "status": "active"}]}'
@@ -297,6 +302,7 @@ _RAW_READS: dict[str, str] = {
     "marginalia.note": "SELECT note FROM marginalia",
     "marginalia.essay": "SELECT essay FROM marginalia",
     "marginalia.essay_related": "SELECT essay_related FROM marginalia",
+    "marginalia.past_note": "SELECT past_note FROM marginalia",
     "completionsuggestion.anchor_text": "SELECT anchor_text FROM completionsuggestion",
     "completionsuggestion.label": "SELECT label FROM completionsuggestion",
     "practicesession.reflection": "SELECT reflection FROM practicesession",
@@ -369,6 +375,7 @@ async def test_marginalia_text_is_ciphertext_in_the_raw_columns(
             # essay and its timestamp are set together or the paired CHECK fires.
             essay_generated_at=datetime.now(UTC),
             essay_related=_ESSAY_RELATED,
+            past_note=_PAST_NOTE,
         )
     )
     await db_session.commit()
@@ -378,6 +385,7 @@ async def test_marginalia_text_is_ciphertext_in_the_raw_columns(
         ("marginalia.note", _NOTE),
         ("marginalia.essay", _ESSAY),
         ("marginalia.essay_related", _ESSAY_RELATED),
+        ("marginalia.past_note", _PAST_NOTE),
     ):
         _assert_ciphertext_of(await _raw(db_session, column), plaintext, column)
 

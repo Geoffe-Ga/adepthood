@@ -345,7 +345,9 @@ class RecordingVault:
         await self._dial("pipeline_job", str(job.stage))
         return _EMPTY_PASS
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the body sent for reflection and answer with nothing to say."""
         await self._dial("reflect", f"{tier_ceiling} {body}")
         return VaultReflection(

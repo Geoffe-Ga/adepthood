@@ -157,7 +157,9 @@ class ScriptedUploadClient(NoPipelineVaultDouble):
         """Return no tags -- the upload endpoint never calls classify."""
         return VaultClassification(tags=())
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection -- the upload endpoint never calls reflect."""
         return _empty_reflection()
 

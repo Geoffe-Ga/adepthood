@@ -293,7 +293,9 @@ class _ScriptedVault(NoPipelineVaultDouble):
         assert self._wheel_result is not None, "this double was not scripted for the wheel"
         return self._wheel_result
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return the scripted reflection."""
         del body, tier_ceiling
         assert self._reflect_result is not None, "this double was not scripted to reflect"

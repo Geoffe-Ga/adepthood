@@ -155,6 +155,7 @@ class SinkId(enum.StrEnum):
     MARGINALIA_ESSAY = "db.marginalia.essay"
     MARGINALIA_ESSAY_RELATED = "db.marginalia.essay_related"
     MARGINALIA_NOTE = "db.marginalia.note"
+    MARGINALIA_PAST_NOTE = "db.marginalia.past_note"
     PRACTICE_SESSION_INSIGHT = "db.practicesession.insight"
     PRACTICE_SESSION_REFLECTION = "db.practicesession.reflection"
     PROMOTED_QUOTE_ANCHOR = "db.promotedquote.anchor_text"
@@ -374,6 +375,8 @@ _ROWS: Final[tuple[Sink, ...]] = (
     # A vault letter's related pages (#3778): only an entry a vault may see.
     _encrypted(SinkId.MARGINALIA_ESSAY_RELATED, EGRESS_TIERS),
     _encrypted(SinkId.MARGINALIA_NOTE, EGRESS_TIERS),
+    # The past note a vault reflection draws on: never one above the entry.
+    _encrypted(SinkId.MARGINALIA_PAST_NOTE, EGRESS_TIERS),
     _encrypted(SinkId.PRACTICE_SESSION_INSIGHT, ALL_TIERS),
     _encrypted(SinkId.PRACTICE_SESSION_REFLECTION, ALL_TIERS),
     _encrypted(SinkId.PROMOTED_QUOTE_ANCHOR, ALL_TIERS),

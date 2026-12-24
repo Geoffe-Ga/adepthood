@@ -43,6 +43,7 @@ import FromYourCreekPanel from './FromYourCreekPanel';
 import { fundingOutcome, type FundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import JournalModalShell from './JournalModalShell';
+import PastNoteQuote from './PastNoteQuote';
 import { loadCostState, unknownCostState, type ResonanceCostState } from './resonanceCost';
 import {
   ESSAY_ASK_CANCEL,
@@ -83,6 +84,8 @@ export interface ResonanceEssayModalProps {
   ownKeyVendor?: VaultKeyVendor | null;
   /** A 402 on the ask: the wallet is empty, or a key is required. */
   onFundingRequired?: (_outcome: FundingOutcome) => void;
+  /** Open the page a past note's words are from. */
+  onOpenPage?: (_entryId: number) => void;
 }
 
 /**
@@ -656,6 +659,7 @@ function ResonanceEssayModal({
   hasOwnKey = false,
   ownKeyVendor = null,
   onFundingRequired,
+  onOpenPage,
 }: ResonanceEssayModalProps): React.JSX.Element {
   const scopeIsCurrent = usePaymentScope();
   const shown = useEssay(note, { onEssayLoaded, onFundingRequired }, scopeIsCurrent);
@@ -678,6 +682,7 @@ function ResonanceEssayModal({
         </Text>
       ) : null}
       <ScrollView contentContainerStyle={styles.bodyScroll}>
+        <PastNoteQuote note={shown.care === undefined ? note : null} onOpenPage={onOpenPage} />
         {shown.offer ? (
           <EssayOffer
             cost={cost}

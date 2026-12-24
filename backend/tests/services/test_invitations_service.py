@@ -779,7 +779,9 @@ class _ThemeVaultClient(NoPipelineVaultDouble):
         """Unused on the wheel path; raises if a test calls it by mistake."""
         raise NotImplementedError((body, tier_ceiling))
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Unused on the wheel path; raises if a test calls it by mistake."""
         raise NotImplementedError((body, tier_ceiling))
 

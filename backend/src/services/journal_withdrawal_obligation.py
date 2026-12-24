@@ -34,6 +34,7 @@ from models.journal_withdrawal_obligation import (
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_withdraw import is_pre_binding_copy
+from services.past_notes import forget_past_note
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -234,6 +235,7 @@ async def complete_confirmed_delete(session: AsyncSession, entry: JournalEntry) 
     """Stamp a deletion whose every copy was confirmed absent; settle its obligation. Commits."""
     entry.deleted_at = _utcnow()
     session.add(entry)
+    await forget_past_note(session, user_id=entry.user_id, entry_id=_entry_id(entry))
     await settle_confirmed(session, user_id=entry.user_id, entry_id=_entry_id(entry))
     await session.commit()
 
@@ -258,6 +260,7 @@ async def erase_with_unconfirmed_copy(
     entry_id = _entry_id(entry)
     entry.deleted_at = _utcnow()
     session.add(entry)
+    await forget_past_note(session, user_id=entry.user_id, entry_id=entry_id)
     if entry.vault_ref is not None or entry.vault_destination is not None:
         await record_obligation(
             session,

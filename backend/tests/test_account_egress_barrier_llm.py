@@ -572,7 +572,9 @@ class _RecordingReflectVault(SequencedVaultClient):
         )
         self.reflect_calls: list[tuple[str, VaultTierCeiling]] = []
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record what the vault was asked to read, at what tier, and say nothing."""
         self.reflect_calls.append((body, tier_ceiling))
         return await super().reflect(body, tier_ceiling)

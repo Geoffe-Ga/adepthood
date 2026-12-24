@@ -153,7 +153,9 @@ class RecordingVaultClient(NoPipelineVaultDouble):
             raise self._classify
         return self._classify
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the reflect call and answer with an empty reflection (unused here)."""
         self.calls.append(("reflect", (body, tier_ceiling)))
         return _empty_reflection()

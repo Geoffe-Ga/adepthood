@@ -72,8 +72,9 @@ rather than on its caller's discipline.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from domain.creek_vault import (
     CreekCapability,
@@ -92,6 +93,7 @@ from domain.privacy_tier import admits_egress
 from domain.resonance import ResonanceLLM
 from domain.vault_inference_route import spent_request_key
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_past_notes import VaultPastNote
 from domain.vault_related import VaultRelatedThread
 from services.botmason import LLMResponse
 from services.creek_vault_read import log_read_degraded
@@ -125,6 +127,22 @@ class VaultRelatedSurfaces:
     threads: tuple[VaultRelatedThread, ...] = ()
 
 
+_NO_PAST_NOTES: Mapping[str, VaultPastNote] = MappingProxyType({})
+
+
+def _past_notes_by_quote(notes: tuple[VaultReflectionNote, ...]) -> Mapping[str, VaultPastNote]:
+    """The past note behind each quoted passage, the first note to quote it winning.
+
+    Keyed by the quote because that is what survives anchoring: a kept note's
+    ``anchor_text`` is its quote character for character, and of two notes on
+    one passage :func:`~domain.resonance.generate_marginalia` keeps the first.
+    """
+    first: dict[str, VaultReflectionNote] = {}
+    for note in notes:
+        first.setdefault(note.quote, note)
+    return {quote: note.past_note for quote, note in first.items() if note.past_note is not None}
+
+
 def _marginalia_contract(notes: tuple[VaultReflectionNote, ...]) -> str:
     """Serialize projected notes into the strict JSON the resonance pass expects.
 
@@ -132,7 +150,8 @@ def _marginalia_contract(notes: tuple[VaultReflectionNote, ...]) -> str:
     which is why it lives here rather than in the wire adapter: the app provider
     answers in this exact shape, so a vault-backed completion has to be
     indistinguishable from one. Only the three note fields are written -- the
-    vault's ``essay`` has no place in a contract about the user's own words.
+    vault's ``essay`` has no place in a contract about the user's own words, and a
+    past note travels beside it (:func:`past_notes_of`).
     """
     return json.dumps(
         {"notes": [{"kind": note.kind, "quote": note.quote, "note": note.note} for note in notes]}
@@ -179,11 +198,14 @@ class VaultResonanceLLM:
         *,
         body: str,
         tier_ceiling: VaultTierCeiling,
+        entry_id: int | None = None,
     ) -> None:
-        """Bind the vault client, the body to reflect on, and its tier."""
+        """Bind the vault client, the body to reflect on, its tier, and which entry it is."""
         self._client = client
         self._body = body
         self._tier_ceiling = tier_ceiling
+        self._entry_id = entry_id
+        self._past_notes = _NO_PAST_NOTES
         self._related = VaultRelatedSurfaces()
         self._spent_key: VaultKeyProvider | None = None
 
@@ -197,6 +219,11 @@ class VaultResonanceLLM:
         nothing their vault said.
         """
         return self._related
+
+    @property
+    def past_notes(self) -> Mapping[str, VaultPastNote]:
+        """The writer's past notes the kept answer draws on, by the passage each note quotes."""
+        return self._past_notes
 
     @property
     def spent_key(self) -> VaultKeyProvider | None:
@@ -231,7 +258,9 @@ class VaultResonanceLLM:
         is told to replace it instead of to wait.
         """
         try:
-            return await self._client.reflect(self._body, self._tier_ceiling)
+            return await self._client.reflect(
+                self._body, self._tier_ceiling, entry_id=self._entry_id
+            )
         except CreekVaultError as error:
             log_read_degraded(CreekCapability.REFLECT, error)
             raise VaultSourceUnavailableError(_refusal_reason(error)) from None
@@ -261,7 +290,17 @@ class VaultResonanceLLM:
             eddies=reflection.related_eddies,
             threads=reflection.related_threads,
         )
+        self._past_notes = _past_notes_by_quote(reflection.notes)
         return _marginalia_contract(reflection.notes)
+
+
+def past_notes_of(llm: ResonanceLLM) -> Mapping[str, VaultPastNote]:
+    """Return the past notes the reflection source drew on, if it was a vault at all.
+
+    The twin of :func:`related_surfaces`. They travel beside the completion and
+    not in it, so an app-provider model can never claim one.
+    """
+    return llm.past_notes if isinstance(llm, VaultResonanceLLM) else _NO_PAST_NOTES
 
 
 def related_surfaces(llm: ResonanceLLM) -> VaultRelatedSurfaces:
@@ -325,6 +364,7 @@ async def select_reflection_llm(
     *,
     body: str,
     classification: str,
+    entry_id: int | None = None,
     probed: bool = False,
 ) -> VaultResonanceLLM:
     """Bind a vault-bound entry's reflection to its vault, or raise that the vault cannot answer.
@@ -362,4 +402,4 @@ async def select_reflection_llm(
         raise VaultSourceUnavailableError(VaultSourceUnavailableReason.UNAVAILABLE)
     if not client.supports(CreekCapability.REFLECT):
         raise VaultSourceUnavailableError(VaultSourceUnavailableReason.CAPABILITY_MISSING)
-    return VaultResonanceLLM(client, body=body, tier_ceiling=tier_ceiling)
+    return VaultResonanceLLM(client, body=body, tier_ceiling=tier_ceiling, entry_id=entry_id)

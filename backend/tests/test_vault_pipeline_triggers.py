@@ -119,7 +119,9 @@ class _PipelineVaultDouble:
         """Return no per-entry tags; this path does not exercise them."""
         return VaultClassification(tags=())
 
-    async def reflect(self, _body: str, _tier: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection; this path does not exercise it."""
         return VaultReflection(
             status=VaultReflectionStatus.EMPTY,

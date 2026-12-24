@@ -1181,6 +1181,20 @@ function normalizeNoteReceipt(input: unknown): unknown {
 const recordedSource = marginaliaSourceSchema.nullish().catch(null);
 const recordedProvider = inferenceProviderSchema.nullish().catch(null);
 
+/**
+ * One of the writer's own past notes, as the margin note drawing on it shows it
+ * (mirrors the backend ``PastNoteResponse``). ``title`` is null for a page
+ * nobody named; ``written_on`` is a calendar day.
+ */
+const pastNoteSchema = z.object({
+  title: z.string().nullable(),
+  written_on: z.iso.date(),
+  relation: z.enum(['same_place', 'other_dosage', 'nearest']),
+  quote: z.string(),
+});
+
+export type PastNoteT = z.infer<typeof pastNoteSchema>;
+
 /** One margin note (mirrors the backend ``MarginaliaResponse``). */
 const marginaliaFieldsSchema = z.object({
   id: z.number().int(),
@@ -1210,6 +1224,10 @@ const marginaliaFieldsSchema = z.object({
     .lazy(() => letterRelatedSchema)
     .nullish()
     .catch(null),
+  // The writer's own earlier note this one draws on, and the page of this
+  // journal it is. Fail safe the same way: no quote, never a lost note.
+  past_note: pastNoteSchema.nullish().catch(null),
+  past_note_entry_id: z.number().int().nullish().catch(null),
 });
 
 export const marginaliaSchema = z.preprocess(normalizeNoteReceipt, marginaliaFieldsSchema);

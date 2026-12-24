@@ -51,8 +51,10 @@ owns the wire shapes.
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from datetime import date
+from typing import Final
 from uuid import UUID
 
 from domain.constants import TOTAL_STAGES
@@ -96,6 +98,7 @@ from domain.creek_vault import (
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX
 from domain.vault_inference_route import INFERENCE_SOURCE_PATTERN
 from domain.vault_model_only import CreekVaultClassifierRefusedError
+from domain.vault_past_notes import VaultPastNote, VaultPastNoteRelation
 from domain.vault_related import VaultRelatedThread, VaultReplyVoice, VaultThreadStatus
 
 # The status a reflection response reports when it is a care handoff rather than
@@ -326,7 +329,77 @@ def _marginalia_kind(raw: object) -> str | None:
     return _MARGINALIA_KIND_BY_CREEK_KIND.get(raw)
 
 
-def _reflection_note(item: object) -> dict[str, str] | None:
+#: How a journal write spells an entry's id (``_journal_external_id``).
+_ENTRY_ID: Final = re.compile(r"[1-9][0-9]{0,9}")
+#: The largest id the ``journalentry.id`` column (a 32-bit integer) can hold.
+_LARGEST_ENTRY_ID: Final = 2**31 - 1
+
+
+def _past_note(raw: object) -> VaultPastNote | None:
+    """Project the past note a margin note draws on (0.63), or read it as none.
+
+    Dropped whole when any part is unreadable, and never at the margin note's
+    cost: the note stands without it.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    page = _past_page(raw)
+    written_on = _calendar_day(raw.get("written_on"))
+    words = _past_words(raw)
+    if page is None or written_on is None or words is None:
+        return None
+    entry_id, title = page
+    relation, quote = words
+    return VaultPastNote(
+        entry_id=entry_id, title=title, written_on=written_on, relation=relation, quote=quote
+    )
+
+
+def _past_page(raw: Mapping[str, object]) -> tuple[int | None, str | None] | None:
+    """Which entry of ours a past note is, and its title; ``None`` when unreadable.
+
+    Creek sends ``null`` for a note that is not ours, and for one nobody named.
+    A missing or malformed value is neither: a past note naming a page of ours
+    that cannot be read could not be asked whether it may still be quoted.
+    """
+    external_id, named = raw.get("external_id", ""), raw.get("title", "")
+    entry_id = _entry_id(external_id)
+    title = _bounded_text(named, _RELATED_TITLE_MAX)
+    if entry_id is None and external_id is not None:
+        return None
+    if title is None and named is not None:
+        return None
+    return entry_id, title
+
+
+def _past_words(raw: Mapping[str, object]) -> tuple[VaultPastNoteRelation, str] | None:
+    """Why a past note was read, and the words copied from it."""
+    relation = _wire_value(VaultPastNoteRelation, raw.get("relation"))
+    quote = _bounded_text(raw.get("quote"), ANCHOR_TEXT_MAX)
+    if relation is None or quote is None:
+        return None
+    return VaultPastNoteRelation(relation), quote
+
+
+def _entry_id(external_id: object) -> int | None:
+    """The entry of ours ``external_id`` names, or ``None`` when it names none."""
+    if not isinstance(external_id, str) or not _ENTRY_ID.fullmatch(external_id):
+        return None
+    entry_id = int(external_id)
+    return entry_id if entry_id <= _LARGEST_ENTRY_ID else None
+
+
+def _calendar_day(raw: object) -> date | None:
+    """Read a ``YYYY-MM-DD`` day, or ``None`` for anything else."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _reflection_note(item: object) -> VaultReflectionNote | None:
     """Project one Creek note onto the marginalia contract, or drop it whole.
 
     This is the boundary where an untrusted vault's output becomes something
@@ -344,10 +417,12 @@ def _reflection_note(item: object) -> dict[str, str] | None:
     note = _bounded_text(item.get("note"), NOTE_MAX)
     if kind is None or quote is None or note is None:
         return None
-    return {"kind": kind, "quote": quote, "note": note}
+    return VaultReflectionNote(
+        kind=kind, quote=quote, note=note, past_note=_past_note(item.get("past_note"))
+    )
 
 
-def _reflection_notes(raw: object) -> list[dict[str, str]]:
+def _reflection_notes(raw: object) -> tuple[VaultReflectionNote, ...]:
     """Narrow a vault's note list to the ones adepthood can actually render.
 
     A :func:`_bounded_items` read over :data:`_MAX_REFLECT_NOTES`, so a malformed
@@ -356,11 +431,11 @@ def _reflection_notes(raw: object) -> list[dict[str, str]]:
     an over-eager or hostile vault cannot grow this work (or the JSON it feeds)
     without bound.
     """
-    return [
+    return tuple(
         note
         for item in _bounded_items(raw, _MAX_REFLECT_NOTES)
         if (note := _reflection_note(item)) is not None
-    ]
+    )
 
 
 def _praxis_vocabulary(
@@ -576,10 +651,12 @@ def _ceiling_admissible(echoed: object, accepted: VaultTierCeiling) -> bool:
     return _admissible_ceiling(echoed, accepted) is not None
 
 
-def _reflection_request_body(body: str) -> Mapping[str, object]:
+def _reflection_request_body(body: str, external_id: str | None = None) -> Mapping[str, object]:
     """Map a reflection request onto the ratified ``/v1`` fields.
 
-    Exactly two, and no more. There is no ``entry_ref`` because adepthood
+    Two, and a third for a vault that lists 0.63: ``journal_external_id``, the id
+    this entry's journal write used, so the vault does not read the entry beside
+    its own saved copy (Creek-Vault#2288). There is no ``entry_ref`` because adepthood
     reflects on an ad-hoc body rather than on a fragment the vault has already
     stored, and no tier-ceiling field under any spelling because the published
     request is ``additionalProperties: false`` and names none -- sending one
@@ -589,7 +666,10 @@ def _reflection_request_body(body: str) -> Mapping[str, object]:
     never "not on this request". ``max_notes`` asks for the schema's own maximum
     (:data:`_REQUESTED_NOTE_BUDGET`).
     """
-    return {"content": body, "max_notes": _REQUESTED_NOTE_BUDGET}
+    request: dict[str, object] = {"content": body, "max_notes": _REQUESTED_NOTE_BUDGET}
+    if external_id is not None:
+        request["journal_external_id"] = external_id
+    return request
 
 
 def _reflection_status(raw: object) -> VaultReflectionStatus | None:
@@ -629,21 +709,6 @@ def _reflection_essay(raw: object) -> str | None:
     never rendered, anchored, or logged, and the consumer is where that holds.
     """
     return raw if isinstance(raw, str) else None
-
-
-def _reflection_notes_tuple(raw: object) -> tuple[VaultReflectionNote, ...]:
-    """Project a reflection's note array onto the domain's note values.
-
-    Reuses :func:`_reflection_notes` -- the one canonical projection onto
-    adepthood's marginalia vocabulary, bounded and item-wise fail-soft -- and only
-    re-shapes what survives into the pure-domain value type, so the domain module
-    carries no wire dependency and there is still exactly one place a Creek note
-    kind is translated.
-    """
-    return tuple(
-        VaultReflectionNote(kind=note["kind"], quote=note["quote"], note=note["note"])
-        for note in _reflection_notes(raw)
-    )
 
 
 def _complete_reflection(payload: Mapping[str, object]) -> bool:
@@ -708,7 +773,7 @@ def _readable_reflection(
         return None
     return VaultReflection(
         status=status,
-        notes=_reflection_notes_tuple(payload["notes"]),
+        notes=_reflection_notes(payload["notes"]),
         essay=_reflection_essay(payload.get("essay")),
         essay_grounded=False,
         routed_tier=routed_tier,

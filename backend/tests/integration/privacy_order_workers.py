@@ -269,7 +269,9 @@ class EvidenceVault(NoPipelineVaultDouble):
         """A fixed tag set."""
         return VaultClassification(tags=("courage",))
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """An empty reflection."""
         return VaultReflection(
             status=VaultReflectionStatus.EMPTY,

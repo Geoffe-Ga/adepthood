@@ -102,6 +102,7 @@ import {
   type VoiceDraftT,
   type MarginaliaSourceT,
   type PassProvenanceT,
+  type PastNoteT,
   type VoiceDraftListT,
   type VoiceReadinessT,
   type CompletionTargetTypeT,
@@ -2299,7 +2300,14 @@ export interface Marginalia {
   essay_voice?: 'owner' | 'higher_self' | null;
   /** The writer's own vault pages the letter's entry touched; null when none (#3778). */
   essay_related?: LetterRelated | null;
+  /** The writer's own earlier note this one draws on; null when it draws on none. */
+  past_note?: PastNote | null;
+  /** The page of this journal that past note is; null when it is from elsewhere. */
+  past_note_entry_id?: number | null;
 }
+
+/** One of the writer's own past notes, quoted beside a margin note (Creek 0.63). */
+export type PastNote = PastNoteT;
 
 /** Where a promoted quote was lifted from: an entry, a Course chapter, or a letter. */
 export type PromotedQuoteSourceKind = PromotedQuoteSourceKindT;
