@@ -22,6 +22,31 @@ describe('Safari Add to Home Screen icon', () => {
   });
 });
 
+describe('browser tab icon', () => {
+  const html = readFileSync(resolve(__dirname, '../public/index.html'), 'utf8');
+  const head = html.split('</head>')[0];
+
+  // nginx serves icons as immutable for a year, so a new drawing needs a new file name.
+  it.each([32, 192])('links the %ipx spiral by its own file name and ships it', (size) => {
+    expect(head).toContain(
+      `<link rel="icon" type="image/png" sizes="${size}x${size}" href="/favicon-spiral-${size}.png" />`,
+    );
+
+    const png = readFileSync(resolve(__dirname, `../public/favicon-spiral-${size}.png`));
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(png.readUInt32BE(16)).toBe(size);
+    expect(png.readUInt32BE(20)).toBe(size);
+  });
+
+  it('ships favicon.ico for direct requests, so Expo adds no link to the cached address', () => {
+    const ico = readFileSync(resolve(__dirname, '../public/favicon.ico'));
+
+    // ICO header: reserved 0, type 1 (icon), then how many sizes it holds.
+    expect(ico.subarray(0, 6).toString('hex')).toBe('000001000300');
+    expect(head).not.toContain('href="/favicon.ico"');
+  });
+});
+
 describe('social share preview', () => {
   it('exposes a public preview to crawlers before JavaScript runs', () => {
     const html = readFileSync(resolve(__dirname, '../public/index.html'), 'utf8');
