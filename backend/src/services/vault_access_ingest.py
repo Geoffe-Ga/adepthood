@@ -3,11 +3,17 @@
 The vault keeps a content-free, hash-chained record of every call that reached
 it (Creek contract 0.53). Read live, it disappears when the vault sleeps, is
 wiped or is deleted, and a shell on the vault can rewrite it. So the recovery
-loop copies it: each tick asks every vault-bound account's vault for the rows
-after the last one stored here (``GET /v1/access-log?after=<seq>``) and keeps a
-batch only if it **extends the stored chain** -- the next ``seq``, and a
-``prev`` naming the stored head's hash, row after row
-(:func:`domain.vault_access_log.chain_extends`).
+loop copies it: it asks the vault for the rows after the last one stored here
+(``GET /v1/access-log?after=<seq>``) and keeps a batch only if it **extends the
+stored chain** -- the next ``seq``, and a ``prev`` naming the stored head's
+hash, row after row (:func:`domain.vault_access_log.chain_extends`).
+
+**Only when something reached the vault (#4151).** A tick asks only the vaults
+owed a copy, so one nobody is using is left to stop, and stays stopped. What
+owes a copy, and what a call this app never hears of means for how fresh the
+copy is, are :mod:`services.vault_access_due`'s to say. No row is lost by
+waiting: the vault keeps its log on its own disk while it is stopped, and the
+next copy starts after the last row stored here.
 
 **A break stores nothing.** A batch that does not extend the stored chain --
 history the app already copied was rewritten, a row was removed, or the log
@@ -29,7 +35,6 @@ trip (``tests/architecture/test_connection_not_held_across_dial.py``).
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -42,8 +47,12 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select, update
 
-from dependencies.creek_vault import OWNER_ENV_VAR, resolved_vault_destination
-from domain.creek_vault import CreekVaultError, CreekVaultPipelineClient, resolve_vault_owner
+from dependencies.creek_vault import resolved_vault_destination
+from domain.creek_vault import (
+    CreekVaultError,
+    CreekVaultPipelineClient,
+    CreekVaultUnavailableError,
+)
 from domain.vault_access_log import (
     ACCESS_LOG_MAX_LIMIT,
     CreekVaultAccessLogClient,
@@ -53,10 +62,20 @@ from domain.vault_access_log import (
     chain_extends,
     row_hash,
 )
-from models.user_vault_config import UserVaultConfig
 from models.vault_access_row import VaultAccessChainBreak
 from models.vault_access_row import VaultAccessRow as StoredAccessRow
 from services.corpus_import import reaches_a_vault
+from services.vault_access_due import (
+    VAULT_CONTACTS,
+    Claim,
+    VaultContacts,
+    carry_on,
+    claim,
+    due_accounts,
+    record_contacts,
+    retry_later,
+    settle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,16 +88,22 @@ _FAULT_EVENT: Final = "vault_access_ingest_fault"
 #: Pages one account may copy in one pass, so a long log is caught up over ticks.
 INGEST_PAGES_PER_PASS: Final = 4
 
-#: Accounts one recovery tick visits, lowest id after the last one visited.
+#: The most accounts one recovery tick copies for, longest owed first.
 INGEST_ACCOUNTS_PER_TICK: Final = 25
 
 
 class IngestOutcome(StrEnum):
-    """How one account's pass ended."""
+    """How one account's pass ended.
+
+    ``UNOFFERED`` is an answer: there is no vault, or it will not serve its
+    log, and asking again would hear the same. ``UNANSWERED`` is none: the vault
+    could not be reached just now, so the copy is still owed.
+    """
 
     COPIED = "copied"
     BROKEN = "broken"
     UNOFFERED = "unoffered"
+    UNANSWERED = "unanswered"
 
 
 ResolveClient = Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]]
@@ -86,10 +111,11 @@ ResolveClient = Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient
 
 @dataclass(frozen=True)
 class IngestResult:
-    """What one account's pass did: how it ended and how many rows it kept."""
+    """What one account's pass did: how it ended, how many rows it kept, and if more wait."""
 
     outcome: IngestOutcome
     copied: int = 0
+    more: bool = False
 
 
 async def stored_head(session: AsyncSession, user_id: int, destination: str) -> VaultAccessHead:
@@ -182,10 +208,21 @@ async def _resolve_breaks(session: AsyncSession, user_id: int, destination: str)
     await session.commit()
 
 
+def _more_after(head: VaultAccessHead, page: VaultAccessPage) -> bool:
+    """Whether the log goes on past ``head``, the stored head once ``page`` was kept."""
+    return bool(page.rows) and head.seq < page.head.seq
+
+
 async def _copy_page(
-    session: AsyncSession, user_id: int, destination: str, page: VaultAccessPage
+    session: AsyncSession,
+    user_id: int,
+    destination: str,
+    batch: tuple[VaultAccessHead, VaultAccessPage],
 ) -> VaultAccessHead:
     """Keep one page that extends the stored chain; the head after its last row."""
+    head, page = batch
+    if not page.rows:
+        return head
     session.add_all(_stored(user_id, destination, row) for row in page.rows)
     await session.commit()
     last = page.rows[-1]
@@ -207,6 +244,7 @@ async def ingest_account(
     for the caller to degrade.
     """
     copied = 0
+    more = True
     head = await stored_head(session, user_id, destination)
     await session.commit()
     for _ in range(pages):
@@ -214,74 +252,91 @@ async def ingest_account(
         if not _extends(head, page):
             await _record_break(session, user_id, destination, head)
             return IngestResult(IngestOutcome.BROKEN, copied)
-        if not page.rows:
-            break
-        head = await _copy_page(session, user_id, destination, page)
+        head = await _copy_page(session, user_id, destination, (head, page))
         copied += len(page.rows)
-        if head.seq >= page.head.seq:
+        more = _more_after(head, page)
+        if not more:
             break
     await _resolve_breaks(session, user_id, destination)
-    return IngestResult(IngestOutcome.COPIED, copied)
+    return IngestResult(IngestOutcome.COPIED, copied, more)
+
+
+async def _answers(client: CreekVaultPipelineClient) -> bool:
+    """Handshake, unless the account's vault may not be dialled just now.
+
+    The local fallback stands in for a vault that is not ready yet, or whose
+    host currently resolves somewhere this server must not reach.
+    """
+    if not reaches_a_vault(client):
+        return False
+    await client.handshake()
+    return client.is_available()
 
 
 async def ingest_for(
     session: AsyncSession, user_id: int, client: CreekVaultPipelineClient
 ) -> IngestResult:
-    """Handshake ``client`` and copy what is new, or say the vault does not offer the log."""
+    """Handshake ``client`` and copy what is new, or say why nothing could be."""
     destination = await resolved_vault_destination(session, user_id)
-    if destination is None or not reaches_a_vault(client):
+    if destination is None:
         return IngestResult(IngestOutcome.UNOFFERED)
-    await client.handshake()
-    if not client.is_available():
-        return IngestResult(IngestOutcome.UNOFFERED)
+    if not await _answers(client):
+        return IngestResult(IngestOutcome.UNANSWERED)
     try:
         return await ingest_account(session, user_id, client, destination)
+    except CreekVaultUnavailableError:
+        return IngestResult(IngestOutcome.UNANSWERED)
     except CreekVaultError:
         return IngestResult(IngestOutcome.UNOFFERED)
 
 
-@dataclass
-class _Rotation:
-    """Where the last tick stopped, so every account gets its turn over a few ticks."""
+async def _copy_claimed(
+    factory: async_sessionmaker[AsyncSession], resolve_client: ResolveClient, user_id: int
+) -> IngestResult:
+    """Take one claimed account's copy; a fault on the way leaves it owed."""
+    try:
+        async with factory() as session:
+            client = await resolve_client(session, user_id)
+            return await ingest_for(session, user_id, client)
+    except (SQLAlchemyError, HTTPException, OSError, RuntimeError):
+        # A database fault, a refused egress barrier (an erasure in flight), or
+        # a stored credential that cannot be read: nothing is lost, the vault
+        # keeps its log.
+        logger.warning(_FAULT_EVENT, extra={"user_id": user_id})
+        return IngestResult(IngestOutcome.UNANSWERED)
 
-    after: int = 0
 
-
-_ROTATION: Final = _Rotation()
-
-
-async def _accounts(session: AsyncSession, rotation: _Rotation) -> list[int]:
-    """This tick's accounts: the next connected ones, and the deployment vault's owner."""
-    result = await session.execute(
-        select(col(UserVaultConfig.user_id))
-        .where(col(UserVaultConfig.user_id) > rotation.after)
-        .order_by(col(UserVaultConfig.user_id))
-        .limit(INGEST_ACCOUNTS_PER_TICK)
-    )
-    accounts = list(result.scalars().all())
-    rotation.after = accounts[-1] if len(accounts) == INGEST_ACCOUNTS_PER_TICK else 0
-    owner = resolve_vault_owner(os.getenv(OWNER_ENV_VAR))
-    if owner is not None and owner not in accounts:
-        accounts.append(owner)
-    return accounts
+async def _close(session: AsyncSession, held: Claim, result: IngestResult) -> None:
+    """End the lease by how the copy went."""
+    if result.outcome is IngestOutcome.UNANSWERED:
+        await retry_later(session, held)
+    elif result.more:
+        await carry_on(session, held)
+    else:
+        await settle(session, held)
 
 
 async def ingest_vault_access_logs(
     factory: async_sessionmaker[AsyncSession],
     resolve_client: ResolveClient,
     *,
-    rotation: _Rotation = _ROTATION,
+    contacts: VaultContacts = VAULT_CONTACTS,
+    now: datetime | None = None,
 ) -> None:
-    """One recovery tick: copy what is new from each due account's vault access log."""
+    """One recovery tick: copy the log of each vault something has reached since its last copy.
+
+    An account owed nothing is not dialled, so an idle vault hears nothing from
+    this loop. ``now`` is the tick's clock, the wall clock unless one is injected.
+    """
+    await record_contacts(factory, contacts)
     async with factory() as session:
-        accounts = await _accounts(session, rotation)
-        await session.commit()
+        accounts = await due_accounts(session, now or datetime.now(UTC), INGEST_ACCOUNTS_PER_TICK)
     for user_id in accounts:
-        try:
-            async with factory() as session:
-                client = await resolve_client(session, user_id)
-                await ingest_for(session, user_id, client)
-        except (SQLAlchemyError, HTTPException, OSError):
-            # A database fault, or a refused egress barrier (an erasure in
-            # flight): nothing is lost, the vault keeps its log for next tick.
-            logger.warning(_FAULT_EVENT, extra={"user_id": user_id})
+        # Claimed as its turn comes, so no lease runs while another vault is slow.
+        async with factory() as session:
+            held = await claim(session, user_id, now or datetime.now(UTC))
+        if held is None:
+            continue
+        result = await _copy_claimed(factory, resolve_client, user_id)
+        async with factory() as session:
+            await _close(session, held, result)

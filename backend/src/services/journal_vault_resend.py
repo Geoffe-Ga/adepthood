@@ -67,6 +67,7 @@ from services.corpus_vault_sort import (
     pending_vault_entry_ids,
 )
 from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus
+from services.privacy_suspension import vault_send_suspended
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +254,15 @@ async def resend_owed_journal_entries(
     *,
     backoff: ResendBackoff = _BACKOFF,
 ) -> None:
-    """One recovery tick: send each owed account's next small batch, unless it is waiting."""
+    """One recovery tick: send each owed account's next small batch, unless it is waiting.
+
+    While the operator's vault-send switch is on, every send would be refused
+    before the wire, so nothing is asked of any vault: a handshake alone would
+    keep each owed account's vault awake for as long as the switch stayed on
+    (#4151). What is owed stays on the rows.
+    """
+    if vault_send_suspended():
+        return
     async with factory() as session:
         accounts = await _accounts_to_send(session, backoff)
     for user_id in accounts:

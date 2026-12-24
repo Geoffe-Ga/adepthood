@@ -102,6 +102,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
@@ -817,6 +818,15 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         # timeout's empty capability set.
         self._last_answered = HandshakeResult.unavailable()
         self._degrade_reason: HandshakeDegradeReason | None = None
+        self._calling: Callable[[], AbstractContextManager[None]] = nullcontext
+
+    def observe_calls(self, calling: Callable[[], AbstractContextManager[None]], /) -> None:
+        """Hold ``calling()`` open over every request that owes an access-log copy (#4151)."""
+        self._calling = calling
+
+    def _observed(self, departures: _CallDepartures) -> AbstractContextManager[None]:
+        """What this request is made inside: the observer, or nothing when it owes no copy."""
+        return self._calling() if departures.owes_access_copy else nullcontext()
 
     @property
     def base_url(self) -> str:
@@ -954,17 +964,18 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
             waits_on_content_lock=departures.waits_on_content_lock,
             standing=_VAULT_TOTAL_DEADLINE_SECONDS,
         )
-        if deadline is None:
-            async with asyncio.timeout(_VAULT_TOTAL_DEADLINE_SECONDS):
-                return await client.request(method, url, headers=headers, json=json_body)
-        async with asyncio.timeout(deadline):
-            return await client.request(
-                method,
-                url,
-                headers=headers,
-                json=json_body,
-                timeout=_widened_phase_budgets(deadline),
-            )
+        with self._observed(departures):
+            if deadline is None:
+                async with asyncio.timeout(_VAULT_TOTAL_DEADLINE_SECONDS):
+                    return await client.request(method, url, headers=headers, json=json_body)
+            async with asyncio.timeout(deadline):
+                return await client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    json=json_body,
+                    timeout=_widened_phase_budgets(deadline),
+                )
 
     async def _fetch_capabilities(self) -> Mapping[str, object]:
         """Fetch and minimally narrow the vault's capability document.

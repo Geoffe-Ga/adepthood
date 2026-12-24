@@ -76,6 +76,7 @@ import logging
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated
 from urllib.parse import urlsplit, urlunsplit
 
@@ -92,6 +93,7 @@ from schemas.vault_config import VaultConnectionSource
 from services.botmason import LLM_API_KEY_MAX_LENGTH
 from services.creek_provisioning import load_vault_activation
 from services.creek_vault_client import (
+    HttpCreekVaultClient,
     LocalFallbackCreekVaultClient,
     build_creek_vault_client,
 )
@@ -101,6 +103,7 @@ from services.creek_vault_url import vault_base_url
 from services.journal_withdrawal_note import DetachedVault
 from services.reflection_boundary import ReflectionBoundary
 from services.user_vault_config import has_vault_config, load_vault_config
+from services.vault_access_due import VAULT_CONTACTS
 from services.vault_byok import relayable_key
 
 logger = logging.getLogger(__name__)
@@ -340,6 +343,10 @@ async def resolve_creek_vault_client(
             connection.provisioned,
         )
         client = await build_stored_vault_client(session, vault_url, api_key, managed=managed)
+    if isinstance(client, HttpCreekVaultClient):
+        # Every call made on this account's behalf owes its vault's access log
+        # a copy, and nothing else does (#4151).
+        client.observe_calls(partial(VAULT_CONTACTS.calling, current_user))
     await session.commit()
     return client
 

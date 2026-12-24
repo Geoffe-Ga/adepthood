@@ -456,6 +456,12 @@ POLICY: Mapping[str, TablePolicy] = {
         "not continue the stored chain: the vault's fingerprint, a sequence "
         "number and an instant. A record about nobody once the account is gone.",
     ),
+    "vaultaccesscopy": _erase(
+        "user_id",
+        "When the account's vault access log was last copied and whether a copy "
+        "is owed: instants and a count. Scheduling state about nobody once the "
+        "account is gone.",
+    ),
     "vaultaccessrow": _erase(
         "user_id",
         "The app's append-only copy of the account's vault access log: who "

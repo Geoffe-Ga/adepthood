@@ -914,3 +914,27 @@ async def test_shutdown_stops_background_corpus_sorts(monkeypatch: pytest.Monkey
             closed.assert_not_awaited()
 
     closed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_records_vault_contacts_once_nothing_more_can_dial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deploy between a vault call and the next tick still owes its log a copy (#4151)."""
+    monkeypatch.setenv("SKIP_STARTUP_SEED", "1")
+    order: list[str] = []
+
+    async def _closed() -> None:
+        order.append("journal writes closed")
+
+    async def _recorded(_factory: object) -> None:
+        order.append("contacts recorded")
+
+    with (
+        patch("main.close_deferred_journal_writes", new=_closed),
+        patch("main.record_contacts", new=_recorded),
+    ):
+        async with _isolated_factory_patch(), lifespan(app):
+            pass
+
+    assert order == ["journal writes closed", "contacts recorded"]

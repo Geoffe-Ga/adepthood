@@ -71,6 +71,7 @@ from services.oauth_tokens import (
     agent_token_active,
 )
 from services.user_vault_config import has_vault_config
+from services.vault_access_due import VAULT_CONTACTS
 
 logger = logging.getLogger(__name__)
 
@@ -599,6 +600,9 @@ async def operator_token_status(
         return TokenStatus.UNKNOWN_SUBJECT
     if not await account_may_authorize(session, view.user_id):
         return TokenStatus.ACCOUNT_INACTIVE
+    # The operator's read is about to reach the vault, and its row is one the
+    # owner is promised to see (#4151).
+    VAULT_CONTACTS.reached_directly(view.user_id)
     return TokenStatus.ACTIVE
 
 
