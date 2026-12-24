@@ -237,6 +237,11 @@ from services.marginalia import (
     receipt_since,
 )
 from services.past_notes import attach_past_notes, forget_if_restricted
+from services.practice_habit_log import (
+    AttestedSitting,
+    log_attested_sitting,
+    practice_card_marked_habit,
+)
 from services.practice_session_idempotency import record_session, recorded_session_id
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.privacy_suspension import require_external_ai_available
@@ -2981,6 +2986,20 @@ def _resolve_accept_day(suggestion: CompletionSuggestion, user_tz: str) -> date:
 _ACCEPT_HABIT_OPERATION_PREFIX = "accept-suggestion:goal:"
 
 
+async def _accept_without_logging(
+    session: AsyncSession, suggestion: CompletionSuggestion, ctx: CheckInContext
+) -> AcceptSuggestionResponse:
+    """Flip a habit card whose habit this entry has already logged, writing no units."""
+    suggestion.status = SuggestionStatus.ACCEPTED
+    suggestion.accepted_at = datetime.now(UTC)
+    suggestion.logged_on = today_in_tz(ctx.user_timezone)
+    session.add(suggestion)
+    await session.commit()
+    await session.refresh(suggestion)
+    check_in = await current_check_in(session, ctx, suggestion.logged_on)
+    return AcceptSuggestionResponse(suggestion=_suggestion_response(suggestion), check_in=check_in)
+
+
 async def _accept_pending_habit(
     session: AsyncSession,
     suggestion: CompletionSuggestion,
@@ -3005,6 +3024,9 @@ async def _accept_pending_habit(
     """
     goal, habit = await _resolve_suggestion_goal(session, suggestion, current_user)
     ctx = CheckInContext(goal=goal, habit=habit, user_id=current_user, user_timezone=user_tz)
+    if await practice_card_marked_habit(session, suggestion, goal.habit_id):
+        # The practice's own card already logged this habit for this entry (#4161).
+        return await _accept_without_logging(session, suggestion, ctx)
     logged_on = _resolve_accept_day(suggestion, user_tz)
     # Nothing of this request is staged yet, and nothing may be: a replayed
     # claim rolls the session back before returning, which would discard it.
@@ -3068,19 +3090,29 @@ async def _accept_pending_practice(
     planning is not access: attesting a real session via the journal is gated
     by the same timezone-aware stage-unlock check the session endpoint applies,
     so a suggestion for a locked stage is rejected (403) before any write.
+
+    A practice linked to a habit logs that habit once too (#4161).
     """
     user_practice, practice = await _resolve_suggestion_practice(session, suggestion, current_user)
+    minutes = _attested_duration(practice, user_practice)
     progress = await get_user_progress(session, current_user)
     if not is_stage_unlocked(user_practice.stage_number, progress, tz=user_tz):
         raise forbidden("stage_locked")
+    # The habit log commits, and a replayed claim rolls back, so it runs before
+    # anything of this request is staged and nothing loaded is read after it.
+    user_practice_id, mode = cast("int", user_practice.id), practice.mode
     key = f"accept-suggestion:practice:{suggestion.id}"
+    await log_attested_sitting(
+        session, AttestedSitting(suggestion, user_practice, minutes, user_tz)
+    )
+    await session.refresh(suggestion)
     if await recorded_session_id(session, current_user, key) is None:
         practice_session = PracticeSession(
             user_id=current_user,
-            user_practice_id=cast("int", user_practice.id),
-            duration_minutes=_attested_duration(practice, user_practice),
-            mode=practice.mode,
-            mode_metadata={"attested_via": "journal", "mode": practice.mode},
+            user_practice_id=user_practice_id,
+            duration_minutes=minutes,
+            mode=mode,
+            mode_metadata={"attested_via": "journal", "mode": mode},
             completed=True,
         )
         session.add(practice_session)

@@ -183,7 +183,12 @@ export type RootStackParamList = {
          * ``userPracticeId`` above, which links a REFLECTION to a practice
          * rather than asking for a session to be recorded.
          */
-        writingSession?: { minutes: number; userPracticeId: number | null };
+        writingSession?: {
+          minutes: number;
+          userPracticeId: number | null;
+          /** The habit linked to that practice, which the session logs too (#4161). */
+          linkedHabitId?: number;
+        };
         /**
          * Where "Back to reading" returns the writer. ``scrollOffset`` is
          * optional because only the passage-note hand-off knows one: a reflection

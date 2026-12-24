@@ -5083,6 +5083,12 @@ const renderLaunchedSessionNote = (): React.ReactNode => (
 /** The launch this page was opened with, when it was opened to run a practice. */
 type WritingLaunchParam = NonNullable<RootStackParamList['JournalEntry']>['writingSession'];
 
+/** What a finished session's note offers; a practice with its own habit needs no pointer to one. */
+function sessionNote(launch: WritingLaunchParam) {
+  if (launch === undefined) return renderSessionOffer;
+  return launch.linkedHabitId === undefined ? renderLaunchedSessionNote : undefined;
+}
+
 /**
  * A page opened by the quick launch runs the practice's session instead of
  * offering to make one: the timer opens at the practice's length and already
@@ -5108,7 +5114,11 @@ function EntryWritingSurfaces({
   // of page finish through this one handler, so a linked habit is checked off
   // on either (#2861).
   const [loggedSession, setLoggedSession] = useState<LoggedWritingSession>();
-  const onSession = useLinkedHabitCheckOff(session.onSession, setLoggedSession);
+  const onSession = useLinkedHabitCheckOff(
+    session.onSession,
+    setLoggedSession,
+    launch?.linkedHabitId,
+  );
   if (!ctl.editGate.editMode) return null;
   return (
     <WritingSessionSurface
@@ -5119,7 +5129,7 @@ function EntryWritingSurfaces({
       onClearanceChange={onWritingClearanceChange}
       onIdleDockHeightChange={onIdleDockHeightChange}
       stow={ctl.timerStow}
-      renderOffer={session.launched ? renderLaunchedSessionNote : renderSessionOffer}
+      renderOffer={sessionNote(launch)}
     />
   );
 }
