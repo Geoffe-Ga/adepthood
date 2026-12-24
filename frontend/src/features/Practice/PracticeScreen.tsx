@@ -238,7 +238,7 @@ function useQuickLaunch(active: ActivePracticeHook, userTimezone: string): Quick
   const begin = useCallback(() => {
     if (plan === null) return;
     navigation.navigate('JournalEntry', {
-      writingSession: { minutes: plan.minutes, userPracticeId: plan.userPracticeId },
+      writingSession: { ...plan },
       prefillTitle: morningPageTitle(todayInUserTZ(userTimezone)),
     });
   }, [plan, navigation, userTimezone]);

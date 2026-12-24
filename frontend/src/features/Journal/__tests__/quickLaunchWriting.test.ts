@@ -50,6 +50,22 @@ describe('planQuickLaunch — who is offered a timed page at all', () => {
     ).toBeNull();
   });
 
+  it.each([
+    ['open', GREEN, { userPracticeId: 0, linkedHabitId: 42 }],
+    ['still ahead', 0, { userPracticeId: null }],
+  ])('carries the linked habit only to a stage that counts: %s', (_name, openedStage, counted) => {
+    const expected =
+      counted.userPracticeId === null ? counted : { ...counted, userPracticeId: selection.id };
+    expect(
+      planQuickLaunch({
+        practice: journaling,
+        activeUserPractice: { ...selection, habit_id: 42 },
+        effectiveConfig: SEEDED_CONFIG,
+        openedStage,
+      }),
+    ).toEqual({ minutes: SEEDED_MINUTES, ...expected });
+  });
+
   it('offers a launch when Journaling is the writer’s active practice', () => {
     expect(
       planQuickLaunch({

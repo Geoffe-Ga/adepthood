@@ -411,7 +411,7 @@ describe('useResonance — suggestions', () => {
     expect(mockLoadHabits).toHaveBeenCalledWith(TEST_TIMEZONE);
   });
 
-  it('accepting a practice target leaves the habit store alone', async () => {
+  it('accepting a practice target re-reads the habits, since its linked habit may be marked off (#4161)', async () => {
     mockSugList.mockResolvedValue({
       items: [suggestion({ id: 1, target_type: 'practice', goal_id: null, user_practice_id: 5 })],
     });
@@ -436,7 +436,7 @@ describe('useResonance — suggestions', () => {
       await result.current.acceptSuggestion(1);
     });
     expect(result.current.suggestions[0]!.status).toBe('accepted');
-    expect(mockLoadHabits).not.toHaveBeenCalled();
+    expect(mockLoadHabits).toHaveBeenCalledWith(TEST_TIMEZONE);
   });
 
   it('accept leaves the row pending and surfaces a friendly error on failure', async () => {

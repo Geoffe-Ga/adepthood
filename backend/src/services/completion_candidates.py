@@ -33,17 +33,16 @@ _HABIT_TARGET = "habit"
 _PRACTICE_TARGET = "practice"
 
 
-def _pick_representative(goals: list[Goal]) -> Goal | None:
-    """Return the goal that stands for a habit: clear-tier, else first, else None.
+def representative_goal(habit: Habit) -> Goal | None:
+    """Return the goal that stands for ``habit``: clear-tier, else first, else None.
 
     The single source of truth for "which goal represents this habit", used by
     :func:`gather_candidates` over each habit's eager-loaded goals so the accept
-    path checks off exactly the goal detection matched.
+    path checks off exactly the goal detection matched, and by the log a linked
+    practice's card makes (#4161).
     """
-    if not goals:
-        return None
-    clear = next((g for g in goals if g.tier == GoalTier.CLEAR), None)
-    return clear if clear is not None else goals[0]
+    # Clear-tier goals sort first, then the lowest id.
+    return min(habit.goals, key=lambda g: (g.tier != GoalTier.CLEAR, g.id or 0), default=None)
 
 
 def _habit_candidates(habits: list[Habit], *, start_index: int) -> list[DetectionCandidate]:
@@ -54,7 +53,7 @@ def _habit_candidates(habits: list[Habit], *, start_index: int) -> list[Detectio
     """
     candidates: list[DetectionCandidate] = []
     for habit in habits:
-        goal = _pick_representative(sorted(habit.goals, key=lambda g: g.id or 0))
+        goal = representative_goal(habit)
         if goal is None or goal.id is None:
             continue  # goal-less habits have nothing to check off
         candidates.append(
@@ -138,10 +137,11 @@ async def gather_candidates(
         .options(HABIT_WITH_GOALS)
         .order_by(col(Habit.id)),
     )
-    habits = list(result.scalars().all())
-    candidates = _habit_candidates([h for h in habits if h.revealed], start_index=0)
+    # Open habits first; a stable sort keeps each half in habit-id order.
+    habits = sorted(result.scalars().all(), key=lambda habit: not habit.revealed)
+    split = sum(habit.revealed for habit in habits)
+    candidates = _habit_candidates(habits[:split], start_index=0)
     if include_practices:
         candidates += await _practice_candidates(session, user_id, start_index=len(candidates))
-    locked = [habit for habit in habits if not habit.revealed]
-    candidates += _habit_candidates(locked, start_index=len(candidates))
+    candidates += _habit_candidates(habits[split:], start_index=len(candidates))
     return _capped(candidates, user_id)

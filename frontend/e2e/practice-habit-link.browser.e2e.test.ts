@@ -546,3 +546,57 @@ for (const width of [390, 1280]) {
     expect(units(await readHabit(page, token, habit.id))).toBe(22);
   });
 }
+
+test('a practice chosen again still logs to the habit it was linked to', async ({ page }) => {
+  const { token, row } = await arrange(page, 1280, 'practice-link-again');
+  const headers = bearer(token);
+  const created = await page.request.post(`${backendUrl()}/habits/`, {
+    headers,
+    data: {
+      name: 'Evening scan',
+      energy_cost: 2,
+      energy_return: 4,
+      start_date: await page.evaluate(() => new Date().toISOString().slice(0, 10)),
+      icon: '★',
+      revealed: true,
+      goals: {
+        target_unit: 'sessions',
+        frequency: 1,
+        frequency_unit: 'per_day',
+        low: 1,
+        clear: 1,
+        stretch: 1,
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const habit = (await created.json()) as HabitRead;
+  const linked = await page.request.patch(`${backendUrl()}/user-practices/${row.id}/habit`, {
+    headers,
+    data: { habit_id: habit.id },
+  });
+  expect(linked.ok(), await linked.text()).toBe(true);
+
+  // Away to another practice and back, as the catalog's "Use for stage" does it (#4161).
+  const catalog = await page.request.get(`${backendUrl()}/practices/?stage_number=1`, { headers });
+  const other = ((await catalog.json()) as Array<{ id: number }>).find(
+    (item) => item.id !== row.practice_id,
+  );
+  if (!other) throw new Error('Only one seeded practice for stage 1');
+  for (const practiceId of [other.id, row.practice_id]) {
+    const chosen = await page.request.post(`${backendUrl()}/user-practices/`, {
+      headers,
+      data: { practice_id: practiceId, stage_number: 1 },
+    });
+    expect(chosen.status(), await chosen.text()).toBe(201);
+  }
+  expect((await adoption(page, token)).habit_id).toBe(habit.id);
+
+  await page.reload();
+  await openPractice(page);
+  await expect(page.getByTestId('practice-linked-habit')).toContainText('Evening scan');
+  const logged = page.waitForResponse(habitPost);
+  await manual(page, 5);
+  expect((await logged).ok()).toBe(true);
+  expect(units(await readHabit(page, token, habit.id))).toBe(1);
+});

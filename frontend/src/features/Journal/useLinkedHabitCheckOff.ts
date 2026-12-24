@@ -8,6 +8,10 @@
  * records practices and has no business with auth or ui-flags, and the screen
  * already lives under the ``AuthProvider`` this one reads.
  *
+ * A quick-launched page also carries the habit linked to the practice it runs
+ * (#4161). That habit is checked off by the same seam, so a session whose
+ * practice and writing timer name the same habit logs it once, not twice.
+ *
  * On mount it hydrates the link from ``GET /ui-flags`` (the server owns it, so a
  * fresh device honours a link made elsewhere). The returned handler always
  * calls the wrapped one first, then — only when a link is known — checks the
@@ -61,54 +65,89 @@ function useMountedRef(): React.RefObject<boolean> {
   return mounted;
 }
 
+/** The session a page last finished, and the logs it has been told of so far. */
+interface FinishedSession {
+  result: WritingSessionResult;
+  logged: string[];
+}
+
+type CheckOff = (
+  _habitId: number,
+  _result: WritingSessionResult,
+  _isLinkCurrent?: () => boolean,
+) => void;
+
+/** Check one habit off for a session, naming it in the page's note if it lands in time. */
+function useCheckOff(
+  latest: React.RefObject<FinishedSession | null>,
+  currentSession: () => boolean,
+  onLogged: ((_notice: LoggedWritingSession) => void) | undefined,
+): CheckOff {
+  const { userTimezone } = useAuth();
+  const { showToast } = useToast();
+  const mounted = useMountedRef();
+  return useCallback(
+    (habitId, result, isLinkCurrent = () => true) => {
+      void checkOffLinkedHabit({
+        habitId,
+        result,
+        tz: userTimezone,
+        showToast,
+        isCurrent: () => currentSession() && isLinkCurrent(),
+        onLogged: (message) => {
+          const session = latest.current;
+          if (!mounted.current || session?.result !== result) return;
+          // Two habits can come of one session; the note names both.
+          session.logged.push(message);
+          onLogged?.({ result, message: session.logged.join('\n') });
+        },
+      });
+    },
+    [currentSession, latest, mounted, onLogged, showToast, userTimezone],
+  );
+}
+
 export function useLinkedHabitCheckOff(
   inner: SessionHandler,
   onLogged?: (_notice: LoggedWritingSession) => void,
+  practiceHabitId?: number,
 ): SessionHandler {
-  const { token, userTimezone } = useAuth();
+  const { token } = useAuth();
   const currentSession = usePaymentScope();
-  const { showToast } = useToast();
-  const latestResult = useRef<WritingSessionResult | null>(null);
-  const mounted = useMountedRef();
+  const latest = useRef<FinishedSession | null>(null);
+  const checkOff = useCheckOff(latest, currentSession, onLogged);
   const hydrate = useWritingHabitLinkStore((state) => state.hydrate);
 
   useEffect(() => {
     void hydrate(token ?? undefined);
   }, [hydrate, token]);
 
-  const checkOff = useCallback(
-    (habitId: number, result: WritingSessionResult) => {
+  const checkOffWritingLink = useCallback(
+    (habitId: number | null, result: WritingSessionResult) => {
+      if (habitId === null || habitId === practiceHabitId) return;
       const linkGeneration = getWritingHabitLinkGeneration();
-      void checkOffLinkedHabit({
-        habitId,
-        result,
-        tz: userTimezone,
-        showToast,
-        isCurrent: () => currentSession() && getWritingHabitLinkGeneration() === linkGeneration,
-        onLogged: (message) => {
-          if (mounted.current && latestResult.current === result) onLogged?.({ result, message });
-        },
-      });
+      checkOff(habitId, result, () => getWritingHabitLinkGeneration() === linkGeneration);
     },
-    [currentSession, mounted, onLogged, showToast, userTimezone],
+    [checkOff, practiceHabitId],
   );
 
   return useCallback(
     (result: WritingSessionResult) => {
-      latestResult.current = result;
+      latest.current = { result, logged: [] };
       inner(result);
       if (!currentSession()) return;
+      if (practiceHabitId !== undefined) checkOff(practiceHabitId, result);
       // Read at the moment the session ends, not at render: a link chosen from
       // the offer mid-page must count for the very next session.
       const { habitId, hydrated } = useWritingHabitLinkStore.getState();
       if (hydrated) {
-        if (habitId !== null) checkOff(habitId, result);
+        checkOffWritingLink(habitId, result);
         return;
       }
       void linkOnceKnown(token ?? undefined).then((known) => {
-        if (known !== null && currentSession()) checkOff(known, result);
+        if (currentSession()) checkOffWritingLink(known, result);
       });
     },
-    [checkOff, currentSession, inner, token],
+    [checkOff, checkOffWritingLink, currentSession, inner, practiceHabitId, token],
   );
 }

@@ -350,14 +350,10 @@ interface AcceptDeps {
  * which on its own leaves the Habits tab and the shelf's "Today's habits" tile
  * disagreeing with the card the writer just watched settle: both load their
  * habits on mount and both stay mounted underneath this screen, so returning to
- * either re-runs nothing. A practice target has no habit row to refresh — the
- * journal-attested session it logs carries no check-in and no streak.
+ * either re-runs nothing. A practice's card can mark off the habit it is linked
+ * to (#4161), and only the server knows which, so it re-reads them too.
  */
-function refreshHabitsAfterAccept(
-  target: CompletionSuggestion['target_type'],
-  userTimezone: string,
-): void {
-  if (target !== 'habit') return;
+function refreshHabitsAfterAccept(userTimezone: string): void {
   void habitManager.loadHabits(userTimezone);
 }
 
@@ -374,7 +370,7 @@ async function runAccept(id: number, deps: AcceptDeps): Promise<void> {
     // its own: another card's failure is still live, and that card is still
     // pending and still needs the reader's attention.
     deps.retire(id);
-    refreshHabitsAfterAccept(result.suggestion.target_type, deps.userTimezone);
+    refreshHabitsAfterAccept(deps.userTimezone);
   } catch (err) {
     // The row stays pending, so the card is still on screen to press again —
     // which only helps if the writer is told, hence the named failure.

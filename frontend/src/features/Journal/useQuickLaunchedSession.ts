@@ -57,6 +57,8 @@ export interface WritingSessionLaunch {
    * the practice's stage is still ahead of the writer and nothing is counted.
    */
   readonly userPracticeId: number | null;
+  /** The habit linked to that selection, checked off by ``useLinkedHabitCheckOff``. */
+  readonly linkedHabitId?: number;
 }
 
 /** What the writing surface is given for this page. */

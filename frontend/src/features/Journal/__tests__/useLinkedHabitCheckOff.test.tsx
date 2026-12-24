@@ -122,6 +122,50 @@ describe('useLinkedHabitCheckOff', () => {
     });
   });
 
+  describe('a practice linked to a habit of its own (#4161)', () => {
+    const PRACTICE_HABIT_ID = 7;
+    const checkedOff = () => mockCheckOff.mock.calls.map(([request]) => request.habitId);
+
+    it('checks off the practice’s habit when the writing timer has none', async () => {
+      const { result } = renderHook(() =>
+        useLinkedHabitCheckOff(jest.fn(), undefined, PRACTICE_HABIT_ID),
+      );
+      await flush();
+      act(() => result.current(RESULT));
+      expect(checkedOff()).toEqual([PRACTICE_HABIT_ID]);
+    });
+
+    it('checks it off once when the writing timer names the same habit', async () => {
+      mockFlagsGet.mockResolvedValue(flags(PRACTICE_HABIT_ID));
+      const { result } = renderHook(() =>
+        useLinkedHabitCheckOff(jest.fn(), undefined, PRACTICE_HABIT_ID),
+      );
+      await flush();
+      act(() => result.current(RESULT));
+      expect(checkedOff()).toEqual([PRACTICE_HABIT_ID]);
+    });
+
+    it('checks off both when they differ, and the note names both', async () => {
+      mockFlagsGet.mockResolvedValue(flags(LINKED_HABIT_ID));
+      const onLogged = jest.fn();
+      const { result } = renderHook(() =>
+        useLinkedHabitCheckOff(jest.fn(), onLogged, PRACTICE_HABIT_ID),
+      );
+      await flush();
+      act(() => result.current(RESULT));
+      expect(checkedOff()).toEqual([PRACTICE_HABIT_ID, LINKED_HABIT_ID]);
+
+      const say = (call: number, message: string): void =>
+        (mockCheckOff.mock.calls[call]?.[0].onLogged as (_message: string) => void)(message);
+      act(() => say(0, 'Logged to Pages'));
+      act(() => say(1, 'Logged to Writing'));
+      expect(onLogged).toHaveBeenLastCalledWith({
+        result: RESULT,
+        message: 'Logged to Pages\nLogged to Writing',
+      });
+    });
+  });
+
   describe('a session that ends before the link is known', () => {
     const held = (): {
       read: Promise<UiFlags>;
@@ -377,7 +421,7 @@ const deps: EngineDeps = {
 /** The page as ``EntryWritingSurfaces`` assembles it: practice record, then check-off. */
 function Page({ launch }: { launch?: WritingSessionLaunch }): React.JSX.Element {
   const session = useQuickLaunchedSession(launch);
-  const onSession = useLinkedHabitCheckOff(session.onSession);
+  const onSession = useLinkedHabitCheckOff(session.onSession, undefined, launch?.linkedHabitId);
   return (
     <WritingSessionSurface
       initialMinutes={session.initialMinutes}
