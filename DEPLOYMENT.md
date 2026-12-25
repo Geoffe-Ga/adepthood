@@ -148,6 +148,11 @@ The backend deploys via the existing `backend/Dockerfile` and `railway.toml`:
 > `backend/Dockerfile`, you do **not** need to set a custom root directory.
 > Railway reads `railway.toml` from the repo root.
 
+> **From January 1, 2027** Railway no longer reads `railway.toml`. The same
+> settings are saved on each service in Railway and written down in
+> `.railway/railway.ts`, which changes nothing until someone runs
+> `railway config apply`. A new service needs them set by hand.
+
 ### 3c. Link PostgreSQL to the backend
 
 1. Click on the **backend** service → **Variables**
