@@ -52,7 +52,11 @@ def test_reflection_clients_repr_hides_the_caller_supplied_llm_key() -> None:
 
 def test_detection_caller_repr_never_shows_the_byok_key() -> None:
     """The standalone-detection bundle carries the same raw header, and hides it the same way."""
-    caller = _DetectionCaller(api_key=_BYOK_KEY_SENTINEL, boundary=ReflectionBoundary.VAULT_BOUND)
+    caller = _DetectionCaller(
+        api_key=_BYOK_KEY_SENTINEL,
+        boundary=ReflectionBoundary.VAULT_BOUND,
+        vault_client=LocalFallbackCreekVaultClient(),
+    )
 
     rendered = repr(caller)
 

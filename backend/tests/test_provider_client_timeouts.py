@@ -16,7 +16,9 @@ covers. Three more calls reach the app provider while the phone waits:
   ``BotmasonResonanceLLM`` and so spends ``PROVIDER_PASS_DEADLINE_SECONDS``,
   already mirrored as ``PROVIDER_REFLECTION_DEADLINE_MS``
   (``test_reflection_client_timeout.py``); the phone now waits
-  ``DETECTION_TIMEOUT_MS`` above it rather than the 30 s default.
+  ``DETECTION_TIMEOUT_MS`` above it rather than the 30 s default. A vault-bound
+  writer's check waits on their vault instead (#4159), for the whole call a letter
+  has, already mirrored as ``VAULT_REFLECTION_DEADLINE_MS``.
 
 This file pins each mirror to its backend constant. The frontend's own tests
 hold each wait above its mirror, so a change on either side alone fails.

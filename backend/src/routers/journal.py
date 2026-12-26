@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Annotated, cast
+from typing import Annotated, Final, cast
 
 from fastapi import Body, Depends, Header, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, Select
@@ -63,6 +64,7 @@ from domain.resonance import (
     generate_marginalia,
 )
 from domain.stage_progress import get_user_progress, is_stage_unlocked
+from domain.vault_completions import ChecksCompletions
 from domain.vault_past_notes import VaultPastNote
 from error_responses import build_router
 from errors import (
@@ -152,6 +154,11 @@ from services.corpus_ingest import (
     withdraw_journal_entry as withdraw_local_journal_entry,
 )
 from services.corpus_invitation import record_completed_pass
+from services.creek_vault_completions import (
+    VaultDetectionLLM,
+    vault_check_receipt,
+    vault_detection_llm,
+)
 from services.creek_vault_letters import (
     LetterEscalation,
     VaultLetterSettlement,
@@ -1327,6 +1334,8 @@ class _DetectionAttempt:
     hits: list[CompletionDetected]
     checked: bool
     dialled: bool = False
+    #: The vault's receipt when the check was asked of a vault, answered or not (#4159).
+    vault: InferenceReceipt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1375,16 +1384,17 @@ async def _detect_hits_with_status(
     message: str,
     *,
     inputs: DetectionInputs,
-    llm: BotmasonResonanceLLM | None,
+    llm: BotmasonResonanceLLM | VaultDetectionLLM | None,
     user_id: int,
     entry_id: int,
 ) -> _DetectionAttempt:
     """Best-effort completion detection against the pre-read candidates.
 
-    ``llm`` is ``None`` when the caller's boundary is vault-bound: a vault has no
-    detection capability, so detection is skipped and reported unchecked rather
-    than sent to the app provider (#3061). This is the one place that decision
-    is read, for both routes that detect.
+    ``llm`` is the source the caller's boundary allows: the app provider, or the
+    writer's own vault (#4159). It is ``None`` when that vault does not offer the
+    check, which is then skipped and reported unchecked rather than sent to the
+    app provider (#3061). This is the one place that decision is read, for both
+    routes that detect.
 
     Runs with no transaction open — the candidates were read and committed
     before the first dial, so the provider round trip holds no pooled
@@ -1409,11 +1419,13 @@ async def _detect_hits_with_status(
             extra={"user_id": user_id, "entry_id": entry_id, "provider": exc.provider},
         )
         return _DetectionAttempt(hits=[], checked=False, dialled=True)
-    except LLMProviderError:
+    except (LLMProviderError, VaultSourceUnavailableError):
         logger.warning("journal_detection_failed", extra={"user_id": user_id, "entry_id": entry_id})
-        return _DetectionAttempt(hits=[], checked=False, dialled=True)
+        return _DetectionAttempt(
+            hits=[], checked=False, dialled=True, vault=vault_check_receipt(llm)
+        )
     _log_detection_checked(hits, user_id=user_id, entry_id=entry_id)
-    return _DetectionAttempt(hits=hits, checked=True, dialled=True)
+    return _DetectionAttempt(hits=hits, checked=True, dialled=True, vault=vault_check_receipt(llm))
 
 
 def _stage_suggestions(
@@ -2316,8 +2328,9 @@ async def run_resonance(
     ``reflection_source_unavailable`` (or, for a locally flagged entry, the
     care surface instead of the 503), a locally flagged entry is still read by
     its vault with the care surface beside the notes, and completion detection
-    is skipped (``checked`` false on the standalone route). None of those
-    reaches the app provider, whatever key the request carries.
+    is asked of the same vault where it offers one (#4159), else skipped
+    (``checked`` false on the standalone route). None of those reaches the app
+    provider, whatever key the request carries.
 
     The context that accompanies the entry is chosen by
     :func:`~services.higher_self_grounding.gather_grounding` — the account's own
@@ -2425,7 +2438,9 @@ def _pass_receipts(
     return PassReceipts(
         notes=notes,
         detection=detection_receipt(
-            receipt_since(detection_usage), dialled=attempt.dialled, api_key=api_key
+            attempt.vault or receipt_since(detection_usage),
+            dialled=attempt.dialled,
+            api_key=api_key,
         ),
         detection_checked=attempt.checked,
     )
@@ -2434,6 +2449,52 @@ def _pass_receipts(
 def _charge_kept(spent: SpendResult | None, settled: _SettledPass) -> bool:
     """Whether the pass's wallet deduction was taken and still stands after settlement."""
     return spent is not None and settled.outcome is GenerationOutcome.KEPT
+
+
+#: How far into a pass its vault may still be checking for completed habits (#4159).
+#: Under the 45 s the phone waits (``REFLECTION_TIMEOUT_MS``), so the notes the
+#: pass already holds are saved and answered in time.
+_PASS_CHECK_BY_SECONDS: Final = 40.0
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletionCheck:
+    """One completion check: what it may offer, and the one source it may ask (#3061).
+
+    ``app_llm`` for an app-provider caller; ``None`` for a vault-bound one, whose
+    vault behind ``client`` has already shaken hands (#4159). ``check_by`` is the
+    monotonic moment a pass can no longer wait for its vault.
+    """
+
+    inputs: DetectionInputs
+    client: CreekVaultClient
+    app_llm: BotmasonResonanceLLM | None = None
+    vault_key: VaultProviderKey | None = field(default=None, repr=False)
+    check_by: float | None = None
+
+
+async def _run_check(
+    check: _CompletionCheck, entry: JournalEntry, message: str
+) -> _DetectionAttempt:
+    """Check ``message``, the body of ``entry`` as it reads under the account hold.
+
+    The writer's key rides only this dial, and only to their own vault.
+    """
+    llm = check.app_llm or vault_detection_llm(
+        check.client,
+        body=message,
+        classification=entry.classification,
+        candidates=check.inputs.candidates,
+        deadline_seconds=None if check.check_by is None else check.check_by - time.monotonic(),
+    )
+    with forwarding_provider_key(check.vault_key):
+        return await _detect_hits_with_status(
+            message,
+            inputs=check.inputs,
+            llm=llm,
+            user_id=entry.user_id,
+            entry_id=cast("int", entry.id),
+        )
 
 
 async def _run_admitted_resonance(
@@ -2451,6 +2512,7 @@ async def _run_admitted_resonance(
     re-read under the account hold (#3008).
     """
     entry_id = cast("int", entry.id)
+    check_by = time.monotonic() + _PASS_CHECK_BY_SECONDS
     # Resolve who pays before touching either BotMason bucket. A valid caller
     # key pays the app provider directly; a vault-answered pass draws from the
     # allowance or purchased offerings whatever key it carries (#3258).
@@ -2513,9 +2575,14 @@ async def _run_admitted_resonance(
         anchored, reflection_llm = reflected
         notes_receipt = reflection_receipt(reflection_llm, usage)
         detection_mark = len(usage)
-        attempt = await _detect_hits_with_status(
-            message, inputs=detection, llm=app_llm, user_id=current_user, entry_id=entry_id
+        check = _CompletionCheck(
+            inputs=detection,
+            client=clients.vault_client,
+            app_llm=app_llm,
+            vault_key=clients.vault_key,
+            check_by=check_by,
         )
+        attempt = await _run_check(check, entry, message)
         receipts = _pass_receipts(notes_receipt, usage[detection_mark:], attempt, api_key=byok_key)
         settled = await _persist_settle_commit(
             session,
@@ -2662,7 +2729,7 @@ async def _persist_detected_suggestions(
     entry_id: int,
     user_id: int,
     hits: Sequence[CompletionDetected],
-    llm: BotmasonResonanceLLM,
+    usage: Sequence[LLMResponse],
 ) -> CompletionDetectionResponse:
     """Persist only offers this entry has not already made."""
     # Provider calls run without a transaction. Once they return, lock the
@@ -2678,7 +2745,7 @@ async def _persist_detected_suggestions(
         session,
         user_id=user_id,
         journal_entry_id=entry_id,
-        responses=llm.usage,
+        responses=usage,
         generation=GenerationKey.uncharged(),
     )
     await session.commit()
@@ -2730,20 +2797,12 @@ async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> De
 
 
 async def _detect_fresh_suggestions(
-    session: AsyncSession,
-    *,
-    entry: JournalEntry,
-    inputs: DetectionInputs,
-    caller: _DetectionCaller,
+    session: AsyncSession, *, entry: JournalEntry, check: _CompletionCheck
 ) -> CompletionDetectionResponse:
     """Dial without a transaction, then persist a concurrency-safe fresh subset.
 
-    The dial carries this account's *stored* entry body to a
-    cloud provider, which is the same egress the vault sites take the account
-    barrier for, by a different transport. Ordering it against erasure is
-    therefore the same rule, not a new one; the only reason this site went
-    unbarriered is that the route resolves no vault client and the site walk
-    looked for vault clients.
+    The dial carries this account's *stored* entry body to a cloud provider or
+    to the writer's own vault, so it takes the account barrier like every other.
 
     The barrier opens *after* the commit above and before the dial, so the wait
     holds no pooled connection and an erasure racing this pass waits only for
@@ -2759,13 +2818,7 @@ async def _detect_fresh_suggestions(
     practices, and answers ``checked: false``; a deleted row answers the uniform
     404; otherwise the body dialled is the refreshed one. The re-read commits,
     so no connection is held across the dial (#3008).
-
-    Reached only for an app-provider-bound caller: the route answered a
-    vault-bound one before reading any candidate. The adapter is still taken
-    through :func:`~services.reflection_boundary.require_app_provider_llm`, so
-    losing that check would refuse here rather than dial (#3061).
     """
-    llm = require_app_provider_llm(caller.boundary, resolve_chat_api_key(caller.api_key))
     await session.commit()
     async with hold_account(session, entry.user_id):
         await ensure_account_live(session, entry.user_id)
@@ -2776,13 +2829,7 @@ async def _detect_fresh_suggestions(
         await observe_entry_lineage(session, LineageOperation.DETECT, entry)
         message = await egress_body(session, entry, _sanitize_message(entry.message))
         await session.commit()
-        return await _detect_and_persist(
-            session,
-            entry=entry,
-            message=message,
-            inputs=inputs,
-            llm=llm,
-        )
+        return await _detect_and_persist(session, entry=entry, message=message, check=check)
 
 
 async def _detect_and_persist(
@@ -2790,17 +2837,10 @@ async def _detect_and_persist(
     *,
     entry: JournalEntry,
     message: str,
-    inputs: DetectionInputs,
-    llm: BotmasonResonanceLLM,
+    check: _CompletionCheck,
 ) -> CompletionDetectionResponse:
     """The dial and its persistence, both inside the caller's account barrier."""
-    attempt = await _detect_hits_with_status(
-        message,
-        inputs=inputs,
-        llm=llm,
-        user_id=entry.user_id,
-        entry_id=cast("int", entry.id),
-    )
+    attempt = await _run_check(check, entry, message)
     if not attempt.checked:
         return CompletionDetectionResponse(items=[], checked=False)
     return await _persist_detected_suggestions(
@@ -2808,13 +2848,13 @@ async def _detect_and_persist(
         entry_id=cast("int", entry.id),
         user_id=entry.user_id,
         hits=attempt.hits,
-        llm=llm,
+        usage=_metered_usage(check.app_llm),
     )
 
 
 @dataclass(frozen=True)
 class _DetectionCaller:
-    """Who is asking for standalone detection: their optional BYOK key and their boundary.
+    """Who is asking for standalone detection: their optional key, boundary and vault.
 
     Bundled for the same argument-budget reason as :class:`_ReflectionClients`.
     ``boundary`` is server-derived, never taken from the request.
@@ -2822,21 +2862,52 @@ class _DetectionCaller:
 
     api_key: str | None = field(repr=False)
     boundary: ReflectionBoundary
+    vault_client: CreekVaultClient
 
 
 def _detection_caller(
+    vault_client: Annotated[CreekVaultClient, Depends(get_creek_vault_client)],
     boundary: Annotated[ReflectionBoundary, Depends(get_reflection_boundary)],
     x_llm_api_key: Annotated[
         str | None, Header(alias="X-LLM-API-Key", max_length=LLM_API_KEY_MAX_LENGTH)
     ] = None,
 ) -> _DetectionCaller:
-    """Bundle the BYOK header and the caller's boundary for the detection handler.
+    """Bundle the BYOK header and the caller's boundary and vault for the detection handler.
 
     The header is carried unvalidated: it is resolved only once the route knows
-    it is going to dial, so a vault-bound caller or an entry with nothing new to
-    offer never needs a key.
+    it is going to dial, so an entry with nothing new to offer never needs a key.
     """
-    return _DetectionCaller(api_key=x_llm_api_key, boundary=boundary)
+    return _DetectionCaller(api_key=x_llm_api_key, boundary=boundary, vault_client=vault_client)
+
+
+async def _standalone_vault_check(
+    session: AsyncSession, caller: _DetectionCaller, inputs: DetectionInputs
+) -> _CompletionCheck | None:
+    """The check a vault-bound caller's own vault can run, or ``None`` when it cannot (#4159).
+
+    ``None`` for a vault that is away, does not offer the check, or writes only
+    with a writer's key it was not given.
+    """
+    vault = caller.vault_client
+    vault_key = await vault_provider_key(session, vault, caller.boundary, caller.api_key)
+    await session.commit()
+    if vault_key is None and (await vault.handshake()).refuses_keyless_inference():
+        return None
+    if not isinstance(vault, ChecksCompletions) or not vault.offers_completion_checks():
+        return None
+    return _CompletionCheck(inputs=inputs, client=vault, vault_key=vault_key)
+
+
+async def _standalone_check(
+    session: AsyncSession, caller: _DetectionCaller, inputs: DetectionInputs
+) -> _CompletionCheck | None:
+    """The check this caller's one allowed source can run, or ``None`` when it cannot (#3061)."""
+    if caller.boundary is ReflectionBoundary.VAULT_BOUND:
+        return await _standalone_vault_check(session, caller, inputs)
+    # Taken through the refusing constructor, so losing the branch above would
+    # refuse here rather than dial.
+    llm = require_app_provider_llm(caller.boundary, resolve_chat_api_key(caller.api_key))
+    return _CompletionCheck(inputs=inputs, client=caller.vault_client, app_llm=llm)
 
 
 @router.post("/{entry_id}/suggestions/detect", response_model=CompletionDetectionResponse)
@@ -2850,18 +2921,17 @@ async def detect_entry_suggestions(
 ) -> CompletionDetectionResponse:
     """Check an entry for completed habits independently of literary resonance.
 
-    This route is intentionally uncharged and never calls Creek: a short body or
-    a literary-reflection refusal must not prevent the writer from receiving a
-    habit/practice offer. Intimate entries keep their privacy floor and never
-    leave the process. Provider failures remain best-effort, with ``checked``
-    telling the client whether an empty result really means "no match".
+    This route is intentionally uncharged: a short body or a literary-reflection
+    refusal must not prevent the writer from receiving a habit/practice offer.
+    Intimate entries keep their privacy floor and never leave the process.
+    Failures remain best-effort, with ``checked`` telling the client whether an
+    empty result really means "no match".
 
     The INTIMATE check here is only the cheap fast path: the authoritative
     floor is re-read under the account hold, just before the dial (#3008).
 
-    A vault-bound caller answers ``checked: false`` before any candidate is
-    read: a vault has no detection capability, and the app provider is not
-    theirs to be sent to (#3061).
+    A vault-bound caller is answered by their own vault or not at all (#3061): one
+    that cannot check completions answers ``checked: false`` (#4159).
     """
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
@@ -2873,9 +2943,6 @@ async def detect_entry_suggestions(
     _sanitize_message(entry.message)
     if not admits_egress(entry.classification):
         return CompletionDetectionResponse(items=[], checked=False)
-    if caller.boundary is ReflectionBoundary.VAULT_BOUND:
-        await session.commit()
-        return CompletionDetectionResponse(items=[], checked=False)
 
     inputs = await _detection_inputs(session, entry=entry)
     if not inputs.candidates:
@@ -2885,13 +2952,19 @@ async def detect_entry_suggestions(
         await session.commit()
         return CompletionDetectionResponse(items=[], checked=True)
     require_external_ai_available()
-    await require_ai_payer(session, current_user, caller.api_key)
-    return await _detect_fresh_suggestions(
+    check = await _standalone_check(session, caller, inputs)
+    if check is None:
+        return CompletionDetectionResponse(items=[], checked=False)
+    # Uncharged, but refused when neither the writer's key nor credits could pay
+    # whichever source ``check`` holds.
+    await require_ai_payer(
         session,
-        entry=entry,
-        inputs=inputs,
-        caller=caller,
+        current_user,
+        caller.api_key,
+        app_provider=check.app_llm is not None,
+        vault_spends_key=check.vault_key is not None,
     )
+    return await _detect_fresh_suggestions(session, entry=entry, check=check)
 
 
 async def _load_user_suggestion(

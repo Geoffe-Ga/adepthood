@@ -24,6 +24,7 @@ from domain.creek_vault import (
     VaultUploadRequest,
 )
 from domain.vault_access_log import ACCESS_LOG_SINCE_MINOR, OPERATOR_GRANT_SINCE_MINOR
+from domain.vault_completions import COMPLETION_CHECKS_SINCE_MINOR
 from domain.vault_export import VAULT_EXPORT_SINCE_MINOR
 from domain.vault_inference_route import SPLIT_ROUTE_SINCE_MINOR
 from domain.vault_job_failure import (
@@ -239,6 +240,20 @@ _REFLECTION_CALL = _CallDepartures(
 # :data:`_REFLECTION_CALL`, so the two agree on a value and not an identity;
 # ``test_a_letter_runs_under_the_widened_phase_budgets`` holds both halves.
 _LETTER_CALL = _CallDepartures(deadline=_VAULT_TOTAL_DEADLINE_SECONDS, forwards_provider_key=True)
+
+
+def _completion_check_departures(remaining: float | None) -> _CallDepartures:
+    """A completion check waits on the model a letter does, for no longer than its pass has left.
+
+    ``remaining`` is ``None`` for a check asked for on its own (#4159).
+    """
+    whole = _VAULT_TOTAL_DEADLINE_SECONDS
+    return _CallDepartures(
+        contract_minor=COMPLETION_CHECKS_SINCE_MINOR,
+        deadline=whole if remaining is None else min(whole, remaining),
+        forwards_provider_key=True,
+    )
+
 
 # The whole-request budget for one ``POST /v1/uploads`` (#3858). Five minutes,
 # because the upload is a write the vault runs to completion. Creek dispatches it

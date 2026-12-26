@@ -179,6 +179,15 @@ import { inflateRawSync } from 'node:zlib';
  * history rewritten after it was copied. A read declaring a minor below 0.53
  * is a 409. `POST /__lane/withdraw-access-log` restores the default.
  *
+ * `POST /v1/completion-checks` (contract 0.66, Creek-Vault#2392, #4159) is
+ * opt-in too: by default `completion-checks` is not advertised and 0.66 is not
+ * listed, so a vault-bound writer's entry is not checked for habits. `POST
+ * /__lane/advertise-completion-checks` names it and lists 0.66; a check then
+ * answers Creek's published success cell (read verbatim from the vendored 0.66
+ * slice), with its one hit re-addressed to the candidate counted in the cell's
+ * own unit, or no hits when none is sent. A check declaring any other minor is
+ * a 409. `POST /__lane/withdraw-completion-checks` restores the default.
+ *
  * `POST /__lane/refuse-journal-ingest` makes every journal PUT answer `503
  * temporarily_unavailable` and store nothing (the ledger records it with action
  * `refused`) until `POST /__lane/accept-journal-ingest`; the vault-bound sort
@@ -332,6 +341,13 @@ const VOICE_PROFILES_MINOR = '0.50';
 const VOICE_PROFILES_PATH = '/v1/voice-profiles';
 /** Whether this vault names `voice-profiles`, lists 0.50 and answers `POST /v1/voice-profiles`. */
 let voiceProfilesServed = false;
+/** The minor that checks an entry for completed habits (contract 0.66, #4159). */
+const COMPLETION_CHECKS_MINOR = '0.66';
+const COMPLETION_CHECKS_PATH = '/v1/completion-checks';
+/** The exact top-level fields of Creek's published `CompletionCheckRequest`. */
+const COMPLETION_CHECK_FIELDS = ['candidates', 'content', 'tier'];
+/** Whether this vault names `completion-checks`, lists 0.66 and answers a check. */
+let completionChecksServed = false;
 /** The minors of Creek's access log (contracts 0.53/0.54, #3886). */
 const ACCESS_LOG_MINORS = ['0.53', '0.54'];
 /** Whether this vault names `access-log`, lists 0.53/0.54 and serves its log; and how. */
@@ -887,6 +903,7 @@ function capabilities(response) {
     .concat(ownVoiceServed ? [OWN_VOICE_MINOR] : [])
     .concat(praxisServed ? [PRAXIS_MINOR] : [])
     .concat(voiceProfilesServed ? [VOICE_PROFILES_MINOR] : [])
+    .concat(completionChecksServed ? [COMPLETION_CHECKS_MINOR] : [])
     .concat(accessLogMode === 'absent' ? [] : ACCESS_LOG_MINORS)
     .concat(uploadIfExistsServed ? [UPLOAD_IF_EXISTS_MINOR] : [])
     .concat(uploadBundlesServed ? [UPLOAD_BUNDLE_MINOR] : [])
@@ -898,6 +915,7 @@ function capabilities(response) {
       .concat(exportMode === 'absent' ? [] : ['export'])
       .concat(praxisServed ? ['praxis'] : [])
       .concat(voiceProfilesServed ? ['voice-profiles'] : [])
+      .concat(completionChecksServed ? ['completion-checks'] : [])
       .concat(accessLogMode === 'absent' ? [] : ['access-log'])
       .concat(uploadBundlesServed ? ['upload-bundle'] : []),
     contract_minor: readingsAdvertised ? READING_MINOR : CONTRACT_MINOR,
@@ -1714,6 +1732,55 @@ async function reflect(request, response) {
   });
 }
 
+/** Creek's published answer to a check that found one habit, verbatim. */
+const COMPLETION_CHECK_CELL = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL(
+        '../../backend/tests/fixtures/creek_completion_checks_v066/examples/completion-checks/success.json',
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  ),
+);
+
+/** Answer a completion check with the published cell, recording only a digest and a count. */
+async function checkCompletions(request, response) {
+  if (!completionChecksServed || request.headers[CONTRACT_HEADER] !== COMPLETION_CHECKS_MINOR) {
+    request.resume();
+    refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
+    return;
+  }
+  const body = await readJson(request);
+  if (
+    malformed(body, COMPLETION_CHECK_FIELDS) ||
+    typeof body.content !== 'string' ||
+    !Array.isArray(body.candidates)
+  ) {
+    refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
+    return;
+  }
+  received.push({
+    method: 'POST',
+    path: COMPLETION_CHECKS_PATH,
+    externalId: null,
+    tier: body.tier,
+    ceiling: request.headers[CEILING_HEADER] ?? null,
+    digest: createHash('sha256').update(body.content, 'utf8').digest('hex'),
+    candidates: body.candidates.length,
+  });
+  const hits = COMPLETION_CHECK_CELL.hits.flatMap((hit) => {
+    const counted = body.candidates.find((candidate) => candidate.unit === hit.unit);
+    return counted === undefined ? [] : [{ ...hit, index: counted.index }];
+  });
+  send(response, HTTP_OK, {
+    ...COMPLETION_CHECK_CELL,
+    hits,
+    inference_source: answeringRoute(request),
+  });
+}
+
 /**
  * What a reflection publishes beside its notes. At the pin: the armed pages,
  * or empty arrays. At 0.36: the owner's voice, and -- only when armed -- the
@@ -2297,6 +2364,10 @@ async function capability(request, response, pathname) {
     await reflect(request, response);
     return;
   }
+  if (request.method === 'POST' && pathname === COMPLETION_CHECKS_PATH) {
+    await checkCompletions(request, response);
+    return;
+  }
   const journalMatch = /^\/v1\/journal-entries\/([^/]+)$/u.exec(pathname);
   if (journalMatch?.[1] !== undefined && request.method === 'PUT') {
     await journalUpsert(request, response, decodeURIComponent(journalMatch[1]));
@@ -2488,6 +2559,17 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       ownVoiceServed = pathname === '/__lane/advertise-own-voice';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/advertise-completion-checks', '/__lane/withdraw-completion-checks'].includes(
+        pathname,
+      )
+    ) {
+      request.resume();
+      completionChecksServed = pathname === '/__lane/advertise-completion-checks';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

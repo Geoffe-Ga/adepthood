@@ -151,6 +151,7 @@ from domain.creek_vault import (
 from domain.reading_recommendations import ReadingRecommendation, ReadingRequest
 from domain.vault_access_log import VaultAccessPage
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
+from domain.vault_completions import VaultCompletionCheck, VaultCompletionCheckRequest
 from domain.vault_export import VaultExportPage
 from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
@@ -169,6 +170,11 @@ from services.creek_vault_activity_wire import read_agent_activity
 from services.creek_vault_call_errors import HTTP_CALL_FAILED_ERRORS as _HTTP_CALL_FAILED_ERRORS
 from services.creek_vault_call_errors import (
     HTTP_CALL_TIMED_OUT_ERRORS as _HTTP_CALL_TIMED_OUT_ERRORS,
+)
+from services.creek_vault_completions_wire import (
+    COMPLETION_CHECKS_PATH,
+    OffersCompletionChecks,
+    check_through_vault,
 )
 from services.creek_vault_configured_url import (
     _FORBIDDEN_STORED_DESTINATION_EVENT,
@@ -207,6 +213,7 @@ from services.creek_vault_departures import (
     _VAULT_TOTAL_DEADLINE_SECONDS,
     CONTRACT_MINOR,
     _CallDepartures,
+    _completion_check_departures,
     _job_status_departures,
     _revisioned,
     _upload_departures,
@@ -725,7 +732,7 @@ def _voice_draft_path_segment(external_id: str) -> str:
     return quote(external_id, safe="").replace(".", _ENCODED_DOT)
 
 
-class HttpCreekVaultClient(OffersVoiceProfiles):
+class HttpCreekVaultClient(OffersVoiceProfiles, OffersCompletionChecks):
     """A :class:`CreekVaultClient` that speaks plain HTTP/JSON to a configured vault.
 
     Handshakes with a single ``GET /v1/capabilities`` carrying a bearer
@@ -1651,6 +1658,24 @@ class HttpCreekVaultClient(OffersVoiceProfiles):
         )
         with _CountingOutcome(CreekCapability.READING_RECOMMENDATIONS):
             return await recommend_from_vault(request, self._last_handshake, send, _read_failure)
+
+    async def check_completions(
+        self, request: VaultCompletionCheckRequest, /
+    ) -> VaultCompletionCheck:
+        """Ask the vault which tracked habits an entry says were done (contract 0.66, #4159)."""
+        send = partial(
+            self._authorized_request,
+            "POST",
+            f"{self._url}{COMPLETION_CHECKS_PATH}",
+            departures=_completion_check_departures(request.deadline_seconds),
+        )
+        with _CountingOutcome(CreekCapability.COMPLETION_CHECKS):
+            return await check_through_vault(
+                send,
+                request,
+                offered=self.offers_completion_checks(),
+                read_failure=partial(_read_failure, CreekCapability.COMPLETION_CHECKS),
+            )
 
     async def _post_pipeline(
         self,

@@ -133,6 +133,11 @@ from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 #    #3884) declares 0.58 only to a vault that advertises `upload-bundle` and
 #    lists 0.58 (`UPLOAD_BUNDLE_SINCE_MINOR`); any other vault is sent nothing.
 #    `tests/test_creek_contract_0_58_upload_bundle.py` pins it.
+#    The completion check (`POST /v1/completion-checks`, Creek-Vault#2392, #4159)
+#    declares 0.66 only to a vault that advertises `completion-checks` and lists
+#    0.66 (`COMPLETION_CHECKS_SINCE_MINOR`); any other vault is sent nothing and
+#    the entry reads as not checked.
+#    `tests/test_creek_contract_0_66_completion_checks.py` pins it.
 CONTRACT_VERSION = "0.22.0"
 
 
@@ -178,7 +183,9 @@ class CreekCapability(enum.StrEnum):
     its own append-only table and shows the writer as "Who has read your
     Corpus" (#3886). ``UPLOAD_BUNDLE`` (contract 0.58) is one ZIP of a
     folder's small documents filed member by member, each exactly as a lone
-    ``UPLOAD`` of it would have been (#3884).
+    ``UPLOAD`` of it would have been (#3884). ``COMPLETION_CHECKS`` (contract
+    0.66) is a model in the vault reading which tracked habits and practices an
+    entry says were done, so a vault-bound writer is offered them (#4159).
     """
 
     HANDSHAKE = "creek.handshake"
@@ -200,6 +207,7 @@ class CreekCapability(enum.StrEnum):
     ACCESS_LOG = "creek.access_log"
     UPLOAD_BUNDLE = "creek.upload_bundle"
     VOICE_PROFILES = "creek.voice_profiles"
+    COMPLETION_CHECKS = "creek.completion_checks"
 
 
 class VaultTierCeiling(enum.StrEnum):

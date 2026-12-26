@@ -696,7 +696,7 @@ def test_state_status_table_matches_the_manifest() -> None:
 
 
 def test_capability_translation_table_matches_the_manifest() -> None:
-    """The table covers the base bundle and the pinned 0.25-0.58 extensions, 0.45 voice included.
+    """The table covers the base bundle and the pinned 0.25-0.66 extensions, 0.45 voice included.
 
     Not some of them, and not some plus whatever the client invented: the set is
     read off the manifest, so a capability Creek publishes and the client cannot
@@ -711,6 +711,7 @@ def test_capability_translation_table_matches_the_manifest() -> None:
         "praxis",
         "access-log",
         "upload-bundle",
+        "completion-checks",
     }
     assert frozenset(_CAPABILITY_BY_CREEK_NAME) == _CAPABILITIES | extensions
     assert len(frozenset(_CAPABILITY_BY_CREEK_NAME.values())) == CAPABILITY_COUNT + len(extensions)

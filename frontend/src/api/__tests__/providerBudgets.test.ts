@@ -12,6 +12,7 @@ import {
   TRANSCRIBE_PROVIDER_DEADLINE_MS,
   TRANSCRIBE_SERVER_MARGIN_MS,
   TRANSCRIBE_TIMEOUT_MS,
+  VAULT_REFLECTION_DEADLINE_MS,
   completionSuggestions,
   journal,
 } from '../index';
@@ -72,10 +73,10 @@ describe('the wait on each provider call outlasts the server budget (#3920)', ()
     );
   });
 
-  test('a completion check waits for the provider pass budget plus a margin', () => {
-    expect(DETECTION_TIMEOUT_MS).toBe(
-      PROVIDER_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS,
-    );
+  test('a completion check waits past the longer of the provider and vault budgets', () => {
+    for (const budget of [PROVIDER_REFLECTION_DEADLINE_MS, VAULT_REFLECTION_DEADLINE_MS]) {
+      expect(DETECTION_TIMEOUT_MS).toBeGreaterThanOrEqual(budget + REFLECTION_SERVER_MARGIN_MS);
+    }
     expect(DETECTION_TIMEOUT_MS).toBeGreaterThan(FETCH_TIMEOUT_MS);
   });
 

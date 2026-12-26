@@ -465,13 +465,16 @@ export const REFLECTION_TIMEOUT_MS =
   REFLECTION_SERVER_MARGIN_MS;
 
 /**
- * Completion-check timeout. `POST /journal/{id}/suggestions/detect` dials the
+ * Completion-check timeout. `POST /journal/{id}/suggestions/detect` asks the
  * app provider through the same pass budget as a reflection
- * ({@link PROVIDER_REFLECTION_DEADLINE_MS}) and never the vault, so the phone
- * waits past that budget plus the same margin rather than the 30 s default,
- * which the server could outlast (#3920).
+ * ({@link PROVIDER_REFLECTION_DEADLINE_MS}), or the writer's own vault for as
+ * long as a letter ({@link VAULT_REFLECTION_DEADLINE_MS}, #4159). The phone
+ * does not know which, so it waits past the longer plus the same margin rather
+ * than the 30 s default, which the server could outlast (#3920).
  */
-export const DETECTION_TIMEOUT_MS = PROVIDER_REFLECTION_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS;
+export const DETECTION_TIMEOUT_MS =
+  Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
+  REFLECTION_SERVER_MARGIN_MS;
 
 /**
  * Typed failure for {@link journal.transcribePage}. PRIVACY: the message is a

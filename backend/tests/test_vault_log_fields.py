@@ -40,11 +40,18 @@ _FREE_TEXT = "I walked to the creek and cried about my father"
 
 
 @pytest.fixture(autouse=True)
-def _clean_root_handlers() -> object:
-    """Remove any app-configured handler before and after each test."""
+def _clean_root_logger() -> object:
+    """Remove any app-configured handler around each test, and give the root its level back.
+
+    A level left at ``DEBUG`` had the database driver log every row to whichever
+    ``caplog`` test ran next in the same process.
+    """
+    root = logging.getLogger()
+    level = root.level
     remove_app_log_handlers_for_tests()
     yield
     remove_app_log_handlers_for_tests()
+    root.setLevel(level)
 
 
 @pytest.fixture

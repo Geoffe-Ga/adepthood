@@ -270,6 +270,7 @@ const EXPECTED_JOURNEYS = [
   'journal-habit-offer.e2e.test.ts',
   'journal-intimate-withdrawal.e2e.test.ts',
   'journal-practice-offer.e2e.test.ts',
+  'journal-vault-habit-check.e2e.test.ts',
   'journal-vault-withdrawal.e2e.test.ts',
   'journal.e2e.test.ts',
   'map.e2e.test.ts',

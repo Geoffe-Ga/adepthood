@@ -100,6 +100,7 @@ _CAPABILITY_BY_WIRE_NAME: Mapping[str, CreekCapability] = MappingProxyType(
         "access-log": CreekCapability.ACCESS_LOG,
         "upload-bundle": CreekCapability.UPLOAD_BUNDLE,
         "voice-profiles": CreekCapability.VOICE_PROFILES,
+        "completion-checks": CreekCapability.COMPLETION_CHECKS,
     }
 )
 

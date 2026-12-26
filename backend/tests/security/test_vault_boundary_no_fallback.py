@@ -71,7 +71,6 @@ from models.habit import Habit
 from models.marginalia import Marginalia
 from models.user import User
 from models.wallet_audit import REASON_REFUND_FAILED_RESONANCE, REASON_SPEND_MONTHLY, WalletAudit
-from routers import journal as journal_router
 from services import creek_vault_reflect, creek_vault_url_resolution
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
@@ -859,15 +858,12 @@ async def test_vault_care_escalation_still_returns_care_and_refunds(
 async def test_standalone_detect_under_vault_boundary_is_unchecked_and_silent(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``checked: false`` before any candidate is even read, and no app-provider dial."""
+    """A vault that does not offer the check answers ``checked: false``, with no provider dial.
+
+    What a vault that offers it answers is ``test_vault_completion_checks.py`` (#4159).
+    """
     _vault_bound(ReflectingVaultClient())
     writer = await _writer(async_client, db_session, "boundary_detect")
-
-    async def _must_not_read(*_args: object, **_kwargs: object) -> object:
-        msg = "a vault-bound detect read detection candidates"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(journal_router, "_detection_inputs", _must_not_read)
     sink = _install_sink(monkeypatch)
 
     resp = await _detect(async_client, writer)
