@@ -28,6 +28,11 @@ frontend-to-backend request path is faked: the routers, middleware, session
 handling, schemas and migrations are the production ones, and the journeys reach
 them over a real socket.
 
+One other party is stood in for rather than stubbed. The Workshop's Clerk is a
+real issuer on a loopback port (``tests.support.clerk_stand_in``), named to the
+app by the same two settings a deployment uses, so the journey that links a
+Workshop account crosses the production code exchange and signature check.
+
 Failure is loud everywhere. A missing variable, a refused connection, a database
 that did not migrate to every script head, or a dialect that is not Postgres all
 raise before the server starts serving. There is no fallback and no skip: a lane
@@ -59,6 +64,9 @@ from domain.entitlements import AptitudeLicenseCheck, LicenseOutcome
 from main import app
 from rate_limit import limiter
 from schemas.gumroad import GumroadPurchase
+from services.clerk_sessions import CLERK_ISSUER_URL_ENV_VAR
+from services.clerk_sign_in import CLERK_OAUTH_CLIENT_ID_ENV_VAR
+from tests.support.clerk_stand_in import CLIENT_ID, ClerkStandIn, running_stand_in
 
 #: URL of the throwaway database this process owns for its whole lifetime.
 DATABASE_URL_ENV = "DATABASE_URL"
@@ -255,6 +263,16 @@ def _prepare_app() -> None:
     limiter.enabled = False
 
 
+def _trust_the_workshop(stand_in: ClerkStandIn) -> None:
+    """Name the stand-in to the app the way a deployment names Clerk.
+
+    Set here and not by the caller: the stand-in takes a free port, which nobody
+    knows until it is running.
+    """
+    os.environ[CLERK_ISSUER_URL_ENV_VAR] = stand_in.issuer
+    os.environ[CLERK_OAUTH_CLIENT_ID_ENV_VAR] = CLIENT_ID
+
+
 class _AnnouncingServer(uvicorn.Server):
     """Uvicorn server that names its port once startup has actually completed.
 
@@ -335,7 +353,9 @@ def run() -> None:
     try:
         _provision(database_url, admin_url, quoted)
         _prepare_app()
-        asyncio.run(_serve(_reserve_port()))
+        with running_stand_in() as workshop:
+            _trust_the_workshop(workshop)
+            asyncio.run(_serve(_reserve_port()))
     finally:
         asyncio.run(_run_admin_statements(admin_url, (_drop_statement(quoted),)))
 

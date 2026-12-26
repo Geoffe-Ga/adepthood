@@ -14665,23 +14665,37 @@
         "type": "object"
       },
       "WorkshopLinkRequest": {
-        "description": "Body for ``POST /auth/workshop-link``: proof of a current Workshop sign-in.\n\nThe proof travels in the body because the ``Authorization`` header carries\nthe other half: the Adepthood session of the account to link.",
+        "description": "Body for ``POST /auth/workshop-link``: one proof of who the person is there.\n\nEither a finished sign-in, which is how the app links, or the token of a\nsession the caller already holds. The proof travels in the body because the\n``Authorization`` header carries the other half: the Adepthood session of\nthe account to link.",
         "properties": {
           "session_token": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Session Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
+          },
+          "sign_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkshopSignIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "required": [
-          "session_token"
-        ],
         "title": "WorkshopLinkRequest",
         "type": "object"
       },
       "WorkshopLinkStatus": {
-        "description": "Answer for ``GET /auth/workshop-link``.\n\n``available`` is whether this deployment accepts Workshop accounts at all;\nwhere it is false there is nothing to show. The Clerk user id is never sent:\nthe app has no use for it.",
+        "description": "Answer for ``GET /auth/workshop-link``.\n\n``available`` is whether this deployment accepts Workshop accounts at all;\nwhere it is false there is nothing to show. ``sign_in`` is how to start\nlinking, and is null where the app has no way to. The Clerk user id is never\nsent: the app has no use for it.",
         "properties": {
           "available": {
             "title": "Available",
@@ -14690,6 +14704,16 @@
           "linked": {
             "title": "Linked",
             "type": "boolean"
+          },
+          "sign_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkshopSignInOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14697,6 +14721,55 @@
           "linked"
         ],
         "title": "WorkshopLinkStatus",
+        "type": "object"
+      },
+      "WorkshopSignIn": {
+        "description": "What the app holds when a person comes back from the Workshop's sign-in page.",
+        "properties": {
+          "code": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "code_verifier": {
+            "maxLength": 128,
+            "minLength": 43,
+            "title": "Code Verifier",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Redirect Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "code_verifier",
+          "redirect_uri"
+        ],
+        "title": "WorkshopSignIn",
+        "type": "object"
+      },
+      "WorkshopSignInOffer": {
+        "description": "How the app opens the Workshop's sign-in page. Nothing here is a secret.",
+        "properties": {
+          "authorization_endpoint": {
+            "title": "Authorization Endpoint",
+            "type": "string"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_endpoint",
+          "client_id"
+        ],
+        "title": "WorkshopSignInOffer",
         "type": "object"
       }
     }
@@ -18842,7 +18915,7 @@
         ]
       },
       "post": {
-        "description": "Link the signed-in account to the Workshop account whose session is in the body.\n\nThe session check above opened a transaction. It is closed before the\nWorkshop half is verified, because that may wait on Clerk for its keys and\nno pooled connection should wait with it.",
+        "description": "Link the signed-in account to the Workshop account proven in the body.\n\nThe session check above opened a transaction. It is closed before the\nWorkshop half is verified, because that may wait on Clerk and no pooled\nconnection should wait with it.",
         "operationId": "create_workshop_link_auth_workshop_link_post",
         "parameters": [
           {

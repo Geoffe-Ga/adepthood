@@ -44,8 +44,10 @@ from services.oidc import build_bounded_jwk_client
 from services.runtime_lane import in_explicit_test_lane
 
 __all__ = [
+    "CLERK_ALGORITHM",
     "CLERK_ISSUER_URL_ENV_VAR",
     "CLERK_PERMITTED_ORIGINS_ENV_VAR",
+    "CLOCK_LEEWAY_SECONDS",
     "KEY_CACHE_SECONDS",
     "KEY_REFETCH_COOLDOWN_SECONDS",
     "ClerkRefusal",
@@ -53,9 +55,12 @@ __all__ = [
     "ClerkSessionError",
     "IssuerProblem",
     "clerk_sessions_enabled",
+    "configured_issuer",
     "forget_signing_keys",
     "issuer_problem",
+    "names_a_clerk_user",
     "names_clerk_algorithm",
+    "published_key",
     "verify_clerk_session",
 ]
 
@@ -70,12 +75,12 @@ CLERK_ISSUER_URL_ENV_VAR = "CLERK_ISSUER_URL"
 CLERK_PERMITTED_ORIGINS_ENV_VAR = "CLERK_PERMITTED_ORIGINS"
 
 _JWKS_PATH: Final = "/.well-known/jwks.json"
-_ALGORITHM: Final = "RS256"
+CLERK_ALGORITHM: Final = "RS256"
 _LOOPBACK_HOSTS: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 
 # Clocks disagree by a little. A session token lives sixty seconds, so more than
 # a few seconds of forgiveness would be a real extension of its life.
-_LEEWAY_SECONDS: Final = 5
+CLOCK_LEEWAY_SECONDS: Final = 5
 
 # Clerk keeps a session token under the 4 KB a browser allows a cookie. Anything
 # longer is refused before it is parsed.
@@ -101,7 +106,7 @@ _SESSION_HEADER_TYPES: Final = frozenset({None, "JWT"})
 _USER_ID: Final = re.compile(r"user_[A-Za-z0-9]{1,128}")
 _SESSION_ID: Final = re.compile(r"sess_[A-Za-z0-9]{1,128}")
 
-_REFUSED_MESSAGE: Final = "clerk session refused"
+_REFUSED_MESSAGE: Final = "workshop sign-in refused"
 
 
 class ClerkRefusal(enum.StrEnum):
@@ -120,6 +125,10 @@ class ClerkRefusal(enum.StrEnum):
     WRONG_ORIGIN = "wrong_origin"
     NOT_SIGNED_IN = "not_signed_in"
     IMPERSONATED = "impersonated"
+    #: Clerk would not trade the one-time code, or could not be reached.
+    CODE_REFUSED = "code_refused"
+    #: Clerk traded the code for something that names nobody we can trust.
+    BAD_IDENTITY = "bad_identity"
 
 
 class ClerkSessionError(Exception):
@@ -199,7 +208,7 @@ def issuer_problem() -> IssuerProblem | None:
     return _judge_issuer(value) if value else None
 
 
-def _configured_issuer() -> str | None:
+def configured_issuer() -> str | None:
     """Return the issuer to trust, or ``None`` when the feature is off.
 
     Read on every call, and judged on every call: the stand-in is refused here
@@ -211,7 +220,7 @@ def _configured_issuer() -> str | None:
 
 def clerk_sessions_enabled() -> bool:
     """Whether this deployment accepts Workshop sessions at all."""
-    return _configured_issuer() is not None
+    return configured_issuer() is not None
 
 
 def _permitted_origins() -> frozenset[str]:
@@ -302,7 +311,7 @@ def _signing_keys(issuer: str) -> _SigningKeys:
     return _SigningKeys(issuer)
 
 
-async def _published_key(issuer: str, header: dict[str, Any]) -> jwt.PyJWK:
+async def published_key(issuer: str, header: dict[str, Any]) -> jwt.PyJWK:
     """Return the key ``header`` says a token was signed with.
 
     Raises:
@@ -340,7 +349,7 @@ def _header_worth_a_lookup(token: str, issuer: str) -> dict[str, Any]:
     that a token wrong on its face costs no key lookup.
     """
     header, claims = _read_unverified(token)
-    if header.get("alg") != _ALGORITHM:
+    if header.get("alg") != CLERK_ALGORITHM:
         raise ClerkSessionError(ClerkRefusal.WRONG_ALGORITHM)
     if claims.get("iss") != issuer:
         raise ClerkSessionError(ClerkRefusal.WRONG_ISSUER)
@@ -371,9 +380,9 @@ def _verified_claims(token: str, key: jwt.PyJWK, issuer: str) -> dict[str, Any]:
         claims: dict[str, Any] = jwt.decode(
             token,
             key.key,
-            algorithms=[_ALGORITHM],
+            algorithms=[CLERK_ALGORITHM],
             issuer=issuer,
-            leeway=_LEEWAY_SECONDS,
+            leeway=CLOCK_LEEWAY_SECONDS,
             options={"require": list(_REQUIRED_CLAIMS)},
         )
     except jwt.PyJWTError as error:
@@ -381,11 +390,13 @@ def _verified_claims(token: str, key: jwt.PyJWK, issuer: str) -> dict[str, Any]:
     return claims
 
 
+def names_a_clerk_user(claims: dict[str, Any]) -> bool:
+    """Whether ``sub`` is a Clerk user id, and not some other kind of subject."""
+    return _USER_ID.fullmatch(str(claims["sub"])) is not None
+
+
 def _names_a_session(claims: dict[str, Any]) -> bool:
-    return (
-        _USER_ID.fullmatch(str(claims["sub"])) is not None
-        and _SESSION_ID.fullmatch(str(claims["sid"])) is not None
-    )
+    return names_a_clerk_user(claims) and _SESSION_ID.fullmatch(str(claims["sid"])) is not None
 
 
 def _made_for_us(claims: dict[str, Any]) -> bool:
@@ -419,16 +430,16 @@ def names_clerk_algorithm(token: str) -> bool:
     that lies here fails the check it chose.
     """
     try:
-        return jwt.get_unverified_header(token).get("alg") == _ALGORITHM
+        return jwt.get_unverified_header(token).get("alg") == CLERK_ALGORITHM
     except jwt.PyJWTError:
         return False
 
 
 async def _verify(token: str) -> ClerkSession:
-    issuer = _configured_issuer()
+    issuer = configured_issuer()
     if issuer is None:
         raise ClerkSessionError(ClerkRefusal.NOT_CONFIGURED)
-    key = await _published_key(issuer, _header_worth_a_lookup(token, issuer))
+    key = await published_key(issuer, _header_worth_a_lookup(token, issuer))
     claims = _verified_claims(token, key, issuer)
     refusal = _session_refusal(claims)
     if refusal is not None:

@@ -16,6 +16,9 @@ import { accent, ink, rhythm, surface, touchTarget, type as typeRamp } from '@/d
 const ICON_SIZE = 22;
 const CHEVRON_SIZE = 20;
 
+/** Where a row's words begin, for anything set under them that belongs to the row. */
+export const SETTINGS_ROW_TEXT_INSET = ICON_SIZE + rhythm.blockGap;
+
 export interface SettingsRowProps {
   icon: LucideIcon;
   label: string;
@@ -24,6 +27,8 @@ export interface SettingsRowProps {
   testID: string;
   /** Tints the row and drops the chevron: this ends something, it goes nowhere. */
   destructive?: boolean;
+  /** Whether the row draws its hairline. Off when what follows is still this row's. */
+  ruled?: boolean;
   /**
    * The row's touchable, for a destination that hands focus back to the row
    * when it closes (the feedback composer). React 19 passes ``ref`` as a prop.
@@ -38,6 +43,7 @@ export const SettingsRow = ({
   onPress,
   testID,
   destructive = false,
+  ruled = true,
   ref,
 }: SettingsRowProps): React.JSX.Element => {
   const { width } = useWindowDimensions();
@@ -46,7 +52,7 @@ export const SettingsRow = ({
   return (
     <TouchableOpacity
       ref={ref}
-      style={styles.row}
+      style={[styles.row, ruled && styles.ruled]}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -69,6 +75,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minHeight: touchTarget.minimum,
     paddingVertical: rhythm.blockGap,
+  },
+  ruled: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: surface.hairline,
   },

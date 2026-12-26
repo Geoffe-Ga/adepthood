@@ -73,14 +73,17 @@ async def link_workshop_account(
 
     Linking what is already linked succeeds. The unique rule on
     ``(provider, subject)`` settles a race for one Clerk user; the loser is
-    judged again against the row the winner wrote.
+    judged again against the row the winner wrote. Nothing in the table says one
+    account holds one Clerk user, so the account's own row is locked while that
+    is judged and written (#4176).
     """
+    email = await _lock_account(session, user_id)
     holder = await find_linked_user_id(session, clerk_user_id)
     if holder is not None:
         return _judge_holder(holder, user_id)
     if await has_workshop_link(session, user_id):
         return LinkOutcome.ALREADY_LINKED
-    if await _insert(session, user_id, clerk_user_id):
+    if await _insert(session, user_id, clerk_user_id, email):
         return LinkOutcome.LINKED
     return _judge_holder(await find_linked_user_id(session, clerk_user_id), user_id)
 
@@ -89,14 +92,19 @@ def _judge_holder(holder: int | None, user_id: int) -> LinkOutcome:
     return LinkOutcome.LINKED if holder == user_id else LinkOutcome.IN_USE
 
 
-async def _insert(session: AsyncSession, user_id: int, clerk_user_id: str) -> bool:
+async def _lock_account(session: AsyncSession, user_id: int) -> str:
+    """Hold this account until the caller's transaction ends, and return its email."""
+    result = await session.execute(select(User.email).where(User.id == user_id).with_for_update())
+    return result.scalar_one()
+
+
+async def _insert(session: AsyncSession, user_id: int, clerk_user_id: str, email: str) -> bool:
     """Write the link; ``False`` when somebody else's insert won.
 
     A Clerk session token names no email address, so ``email_at_link_time`` is
     the account's own: whose decision the link was, which is what the column is
     there to answer.
     """
-    email = (await session.execute(select(User.email).where(User.id == user_id))).scalar_one()
     session.add(
         AuthIdentity(
             user_id=user_id,

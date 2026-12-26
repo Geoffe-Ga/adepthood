@@ -174,6 +174,8 @@ import {
   type FeedbackStatusT,
   type FeedbackTriageDetailT,
   type FeedbackTriageSummaryT,
+  workshopLinkStatusSchema,
+  type WorkshopLinkStatusT,
 } from './schemas';
 import {
   beginAuthSession,
@@ -4989,6 +4991,40 @@ export const auth = {
       method: 'POST',
       body: payload,
     });
+  },
+};
+
+export type WorkshopLinkStatus = WorkshopLinkStatusT;
+export type WorkshopSignInOffer = NonNullable<WorkshopLinkStatusT['sign_in']>;
+
+/** A finished Workshop sign-in: worth nothing once the server has used it. */
+export interface WorkshopSignIn {
+  code: string;
+  code_verifier: string;
+  redirect_uri: string;
+}
+
+/** Named once and composed at each call, for the reason ``VAULT_RESOURCE`` is. */
+const WORKSHOP_RESOURCE = 'workshop-link';
+
+/** The link between this account and a Workshop account (#4058, ADR 0016). */
+export const workshopLink = {
+  read(token?: string): Promise<WorkshopLinkStatus> {
+    return request<WorkshopLinkStatus>(`/auth/${WORKSHOP_RESOURCE}`, {
+      token,
+      schema: workshopLinkStatusSchema,
+    });
+  },
+  /** Link whoever finished ``signIn`` to the account ``token`` belongs to. */
+  link(signIn: WorkshopSignIn, token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}`, {
+      method: 'POST',
+      token,
+      body: { sign_in: signIn },
+    });
+  },
+  unlink(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}`, { method: 'DELETE', token });
   },
 };
 
