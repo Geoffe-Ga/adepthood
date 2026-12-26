@@ -133,6 +133,14 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   // rejects a stored token outright (forged / revoked).  Treat as a
   // hard sign-back-in rather than a transient session lapse.
   invalid_token: 'You have been signed out for security. Sign in again to continue.',
+  // Linking a Workshop account in Settings (#4058).
+  invalid_workshop_session: 'That did not go through, so nothing was linked. Try again.',
+  workshop_account_in_use:
+    'That Workshop account is linked to another Adepthood account. Unlink it there first, or sign in to the Workshop with a different one.',
+  workshop_account_already_linked:
+    'You are linked to a different Workshop account. Unlink that one first.',
+  only_way_to_sign_in:
+    'Your Workshop account is your only way to sign in, so it stays linked. Set a password from the sign-in screen first.',
   // BUG-AUTH-002: synthesised by AuthContext when the backend returns the user_id=0 anti-enumeration sentinel.
   email_in_use:
     'That email may already be registered. Try logging in, or use a different email to sign up.',

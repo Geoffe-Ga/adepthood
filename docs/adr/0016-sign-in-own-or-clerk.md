@@ -310,6 +310,20 @@ phase 1 to phase 5, so every phase before the last can be undone.
    Workshop account in Settings, and unlink it. (#4057 for the server, #4058
    for Settings)
 
+**What phase 1 found: Adepthood's web address is outside the Workshop's.** Clerk
+keeps a browser's session in a cookie for `geoffe-gallinger.com` and its
+subdomains. Adepthood's web app is at `app.aptitude.guru`, so its pages never see
+that session, and the account app's guide says an app at another domain cannot
+join that way. Linking therefore uses Clerk's OAuth code flow with PKCE instead:
+the same flow on web and phone, no new dependency in the app, and one public
+OAuth application to register (`CLERK_OAUTH_CLIENT_ID` in `DEPLOYMENT.md`). This
+follows Clerk's documentation and was tested against a local stand-in, not
+against Clerk.
+
+Phase 3 meets the same wall. Before #4062, choose between moving the web app
+under the Workshop's domain, Clerk's satellite domains (which its documentation
+lists as a paid feature), and signing in through this same OAuth flow.
+
 **Phase 2. Bring the accounts over.**
 6. Owner: Google and Apple on Clerk Production, with the same Google project
    and Apple team. (#4059)
