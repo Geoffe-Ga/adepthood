@@ -104,7 +104,7 @@ from seed_practice_recipes import seed_practice_recipes
 from seed_practices import seed_practices
 from seed_stages import seed_stages
 from sentry import init_error_monitoring, shutdown_error_monitoring
-from services import app_links, email, journal_encryption
+from services import app_links, clerk_sessions, email, journal_encryption
 from services.account_egress_barrier import load_egress_barrier_rollout, rollout_for
 from services.botmason import STUB_SEAM_ENV_VAR, get_provider, stub_seam_armed
 from services.content_repository import (
@@ -142,6 +142,7 @@ from services.managed_vault_rollout import (
 )
 from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
+from services.runtime_lane import in_explicit_test_lane
 from services.staged_uploads import settle_staged_uploads
 from services.upload_run_sweep import finish_quiet_upload_runs
 from services.vault_access_due import record_contacts
@@ -734,12 +735,6 @@ def validate_app_base_url_config() -> None:
     raise RuntimeError(_unusable_web_origin_message(origin))
 
 
-#: The only ``ENV`` values an armed stub seam may boot under, and only when set
-#: explicitly: a laptop and the end-to-end lane. Everything else is, or may be,
-#: in front of people.
-_STUB_SEAM_ENVIRONMENTS = frozenset({"development", "e2e"})
-
-
 def validate_stub_seam_config() -> None:
     """Refuse a deployed boot while the canned-stub test seam is armed (#3096).
 
@@ -749,24 +744,12 @@ def validate_stub_seam_config() -> None:
     way to reach it; a deployed process with that armed would hand canned text
     to real people, which is exactly what #3096 forbids.
 
-    Fails closed: an armed seam boots only with ``ENV`` set *explicitly* to
-    ``development`` or ``e2e`` -- an unset ``ENV`` cannot tell a laptop from an
-    unlabelled host -- and only off-platform: any of
-    :data:`~services.journal_encryption.PLATFORM_ENVIRONMENT_NAME_ENV_VARS` or
-    :data:`~services.journal_encryption.PLATFORM_MARKER_ENV_VARS` present, whatever
-    its value, means a deploy (production, staging or a preview), so it refuses.
+    Fails closed: an armed seam boots only where
+    :func:`services.runtime_lane.in_explicit_test_lane` holds.
     """
     if not stub_seam_armed():
         return
-    environment = os.getenv("ENV", "").strip().lower()
-    on_a_platform = any(
-        os.getenv(name, "").strip()
-        for name in (
-            *journal_encryption.PLATFORM_ENVIRONMENT_NAME_ENV_VARS,
-            *journal_encryption.PLATFORM_MARKER_ENV_VARS,
-        )
-    )
-    if environment in _STUB_SEAM_ENVIRONMENTS and not on_a_platform:
+    if in_explicit_test_lane():
         return
     msg = (
         f"{STUB_SEAM_ENV_VAR} is armed, which lets the canned BotMason stub answer "
@@ -776,6 +759,36 @@ def validate_stub_seam_config() -> None:
         "model answers them (ADR 0009 phase (a))."
     )
     raise RuntimeError(msg)
+
+
+def validate_clerk_sessions_config() -> None:
+    """Refuse a deployed boot that trusts the stand-in Clerk issuer; warn about a typo.
+
+    :data:`~services.clerk_sessions.CLERK_ISSUER_URL_ENV_VAR` names whose word is
+    taken for who a person is (ADR 0016). The test lanes point it at a loopback
+    stand-in that signs whatever it is asked to, so a deployment that trusted one
+    would let anybody be anybody: that never goes live.
+
+    Any other unusable value only warns. Workshop sessions are optional and
+    nobody needs one to sign in, so a typo leaves them off rather than taking
+    down the sign-in people use. The value is never logged: a URL can carry a
+    credential in its userinfo.
+    """
+    problem = clerk_sessions.issuer_problem()
+    if problem is None:
+        return
+    if problem is clerk_sessions.IssuerProblem.STAND_IN_OUTSIDE_TEST_LANE:
+        msg = (
+            f"{clerk_sessions.CLERK_ISSUER_URL_ENV_VAR} names a plain-http loopback issuer, "
+            "which only the test lanes' stand-in is. Set it to the Workshop account's "
+            "https issuer, or unset it to leave Workshop sessions off."
+        )
+        raise RuntimeError(msg)
+    logger.warning(
+        "clerk_issuer_unusable variable=%s expected=an https origin with no path or "
+        "trailing slash; Workshop sessions stay off",
+        clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
+    )
 
 
 def validate_llm_base_url_config() -> None:
@@ -1226,6 +1239,10 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # text-replaced sentences never goes live (#3096).
     # Last of the refusals, so each earlier one still names its own problem.
     validate_stub_seam_config()
+
+    # Whose word is taken for who a person is: a deployment that trusts the test
+    # lanes' stand-in issuer never goes live, and a typo only leaves the feature off.
+    validate_clerk_sessions_config()
 
     # A model import proves what this process expects, not what its database
     # actually contains. Refuse before seeding and before the lifespan yields so

@@ -101,6 +101,13 @@ PILOT_ACCOUNTS: Final = 100
 APP_BASE_URL: Final = "https://app.canary.invalid"
 ALERT_EMAIL: Final = "vault-alerts@example.com"
 
+# Google's and Apple's are fixed; the Workshop's hangs off the configured issuer.
+IDENTITY_JWKS_URLS: Final = (
+    GOOGLE_JWKS_URL,
+    APPLE_JWKS_URL,
+    "https://clerk.workshop.example/.well-known/jwks.json",
+)
+
 # One leg per register row that is dialled and receives no content. A recipient
 # the register adds without a leg here fails the totality test below.
 CANARY_LEGS: Final[dict[RecipientId, str]] = {
@@ -111,6 +118,7 @@ CANARY_LEGS: Final[dict[RecipientId, str]] = {
     RecipientId.SENTRY: "an exception whose frame, request and extras hold the sentinel",
     RecipientId.GOOGLE_IDENTITY: "Google JWKS fetch",
     RecipientId.APPLE_IDENTITY: "Apple JWKS fetch",
+    RecipientId.WORKSHOP_IDENTITY: "Workshop (Clerk) JWKS fetch",
     RecipientId.CONNECTED_AGENT: "an agent's client metadata document, fetched at sign-in",
 }
 
@@ -407,7 +415,7 @@ async def test_content_sentinel_never_reaches_commercial_or_monitoring_sinks(
         except RuntimeError as exc:
             error_monitoring.capture_exception(exc, request_id="canary-1", request_method="POST")
         sentry_sdk.get_isolation_scope().clear()
-    for url in (GOOGLE_JWKS_URL, APPLE_JWKS_URL):
+    for url in IDENTITY_JWKS_URLS:
         build_bounded_jwk_client(url).fetch_data()
     agent = await async_client.get(
         "/oauth/authorize",
@@ -425,7 +433,7 @@ async def test_content_sentinel_never_reaches_commercial_or_monitoring_sinks(
     assert any(writer in body for body in wire.bodies_for(RESEND_HOST))
     assert wire.bodies_for(CONTROL_HOST)
     assert any(writer.encode() in message for message in wire.smtp_messages)
-    assert [r.full_url for r in wire.jwks_requests] == [GOOGLE_JWKS_URL, APPLE_JWKS_URL]
+    assert [r.full_url for r in wire.jwks_requests] == list(IDENTITY_JWKS_URLS)
     assert all(r.data is None for r in wire.jwks_requests)
     assert len(events) == 1
     assert events[0]["exception"]

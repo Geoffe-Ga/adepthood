@@ -109,6 +109,7 @@ class SinkId(enum.StrEnum):
     SMTP_RELAY = "net.smtp_relay"
     GOOGLE_IDENTITY = "net.google_identity"
     APPLE_IDENTITY = "net.apple_identity"
+    WORKSHOP_IDENTITY = "net.workshop_identity"
     HOSTING_PLATFORM = "net.hosting_platform"
     FLY = "net.fly"
     CONNECTED_AGENT = "net.connected_agent"
@@ -282,6 +283,7 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _outside(SinkId.SMTP_RELAY, _NET, NO_TIERS, _recipient(RecipientId.SMTP_RELAY), _EMAIL_RELAY),
     _outside(SinkId.GOOGLE_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.GOOGLE_IDENTITY)),
     _outside(SinkId.APPLE_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.APPLE_IDENTITY)),
+    _outside(SinkId.WORKSHOP_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.WORKSHOP_IDENTITY)),
     # The host of the server and its database *is* the primary boundary.
     _inside(SinkId.HOSTING_PLATFORM, _NET, ALL_TIERS, _recipient(RecipientId.HOSTING_PLATFORM)),
     _outside(SinkId.FLY, _NET, EGRESS_TIERS, _recipient(RecipientId.FLY)),
