@@ -401,6 +401,13 @@ between you and that company, under its own terms, and Adepthood receives the
 signed token it issues. To check that token, the server fetches the
 company's published keys; that request carries nothing about you.
 
+**Your Workshop account (Clerk)**, only if the deployment turns Workshop
+accounts on and you use yours with Adepthood. Clerk is the service that signs
+people in to the Creekmasons Workshop. Signing in happens on the Workshop's own
+page, and Adepthood receives the signed token that proves it. To check that
+token, the server fetches Clerk's published keys; that request carries nothing
+about you.
+
 **An agent you connect to your vault**, if you approve one. An agent such as
 Claude Code or a ChatGPT connector asks through Adepthood, and you decide on
 Adepthood's own page what it may do. When an agent identifies itself by a web

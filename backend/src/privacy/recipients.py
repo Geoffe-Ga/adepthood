@@ -57,6 +57,7 @@ class RecipientId(enum.StrEnum):
     SENTRY = "sentry"
     GOOGLE_IDENTITY = "google_identity"
     APPLE_IDENTITY = "apple_identity"
+    WORKSHOP_IDENTITY = "workshop_identity"
     HOSTING_PLATFORM = "hosting_platform"
     FLY = "fly"
     CONNECTED_AGENT = "connected_agent"
@@ -281,6 +282,7 @@ _DEVICE_DIRECT_MODULE: Final = "src/api/byokDirect.ts"
 #: Lead-ins one privacy-policy paragraph shares between several rows.
 _EMAIL_RELAY_LEAD_IN: Final = "An email relay (Resend, or the deployment's own mail server)"
 _IDENTITY_LEAD_IN: Final = "Google and Apple"
+_WORKSHOP_LEAD_IN: Final = "Your Workshop account (Clerk)"
 
 
 def _llm_provider(
@@ -584,6 +586,23 @@ _ROWS: Final[tuple[Recipient, ...]] = (
         ),
     ),
     Recipient(
+        id=RecipientId.WORKSHOP_IDENTITY,
+        legal_name="Clerk",
+        short_name="Clerk",
+        role=Role.PROCESSOR,
+        endpoint_env_vars=("CLERK_ISSUER_URL",),
+        dial_sites=frozenset({_JWKS_SITE}),
+        policy_lead_in=_WORKSHOP_LEAD_IN,
+        scopes=(
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _NOTHING,
+                "a JWKS fetch to verify a Workshop account's session token",
+                conditional_on="CLERK_ISSUER_URL",
+            ),
+        ),
+    ),
+    Recipient(
         id=RecipientId.HOSTING_PLATFORM,
         legal_name="Railway",
         short_name="Railway",
@@ -639,12 +658,19 @@ RECIPIENTS: Final[Mapping[RecipientId, Recipient]] = MappingProxyType(
 
 #: Dial sites more than one row may claim, and exactly which rows.
 #:
-#: The JWKS factory is told apart by the URL each identity provider hands it;
+#: The JWKS factory is told apart by the URL each identity provider hands it,
+#: a literal host for Google and Apple and a configured issuer for the Workshop;
 #: the pooled vault client by the public factory each kind of vault is built
 #: through. Any other multiply-claimed site is a register defect.
 SHARED_FACTORY_SITES: Final[Mapping[DialSite, frozenset[RecipientId]]] = MappingProxyType(
     {
-        _JWKS_SITE: frozenset({RecipientId.GOOGLE_IDENTITY, RecipientId.APPLE_IDENTITY}),
+        _JWKS_SITE: frozenset(
+            {
+                RecipientId.GOOGLE_IDENTITY,
+                RecipientId.APPLE_IDENTITY,
+                RecipientId.WORKSHOP_IDENTITY,
+            }
+        ),
         _POOLED_VAULT_SITE: frozenset(
             {RecipientId.CREEK_VAULT_CONNECTED, RecipientId.CREEK_VAULT_DEPLOYMENT}
         ),

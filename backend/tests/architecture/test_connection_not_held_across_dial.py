@@ -144,6 +144,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         "services.oauth_apple",
         "services.oauth_google",
         "services.oidc",
+        # Verifies Workshop sessions (ADR 0016) with keys fetched through the
+        # bounded client in ``services.oidc``. It holds no database session, and
+        # its callers verify before their first query.
+        "services.clerk_sessions",
         # Encodes and decodes tokens with the same library; never fetches.
         "routers.auth",
         # Signs and reads the OAuth consent ticket with PyJWT, locally, under a

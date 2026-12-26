@@ -37,6 +37,7 @@
       "net.creek_provisioning",
       "net.google_identity",
       "net.apple_identity",
+      "net.workshop_identity",
       "telemetry.sentry_envelope"
     ],
     "issue": 3065,
@@ -62,6 +63,7 @@
       "net.smtp_relay",
       "net.google_identity",
       "net.apple_identity",
+      "net.workshop_identity",
       "net.hosting_platform",
       "net.fly",
       "telemetry.sentry_envelope"

@@ -52,7 +52,13 @@ from privacy.recipients import (
     claim_ready,
 )
 from security.secret_shapes import redact_secret_shapes
-from services import botmason, creek_provisioning_client, creek_vault_client, email
+from services import (
+    botmason,
+    clerk_sessions,
+    creek_provisioning_client,
+    creek_vault_client,
+    email,
+)
 from services.botmason import PROVIDER_REGISTRY, LLMProviderError, generate_response
 from tests.provider_transport import OPENAI_KEY, use_openai
 from tests.support.outbound_dials import (
@@ -161,14 +167,17 @@ def test_shared_factory_claimants_are_told_apart_downstream() -> None:
     """A site two rows share is shared only because each claimant has its own distinct way in.
 
     The JWKS factory is told apart by the literal host each identity provider
-    hands it; the pooled vault client by the public factory each vault kind is
-    built through.
+    hands it, or by the variable that names the host where the deployment
+    chooses it; the pooled vault client by the public factory each vault kind
+    is built through.
     """
     found = sweep(SRC_ROOT)
     for site, claimants in SHARED_FACTORY_SITES.items():
         assert len(claimants) > 1, site
         distinguishers = [
-            (RECIPIENTS[c].hosts & {h.host for h in found.hosts}) or RECIPIENTS[c].egress_leaves
+            (RECIPIENTS[c].hosts & {h.host for h in found.hosts})
+            or RECIPIENTS[c].egress_leaves
+            or RECIPIENTS[c].endpoint_env_vars
             for c in claimants
         ]
         assert all(distinguishers), site
@@ -185,6 +194,9 @@ def test_endpoint_env_vars_match_source_constants() -> None:
     )
     assert RECIPIENTS[RecipientId.CREEK_VAULT_DEPLOYMENT].endpoint_env_vars == (
         creek_vault_client.CREEK_VAULT_URL_ENV_VAR,
+    )
+    assert RECIPIENTS[RecipientId.WORKSHOP_IDENTITY].endpoint_env_vars == (
+        clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
     )
     for provider, recipient in PROVIDER_RECIPIENTS.items():
         assert RECIPIENTS[recipient].endpoint_env_vars == (PROVIDER_BASE_URL_ENV_VARS[provider],)
