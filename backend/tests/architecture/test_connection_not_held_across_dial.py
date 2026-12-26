@@ -148,6 +148,9 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # bounded client in ``services.oidc``. It holds no database session, and
         # its callers verify before their first query.
         "services.clerk_sessions",
+        # Trades a Workshop sign-in's one-time code over httpx (#4058). Its one
+        # caller, routers.workshop_link, commits the request's transaction first.
+        "services.clerk_sign_in",
         # Encodes and decodes tokens with the same library; never fetches.
         "routers.auth",
         # Signs and reads the OAuth consent ticket with PyJWT, locally, under a

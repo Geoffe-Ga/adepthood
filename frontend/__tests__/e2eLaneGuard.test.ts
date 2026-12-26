@@ -209,6 +209,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-mode.browser.e2e.test.ts',
   'return-relaunch.browser.e2e.test.ts',
   'restart-program.browser.e2e.test.ts',
+  'settings-workshop-link.browser.e2e.test.ts',
   'screen-choices-returning.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',
   'seed-folder-bundles.browser.e2e.test.ts',

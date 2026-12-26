@@ -269,11 +269,13 @@ _DEPLOYMENT_VAULT_FACTORY: Final = ("services.creek_vault_client", "build_creek_
 _POOLED_VAULT_SITE: Final = DialSite(
     "services.creek_vault_client", "_build_pooled_vault_client", "httpx.AsyncClient"
 )
+_WORKSHOP_CODE_SITE: Final = DialSite("services.clerk_sign_in", "_trade", "httpx.AsyncClient")
 _JWKS_SITE: Final = DialSite("services.oidc", "build_bounded_jwk_client", "jwt.PyJWKClient")
 
 _CONTENT: Final = frozenset({DataClass.CONTENT, DataClass.METADATA})
 _CONTENT_AND_KEY: Final = frozenset({DataClass.CONTENT, DataClass.METADATA, DataClass.CREDENTIAL})
 _METADATA: Final = frozenset({DataClass.METADATA})
+_CREDENTIAL: Final = frozenset({DataClass.CREDENTIAL})
 _NOTHING: Final = frozenset({DataClass.NONE})
 
 #: The frontend module that sends a page read straight from the device (#3067).
@@ -591,7 +593,7 @@ _ROWS: Final[tuple[Recipient, ...]] = (
         short_name="Clerk",
         role=Role.PROCESSOR,
         endpoint_env_vars=("CLERK_ISSUER_URL",),
-        dial_sites=frozenset({_JWKS_SITE}),
+        dial_sites=frozenset({_JWKS_SITE, _WORKSHOP_CODE_SITE}),
         policy_lead_in=_WORKSHOP_LEAD_IN,
         scopes=(
             Scope(
@@ -599,6 +601,12 @@ _ROWS: Final[tuple[Recipient, ...]] = (
                 _NOTHING,
                 "a JWKS fetch to verify a Workshop account's session token",
                 conditional_on="CLERK_ISSUER_URL",
+            ),
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _CREDENTIAL,
+                "the one-time code from a finished Workshop sign-in, traded for who signed in",
+                conditional_on="CLERK_OAUTH_CLIENT_ID",
             ),
         ),
     ),

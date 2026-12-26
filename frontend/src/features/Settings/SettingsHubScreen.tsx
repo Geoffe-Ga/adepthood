@@ -62,6 +62,7 @@ import JournalSection from '@/features/Settings/JournalSection';
 import RestartProgramRow from '@/features/Settings/RestartProgramRow';
 import SanghaSection from '@/features/Settings/SanghaSection';
 import { VAULT_ROW_DESCRIPTION, VAULT_ROW_LABEL } from '@/features/Settings/vaultCopy';
+import WorkshopLinkRow from '@/features/Settings/WorkshopLinkRow';
 import { useScrollIntoViewOnce } from '@/hooks/useScrollIntoViewOnce';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { openExternalUrl } from '@/utils/openExternalUrl';
@@ -98,7 +99,7 @@ interface AccountSectionProps {
   keyRejected: boolean;
 }
 
-/** Account group: the bring-your-own-key, time-zone and program-start destinations, and Restart (#3954). */
+/** Account group: the bring-your-own-key, time-zone and program-start destinations, the Workshop link (#4058), and Restart (#3954). */
 const AccountSection = ({
   onApiKey,
   onTimezone,
@@ -127,6 +128,7 @@ const AccountSection = ({
       onPress={onProgramStart}
       testID="settings-row-program-start"
     />
+    <WorkshopLinkRow />
     <RestartProgramRow />
   </EditorialSection>
 );

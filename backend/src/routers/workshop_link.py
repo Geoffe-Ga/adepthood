@@ -4,6 +4,10 @@ Linking takes two proofs in one request: the Adepthood session in the
 ``Authorization`` header says which account, and the Workshop session in the
 body says which Clerk user. A Workshop session cannot stand in for the first,
 so a link is always made by somebody signed in to Adepthood itself.
+
+The second proof is a finished Workshop sign-in, or a Workshop session the
+caller already holds. The app sends the first: its web address is not the
+Workshop's, so no browser would give it the second.
 """
 
 from __future__ import annotations
@@ -19,13 +23,17 @@ from error_responses import build_router
 from errors import bad_request, conflict, not_found
 from rate_limit import limiter
 from routers.auth import get_adepthood_session_user, get_current_user
-from schemas.workshop_link import WorkshopLinkRequest, WorkshopLinkStatus
+from schemas.workshop_link import (
+    WorkshopLinkRequest,
+    WorkshopLinkStatus,
+    WorkshopSignInOffer,
+)
 from services.clerk_sessions import (
-    ClerkSession,
     ClerkSessionError,
     clerk_sessions_enabled,
     verify_clerk_session,
 )
+from services.clerk_sign_in import SignInProof, finish_sign_in, sign_in_offer
 from services.workshop_link import (
     LinkOutcome,
     has_workshop_link,
@@ -61,17 +69,32 @@ async def read_workshop_link(
     """Say whether linking is on offer here, and whether this account is linked."""
     if not clerk_sessions_enabled():
         return WorkshopLinkStatus(available=False, linked=False)
-    return WorkshopLinkStatus(available=True, linked=await has_workshop_link(session, user_id))
+    offer = sign_in_offer()
+    return WorkshopLinkStatus(
+        available=True,
+        linked=await has_workshop_link(session, user_id),
+        sign_in=offer
+        and WorkshopSignInOffer(
+            authorization_endpoint=offer.authorization_endpoint, client_id=offer.client_id
+        ),
+    )
 
 
-async def _prove_workshop_session(token: str) -> ClerkSession:
-    """Verify the Workshop half, answering a failure with a 400.
+async def _proven_user(payload: WorkshopLinkRequest) -> str:
+    """Return the Clerk user the one proof in ``payload`` names."""
+    if payload.sign_in is not None:
+        return await finish_sign_in(SignInProof(**payload.sign_in.model_dump()))
+    return (await verify_clerk_session(payload.session_token or "")).user_id
+
+
+async def _prove_workshop_user(payload: WorkshopLinkRequest) -> str:
+    """Prove the Workshop half, answering a failure with a 400.
 
     Not a 401: the caller's own session is fine, and the app takes a 401 to mean
     that it has ended.
     """
     try:
-        return await verify_clerk_session(token)
+        return await _proven_user(payload)
     except ClerkSessionError:
         raise bad_request("invalid_workshop_session") from None
 
@@ -84,16 +107,16 @@ async def create_workshop_link(
     user_id: Annotated[int, Depends(get_adepthood_session_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> None:
-    """Link the signed-in account to the Workshop account whose session is in the body.
+    """Link the signed-in account to the Workshop account proven in the body.
 
     The session check above opened a transaction. It is closed before the
-    Workshop half is verified, because that may wait on Clerk for its keys and
-    no pooled connection should wait with it.
+    Workshop half is verified, because that may wait on Clerk and no pooled
+    connection should wait with it.
     """
     _require_enabled()
     await session.commit()
-    workshop = await _prove_workshop_session(payload.session_token)
-    outcome = await link_workshop_account(session, user_id, workshop.user_id)
+    workshop_user_id = await _prove_workshop_user(payload)
+    outcome = await link_workshop_account(session, user_id, workshop_user_id)
     logger.info("workshop_link", extra={"user_id": user_id, "outcome": outcome.name.lower()})
     if outcome in _CONFLICTS:
         raise conflict(_CONFLICTS[outcome])

@@ -94,7 +94,7 @@ async def test_with_no_issuer_nothing_changes(async_client: AsyncClient) -> None
         token = stand_in.session_token(WORKSHOP_USER)
 
     status = await async_client.get(LINK, headers=headers)
-    assert status.json() == {"available": False, "linked": False}
+    assert status.json() == {"available": False, "linked": False, "sign_in": None}
     assert (await _link(async_client, headers, token)).status_code == HTTPStatus.NOT_FOUND
     assert (await async_client.delete(LINK, headers=headers)).status_code == HTTPStatus.NOT_FOUND
 
@@ -222,12 +222,12 @@ async def test_linking_and_unlinking_show_in_the_status(
     """Available, then linked, then not; and unlinking ends the Workshop's way in."""
     headers, user_id = await signup(async_client, "ada")
     before = await async_client.get(LINK, headers=headers)
-    assert before.json() == {"available": True, "linked": False}
+    assert before.json() == {"available": True, "linked": False, "sign_in": None}
 
     token = workshop.session_token(WORKSHOP_USER)
     assert (await _link(async_client, headers, token)).status_code == HTTPStatus.NO_CONTENT
     linked = await async_client.get(LINK, headers=headers)
-    assert linked.json() == {"available": True, "linked": True}
+    assert linked.json() == {"available": True, "linked": True, "sign_in": None}
     assert await _linked_subjects(db_session) == [(user_id, WORKSHOP_USER)]
 
     unlinked = await async_client.delete(LINK, headers=headers)

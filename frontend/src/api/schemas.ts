@@ -1984,6 +1984,19 @@ export const connectedAgentSchema = z.object({
 export type ConnectedAgentT = z.infer<typeof connectedAgentSchema>;
 
 /**
+ * Whether a Workshop (Clerk) account can be linked here, whether one is, and
+ * how to start (mirrors the backend ``WorkshopLinkStatus``, #4058). ``sign_in``
+ * is null where the server has no way to finish a sign-in.
+ */
+export const workshopLinkStatusSchema = z.object({
+  available: z.boolean(),
+  linked: z.boolean(),
+  sign_in: z.object({ authorization_endpoint: z.string(), client_id: z.string() }).nullable(),
+});
+
+export type WorkshopLinkStatusT = z.infer<typeof workshopLinkStatusSchema>;
+
+/**
  * One call an agent (or the app) made against this account's vault, in plain
  * words (mirrors the backend ``AgentActivityRowResponse``, #3535).
  *

@@ -2692,6 +2692,23 @@
     "coveredBy": "frontend/e2e/restart-program.browser.e2e.test.ts"
   },
   {
+    "id": "settings.link-workshop-account",
+    "description": "A signed-in person links their Workshop account from Settings and unlinks it again (#4058, ADR 0016). Settings > Account carries 'Workshop account' only where GET /auth/workshop-link says linking is available and gives a way to start; nowhere does today's sign-in change. Pressing it opens the Workshop's own sign-in in its own window. Turning back there links nothing and says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server trades it for who signed in. The row then reads linked, and still does after a reload. Pressing it again asks once, and only 'Unlink' DELETEs the link. A Workshop account already tied to another Adepthood account is refused in words under the row. The covering spec reads the link back from the server past the page at each step, and compares the row's layout and type with the Time zone row's at 390px and 1280px; screenshots land in e2e/artifacts/settings-workshop-link-4058. The Workshop is the lane's stand-in issuer, not Clerk.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/WorkshopLinkRow.tsx",
+      "client": ["auth", "workshopLink"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /auth/workshop-link",
+        "POST /auth/workshop-link",
+        "DELETE /auth/workshop-link"
+      ],
+      "tables": ["user", "authidentity"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/settings-workshop-link.browser.e2e.test.ts"
+  },
+  {
     "id": "return.habit-triage-on-entering-the-return",
     "description": "A person entering a Return is asked one habit triage (#3953): every unlocked habit with Keep (the default), Rest (re-locked to the program's schedule), Let go (a soft archive, history kept) or Re-weigh later (its energy asked afresh once the Return ends). On the Journal shelf the card follows beginning a Return from the offer, and it must survive the app's own proactive same-account token renewal with the half-made choice (#3374): its visibility is the server's arc.triage, so the renewal re-reads it instead of closing it. The covering spec reaches the offer honestly (eligibility via the program anchor, a contraction from a real resonance pass), chooses Let go for one habit, then jumps the page clock past the sliding-renewal deadline so the real AuthContext issues POST /auth/refresh against the live server, holding the response only while the clock is set back to the present. It asserts the card and the chosen chip survive the renewal, that Done sends exactly that choice with the renewed bearer, that the arc reads answered and the let-go habit has left the account's habit list; and that Not now still sets the triage aside after a renewal, recorded as deferred with no answer sent. On the Habits screen the same card opens in a sheet while the triage is pending; Not now closes it on every device and leaves a quiet notice that reopens it, and an answer from there locks and marks over the live wire. Once the Return has ended (left here; a finished or relaunched arc reads the same) and the screen regains focus, the re-weigh sheet opens once for just the marked habits; its save writes the habit's new energy through the screen's own habit update and settles the mark, both read back from the server. Account replacement (A to B, A to B to A) and session teardown still close the card and fence old callbacks; those halves are pinned in Jest (useMettaReturnOwnership.test.tsx, ReturnStackTokenRenewal.test.tsx). #3452 extends that same lineage contract to a held Return-offer decline: proactive renewal and its own 401-refresh-retry land the returned episode once, while a fresh same-owner auth session still refuses the held answer. Reads inside that surviving lineage are ordered independently: an older credential's GET cannot overwrite a newer GET, a completed decline, or a completed start mutation. Frames at 390 and 1280 px -- the shelf card chosen, after the renewal and with doubled text, the Habits sheet, its quiet notice and the re-weigh sheet -- are written to e2e/artifacts/return-habit-triage-3953.",
     "crosses": {

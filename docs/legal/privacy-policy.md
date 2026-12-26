@@ -406,7 +406,9 @@ accounts on and you use yours with Adepthood. Clerk is the service that signs
 people in to the Creekmasons Workshop. Signing in happens on the Workshop's own
 page, and Adepthood receives the signed token that proves it. To check that
 token, the server fetches Clerk's published keys; that request carries nothing
-about you.
+about you. When you link the account in Settings, Clerk hands Adepthood a
+one-time code, and the server gives that code back to Clerk to learn which
+Workshop account it stands for. It carries nothing else about you.
 
 **An agent you connect to your vault**, if you approve one. An agent such as
 Claude Code or a ChatGPT connector asks through Adepthood, and you decide on
