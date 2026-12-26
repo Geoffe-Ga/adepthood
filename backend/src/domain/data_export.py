@@ -190,8 +190,9 @@ MANIFEST: Mapping[str, ExportRule] = {
         drop_columns=("resource",),
     ),
     "authidentity": Omitted(
-        "Opaque Google / Apple subject identifiers. They are credentials for "
-        "somebody else's system and mean nothing outside this one.",
+        "Opaque Google / Apple / Workshop account identifiers. They are "
+        "credentials for somebody else's system and mean nothing outside this "
+        "one.",
     ),
     "completionsuggestion": _include(
         "completion_suggestions",

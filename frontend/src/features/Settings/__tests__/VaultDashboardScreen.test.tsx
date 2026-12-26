@@ -415,11 +415,11 @@ describe('VaultDashboardScreen', () => {
 });
 
 describe('VaultDashboardScreen polling', () => {
-  test('re-reads every interval while a pass is going, and stops once it ends', async () => {
+  test('re-reads every interval while a pass is going, and stops one read after it ends', async () => {
     jest.useFakeTimers();
     mockPipeline
       .mockResolvedValueOnce(pipelineAnswer({ stage_runs: [stageRun({ outcome: 'attempted' })] }))
-      .mockResolvedValueOnce(pipelineAnswer());
+      .mockImplementation(() => Promise.resolve(pipelineAnswer()));
     const screen = await renderScreen();
     await screen.findByTestId('vault-pass-classify');
 
@@ -433,10 +433,46 @@ describe('VaultDashboardScreen polling', () => {
       ),
     );
 
-    await act(async () => {
-      jest.advanceTimersByTime(VAULT_DASHBOARD_POLL_INTERVAL_MS * 3);
-    });
-    expect(mockPipeline).toHaveBeenCalledTimes(2);
+    for (let interval = 0; interval < 3; interval += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(VAULT_DASHBOARD_POLL_INTERVAL_MS);
+      });
+    }
+    expect(mockPipeline).toHaveBeenCalledTimes(3);
+  });
+
+  test('a read that lands between two stages does not end the watch', async () => {
+    // The server records one stage finished and queues the next in two commits,
+    // so an answer can show nothing going in the middle of a pass.
+    jest.useFakeTimers();
+    const linked = stageRun({ stage: 'embeddings', outcome: 'completed' });
+    mockPipeline
+      .mockResolvedValueOnce(
+        pipelineAnswer({ stage_runs: [stageRun({ stage: 'embeddings', outcome: 'attempted' })] }),
+      )
+      .mockResolvedValueOnce(
+        pipelineAnswer({ stage_runs: [linked, stageRun({ stage: 'eddies', outcome: 'failed' })] }),
+      )
+      .mockResolvedValueOnce(
+        pipelineAnswer({ stage_runs: [linked, stageRun({ stage: 'eddies', outcome: 'queued' })] }),
+      )
+      .mockImplementation(() =>
+        Promise.resolve(
+          pipelineAnswer({
+            stage_runs: [linked, stageRun({ stage: 'eddies', outcome: 'completed' })],
+          }),
+        ),
+      );
+    const screen = await renderScreen();
+    await screen.findByTestId('vault-pass-embeddings');
+
+    for (let interval = 0; interval < 3; interval += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(VAULT_DASHBOARD_POLL_INTERVAL_MS);
+      });
+    }
+
+    expect(screen.getByTestId('vault-pass-status-eddies')).toHaveTextContent(/^Done/u);
   });
 
   test('reads once and never polls when nothing is going', async () => {

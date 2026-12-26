@@ -185,10 +185,25 @@ function pollUntilCancelled(): () => void {
   };
 }
 
-/** Poll only while something is going and this screen is the one in front. */
+/**
+ * Whether the answer on screen still needs watching: something is going, or
+ * something was in the answer just before it. A pass finishes one stage and
+ * queues the next in two steps, so one quiet answer can be the moment between
+ * them. A second one is the end.
+ */
+function useStillWatching(answer: VaultPipeline | null): boolean {
+  const going = isPipelineBusy(answer);
+  const [seen, setSeen] = useState({ answer, going, justWentQuiet: false });
+  if (seen.answer !== answer) {
+    setSeen({ answer, going, justWentQuiet: seen.going && !going });
+  }
+  return going || seen.justWentQuiet;
+}
+
+/** Poll only while a pass needs watching and this screen is the one in front. */
 function usePipelinePolling(answer: VaultPipeline | null): void {
-  const focused = useIsFocused();
-  const busy = focused && isPipelineBusy(answer);
+  const watching = useStillWatching(answer);
+  const busy = useIsFocused() && watching;
   useEffect(() => (busy ? pollUntilCancelled() : undefined), [busy]);
 }
 
