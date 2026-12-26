@@ -55,6 +55,7 @@ __all__ = [
     "clerk_sessions_enabled",
     "forget_signing_keys",
     "issuer_problem",
+    "names_clerk_algorithm",
     "verify_clerk_session",
 ]
 
@@ -281,7 +282,8 @@ class _SigningKeys:
         try:
             document = await asyncio.to_thread(_fetch_key_document, self.issuer)
             self._keys = _keys_by_id(document)
-        except jwt.PyJWTError:
+        except (jwt.PyJWTError, ValueError):
+            # PyJWT lets the error through when the answer is not JSON at all.
             return
         self._fetched_at = monotonic()
 
@@ -408,6 +410,18 @@ def _session_refusal(claims: dict[str, Any]) -> ClerkRefusal | None:
         ("act" not in claims, ClerkRefusal.IMPERSONATED),
     )
     return next((kind for passed, kind in checks if not passed), None)
+
+
+def names_clerk_algorithm(token: str) -> bool:
+    """Whether ``token`` says it is signed the way Clerk signs, and Adepthood never does.
+
+    Only a way to choose which check to run. It vouches for nothing, and a token
+    that lies here fails the check it chose.
+    """
+    try:
+        return jwt.get_unverified_header(token).get("alg") == _ALGORITHM
+    except jwt.PyJWTError:
+        return False
 
 
 async def _verify(token: str) -> ClerkSession:

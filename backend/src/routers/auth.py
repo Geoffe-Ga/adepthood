@@ -52,6 +52,12 @@ from schemas.password_reset import (
     PasswordResetRequest,
 )
 from services.app_links import web_base_url
+from services.clerk_sessions import (
+    ClerkSessionError,
+    clerk_sessions_enabled,
+    names_clerk_algorithm,
+    verify_clerk_session,
+)
 from services.creek_vault_on_behalf_of import bind_request_session
 from services.email import (
     EmailDeliveryError,
@@ -65,6 +71,7 @@ from services.oauth_google import verify_google_id_token
 from services.oidc import OIDCIdentity, OIDCTokenError
 from services.token_packs import claim_token_pack_sales
 from services.users import get_user_timezone
+from services.workshop_link import find_linked_user_id, forget_workshop_links
 
 if TYPE_CHECKING:
     from schemas.gumroad import GumroadPurchase
@@ -1106,11 +1113,65 @@ async def _check_user_active(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
 
 
+def _workshop_token(authorization: str | None) -> str | None:
+    """Return the bearer token when it is a Workshop session's to judge, else ``None``.
+
+    ``None`` whenever no Clerk issuer is configured, so every token then takes
+    the path it always has.
+    """
+    if not clerk_sessions_enabled():
+        return None
+    scheme, _, token = (authorization or "").partition(" ")
+    return token if scheme == "Bearer" and names_clerk_algorithm(token) else None
+
+
+async def _user_of_workshop_session(session: AsyncSession, token: str) -> int:
+    """Return the account a Workshop session is linked to, or raise the uniform 401.
+
+    The session is verified before the first query, because that may wait on
+    Clerk for its keys and must hold no pooled connection while it does. A valid
+    Workshop sign-in that is linked to nobody is not an Adepthood account. Every
+    refusal is the same 401 as any other token's; the reason is only logged.
+    """
+    try:
+        workshop = await verify_clerk_session(token)
+    except ClerkSessionError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized"
+        ) from None
+    user_id = await find_linked_user_id(session, workshop.user_id)
+    if user_id is None:
+        logger.info("token_rejected", extra={"reason": "workshop_not_linked"})
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
+    await _check_user_active(session, user_id, workshop.issued_at)
+    bind_request_session(user_id, workshop.session_id, _get_secret_key())
+    return user_id
+
+
 async def get_current_user(
     session: Annotated[AsyncSession, Depends(get_session)],
     authorization: str | None = Header(default=None),
 ) -> int:
-    """Extract, validate, and revocation-check the JWT.
+    """Return the signed-in account, from Adepthood's own token or a linked Workshop session.
+
+    The Workshop half exists only where a Clerk issuer is configured (ADR 0016).
+    Everywhere else, and for every token Adepthood signed itself, this is
+    :func:`get_adepthood_session_user`.
+    """
+    workshop_token = _workshop_token(authorization)
+    if workshop_token is not None:
+        return await _user_of_workshop_session(session, workshop_token)
+    return await get_adepthood_session_user(session, authorization)
+
+
+async def get_adepthood_session_user(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    authorization: str | None = Header(default=None),
+) -> int:
+    """Extract, validate, and revocation-check Adepthood's own JWT.
+
+    Routes depend on :func:`get_current_user`. Depend on this one only where a
+    Workshop session must not do, as when linking one.
 
     Async because ``BUG-AUTH-013`` requires a DB lookup against the
     ``revokedtoken`` table on every authenticated request.  The check
@@ -1668,6 +1729,11 @@ async def _apply_reset_to_user(
 ) -> None:
     """Persist the new password hash, mark token used, advance ``password_changed_at``.
 
+    Also drops any Workshop link. A reset signs out everywhere, and somebody who
+    got into the account could have linked a Workshop account of their own; it
+    would otherwise go on opening the account afterwards. The person can link
+    theirs again in Settings.
+
     Takes a pre-computed bcrypt digest so the caller can hash the
     plaintext exactly once (the previous shape hashed twice -- one
     upfront validation throwaway, one inside this helper -- doubling
@@ -1687,6 +1753,8 @@ async def _apply_reset_to_user(
     token_row.used_at = now
     session.add(user)
     session.add(token_row)
+    if user.id is not None:
+        await forget_workshop_links(session, user.id)
     await _clear_recent_failed_attempts(session, user.email)
     await session.commit()
 

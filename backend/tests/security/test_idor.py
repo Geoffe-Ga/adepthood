@@ -52,6 +52,7 @@ from content_config import content_ref
 from dependencies.creek_vault import vault_destination_fingerprint
 from domain.frequencies import Frequency
 from models.agent_grant import AgentGrant
+from models.auth_identity import AuthIdentity
 from models.completion_suggestion import (
     CompletionSuggestion,
     CompletionTargetType,
@@ -92,8 +93,9 @@ from models.vault_activation import VaultActivation, VaultActivationState
 from models.vault_bulk_import_run import VaultBulkImportRun
 from models.vault_operator_grant import VaultOperatorGrantEvent
 from models.vault_pipeline_run import VaultPipelineRun
+from routers.auth import get_current_user
 from security.idempotency import hash_idem_key
-from services import corpus_sort_run, vault_bulk_import_run
+from services import clerk_sessions, corpus_sort_run, vault_bulk_import_run
 from services import frequency_classification as fc
 from services.content_repository import (
     ContentRepository,
@@ -114,6 +116,7 @@ from tests.helpers.feedback_triage import (
     row_count,
     seed_report,
 )
+from tests.support.clerk_stand_in import running_stand_in
 
 # Severity: probe attempts use a sentinel id well above any seeded row so
 # the missing-row branch is the same code path as a malicious enumeration.
@@ -4254,3 +4257,41 @@ async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
     denials = _denial_records(caplog)
     assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
     assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_workshop_link_is_scoped_to_the_caller(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One person cannot take, move or remove another's Workshop link (#4057).
+
+    Bob holds a valid Workshop session for the Clerk user Alice linked, and names
+    an account id wherever a request can carry one. Her link stands, he gets none,
+    and that Workshop session still opens only her account.
+    """
+    alice, alice_id = await oauth_flow.signup(async_client, "alice")
+    bob, bob_id = await oauth_flow.signup(async_client, "bob")
+    monkeypatch.setenv("ENV", "development")
+
+    with running_stand_in() as workshop:
+        monkeypatch.setenv(clerk_sessions.CLERK_ISSUER_URL_ENV_VAR, workshop.issuer)
+        proof = {"session_token": workshop.session_token("user_alices")}
+        linked = await async_client.post("/auth/workshop-link", json=proof, headers=alice)
+        assert linked.status_code == HTTPStatus.NO_CONTENT
+
+        taken = await async_client.post("/auth/workshop-link", json=proof, headers=bob)
+        moved = await async_client.post(
+            "/auth/workshop-link", json={**proof, "user_id": bob_id}, headers=bob
+        )
+        removed = await async_client.delete(
+            "/auth/workshop-link", params={"user_id": alice_id}, headers=bob
+        )
+        opened = await get_current_user(db_session, f"Bearer {proof['session_token']}")
+
+    assert taken.status_code == moved.status_code == HTTPStatus.CONFLICT
+    assert taken.json() == {"detail": "workshop_account_in_use"}
+    # Bob has no link of his own, so his removal succeeds and touches nothing.
+    assert removed.status_code == HTTPStatus.NO_CONTENT
+    rows = await db_session.execute(select(AuthIdentity.user_id, AuthIdentity.subject))
+    assert [(row[0], row[1]) for row in rows] == [(alice_id, "user_alices")]
+    assert opened == alice_id

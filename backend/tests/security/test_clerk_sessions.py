@@ -418,6 +418,25 @@ async def test_a_key_the_issuer_withdrew_stops_working_within_the_cache_lifetime
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [b"<html>busy</html>", b"\xff\xfe", b"[]", b'{"keys": []}'])
+async def test_an_unreadable_key_document_is_a_refusal_not_a_crash(
+    workshop: ClerkStandIn, monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    """Whatever the key address says, the caller sees one kind of error, and it recovers."""
+    clock = _Clock(monkeypatch)
+    workshop.key_answer = answer
+    token = workshop.session_token(USER_ID)
+
+    assert await _refusal(token) is ClerkRefusal.KEYS_UNAVAILABLE
+    assert await _refusal(token) is ClerkRefusal.KEYS_UNAVAILABLE
+    assert workshop.key_fetches == 1
+
+    workshop.key_answer = None
+    clock.now += clerk_sessions.KEY_REFETCH_COOLDOWN_SECONDS
+    assert (await verify_clerk_session(token)).user_id == USER_ID
+
+
+@pytest.mark.asyncio
 async def test_an_unreachable_issuer_is_asked_once_per_cooldown(
     workshop: ClerkStandIn, monkeypatch: pytest.MonkeyPatch
 ) -> None:

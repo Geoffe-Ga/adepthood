@@ -97,6 +97,8 @@ class ClerkStandIn:
         self.key = SigningKey("standin-key-1")
         self.published = [self.key]
         self.key_fetches = 0
+        #: Sent in place of the key document when set, as a broken edge might.
+        self.key_answer: bytes | None = None
         self._server: ThreadingHTTPServer | None = None
 
     @property
@@ -141,7 +143,8 @@ def _handler_for(stand_in: ClerkStandIn) -> type[BaseHTTPRequestHandler]:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             stand_in.key_fetches += 1
-            body = json.dumps({"keys": [key.public_jwk() for key in stand_in.published]}).encode()
+            published = {"keys": [key.public_jwk() for key in stand_in.published]}
+            body = stand_in.key_answer or json.dumps(published).encode()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
