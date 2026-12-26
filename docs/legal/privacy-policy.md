@@ -306,7 +306,10 @@ your provider turns the key down, and with your account.
 **Your Creek Vault**, only if one is configured. A vault is a corpus of
 your own writing on infrastructure the operator arranges, reached over
 ordinary HTTPS. It receives non-Intimate entry bodies as they are written,
-and non-Intimate documents you upload. Every request declares a tier
+and non-Intimate documents you upload. When you ask for a reflection on a
+non-Intimate entry, it also receives the names and units of the habits and
+practices you track, so that it can say which of them the entry says you did.
+Every request declares a tier
 ceiling, so the vault is told what it is allowed to do with what it was
 sent.
 
@@ -329,8 +332,9 @@ requires its owner to perform any account-wide purge.
 **Your Creek Vault's model provider**, only if the vault's own deployment
 allows it to use a cloud model (its `CREEK_CLOUD_CONSENT` setting). A vault
 sorts and reflects on what it is sent. When it is allowed a cloud model for
-that work, what it holds of yours — non-Intimate entries and documents — goes
-to that model's provider under the vault's configuration, not Adepthood's.
+that work, what it holds of yours — non-Intimate entries and documents — and
+those habit and practice names go to that model's provider under the vault's
+configuration, not Adepthood's.
 Which provider that is depends on how the vault is set up.
 
 **Your Habit Goblin**, only if one is configured. It is the independently

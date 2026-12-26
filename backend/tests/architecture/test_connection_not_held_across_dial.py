@@ -110,6 +110,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # the recovery step commits its read of the pending rows, and of the
         # account's stored connection, before it dials.
         "services.creek_vault_upload_staged_wire",
+        # The completion check (#4159) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # both routes that detect commit before the check is asked for.
+        "services.creek_vault_completions_wire",
         # The voice pass (#3816) imports httpx for the response type and dials
         # only through the client's own pipeline sender, handed to it; the
         # vault pipeline step commits its read of the run before it dials.
@@ -160,11 +164,13 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
     }
 )
 
-# Methods declared on a watched protocol that do not dial: both read cached
-# handshake state and neither takes a coroutine. Listed so that a verb added to
+# Methods declared on a watched protocol that do not dial: each reads cached
+# handshake state and none takes a coroutine. Listed so that a verb added to
 # one of those protocols later belongs to exactly one of two sets, and adding it
 # to neither is a red test asking which.
-_PROTOCOL_METHODS_THAT_DO_NOT_DIAL = frozenset({"is_available", "supports"})
+_PROTOCOL_METHODS_THAT_DO_NOT_DIAL = frozenset(
+    {"is_available", "offers_completion_checks", "supports"}
+)
 
 _WATCHED_PROTOCOLS = frozenset(DIAL_METHODS.values())
 
@@ -225,6 +231,12 @@ _CLASSES_IMPLEMENTING = {
             "services.creek_vault_client.HttpCreekVaultClient",
         }
     ),
+    "domain.vault_completions.ChecksCompletions": frozenset(
+        {
+            "domain.vault_completions.ChecksCompletions",
+            "services.creek_vault_client.HttpCreekVaultClient",
+        }
+    ),
     "services.email.EmailSender": frozenset(
         {
             "services.email.CaptureEmailSender",
@@ -239,6 +251,7 @@ _CLASSES_IMPLEMENTING = {
         {
             "domain.resonance.CarefulReading",
             "domain.resonance.ResonanceLLM",
+            "services.creek_vault_completions.VaultDetectionLLM",
             "services.creek_vault_reflect.VaultResonanceLLM",
             "services.marginalia.BotmasonResonanceLLM",
         }

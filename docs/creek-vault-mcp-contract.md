@@ -558,6 +558,23 @@ capability is still used for the others it supports:
   deleted or made Intimate. `backend/tests/test_creek_contract_0_63_past_notes.py`
   pins the negotiation and projection against the vendored
   `creek_past_notes_v063` snapshot.
+- **Completed habits (0.66 extension; content pin stays 0.22).** Creek 0.66
+  (Creek-Vault#2392) adds `completion-checks`: `POST /v1/completion-checks`
+  reads one entry beside the habits and practices its writer tracks and answers
+  which of them the writer says they did, each resting on the writer's own words.
+  A model decides or the vault refuses; neither side has a rule that stands in
+  (#4159). It is called only when a vault-bound writer asks for a reflection or
+  a check, only for a vault that advertises it and lists `0.66`
+  (`COMPLETION_CHECKS_SINCE_MINOR`), and never for an Intimate entry. What
+  leaves is the entry, its tier, and each candidate's index, name, kind and
+  unit; no row id does. The writer's key rides it as it rides a reflection, and
+  hits a relayed key did not pay for are not kept. A vault's hit meets the same
+  anchoring an app provider's does. A vault that is older, away, refuses, runs
+  out of time or answers `not_checked` leaves the entry unchecked (`checked:
+  false`), costs the pass none of its notes, and is never answered elsewhere.
+  `backend/tests/test_creek_contract_0_66_completion_checks.py` pins the
+  negotiation and projection against the vendored
+  `creek_completion_checks_v066` snapshot.
 - **WHEEL** — if absent, or if the vault does not advertise it,
   `fetch_vault_wheel` returns `None` before any call is made
   (`backend/src/services/creek_vault_wheel.py:128-147`). A malformed or

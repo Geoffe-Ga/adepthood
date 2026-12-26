@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from routers.journal import _PASS_CHECK_BY_SECONDS
 from services.creek_vault_client import _LETTER_CALL, _REFLECTION_CALL
 from services.marginalia import PROVIDER_PASS_DEADLINE_SECONDS
 
@@ -51,6 +52,14 @@ def test_the_frontend_mirrors_the_letter_deadline() -> None:
 def test_the_margin_leaves_the_server_room_around_the_vault_call() -> None:
     """The phone's margin is positive, so its wait ends after the server's budget."""
     assert _frontend_constant("REFLECTION_SERVER_MARGIN_MS") > 0
+
+
+def test_a_vaults_completion_check_ends_before_the_phone_gives_up() -> None:
+    """A check after the notes stops while the phone still waits for the pass (#4159)."""
+    waited = _frontend_constant("VAULT_REFLECTION_DEADLINE_MS") + _frontend_constant(
+        "REFLECTION_SERVER_MARGIN_MS"
+    )
+    assert waited > _PASS_CHECK_BY_SECONDS * _MS_PER_SECOND
 
 
 def test_the_frontend_mirrors_the_provider_pass_deadline() -> None:

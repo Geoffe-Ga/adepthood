@@ -1513,6 +1513,13 @@ false}` before it reads a single candidate. Creek publishes no detection
 capability, so "the vault or not at all" means "not at all" here until one
 exists.
 
+**Amended 2026-12-26 (#4159): one now exists.** Creek contract 0.66
+(Creek-Vault#2392) publishes `completion-checks`, so a vault-bound entry is
+checked by its writer's own vault when that vault offers it, in the pass and on
+the standalone route. The rule above is unchanged: the app provider is never
+asked, and a vault that does not offer the check, or does not answer, still
+leaves the entry `checked: false`.
+
 **A pass keeps the destination it resolved.** The vault client is resolved
 once, when the request starts. If the writer reconnects to a different vault,
 or disconnects, while a reflection is in flight, that pass dials neither the
