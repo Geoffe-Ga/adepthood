@@ -1,0 +1,115 @@
+# Temporary: one browser spec and its pictures, before its pull request opens.
+name: Look at 4058
+on:
+  push:
+    branches: [claude/look-4058]
+permissions:
+  contents: read
+jobs:
+  browser-journey-shards:
+    runs-on: ubuntu-latest
+    # Eight shards keep a whole run inside the 15-minute limit: 494 tests take
+    # 61 minutes on one worker (run 51401893285), dealt out evenly by
+    # frontend/e2e/browserShards.js, plus about two and a half to set each up.
+    # Shard by file across runners: ports, lane state files and the fake vault's
+    # owner are shared within a checkout, so extra workers there are unsafe.
+    # Keep the existing safety budget until sharded CI timings establish a new
+    # bound. The former 35-minute cap cancelled a green suite during artifact
+    # publication; individual Playwright test/action limits still apply.
+    # The budget and artifact wiring are guarded by
+    # backend/tests/scripts/test_browser_lane_artifact_uploads.py.
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aptitude
+          POSTGRES_PASSWORD: aptitude # pragma: allowlist secret
+          POSTGRES_DB: aptitude
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U aptitude"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      TEST_POSTGRES_URL: postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude # pragma: allowlist secret
+      HABIT_GOBLIN_E2E_SOURCE: ${{ github.workspace }}/habit-goblin-service
+      HABIT_GOBLIN_E2E_PYTHON: ${{ github.workspace }}/habit-goblin-service/.venv/bin/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out pinned Habit Goblin service
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rubotpaul-assistant/habit-goblin
+          ref: 4f07a239c1e75ec2790166e7699efc52f27f330a  # pragma: allowlist secret
+          path: habit-goblin-service
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
+
+      - name: Install backend runtime deps
+        run: uv pip install --system -r backend/requirements-lock.txt
+
+      - name: Install pinned Habit Goblin runtime
+        run: |
+          uv venv habit-goblin-service/.venv --python 3.12
+          uv pip install --python habit-goblin-service/.venv/bin/python -r habit-goblin-service/requirements.txt
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: "frontend/.nvmrc"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # The browser needs 22 MB of fonts from Ubuntu's mirror, which some runners
+      # reach at 74 kB/s: about five minutes instead of twenty seconds, on 3 of the
+      # 23 runners measured. Keeping the packages means only a new version is
+      # downloaded. apt still checks each one against its signed index, so a stale
+      # or damaged copy is fetched again rather than installed.
+      - name: Restore the browser's system packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/browser-apt
+          key: browser-apt-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: browser-apt-${{ runner.os }}-
+
+      - name: Install the browser runtime
+        working-directory: frontend
+        run: |
+          mkdir -p "$HOME/.cache/browser-apt/partial"
+          printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' \
+            "$HOME/.cache/browser-apt" | sudo tee /etc/apt/apt.conf.d/90-browser-lane
+          npx playwright install --with-deps chromium
+          sudo rm -rf "$HOME/.cache/browser-apt/partial" "$HOME/.cache/browser-apt/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/browser-apt"
+
+      - name: Run the real-browser journey
+        working-directory: frontend
+        env:
+          E2E_PYTHON: python
+        run: npm run test:e2e:web -- settings-workshop-link
+
+      - name: Print the pictures
+        if: always()
+        working-directory: frontend
+        run: |
+          for f in e2e/artifacts/settings-workshop-link-4058/*.png; do
+            echo "PICTURE $(basename "$f")"; base64 -w 1000 "$f"; echo "PICTURE_END"
+          done
