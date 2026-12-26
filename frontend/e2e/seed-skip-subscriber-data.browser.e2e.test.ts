@@ -101,7 +101,8 @@ test("a Substack export's stat and subscriber CSVs stay on the device, attachmen
   for (const path of Object.keys(statFiles)) {
     await expect(runRow(page, path)).toContainText(SUBSCRIBER_DATA_LINE);
   }
-  expect(importPosts(sent)).toHaveLength(1);
+  // The rows are drawn before the first request leaves, so wait for it to go.
+  await expect.poll(() => importPosts(sent).length).toBe(1);
   releaseFirst();
 
   for (const path of Object.keys(kept)) await expectLanded(page, path);

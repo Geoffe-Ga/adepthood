@@ -112,7 +112,8 @@ test('unsupported files are skipped before anything is sent, counted, and never 
   await expect(runRow(page, 'data/2025.csv')).toContainText(ATTACHMENTS_OFF_LINE);
   await expect(runRow(page, 'export.jsonl')).toContainText(UNSUPPORTED_LINE);
   await expect(runRow(page, '.obsidian/app.json')).toContainText(APP_SETTINGS_LINE);
-  expect(importPosts(sent)).toHaveLength(1);
+  // The rows are drawn before the first request leaves, so wait for it to go.
+  await expect.poll(() => importPosts(sent).length).toBe(1);
   releaseFirst();
 
   for (const path of Object.keys(notes)) await expectLanded(page, path);
