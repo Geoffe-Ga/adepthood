@@ -1243,22 +1243,14 @@
     "description": "A writer whose vault is connected writes that they drank 64 oz of water yesterday and asks for a reflection. Their vault -- never the app's own model provider (#3061) -- reads the page beside the habits and practices they track (POST /v1/completion-checks, Creek contract 0.66, #4159), and the page offers the Water habit with the writer's own words, 64 oz, and yesterday; accepting logs that amount on that day. Before #4159 a vault-bound page was never checked at all. A vault too old to check, one that is away, refuses, runs out of time or keeps the page from a model answers checked: false, costs the pass none of its notes, and is never read as 'you did none of these'. An intimate page sends nothing, neither its words nor the names of the habits. The wire spec drives the production vault client against the lane's Creek contract process, answering Creek's published cell, through both the too-old and the updated vault; the failure arms, the key relay and the time limit are pinned at the route by backend/tests/test_vault_completion_checks.py, the wire shape by backend/tests/test_creek_contract_0_66_completion_checks.py, and the destinations by backend/tests/security/test_ai_boundary_network_matrix.py. How well a real model reads a real page is Creek's and is not shown here.",
     "crosses": {
       "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
-      "client": [
-        "resonance",
-        "completionSuggestions"
-      ],
+      "client": ["resonance", "completionSuggestions"],
       "routes": [
         "POST /journal/{entry_id}/resonance",
         "POST /journal/{entry_id}/suggestions/detect",
         "POST /journal/suggestions/{suggestion_id}/accept",
         "GET /journal/{entry_id}/suggestions"
       ],
-      "tables": [
-        "journalentry",
-        "completionsuggestion",
-        "goalcompletion",
-        "uservaultconfig"
-      ]
+      "tables": ["journalentry", "completionsuggestion", "goalcompletion", "uservaultconfig"]
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/journal-vault-habit-check.e2e.test.ts"
