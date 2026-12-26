@@ -276,7 +276,7 @@ export function passTableRows(
 /**
  * Whether anything is still going: a pass adepthood started that has not
  * answered, or a job the vault reports queued or running. The dashboard
- * re-reads only while this holds.
+ * re-reads while this holds, and once more after it stops.
  */
 export function isPipelineBusy(answer: VaultPipeline | null): boolean {
   if (answer === null) return false;
