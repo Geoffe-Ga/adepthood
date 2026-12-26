@@ -48,7 +48,7 @@ class AuthProvider(enum.StrEnum):
     discriminator reads the same in the database as in a provider's docs.
 
     ``CLERK`` is the Workshop account (ADR 0016): the subject is the Clerk user
-    id, ``user_...``. Nothing signs in with it yet.
+    id, ``user_...``. ``services.workshop_link`` owns those rows.
     """
 
     GOOGLE = "google"
@@ -69,11 +69,13 @@ class AuthIdentity(SQLModel, table=True):
     only field a sign-in may be keyed on: a provider can reassign an email
     address, but never a subject.
 
-    ``email_at_link_time`` is NOT NULL by design. A link is only ever created
-    against an address the provider has verified, so recording that address is
-    an invariant, not an option — it is the audit answer to "which mailbox
-    authorised this link?". It is a snapshot, never a lookup key: the account's
-    current address lives on ``User.email`` and may since have changed.
+    ``email_at_link_time`` is NOT NULL by design: it is the audit answer to
+    "which mailbox authorised this link?". A Google or Apple link is only ever
+    created against an address the provider has verified, and records that one. A
+    Workshop link is made by somebody already signed in, with a token that names
+    no address, and records the account's own. It is a snapshot, never a lookup
+    key: the account's current address lives on ``User.email`` and may since
+    have changed.
     """
 
     __table_args__ = (
