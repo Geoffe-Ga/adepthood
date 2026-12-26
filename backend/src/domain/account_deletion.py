@@ -115,8 +115,9 @@ POLICY: Mapping[str, TablePolicy] = {
     ),
     "authidentity": _erase(
         "user_id",
-        "The links to Google / Apple sign-in. Removed, so the same social "
-        "identity can start a fresh account rather than resurrect this one.",
+        "The links to Google / Apple sign-in and to a Workshop account. "
+        "Removed, so the same identity can start a fresh account rather than "
+        "resurrect this one. The Workshop account itself is untouched.",
     ),
     "completionsuggestion": _erase(
         "user_id",

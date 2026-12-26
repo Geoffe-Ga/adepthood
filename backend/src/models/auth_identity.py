@@ -2,8 +2,8 @@
 
 One row per (provider, provider-subject) pair, pointing at the Adepthood
 account it unlocks. A dedicated table rather than columns on ``User`` because a
-single account may eventually carry several links (Google today, Apple next)
-and because the link's own provenance — which mailbox proved ownership, and
+single account may carry several links (Google, Apple, a Workshop account) and
+because the link's own provenance — which mailbox proved ownership, and
 when — is audit data that does not belong in the account row.
 
 Two constraints carry the security of the table:
@@ -46,10 +46,14 @@ class AuthProvider(enum.StrEnum):
 
     Values are the wire spellings the providers themselves use, so the stored
     discriminator reads the same in the database as in a provider's docs.
+
+    ``CLERK`` is the Workshop account (ADR 0016): the subject is the Clerk user
+    id, ``user_...``. Nothing signs in with it yet.
     """
 
     GOOGLE = "google"
     APPLE = "apple"
+    CLERK = "clerk"
 
 
 def _provider_check() -> CheckConstraint:
