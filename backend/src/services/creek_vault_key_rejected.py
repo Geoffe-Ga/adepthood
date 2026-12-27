@@ -23,6 +23,7 @@ from domain.vault_key_rejection import (
     REQUEST_KEY_REJECTED_SINCE_MINOR,
     CreekVaultRequestKeyRejectedError,
 )
+from domain.vault_letter_beside import LETTER_BESIDE_SINCE_MINOR
 from domain.vault_past_notes import PAST_NOTES_SINCE_MINOR
 from domain.vault_related import RELATED_SURFACES_SINCE_MINOR
 from services.creek_vault_payload import _capability_message
@@ -71,12 +72,22 @@ def keyed_generation_minor(handshake: HandshakeResult, pinned: str) -> str:
     return pinned
 
 
+def letter_minor(handshake: HandshakeResult, pinned: str) -> str:
+    """The minor a letter declares: 0.67 where the vault lists it, else as before.
+
+    0.67 (Creek-Vault#2531) lets the call bring the Course and name its entry, and
+    the answer name the past notes the letter was shown.
+    """
+    if handshake.serves_minor(LETTER_BESIDE_SINCE_MINOR):
+        return LETTER_BESIDE_SINCE_MINOR
+    return keyed_generation_minor(handshake, pinned)
+
+
 def reflection_minor(handshake: HandshakeResult, pinned: str) -> str:
     """The minor a reflection declares: 0.63 where the vault lists it, else a letter's.
 
     0.63 (Creek-Vault#2288) lets the call name its entry and the answer name the
-    past notes it draws on. Letters publish neither, so they stay on
-    :func:`keyed_generation_minor`.
+    past notes it draws on. A letter learned both later (:func:`letter_minor`).
     """
     if handshake.serves_minor(PAST_NOTES_SINCE_MINOR):
         return PAST_NOTES_SINCE_MINOR

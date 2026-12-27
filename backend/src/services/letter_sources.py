@@ -9,7 +9,7 @@ made Intimate.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from typing import cast
 
@@ -19,6 +19,7 @@ from sqlmodel import col, delete, select, update
 from models.letter_source import LetterSource
 from models.marginalia import Marginalia
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
+from services.quotable_pages import quotable_pages
 
 
 async def record_letter_sources(
@@ -33,6 +34,22 @@ async def record_letter_sources(
         LetterSource(user_id=note.user_id, marginalia_id=marginalia_id, journal_entry_id=entry_id)
         for entry_id in sorted(entry_ids)
     )
+
+
+async def record_quotable_sources(
+    session: AsyncSession, note: Marginalia, entry_ids: Collection[int]
+) -> bool:
+    """Record the pages a vault's letter was shown, unless one may no longer be quoted.
+
+    The vault read them while it wrote, so one may have been deleted or made
+    Intimate since. ``False`` records nothing: that letter must not be kept. The
+    caller commits.
+    """
+    held = await quotable_pages(session, user_id=note.user_id, entry_ids=entry_ids)
+    if len(held) != len(entry_ids):
+        return False
+    await record_letter_sources(session, note, entry_ids)
+    return True
 
 
 async def forget_letters_from(session: AsyncSession, *, user_id: int, entry_id: int) -> None:

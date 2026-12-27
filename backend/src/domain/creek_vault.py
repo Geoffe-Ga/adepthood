@@ -47,6 +47,7 @@ from uuid import UUID
 
 from domain.vault_access_log import CreekVaultAccessLogClient
 from domain.vault_export import VaultExportPage
+from domain.vault_letter_beside import VaultLetterBeside
 from domain.vault_past_notes import VaultPastNote
 from domain.vault_pipeline_status import VaultPipelineStatus
 from domain.vault_praxis import (
@@ -1106,6 +1107,8 @@ class VaultLetterRequest:
     anchor_text: str = field(repr=False)
     kind: str
     tier: VaultTierCeiling
+    #: What a vault that lists 0.67 is told as well; no other vault is sent it.
+    beside: VaultLetterBeside | None = None
 
 
 @dataclass(frozen=True)
@@ -1130,6 +1133,8 @@ class VaultLetter:
     related_praxis: tuple[VaultRelatedPraxis, ...] = ()
     related_eddies: tuple[VaultRelatedEddy, ...] = ()
     related_threads: tuple[VaultRelatedThread, ...] = ()
+    #: The pages of this journal among the past notes it was shown (0.67).
+    shown_entry_ids: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)

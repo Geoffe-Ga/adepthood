@@ -550,7 +550,7 @@ capability is still used for the others it supports:
   relation, a checked quote, and the entry's own id when it is a page of this
   journal). The call declares `0.63` only to a vault whose handshake lists it
   (`reflection_minor`) and then sends `journal_external_id`, the id the journal
-  write used; a letter stays on 0.36. The past note is kept on the margin note
+  write used. The past note is kept on the margin note
   (`marginalia.past_note`, encrypted JSON, and `past_note_entry_id`; migration
   `c7e2a9f41b60`) and served on `MarginaliaResponse`. It is a copy of another
   page, so `services/past_notes.py` keeps one only from a page that is neither
@@ -575,6 +575,20 @@ capability is still used for the others it supports:
   `backend/tests/test_creek_contract_0_66_completion_checks.py` pins the
   negotiation and projection against the vendored
   `creek_completion_checks_v066` snapshot.
+- **What a letter is read beside (0.67 extension; content pin stays 0.22).** Creek
+  0.67 (Creek-Vault#2531) takes three more things with a letter request: the
+  Course's map in pieces, each with the Frequency and Phase it is about
+  (`course_pieces`), the id the entry's journal write used, and whether this
+  app's distress screen flagged the entry (`care`, sent in the map's place). The
+  vault decides where the entry stands and uses only the pieces about that place.
+  They are sent only to a vault whose handshake lists `0.67` (`letter_minor`); any
+  other is sent the request it always was. The answer's `past_notes` names every
+  past note the letter was shown. The pages of this journal among them are
+  recorded with the letter (`lettersource`), in the transaction that keeps it, so
+  the letter goes when one of them is deleted or made Intimate. A letter shown a
+  page that has gone by the time it arrives is not kept, and its unit is handed
+  back (#4180). `backend/tests/test_creek_contract_0_67_letters_beside.py` pins the
+  request and the answer against the vendored `creek_letters_beside_v067` snapshot.
 - **WHEEL** — if absent, or if the vault does not advertise it,
   `fetch_vault_wheel` returns `None` before any call is made
   (`backend/src/services/creek_vault_wheel.py:128-147`). A malformed or

@@ -159,6 +159,7 @@ from services.creek_vault_completions import (
 )
 from services.creek_vault_letters import (
     LetterEscalation,
+    VaultLetterAnswer,
     VaultLetterSettlement,
     answer_vault_letter,
     letter_ask,
@@ -223,8 +224,8 @@ from services.journal_withdrawal_obligation import (
     withdrawal_refusal,
 )
 from services.letter_reading import dial_letter, read_for_letter
-from services.letter_sources import record_letter_sources
-from services.letter_surfaces import LetterSurfaces, stamp_letter_surfaces
+from services.letter_sources import record_letter_sources, record_quotable_sources
+from services.letter_surfaces import stamp_letter_surfaces
 from services.llm_usage import (
     GenerationFeature,
     GenerationKey,
@@ -3706,11 +3707,16 @@ async def _cache_vault_letter(
     await session.commit()
     charge = EssayCharge(spent=spent, key=GenerationKey.for_spend(spent))
 
-    async def keep(letter: str, surfaces: LetterSurfaces) -> None:
-        # Staged beside the letter, so keep_letter's one commit holds both (#3778).
-        stamp_letter_surfaces(note, surfaces)
+    async def keep(letter: str, answer: VaultLetterAnswer) -> bool:
+        # Both staged beside the letter, so keep_letter's one commit holds all (#3778).
+        if not await record_quotable_sources(session, note, answer.shown_entry_ids):
+            # Nothing is staged: this only lets go of the pages the check held.
+            await session.commit()
+            return False
+        stamp_letter_surfaces(note, answer.surfaces)
         outcome = await keep_letter(session, note, letter, VAULT_RECEIPT, charge)
         log_settled_essay(note, charge, summarize_usage(()), outcome)
+        return True
 
     async def refund() -> None:
         trace = _FailedGeneration(GenerationFeature.ESSAY, charge.key, (), ESSAY_ATTEMPTS)

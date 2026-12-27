@@ -1123,6 +1123,12 @@ def _readable_letter(
     """Project a verified letter response, or ``None`` when any claim fails."""
     if not _letter_response_matches_request(payload, request):
         return None
+    shown = _shown_entry_ids(payload.get("past_notes", []))
+    return None if shown is None else _letter_shown(payload, shown)
+
+
+def _letter_shown(payload: Mapping[str, object], shown: frozenset[int]) -> VaultLetter | None:
+    """The letter of a verified response, with the pages it was ``shown``."""
     action = _letter_action(payload)
     fragment_id = _usable_fragment_id(payload)
     letter = _letter_text(payload)
@@ -1137,7 +1143,31 @@ def _readable_letter(
         related_praxis=_related_praxis_pages(payload.get("related_praxis")),
         related_eddies=_related_eddy_pages(payload.get("related_eddies")),
         related_threads=_related_thread_pages(payload.get("related_threads")),
+        shown_entry_ids=shown,
     )
+
+
+def _shown_entry_ids(raw: object) -> frozenset[int] | None:
+    """Which pages of this journal a letter was shown (0.67); ``None`` when unreadable.
+
+    ``null`` is a past note the vault holds from elsewhere, and an id no journal
+    write here could have used names no page of ours. Anything else that cannot
+    be read makes the whole letter unreadable: one kept without knowing its pages
+    could not go when they do.
+    """
+    if not isinstance(raw, list) or not all(map(_names_its_page, raw)):
+        return None
+    # Every note names its page, or that it has none, by the check above.
+    ours = filter(None, (_entry_id(note["external_id"]) for note in raw))
+    return frozenset(ours)
+
+
+def _names_its_page(note: object) -> bool:
+    """Whether one past note says which page of its caller's it is, or that it is none."""
+    if not isinstance(note, Mapping):
+        return False
+    external_id = note.get("external_id", False)
+    return external_id is None or isinstance(external_id, str)
 
 
 def _parse_http_letter_result(

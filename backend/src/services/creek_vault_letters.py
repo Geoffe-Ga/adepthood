@@ -54,9 +54,11 @@ from domain.privacy_tier import admits_egress
 from domain.resonance import accept_vault_letter
 from domain.vault_inference_route import spent_request_key
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_letter_beside import VaultLetterBeside
 from errors import service_unavailable
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
+from services.course_lens import course_pieces
 from services.creek_vault_relay import forwarded_key_vendor
 from services.creek_vault_voice_drafts import (
     drop_staged_mirror_intent,
@@ -72,6 +74,7 @@ from services.reflection_boundary import (
     VaultSourceUnavailableReason,
     vault_refusal,
 )
+from services.resonance_care import care_for
 from services.voice_draft_privacy import voice_draft_privacy
 
 _LOGGER = logging.getLogger(__name__)
@@ -106,6 +109,8 @@ class VaultLetterAnswer:
     letter: str | None = field(default=None, repr=False)
     #: The letter's voice and related pages (#3778); empty unless it was written.
     surfaces: LetterSurfaces = field(default_factory=LetterSurfaces, repr=False)
+    #: The pages of this journal the letter was shown (#4180).
+    shown_entry_ids: frozenset[int] = frozenset()
 
 
 #: The endings that provably left no letter in the vault, so the intent staged for
@@ -145,6 +150,7 @@ class LetterAsk:
     anchor_text: str = field(repr=False)
     kind: str
     classification: str
+    beside: VaultLetterBeside | None = None
 
 
 async def vault_letter_refusal(
@@ -226,6 +232,7 @@ def _letter_request(external_id: str, ask: LetterAsk) -> VaultLetterRequest:
         anchor_text=ask.anchor_text,
         kind=ask.kind,
         tier=tier_ceiling_for(ask.classification),
+        beside=ask.beside,
     )
 
 
@@ -311,7 +318,9 @@ def _answer_written(written: VaultLetter, external_id: str) -> VaultLetterAnswer
     _LOGGER.info(
         _LETTER_WRITTEN_EVENT, extra={"external_id": external_id, "action": written.action.value}
     )
-    return VaultLetterAnswer(VaultLetterOutcome.WRITTEN, letter, LetterSurfaces.of(written))
+    return VaultLetterAnswer(
+        VaultLetterOutcome.WRITTEN, letter, LetterSurfaces.of(written), written.shown_entry_ids
+    )
 
 
 def _degraded(
@@ -374,7 +383,13 @@ async def require_vault_letters(
 
 
 def letter_ask(note: Marginalia, entry: JournalEntry, body: str) -> LetterAsk:
-    """What the vault is asked to expand: the note, its sanitized entry ``body``, and the tier."""
+    """What the vault is asked to expand: the note, its sanitized entry ``body``, and the tier.
+
+    Beside it goes what a vault that lists 0.67 also takes: which entry this is
+    and the Course's map, or, for one this app's distress screen flags, the ask
+    for a careful letter in the map's place.
+    """
+    careful = care_for(body) is not None
     return LetterAsk(
         owner_user_id=entry.user_id,
         marginalia_id=cast("int", note.id),
@@ -383,6 +398,11 @@ def letter_ask(note: Marginalia, entry: JournalEntry, body: str) -> LetterAsk:
         anchor_text=note.anchor_text,
         kind=note.kind,
         classification=entry.classification,
+        beside=VaultLetterBeside(
+            entry_id=cast("int", entry.id),
+            careful=careful,
+            course=() if careful else course_pieces(),
+        ),
     )
 
 
@@ -427,15 +447,16 @@ async def answer_vault_letter(
 class VaultLetterSettlement:
     """Where a letter is offered, and how the caller keeps or refunds its charge.
 
-    ``keep`` caches the letter -- with its voice and related pages (#3778) --
-    and settles the charge in one commit; ``refund``
-    compensates the charge. The economy is the route's (#623); this module only
-    decides which of the two every ending owes.
+    ``keep`` caches the letter -- with its voice and related pages (#3778) and
+    the pages it was shown (#4180) -- and settles the charge in one commit. It
+    answers ``False``, having kept nothing, when one of those pages may no longer
+    be quoted. ``refund`` compensates the charge. The economy is the route's
+    (#623); this module only decides which of the two every ending owes.
     """
 
     entry: JournalEntry
     destination: str | None
-    keep: Callable[[str, LetterSurfaces], Awaitable[None]]
+    keep: Callable[[str, VaultLetterAnswer], Awaitable[bool]]
     refund: Callable[[], Awaitable[None]]
 
 
@@ -461,8 +482,12 @@ async def settle_vault_letter(
                 session, client, ask, entry=entry, destination=settlement.destination
             )
             if answer.letter is not None:
-                await settlement.keep(answer.letter, answer.surfaces)
-                settled = True
+                settled = await settlement.keep(answer.letter, answer)
+                if not settled:
+                    answer = _degraded(
+                        voice_draft_external_id(ask.owner_user_id, ask.marginalia_id),
+                        "past_page_gone",
+                    )
     finally:
         if not settled:
             await settlement.refund()
