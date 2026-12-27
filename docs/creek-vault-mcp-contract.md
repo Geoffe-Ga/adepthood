@@ -587,7 +587,8 @@ capability is still used for the others it supports:
   recorded with the letter (`lettersource`), in the transaction that keeps it, so
   the letter goes when one of them is deleted or made Intimate. A letter shown a
   page that has gone by the time it arrives is not kept, and its unit is handed
-  back (#4180).
+  back (#4180). `backend/tests/test_creek_contract_0_67_letters_beside.py` pins the
+  request and the answer against the vendored `creek_letters_beside_v067` snapshot.
 - **WHEEL** — if absent, or if the vault does not advertise it,
   `fetch_vault_wheel` returns `None` before any call is made
   (`backend/src/services/creek_vault_wheel.py:128-147`). A malformed or
