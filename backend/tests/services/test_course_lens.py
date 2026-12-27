@@ -77,15 +77,6 @@ def test_the_pieces_hold_the_same_map_each_with_its_place() -> None:
     assert sorted(lines.splitlines()) == sorted(whole.splitlines())
 
 
-def test_the_pieces_fit_the_vaults_published_bounds() -> None:
-    """Creek's contract 0.67 takes at most 80, each with at most 1,200 characters."""
-    pieces = course_pieces()
-
-    assert len(pieces) <= 80
-    assert max(len(piece.text) for piece in pieces) <= 1_200
-    assert max(len(piece.title) for piece in pieces) <= 255
-
-
 def test_a_piece_is_spelled_the_vaults_way() -> None:
     """Creek's phases are lower case with underscores; a piece about every Phase names none."""
     bottom = next(

@@ -1157,6 +1157,7 @@ def _shown_entry_ids(raw: object) -> frozenset[int] | None:
     """
     if not isinstance(raw, list) or not all(map(_names_its_page, raw)):
         return None
+    # Every note names its page, or that it has none, by the check above.
     ours = filter(None, (_entry_id(note["external_id"]) for note in raw))
     return frozenset(ours)
 
