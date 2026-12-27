@@ -266,7 +266,8 @@ service, no tracking SDK, and no data broker anywhere in this app.
 receives: the body of a non-Intimate entry when you ask for a reflection or
 an essay, up to three other pieces of your own non-Intimate writing as
 context — passages chosen out of the corpus of your own writing, or your
-recent entries while that corpus is empty — **at most two** of the
+recent entries while that corpus is empty, and for an essay the days you
+wrote them — **at most two** of the
 reflections it has already written you, which quote and paraphrase the
 entries they were written about, sent back only so that the same thing is
 not said to you twice and never as a voice to imitate; never one written
@@ -541,10 +542,14 @@ touching anything else about your account. The shelf asks once, and then
 that page leaves your journal: it is gone from every list, and from
 everything a reflection is allowed to read.
 
-Two things about that are worth stating exactly. **The copy in the corpus
+Three things about that are worth stating exactly. **The copy in the corpus
 goes with it** — if the entry had been sorted, its fragments are removed in
 the same moment, so writing you deleted stops being sent to a language
-model as context for what you write next. And **the row is not taken out of
+model as context for what you write next. **A letter that was shown the page
+goes too**: a letter remembers with you, in its own words, so each one keeps a
+record of which of your pages it was shown, and deleting one of those pages, or
+making it Intimate, removes the letter. The margin note stays, and you can ask
+for a new letter. And **the row is not taken out of
 the database when you confirm**: it is marked deleted and kept out of every
 read path, which is what keeps the record of model calls made against it
 from pointing at nothing, and it is cleared when you delete your account.

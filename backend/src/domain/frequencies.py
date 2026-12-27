@@ -128,6 +128,25 @@ FREQUENCY_COLORS: Final[MappingProxyType[Frequency, str]] = MappingProxyType(
     }
 )
 
+# Each position's Mode of the Wavelength, as its ``NN-colour`` chapter titles it
+# ("The Mode of the Wavelength of Beige: Inhabit (Do)"). Held equal to the
+# vendored ``content/curriculum/modes_of_the_wavelength.csv`` by
+# ``tests/services/test_course_lens.py``.
+FREQUENCY_MODES: Final[MappingProxyType[Frequency, str]] = MappingProxyType(
+    {
+        Frequency.F1: "Inhabit (Do)",
+        Frequency.F2: "Inhabit (Feel)",
+        Frequency.F3: "Express (Do)",
+        Frequency.F4: "Express (Feel)",
+        Frequency.F5: "Collaborate (Do)",
+        Frequency.F6: "Collaborate (Feel)",
+        Frequency.F7: "Integrate (Do)",
+        Frequency.F8: "Integrate (Feel)",
+        Frequency.F9: "Absorb (Do/Feel)",
+        Frequency.F10: "Be (Both/Neither)",
+    }
+)
+
 
 # The colour join, read the other way: colour to code. Generated from
 # ``FREQUENCY_COLORS`` rather than written out again, so the two directions

@@ -374,6 +374,11 @@ MANIFEST: Mapping[str, ExportRule] = {
         "confirmed. The pages themselves are deleted; this is housekeeping, as "
         "voicedraftretraction is.",
     ),
+    "lettersource": Omitted(
+        "Content-free bookkeeping of which pages each letter was read beside, so "
+        "that deleting a page removes the letters that saw it. The pages and the "
+        "letters themselves are exported.",
+    ),
     "licensebinding": Omitted(
         "The processor's sale identifier for the licence this account "
         "redeemed — an operational record the account did not write; the "

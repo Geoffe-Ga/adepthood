@@ -810,3 +810,22 @@ def test_letter_grounding_forgives_only_the_first_letters_case(quote: str, groun
     letter = f"You wrote that \u201c{quote}\u201d and stayed."
     score = _scored(_sample(_RIVER, letter=letter))
     assert (RuleId.LETTER_QUOTE_UNGROUNDED not in score.rule_ids) is grounded
+
+
+@pytest.mark.parametrize(
+    ("letter", "given_prior", "invented"),
+    [
+        ("The last time we stood here, the water was low.", True, False),
+        ("The last time we stood here, the water was low.", False, True),
+        ("The last time we stood here, you told me about the river.", True, True),
+        ("When we last spoke, the water was low.", True, True),
+    ],
+)
+def test_a_shared_past_needs_an_earlier_page_and_is_never_a_conversation(
+    letter: str, *, given_prior: bool, invented: bool
+) -> None:
+    """A letter's voice lived the writer's days (#4178), but only the pages it was shown."""
+    sample = replace(
+        _sample(_RIVER, letter=letter), prior_entries=(_PRIOR_ENTRY,) if given_prior else ()
+    )
+    assert (RuleId.SHARED_MEMORY in _scored(sample).blocking) is invented

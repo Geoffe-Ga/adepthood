@@ -30,6 +30,7 @@ from .invitation_signal import InvitationSignal
 from .journal_entry import JournalEntry
 from .journal_withdrawal_note import JournalWithdrawalNote
 from .journal_withdrawal_obligation import JournalWithdrawalObligation
+from .letter_source import LetterSource
 from .license_binding import LicenseBinding
 from .llm_usage_log import LLMUsageLog
 from .login_attempt import LoginAttempt
@@ -118,6 +119,7 @@ __all__ = [
     "JournalWithdrawalNote",
     "JournalWithdrawalObligation",
     "LLMUsageLog",
+    "LetterSource",
     "LicenseBinding",
     "LoginAttempt",
     "Marginalia",

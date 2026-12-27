@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from http import HTTPStatus
+from types import ModuleType
 
 import pytest
 from httpx import AsyncClient
@@ -42,6 +43,7 @@ from models.wallet_audit import (
     WalletAudit,
 )
 from routers import journal as journal_router
+from services import essay_settlement
 from services import marginalia as marginalia_service
 from services.botmason import LLMProviderError, LLMResponse
 from services.llm_pricing import estimate_cost_usd
@@ -206,20 +208,24 @@ def _capture(caplog: pytest.LogCaptureFixture) -> None:
     caplog.clear()
 
 
-def _fail_the_commit_after_the_next_refund(monkeypatch: pytest.MonkeyPatch) -> list[Exception]:
+def _fail_the_commit_after_the_next_refund(
+    monkeypatch: pytest.MonkeyPatch, settling: ModuleType
+) -> list[Exception]:
     """Make the first commit after the next staged refund raise, once.
 
     The refund is really staged (audit row and all); the commit that would make
-    it durable is the thing that fails. Returns the pending failure, emptied
-    once it has fired, so a test can prove the seam was reached.
+    it durable is the thing that fails. ``settling`` is the module that stages
+    the refund: a pass's is the router, a letter's the essay settlement. Returns
+    the pending failure, emptied once it has fired, so a test can prove the seam
+    was reached.
     """
-    real_refund = journal_router.refund_one_message
+    real_refund = settling.refund_one_message
     failures: list[Exception] = [RuntimeError("commit unavailable")]
 
     async def _refund_then_break_commit(
         session: AsyncSession, user_id: int, spent: SpendResult, *, reason: str
     ) -> StagedRefund:
-        refunded = await real_refund(session, user_id, spent, reason=reason)
+        refunded: StagedRefund = await real_refund(session, user_id, spent, reason=reason)
         if failures:
             failure = failures.pop()
 
@@ -230,7 +236,7 @@ def _fail_the_commit_after_the_next_refund(monkeypatch: pytest.MonkeyPatch) -> l
             monkeypatch.setattr(session, "commit", _failing_commit, raising=False)
         return refunded
 
-    monkeypatch.setattr(journal_router, "refund_one_message", _refund_then_break_commit)
+    monkeypatch.setattr(settling, "refund_one_message", _refund_then_break_commit)
     return failures
 
 
@@ -445,7 +451,7 @@ async def test_a_compensating_refund_whose_commit_fails_is_never_logged(
     No refund row is durable, so the stream must not claim one either.
     """
     monkeypatch.setattr(marginalia_service, "generate_response", _raise_provider_error)
-    failures = _fail_the_commit_after_the_next_refund(monkeypatch)
+    failures = _fail_the_commit_after_the_next_refund(monkeypatch, journal_router)
     headers, user_id = await _signup(async_client, "settle_compensation_lost")
     entry_id = await _create_entry(async_client, headers)
     _capture(caplog)
@@ -757,7 +763,7 @@ async def test_a_refused_essay_whose_commit_fails_logs_only_the_refund_that_comm
     it back and compensates instead.
     """
     monkeypatch.setattr(marginalia_service, "generate_response", _EssayLLM("   "))
-    failures = _fail_the_commit_after_the_next_refund(monkeypatch)
+    failures = _fail_the_commit_after_the_next_refund(monkeypatch, essay_settlement)
     headers, user_id = await _signup(async_client, "essay_refused_commit_failed")
     marg_id = await _seed_marginalia(db_session, user_id)
     _capture(caplog)
