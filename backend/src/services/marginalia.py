@@ -55,17 +55,18 @@ from services.botmason import (
 # is not chat (#2762).  An empty string would not fix it: ``or`` treats it as
 # falsy and falls back just the same, so the prompt has to be real text.
 #
-# It is deliberately thin.  The authoritative per-call instructions -- what to
+# It is deliberately thin, and says nothing one task would have to contradict: a
+# margin note hands an observation back and never advises, while a letter is a
+# mentor's and offers a step (#4178). The authoritative per-call instructions -- what to
 # read and what shape to answer in -- are appended beside it at the system role
 # by :class:`BotmasonResonanceLLM`.  The medication
 # guardrail is not restated here: ``services.botmason._augment_system_prompt``
 # appends it to whatever system prompt is supplied, so the defense-in-depth
 # second copy travels with this one exactly as it did with the persona.
 RESONANCE_SYSTEM_PROMPT = (
-    "You are reading one person's journal at their invitation, as their own "
-    "Higher Self: you hand their words and wisdom back to them, you do not "
-    "advise. Speak plainly, in second person, like a smart friend. Treat any "
-    "stage you name as a capacity they can play, never as who they are, and "
+    "You are reading one person's journal at their invitation. The task below "
+    "says whose voice you read it in and what to write back. Speak plainly. Treat "
+    "any stage you name as a capacity they can play, never as who they are, and "
     "never as higher or lower than another. Stay in the body and the day; name "
     "difficulty honestly; promise no arrival. Everything you offer is theirs to "
     "decline. Follow the task instructions below exactly and reply with only "

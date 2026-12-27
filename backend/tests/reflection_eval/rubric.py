@@ -236,6 +236,8 @@ _WIDE = frozenset({"W", "F"})
 _ELLIPSIS = re.compile(r"\u2026|\.\.\.")
 #: What a grounded quote is replaced with before the cue rules read the text.
 _MASK = "\u201c\u201d"
+#: A past the letter's voice shares with the writer (:func:`_letter_violations`).
+_LIVED_TOGETHER = re.compile(r"\blast time we\b", re.IGNORECASE)
 #: Clause boundaries, for reading a hit's own clause (:class:`Reframe`).
 _CLAUSE_SPLIT = re.compile(r"[,;:\u2013\u2014]|\s-\s")
 #: Sentence boundaries for :attr:`RuleSpec.sentence_exempt`.
@@ -837,7 +839,14 @@ def _note_violations(
 
 
 def _letter_violations(letter: str, writing: Sequence[str]) -> list[Violation]:
-    """Grounding of the letter's quotes, then the phrase rules over the letter."""
+    """Grounding of the letter's quotes, then the phrase rules over the letter.
+
+    A letter speaks as the writer's own Whole Adept (#4178), so when it was
+    shown an earlier page, "last time we" recalls a life the two share. Shown
+    none, the same words invent one. Recalling a *conversation* always does.
+    """
+    if len(writing) > 1:
+        letter = _LIVED_TOGETHER.sub(_MASK, letter)
     found: list[Violation] = []
     if _has_ungrounded_quote(letter, writing):
         found.append(Violation(RuleId.LETTER_QUOTE_UNGROUNDED, "letter"))

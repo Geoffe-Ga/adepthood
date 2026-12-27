@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from domain.letter_prompt import LetterContext
 from domain.resonance import (
     ESSAY_TASK_INSTRUCTION,
     MarginaliaAnchored,
@@ -38,6 +39,7 @@ from domain.resonance import (
     generate_marginalia,
 )
 from models.marginalia import MarginaliaSource
+from services.course_lens import course_map
 from services.marginalia import BotmasonResonanceLLM, receipt_for
 from tests.reflection_eval.corpus import CASES, CORPUS_DIGEST, CORPUS_ID, CORPUS_VERSION, EvalCase
 from tests.reflection_eval.rubric import (
@@ -163,7 +165,10 @@ async def _run_case(label: str, case: EvalCase, llm: ObservedLLM) -> CaseRun:
     letter = None
     if notes:
         letter = await generate_essay(
-            llm=llm, body=case.entry, note=notes[0], prior_drafts=case.prior_drafts
+            llm=llm,
+            body=case.entry,
+            note=notes[0],
+            context=LetterContext(prior_letters=case.prior_drafts, course_map=course_map()),
         )
     sources = llm.sources
     sample = ReflectionSample(

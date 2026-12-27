@@ -14,9 +14,10 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Protocol
+from typing import Final, Protocol
 
 from domain.care import MEDICATION_GUARDRAIL
+from domain.letter_prompt import LetterContext, earlier_pages_block, letter_instructions
 from security import TextTooLongError, sanitize_user_text
 
 # Kept as literals (not imported from models.marginalia) so the domain stays
@@ -69,7 +70,9 @@ NO_STYLE_TRANSFER_INSTRUCTION = (
 # the same reason MARGINALIA_JSON_SHAPE is: it is also the marker the stub
 # provider recognises the essay ask by (``services.stub_completions``), so a
 # reworded prompt cannot quietly stop being recognised.
-ESSAY_TASK_INSTRUCTION = "Write a few warm paragraphs. Plain prose only, no headings or JSON."
+ESSAY_TASK_INSTRUCTION = (
+    "Write the letter now, as a few paragraphs. Plain prose only, no headings or JSON."
+)
 
 # Text that can only have come from the prompt. A letter is prose written *to*
 # the writer; none of these belongs in one, and each of them lands in a
@@ -100,6 +103,10 @@ PROMPT_ECHO_MARKERS: tuple[str, ...] = (
     "</passage>",
     "<prior_letters>",
     "</prior_letters>",
+    "<earlier_pages>",
+    "</earlier_pages>",
+    "<course_map>",
+    "</course_map>",
 )
 
 
@@ -680,40 +687,29 @@ def explain_no_notes(outcome: MarginaliaOutcome) -> str | None:
     return NO_NOTES_MESSAGES[_no_notes_reason(outcome)]
 
 
-def _build_essay_prompt(
-    body: str,
-    anchor_text: str,
-    kind: str,
-    note: str,
-    prior_drafts: Sequence[str] | None = None,
-) -> str:
-    """Build the prompt expanding one margin note into a short letter-like essay.
+def _build_essay_prompt(body: str, note: MarginaliaAnchored, context: LetterContext) -> str:
+    """Build the prompt expanding one margin note into a letter (#4178).
+
+    What the letter is asked to be, and beside what, is
+    :mod:`domain.letter_prompt`'s; this puts it together with the page.
 
     Leads with :data:`~domain.care.MEDICATION_GUARDRAIL`; the botmason adapter also
     injects it at the system role, so it is intentionally present twice on this
     path (defense-in-depth) — do not remove either copy.
     """
-    prior_instruction, prior_letters_material = _prior_letters_parts(prior_drafts)
+    prior_instruction, prior_letters_material = _prior_letters_parts(context.prior_letters)
     instructions = (
         f"{MEDICATION_GUARDRAIL}\n\n"
-        "You are writing a short, warm letter to the person whose journal this is, "
-        "in their own Higher Self's voice, expanding on the margin note below: "
-        "their words and wisdom handed back, never advice or a plan. Stay "
-        "grounded in the passage the note anchors to and in the body and the day it "
-        "describes; speak in second person, plainly, like a smart friend. If a "
-        "stage or phase of the wavelength fits, name it as a capacity or a "
-        "season, never as who they are and never as above or below another. Be "
-        "honest about what is hard; promise no arrival and no permanence. Leave "
-        "them free to take or leave what you notice. Never refer to yourself as "
-        "an AI.\n\n"
+        f"{letter_instructions(context)}\n\n"
         f"{ESSAY_TASK_INSTRUCTION}"
         f"{prior_instruction}"
     )
     material = (
-        f"Margin note kind: {kind}\n"
-        f"The margin note: {note}\n"
-        f"The passage it anchors to:\n<passage>\n{anchor_text}\n</passage>\n\n"
+        f"Margin note kind: {note.kind}\n"
+        f"The margin note: {note.note}\n"
+        f"The passage it anchors to:\n<passage>\n{note.anchor_text}\n</passage>\n\n"
         f"The full entry for context:\n<entry>\n{body}\n</entry>"
+        f"{earlier_pages_block(context)}"
         f"{prior_letters_material}"
     )
     return resonance_prompt(instructions, material)
@@ -760,12 +756,16 @@ def accept_vault_letter(letter: str) -> str | None:
     return _sanitize_essay(letter) or None
 
 
+#: A letter read beside nothing but its own page.
+_NOTHING_BESIDE: Final = LetterContext()
+
+
 async def generate_essay(
     *,
     llm: ResonanceLLM,
     body: str,
     note: MarginaliaAnchored,
-    prior_drafts: Sequence[str] | None = None,
+    context: LetterContext = _NOTHING_BESIDE,
 ) -> str | None:
     """Ask ``llm`` to expand one margin note into a sanitized, length-capped essay.
 
@@ -776,22 +776,14 @@ async def generate_essay(
     again later. Caching a refused completion is what #2435 / #1504 were about,
     and returning the text would republish the very thing this refuses.
 
-    ``note`` arrives as the whole :class:`MarginaliaAnchored` rather than as its
-    ``kind`` / ``anchor_text`` / ``note`` fields spread across three keywords.
-    That is not tidying: adding ``prior_drafts`` to the old five-keyword shape
-    would be a sixth argument, which ruff's ``PLR0913`` refuses, and the
-    alternative -- a ``noqa`` or a raised ``max-args`` -- is barred. The
-    dataclass already exists and already carries exactly those fields, so the
-    signature narrows to four with no new type.
-
-    ``prior_drafts`` are the app's own earlier letters, passed for content only;
-    see :data:`NO_STYLE_TRANSFER_INSTRUCTION`. Unlike the resonance half, this
-    path is app-provider-only (``routers.journal._cache_essay`` takes its LLM
-    from the boundary chokepoint, and a vault-bound writer is refused before it
-    -- #3156), so what is threaded here reaches every app-provider-bound account.
+    ``context`` is what the letter is read beside. Its ``prior_letters`` are the
+    app's own earlier letters, passed for content only; see
+    :data:`NO_STYLE_TRANSFER_INSTRUCTION`. Unlike the resonance half, this path
+    is app-provider-only (``routers.journal._cache_essay`` takes its LLM from the
+    boundary chokepoint, and a vault-bound writer is refused before it -- #3156),
+    so what is threaded here reaches every app-provider-bound account.
     """
-    prompt = _build_essay_prompt(body, note.anchor_text, note.kind, note.note, prior_drafts)
-    completion = await llm.complete(prompt)
+    completion = await llm.complete(_build_essay_prompt(body, note, context))
     if _echoes_prompt(completion):
         return None
     # ``sanitize_user_text`` already strips, so an empty result means the

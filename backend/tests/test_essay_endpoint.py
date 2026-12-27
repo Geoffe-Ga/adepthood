@@ -24,6 +24,7 @@ from models.wallet_audit import (
 )
 from routers import journal as journal_router
 from services import botmason as botmason_service
+from services import essay_settlement
 from services import marginalia as marginalia_service
 from services.botmason import STUB_MODEL_NAME, STUB_PROSE_PREFIX, LLMResponse
 from services.usage import DEFAULT_MONTHLY_CAP
@@ -896,7 +897,7 @@ async def test_unexpected_failure_after_charge_is_refunded(
     async def _broken_ledger(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("ledger unavailable")
 
-    monkeypatch.setattr(journal_router, "record_llm_usage", _broken_ledger)
+    monkeypatch.setattr(essay_settlement, "record_llm_usage", _broken_ledger)
     headers, user_id = await _signup(async_client, "late_failure")
     marg_id = await _seed_marginalia(db_session, user_id)
     before = await _wallet(db_session, user_id)

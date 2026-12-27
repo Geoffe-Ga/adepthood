@@ -509,6 +509,10 @@ RETENTION: Mapping[str, RetentionRule] = {
             exempt_states=frozenset({"pending_delete", "unconfirmed"}),
         )
     ),
+    "lettersource": until_account_deletion(
+        "Which pages each letter was read beside, ids only. A row goes when its letter is "
+        "removed, which deleting any of those pages does." + _DERIVED_FROM_ENTRY,
+    ),
     "licensebinding": until_account_deletion("The claim tying a sale to this account."),
     "llmusagelog": nightly(
         fixed_days(

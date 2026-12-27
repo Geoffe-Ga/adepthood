@@ -60,7 +60,6 @@ from domain.resonance import (
     MarginaliaOutcome,
     ResonanceLLM,
     explain_no_notes,
-    generate_essay,
     generate_marginalia,
 )
 from domain.stage_progress import get_user_progress, is_stage_unlocked
@@ -92,7 +91,6 @@ from models.wallet_audit import (
     REASON_REFUND_DEMO,
     REASON_REFUND_FAILED_ESSAY,
     REASON_REFUND_FAILED_RESONANCE,
-    REASON_REFUND_NO_ESSAY,
 )
 from rate_limit import limiter
 from routers.auth import get_current_user
@@ -187,6 +185,7 @@ from services.essay_settlement import (
     EssayCharge,
     keep_letter,
     log_settled_essay,
+    settle_letter,
 )
 from services.folded_quote_privacy import egress_body, letter_body
 from services.generation_access import (
@@ -223,6 +222,8 @@ from services.journal_withdrawal_obligation import (
     withdrawal_pending_detail,
     withdrawal_refusal,
 )
+from services.letter_reading import dial_letter, read_for_letter
+from services.letter_sources import record_letter_sources
 from services.letter_surfaces import LetterSurfaces, stamp_letter_surfaces
 from services.llm_usage import (
     GenerationFeature,
@@ -3655,7 +3656,11 @@ async def _mirror_cached_essay(
         voice_draft_privacy.hold(session, cast("int", entry.id)),
     ):
         await ensure_account_live(session, entry.user_id)
-        if await withdrawal_refusal(session, entry) is not None:
+        # Read before the re-check below, whose commit releases the connection.
+        await session.refresh(cached)
+        # A page this letter was shown may have gone meanwhile, and the letter
+        # with it (#4179): a removed letter is never mirrored.
+        if await withdrawal_refusal(session, entry) is not None or cached.essay != essay:
             return cached
         await mirror_recorded_voice_draft(
             session,
@@ -3771,9 +3776,12 @@ async def _cache_essay(
     durable. A transient provider error maps to 502; a spent balance maps to its
     own permanent status, checked first because it subclasses the generic type.
 
-    The prior letters are fetched *above* that commit, while the pooled
-    connection is still held: they are a read the dial depends on, and the
-    commit is what releases the connection before it. ``note.user_id`` is the
+    What the letter is read beside (:func:`services.letter_reading.read_for_letter`)
+    is gathered *above* that commit, while the pooled connection is still held: it
+    is a read the dial depends on, and the commit is what releases the connection
+    before it. The journal pages among it are recorded in the commit that keeps
+    the letter, and the caller's account hold orders both against deleting one or
+    making it Intimate (#4179). ``note.user_id`` is the
     owner ``expand_marginalia_essay`` already authorized this row against, and
     ``_prior_letters_query`` re-asserts ownership on the parent entry besides.
 
@@ -3784,8 +3792,13 @@ async def _cache_essay(
     missing check upstream, and it lands before anything is staged -- a 500
     with nothing charged, never a dial.
     """
-    prior_letters = await _prior_letter_essays(
-        session, user_id=note.user_id, exclude_entry_id=note.journal_entry_id
+    reading = await read_for_letter(
+        session,
+        note,
+        body,
+        prior_letters=await _prior_letter_essays(
+            session, user_id=note.user_id, exclude_entry_id=note.journal_entry_id
+        ),
     )
     byok_key = resolve_chat_api_key(api_key)
     llm = require_app_provider_llm(boundary, byok_key)
@@ -3799,8 +3812,10 @@ async def _cache_essay(
     charge = EssayCharge(spent=spent, key=GenerationKey.for_spend(spent))
     settled = False
     try:
-        essay = await _dial_essay(llm, note, body, prior_letters)
-        await _settle_essay(session, note, essay, llm, charge)
+        essay = await dial_letter(llm, note, body, reading.context)
+        if essay is not None:
+            await record_letter_sources(session, note, reading.entry_ids)
+        await settle_letter(session, note, essay, llm, charge)
         settled = True
     finally:
         if not settled:
@@ -3829,83 +3844,12 @@ async def _cache_essay(
             extra={
                 "user_id": note.user_id,
                 "id": note.id,
-                "prior_draft_count": len(prior_letters),
+                "prior_draft_count": len(reading.context.prior_letters),
+                "earlier_page_count": len(reading.context.passages),
+                "careful": reading.context.careful,
             },
         )
     return note
-
-
-async def _dial_essay(
-    llm: BotmasonResonanceLLM,
-    note: Marginalia,
-    body: str,
-    prior_letters: list[str],
-) -> str | None:
-    """Ask the provider for the letter, mapping its failures to HTTP errors.
-
-    Raises before anything is staged, so the caller's ``finally`` refunds the
-    charge; ``None`` is the domain's "not a letter" verdict.
-    """
-    try:
-        return await generate_essay(
-            llm=llm,
-            body=body,
-            note=MarginaliaAnchored(
-                kind=note.kind,
-                anchor_start=note.anchor_start,
-                anchor_end=note.anchor_end,
-                anchor_text=note.anchor_text,
-                note=note.note,
-            ),
-            prior_drafts=prior_letters,
-        )
-    except LLMCreditExhaustedError as exc:
-        raise credit_exhausted_error(exc) from exc
-    except LLMProviderError as exc:
-        raise bad_gateway("llm_provider_error") from exc
-
-
-async def _settle_essay(
-    session: AsyncSession,
-    note: Marginalia,
-    essay: str | None,
-    llm: BotmasonResonanceLLM,
-    charge: EssayCharge,
-) -> None:
-    """Meter the call, then cache the letter or refund the non-letter; commit.
-
-    Metered either way: the call happened and its tokens were spent, so a
-    refused completion still owes the ledger a row. Stub responses are skipped
-    inside ``record_llm_usage`` (zero real tokens), as they always were. The
-    refund for a non-letter is staged beside that row and committed with it --
-    a rollback here would erase our only record of what the provider charged.
-    """
-    usage = await record_llm_usage(
-        session,
-        user_id=note.user_id,
-        journal_entry_id=note.journal_entry_id,
-        responses=llm.usage,
-        generation=charge.key,
-    )
-    if essay is None:
-        refund = None
-        if charge.spent is not None:
-            refund = await refund_one_message(
-                session, note.user_id, charge.spent, reason=REASON_REFUND_NO_ESSAY
-            )
-        await session.commit()
-        log_committed_refund(refund)
-        log_settled_essay(note, charge, usage, GenerationOutcome.REFUSED)
-        # Counted, never quoted: the refused text is the prompt (or something
-        # else unpublishable), and logging it would leak exactly what the
-        # refusal exists to withhold.
-        logger.warning(
-            "marginalia_essay_refused",
-            extra={"user_id": note.user_id, "id": note.id},
-        )
-        return
-    outcome = await keep_letter(session, note, essay, receipt_since(llm.usage), charge)
-    log_settled_essay(note, charge, usage, outcome)
 
 
 @router.post("/{entry_id}/erase-locally", response_model=JournalErasureReceipt)

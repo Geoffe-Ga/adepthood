@@ -25,6 +25,7 @@ from domain.privacy_tier import EGRESS_ELIGIBLE_TIERS, admits_egress
 from domain.vault_past_notes import VaultPastNote
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
+from services.letter_sources import forget_letters_from
 
 
 async def attach_past_notes(
@@ -103,7 +104,11 @@ async def forget_if_restricted(session: AsyncSession, entry: JournalEntry) -> No
 
 
 async def forget_past_note(session: AsyncSession, *, user_id: int, entry_id: int) -> None:
-    """Remove what other pages' margins quote from ``entry_id``; the caller commits."""
+    """Remove what other pages' margins keep of ``entry_id``; the caller commits.
+
+    That is the words a margin note quotes from it, and any letter it was shown to.
+    """
+    await forget_letters_from(session, user_id=user_id, entry_id=entry_id)
     await session.execute(
         update(Marginalia)
         .where(col(Marginalia.user_id) == user_id, col(Marginalia.past_note_entry_id) == entry_id)

@@ -280,6 +280,11 @@ POLICY: Mapping[str, TablePolicy] = {
         "for at most 97 days (owner decision 2026-10-14, #3267). A confirmed one "
         "leaves nothing.",
     ),
+    "lettersource": _erase(
+        "user_id",
+        "Which of the account's own pages each of its letters was read beside: ids "
+        "only, erased with the pages and the letters.",
+    ),
     "licensebinding": _erase(
         "user_id",
         "The claim tying a Gumroad sale to this account. Erased with the "

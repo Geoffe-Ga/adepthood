@@ -164,11 +164,13 @@ export const PAYER_CHANGED_NOTICE =
 
 /**
  * What asking does, and everything that leaves the device to do it: the
- * entry, the note, and the short excerpts of earlier letters the backend sends
- * as anti-repetition context (`_prior_letter_essays`).
+ * entry, the note, up to three other pieces of the writer's own writing for the
+ * letter to remember with (`read_for_letter`, the same `gather_grounding` pieces
+ * a reading gets), and the short excerpts of earlier letters the backend sends as
+ * anti-repetition context (`_prior_letter_essays`).
  */
 export const ESSAY_ASK_WHAT =
-  'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, and short excerpts of your earlier letters are sent to an AI model.';
+  'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, up to three other pieces of your own writing and the days you wrote them, and short excerpts of your earlier letters are sent to an AI model.';
 
 /** That either answer is fine, and that a written letter is never charged again. */
 export const ESSAY_ASK_CHOICE =

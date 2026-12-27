@@ -9,6 +9,7 @@ import pytest
 
 from domain import resonance
 from domain.care import MEDICATION_GUARDRAIL
+from domain.letter_prompt import LetterContext, LetterPassage
 from domain.resonance import (
     CARE_READING_INSTRUCTION,
     NO_NOTES_MESSAGES,
@@ -546,15 +547,21 @@ class TestEssayIsRefusedWhenItIsNotALetter:
     async def test_every_echo_marker_really_occurs_in_the_essay_prompt(self) -> None:
         """A marker absent from the prompt guards nothing, so drift fails here.
 
-        Built through the real prompt builder (with prior letters, the one
-        optional block) rather than a hand-copied string, so rewording the
-        prompt out from under the guard is caught by this test instead of
-        silently reopening the disclosure.
+        Built through the real prompt builder, with every optional block, rather
+        than a hand-copied string, so rewording the prompt out from under the
+        guard is caught by this test instead of silently reopening the disclosure.
         """
         llm = FakeLLM("A warm letter.")
 
         await resonance.generate_essay(
-            llm=llm, body=_BODY, note=self._note(), prior_drafts=["An earlier letter."]
+            llm=llm,
+            body=_BODY,
+            note=self._note(),
+            context=LetterContext(
+                passages=(LetterPassage("An earlier page."),),
+                prior_letters=("An earlier letter.",),
+                course_map="Beige, Rising.",
+            ),
         )
 
         assert llm.prompt is not None

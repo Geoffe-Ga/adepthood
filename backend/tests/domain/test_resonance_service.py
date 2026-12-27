@@ -17,12 +17,14 @@ from pathlib import Path
 import pytest
 
 from domain.care import MEDICATION_GUARDRAIL
+from domain.letter_prompt import LetterContext
 from domain.resonance import (
     _DEFAULT_MAX_NOTES,
     _PRIOR_LETTER_SEPARATOR,
     NO_STYLE_TRANSFER_INSTRUCTION,
     PRIOR_DRAFT_CHARS,
     PRIOR_DRAFT_LIMIT,
+    MarginaliaAnchored,
     _build_essay_prompt,
     _retry_prompt,
     build_prompt,
@@ -38,8 +40,14 @@ _BODY = (
 )
 
 _ANCHOR_TEXT = "the willow bending without breaking"
-_KIND = "symbol"
 _NOTE = "The willow holds you."
+_ANCHORED = MarginaliaAnchored(
+    kind="symbol",
+    anchor_start=_BODY.index(_ANCHOR_TEXT),
+    anchor_end=_BODY.index(_ANCHOR_TEXT) + len(_ANCHOR_TEXT),
+    anchor_text=_ANCHOR_TEXT,
+    note=_NOTE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +86,7 @@ def test_build_essay_prompt_contains_medication_guardrail() -> None:
     The essay builder sends the full entry body to the model; the guardrail
     must accompany that call too (NORTH-STAR §10).
     """
-    prompt = _build_essay_prompt(_BODY, _ANCHOR_TEXT, _KIND, _NOTE)
+    prompt = _build_essay_prompt(_BODY, _ANCHORED, LetterContext())
     assert MEDICATION_GUARDRAIL in prompt, (
         "_build_essay_prompt must embed MEDICATION_GUARDRAIL verbatim"
     )
@@ -225,18 +233,15 @@ def test_the_essay_prompt_carries_prior_letters_under_the_same_rule() -> None:
     (see ``tests/test_creek_vault_reflect.py``).
     """
     prompt = _build_essay_prompt(
-        _BODY, _ANCHOR_TEXT, _KIND, _NOTE, prior_drafts=[_MARCH_LETTER_SENTINEL]
+        _BODY, _ANCHORED, LetterContext(prior_letters=(_MARCH_LETTER_SENTINEL,))
     )
     assert _MARCH_LETTER_SENTINEL in _prior_letters_section(prompt)
     assert prompt.count(NO_STYLE_TRANSFER_INSTRUCTION) == 1
 
 
-@pytest.mark.parametrize("empty", [None, []])
-def test_the_essay_prompt_omits_the_section_when_there_are_no_prior_letters(
-    empty: list[str] | None,
-) -> None:
+def test_the_essay_prompt_omits_the_section_when_there_are_no_prior_letters() -> None:
     """The essay builder's empty case matches the resonance builder's."""
-    prompt = _build_essay_prompt(_BODY, _ANCHOR_TEXT, _KIND, _NOTE, prior_drafts=empty)
+    prompt = _build_essay_prompt(_BODY, _ANCHORED, LetterContext())
     assert _PRIOR_LETTERS_OPEN not in prompt
     assert NO_STYLE_TRANSFER_INSTRUCTION not in prompt
 
@@ -244,7 +249,7 @@ def test_the_essay_prompt_omits_the_section_when_there_are_no_prior_letters(
 # ---------------------------------------------------------------------------
 # authorship -- the Higher Self voice without claiming the person's notes (#3265)
 # ---------------------------------------------------------------------------
-# The letter speaks in the person's own Higher Self's voice, but the prompt must
+# The letter speaks as the person's own Whole Adept (#4178), but the prompt must
 # not tell the model that it left or wrote the margin note: that makes the model
 # claim authorship of the person's reflection. The note is labelled neutrally.
 
@@ -260,18 +265,18 @@ _AUTHORSHIP_CLAIMS = (
 _SRC = Path(__file__).resolve().parents[2] / "src"
 
 
-def test_essay_prompt_keeps_higher_self_voice_and_labels_the_note_neutrally() -> None:
-    """The letter prompt keeps "Higher Self" and labels the note "The margin note"."""
-    prompt = _build_essay_prompt(_BODY, _ANCHOR_TEXT, _KIND, _NOTE)
+def test_essay_prompt_speaks_as_the_whole_adept_and_labels_the_note_neutrally() -> None:
+    """The letter prompt names the Whole Adept and labels the note "The margin note"."""
+    prompt = _build_essay_prompt(_BODY, _ANCHORED, LetterContext())
 
-    assert "in their own Higher Self's voice" in prompt
+    assert "as their Whole Adept: the same person, further along" in prompt
     assert f"The margin note: {_NOTE}\n" in prompt
 
 
 @pytest.mark.parametrize("claim", _AUTHORSHIP_CLAIMS)
 def test_essay_prompt_does_not_claim_the_model_wrote_the_note(claim: str) -> None:
     """Neither the instructions nor the material say the model left the note."""
-    prompt = _build_essay_prompt(_BODY, _ANCHOR_TEXT, _KIND, _NOTE)
+    prompt = _build_essay_prompt(_BODY, _ANCHORED, LetterContext())
 
     assert claim not in prompt.lower()
 

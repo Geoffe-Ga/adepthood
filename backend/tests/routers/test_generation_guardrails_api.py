@@ -32,6 +32,7 @@ from models.user import User
 from models.wallet_audit import WalletAudit
 from routers import journal as journal_router
 from routers import transcription as transcription_router
+from services import essay_settlement
 from services import marginalia as marginalia_service
 from services.botmason import STUB_MODEL_NAME, LLMProviderError, LLMResponse
 from services.generation_guardrails import (
@@ -706,12 +707,15 @@ async def test_every_resonance_and_essay_exit_releases_its_slot(
     """Success, provider error, care escalation and an unexpected error all free the slot."""
     seam, replacement, status = exit_case
     targets = {
-        "marginalia_generate": (marginalia_service, "generate_response"),
-        "pass_or_care": (journal_router, "_resonance_pass_or_care"),
-        "record_usage": (journal_router, "record_llm_usage"),
+        "marginalia_generate": (("generate_response", marginalia_service),),
+        "pass_or_care": (("_resonance_pass_or_care", journal_router),),
+        # The pass is metered by the router and the letter by its settlement.
+        "record_usage": (
+            ("record_llm_usage", journal_router),
+            ("record_llm_usage", essay_settlement),
+        ),
     }
-    if seam is not None:
-        module, name = targets[seam]
+    for name, module in () if seam is None else targets[seam]:
         monkeypatch.setattr(module, name, replacement)
     headers, user_id = await _signup(async_client, f"exit_{seam}")
 
