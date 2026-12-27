@@ -15,17 +15,17 @@ the vault holds from somewhere else, such as an upload, names no entry.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
-from typing import cast
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select, update
+from sqlmodel import col, update
 
-from domain.privacy_tier import EGRESS_ELIGIBLE_TIERS, admits_egress
+from domain.privacy_tier import admits_egress
 from domain.vault_past_notes import VaultPastNote
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
 from services.letter_sources import forget_letters_from
+from services.quotable_pages import quotable_pages
 
 
 async def attach_past_notes(
@@ -42,9 +42,8 @@ async def attach_past_notes(
     not deleted, not Intimate, and not being changed at this very moment. Such a
     page goes by the title it has here, which its writer may have changed since.
     """
-    if not notes:
-        return
-    quotable = await _quotable(session, user_id=user_id, notes=notes.values())
+    pages = frozenset(filter(None, (note.entry_id for note in notes.values())))
+    quotable = await quotable_pages(session, user_id=user_id, entry_ids=pages)
     for row in rows:
         if row.anchor_text in notes:
             _keep(row, notes[row.anchor_text], quotable)
@@ -57,32 +56,6 @@ def _keep(row: Marginalia, note: VaultPastNote, quotable: Mapping[int, str | Non
     elif note.entry_id in quotable:
         row.past_note = _encoded(note, quotable[note.entry_id])
         row.past_note_entry_id = note.entry_id
-
-
-async def _quotable(
-    session: AsyncSession, *, user_id: int, notes: Iterable[VaultPastNote]
-) -> Mapping[int, str | None]:
-    """The caller's own pages among ``notes`` that may be quoted now, with their titles.
-
-    The rows are held against change until the caller commits, so a page deleted
-    or made Intimate meanwhile finds the quote when it clears them. One already
-    being changed is skipped rather than waited for: that change may be its
-    deletion, and two reflections drawing on each other would wait forever.
-    """
-    entry_ids = {note.entry_id for note in notes if note.entry_id is not None}
-    if not entry_ids:
-        return {}
-    rows = await session.execute(
-        select(JournalEntry.id, JournalEntry.title)
-        .where(
-            JournalEntry.user_id == user_id,
-            col(JournalEntry.id).in_(entry_ids),
-            col(JournalEntry.deleted_at).is_(None),
-            col(JournalEntry.classification).in_(EGRESS_ELIGIBLE_TIERS),
-        )
-        .with_for_update(read=True, skip_locked=True)
-    )
-    return {cast("int", entry_id): title for entry_id, title in rows}
 
 
 def _encoded(note: VaultPastNote, title: str | None) -> str:

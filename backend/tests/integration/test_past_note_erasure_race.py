@@ -17,6 +17,7 @@ from sqlmodel import select
 from domain.vault_past_notes import VaultPastNote, VaultPastNoteRelation
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia, MarginaliaKind, MarginaliaStatus
+from services.letter_sources import record_quotable_sources
 from services.past_notes import attach_past_notes, forget_past_note
 from tests.helpers.feedback_triage import make_account
 
@@ -126,3 +127,63 @@ async def test_a_page_being_deleted_is_not_quoted_and_nobody_waits(
 
     async with pair.factory() as session:
         assert await _kept(session) == (None, None)
+
+
+async def _letter_note(session: AsyncSession, user_id: int, entry_id: int) -> int:
+    """Leave one margin note on ``entry_id`` whose vault letter has just arrived."""
+    note = Marginalia(
+        journal_entry_id=entry_id,
+        user_id=user_id,
+        kind=MarginaliaKind.SYMBOL,
+        anchor_start=0,
+        anchor_end=6,
+        anchor_text=_BODY[:6],
+        note="You bent here before.",
+        status=MarginaliaStatus.ACTIVE,
+    )
+    session.add(note)
+    await session.commit()
+    assert note.id is not None
+    return note.id
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_waits_for_a_letter_being_kept_and_then_removes_it(
+    pair: SessionPerRequest,
+) -> None:
+    """A vault letter that was shown the page is found by the deletion that follows (#4180)."""
+    async with pair.factory() as session:
+        user_id, entry_id, past_id = await _two_pages(session)
+        note_id = await _letter_note(session, user_id, entry_id)
+    async with pair.factory() as keeping, pair.factory() as deleting:
+        note = await keeping.get_one(Marginalia, note_id)
+        assert await record_quotable_sources(keeping, note, {past_id})
+        note.essay = "We rested before the fall, once."
+        note.essay_generated_at = datetime.now(UTC)
+
+        async def _delete_and_commit() -> None:
+            await _delete(deleting, user_id, past_id)
+            await deleting.commit()
+
+        deletion = asyncio.create_task(_delete_and_commit())
+        done, _ = await asyncio.wait({deletion}, timeout=_HELD_SECONDS)
+        assert not done, "the deletion did not wait for the letter being kept"
+        await keeping.commit()
+        await deletion
+
+    async with pair.factory() as session:
+        assert (await session.get_one(Marginalia, note_id)).essay is None
+
+
+@pytest.mark.asyncio
+async def test_a_letter_shown_a_page_being_deleted_is_not_kept(pair: SessionPerRequest) -> None:
+    """The deletion came first and has not committed: nobody waits, and nothing is recorded."""
+    async with pair.factory() as session:
+        user_id, entry_id, past_id = await _two_pages(session)
+        note_id = await _letter_note(session, user_id, entry_id)
+    async with pair.factory() as deleting, pair.factory() as keeping:
+        await _delete(deleting, user_id, past_id)
+        note = await keeping.get_one(Marginalia, note_id)
+        assert not await record_quotable_sources(keeping, note, {past_id})
+        await keeping.commit()
+        await deleting.commit()

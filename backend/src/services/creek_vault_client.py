@@ -153,6 +153,7 @@ from domain.vault_access_log import VaultAccessPage
 from domain.vault_classification_scope import CLASSIFICATION_SCOPE_SINCE_MINOR
 from domain.vault_completions import VaultCompletionCheck, VaultCompletionCheckRequest
 from domain.vault_export import VaultExportPage
+from domain.vault_letter_beside import LETTER_BESIDE_SINCE_MINOR
 from domain.vault_link_jobs import LINK_JOBS_SINCE_MINOR, link_departures
 from domain.vault_model_only import vouch_praxis_count
 from domain.vault_past_notes import PAST_NOTES_SINCE_MINOR
@@ -250,7 +251,7 @@ from services.creek_vault_journal_revision import (
 )
 from services.creek_vault_key_rejected import (
     key_rejected_or,
-    keyed_generation_minor,
+    letter_minor,
     reflection_minor,
 )
 from services.creek_vault_lock_wait import call_budget
@@ -1485,16 +1486,18 @@ class HttpCreekVaultClient(OffersVoiceProfiles, OffersCompletionChecks):
         """
         tier = wire_ceiling_for(request.tier)
         segment = _voice_draft_path_segment(request.external_id)
+        minor = letter_minor(self._last_handshake, CONTRACT_MINOR)
+        body = _letter_body(request, tier)
+        if request.beside is not None and minor == LETTER_BESIDE_SINCE_MINOR:
+            entry_id = _journal_external_id(request.beside.entry_id)
+            body = {**body, **request.beside.wire(entry_id)}
         try:
             return await self._authorized_request(
                 "POST",
                 f"{self._url}{_LETTERS_PATH}{segment}",
-                _letter_body(request, tier),
+                body,
                 ceiling=tier,
-                departures=replace(
-                    _LETTER_CALL,
-                    contract_minor=keyed_generation_minor(self._last_handshake, CONTRACT_MINOR),
-                ),
+                departures=replace(_LETTER_CALL, contract_minor=minor),
             )
         except _HTTP_CALL_TIMED_OUT_ERRORS:
             raise VaultCallTimedOutError(_LETTER_FAILED_MESSAGE) from None
