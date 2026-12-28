@@ -102,6 +102,10 @@ model provider; Gumroad; Sentry; the email relay (Resend, or the deployment's
 own mail server); and Google or Apple if you sign in with one.
 If the deployment connects a Habit Goblin, that independently deployed service
 also receives the habit records and structured Habit interactions you submit.
+If you linked a Workshop account and turned on **Habit Goblin** under it in
+Settings, the Workshop's Habit Goblin can read your habits and what you logged,
+and record completions, and the AI chat app you use it from sees them. Turning
+the switch off or unlinking stops both.
 
 A reflection needs AI. Without a vault, it needs your own AI key; with neither,
 the app asks for a key and writes nothing in its place. Each reflection reads a
