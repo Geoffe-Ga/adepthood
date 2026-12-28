@@ -258,6 +258,11 @@ async def logged_days(session: AsyncSession, user_id: int, stretch: Stretch) -> 
     )
 
 
+def _is_listed(habit: Habit) -> bool:
+    """Whether the app shows it: unlocked, and not let go."""
+    return habit.revealed and habit.archived_at is None
+
+
 async def _listed_habit(session: AsyncSession, user_id: int, habit_id: int) -> Habit:
     """One habit on the caller's list, or 404.
 
@@ -271,7 +276,7 @@ async def _listed_habit(session: AsyncSession, user_id: int, habit_id: int) -> H
     if habit is not None and habit.user_id != user_id:
         log_ownership_denied(_HABIT, habit_id, user_id)
         raise not_found(_HABIT)
-    if habit is None or not habit.revealed or habit.archived_at is not None:
+    if habit is None or not _is_listed(habit):
         raise not_found(_HABIT)
     return habit
 
