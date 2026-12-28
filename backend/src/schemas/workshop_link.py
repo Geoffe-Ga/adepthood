@@ -55,15 +55,25 @@ class WorkshopSignInOffer(BaseModel):
     client_id: str
 
 
+class HabitGoblinPermission(BaseModel):
+    """Whether Habit Goblin is on offer here, and whether this person allowed it (#4185)."""
+
+    available: bool
+    allowed: bool
+
+
 class WorkshopLinkStatus(BaseModel):
     """Answer for ``GET /auth/workshop-link``.
 
     ``available`` is whether this deployment accepts Workshop accounts at all;
     where it is false there is nothing to show. ``sign_in`` is how to start
-    linking, and is null where the app has no way to. The Clerk user id is never
+    linking, and is null where the app has no way to. ``habits`` does not wait for a
+    link to say what is on offer, so the app can show the switch as soon as one is
+    made. The Clerk user id is never
     sent: the app has no use for it.
     """
 
     available: bool
     linked: bool
+    habits: HabitGoblinPermission
     sign_in: WorkshopSignInOffer | None = None

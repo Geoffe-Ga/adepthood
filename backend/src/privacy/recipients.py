@@ -592,7 +592,7 @@ _ROWS: Final[tuple[Recipient, ...]] = (
         legal_name="Clerk",
         short_name="Clerk",
         role=Role.PROCESSOR,
-        endpoint_env_vars=("CLERK_ISSUER_URL",),
+        endpoint_env_vars=("CLERK_ISSUER_URL", "WORKSHOP_ASSERTION_ISSUER_URL"),
         dial_sites=frozenset({_JWKS_SITE, _WORKSHOP_CODE_SITE}),
         policy_lead_in=_WORKSHOP_LEAD_IN,
         scopes=(
@@ -607,6 +607,13 @@ _ROWS: Final[tuple[Recipient, ...]] = (
                 _CREDENTIAL,
                 "the one-time code from a finished Workshop sign-in, traded for who signed in",
                 conditional_on="CLERK_OAUTH_CLIENT_ID",
+            ),
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _NOTHING,
+                "a key fetch from the Workshop's account service, to verify the note Habit Goblin "
+                "presents for a person who allowed it",
+                conditional_on="WORKSHOP_ASSERTION_ISSUER_URL",
             ),
         ),
     ),

@@ -92,3 +92,10 @@ class AuthIdentity(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+    # When this person let Habit Goblin see and check off their habits, or null
+    # while they have not (#4185). Only ever set on a Workshop link, by its
+    # owner. It lives on the link so that unlinking cannot leave it behind.
+    habits_allowed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )

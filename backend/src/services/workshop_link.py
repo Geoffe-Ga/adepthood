@@ -8,9 +8,11 @@ that :mod:`services.clerk_sessions` has already proven and never judges one.
 from __future__ import annotations
 
 import enum
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -19,11 +21,16 @@ from models.auth_identity import AuthIdentity, AuthProvider
 from models.user import User
 
 __all__ = [
+    "HabitAccess",
     "LinkOutcome",
+    "allow_habits",
+    "find_habit_access",
     "find_linked_user_id",
     "forget_workshop_links",
+    "habits_allowed",
     "has_workshop_link",
     "link_workshop_account",
+    "stop_habits",
     "unlink_workshop_account",
 ]
 
@@ -149,3 +156,77 @@ async def forget_workshop_links(session: AsyncSession, user_id: int) -> None:
             col(AuthIdentity.provider) == AuthProvider.CLERK,
         )
     )
+
+
+# ── What a link lets Habit Goblin do (#4185) ──────────────────────────────────
+
+
+@dataclass(frozen=True)
+class HabitAccess:
+    """A linked, active account, and whether its owner lets Habit Goblin use its habits."""
+
+    user_id: int
+    allowed: bool
+
+
+async def find_habit_access(session: AsyncSession, clerk_user_id: str) -> HabitAccess | None:
+    """Return the active account ``clerk_user_id`` is linked to, or ``None``.
+
+    Read on every request Habit Goblin makes, so turning the switch off or
+    unlinking is felt by the very next one.
+    """
+    result = await session.execute(
+        select(AuthIdentity.user_id, AuthIdentity.habits_allowed_at)
+        .join(User, col(User.id) == col(AuthIdentity.user_id))
+        .where(
+            AuthIdentity.provider == AuthProvider.CLERK,
+            AuthIdentity.subject == clerk_user_id,
+            col(User.is_active).is_(True),
+            col(User.deleted_at).is_(None),
+        )
+    )
+    row = result.one_or_none()
+    return None if row is None else HabitAccess(user_id=row[0], allowed=row[1] is not None)
+
+
+async def habits_allowed(session: AsyncSession, user_id: int) -> bool:
+    """Whether this account's owner lets Habit Goblin use its habits."""
+    result = await session.execute(
+        select(AuthIdentity.id).where(
+            AuthIdentity.user_id == user_id,
+            AuthIdentity.provider == AuthProvider.CLERK,
+            col(AuthIdentity.habits_allowed_at).is_not(None),
+        )
+    )
+    return result.first() is not None
+
+
+async def allow_habits(session: AsyncSession, user_id: int) -> bool:
+    """Record the owner's yes on their link; ``False`` when there is no link.
+
+    A second yes keeps the first one's time.
+    """
+    if not await has_workshop_link(session, user_id):
+        return False
+    await _set_habits_allowed(session, user_id, datetime.now(UTC))
+    return True
+
+
+async def stop_habits(session: AsyncSession, user_id: int) -> None:
+    """Take the yes back. Taking back what was never given succeeds."""
+    await _set_habits_allowed(session, user_id, None)
+
+
+async def _set_habits_allowed(session: AsyncSession, user_id: int, at: datetime | None) -> None:
+    change = (
+        update(AuthIdentity)
+        .where(
+            col(AuthIdentity.user_id) == user_id,
+            col(AuthIdentity.provider) == AuthProvider.CLERK,
+        )
+        .values(habits_allowed_at=at)
+    )
+    if at is not None:
+        change = change.where(col(AuthIdentity.habits_allowed_at).is_(None))
+    await session.execute(change)
+    await session.commit()
