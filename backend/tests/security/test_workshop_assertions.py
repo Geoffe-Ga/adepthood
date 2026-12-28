@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 import pytest
@@ -53,7 +54,7 @@ async def test_a_good_note_names_the_person_and_what_they_approved(
 ) -> None:
     """The happy path, and the key set is fetched once for two notes."""
     both = await verify_habit_note(service.note(ADA))
-    assert (both.clerk_user_id, both.scopes) == (ADA, {"habit:read", "habit:write"})
+    assert (both.clerk_user_id, both.scopes) == (ADA, frozenset({"habit:read", "habit:write"}))
 
     reading = await verify_habit_note(service.note(ADA, scope="habit:read mood:read"))
     assert reading.scopes == {"habit:read"}
@@ -90,11 +91,11 @@ _NOW = datetime.now(UTC)
     ids=lambda wrong: "-".join(f"{name}-{type(value).__name__}" for name, value in wrong.items()),
 )
 async def test_one_wrong_claim_is_enough_to_refuse(
-    service: AccountServiceStandIn, wrong: dict[str, object]
+    service: AccountServiceStandIn, wrong: dict[str, Any]
 ) -> None:
     """Every claim is checked, and a missing one is a wrong one."""
     with pytest.raises(NoteRefusedError):
-        await verify_habit_note(service.note(ADA, **wrong))  # type: ignore[arg-type]
+        await verify_habit_note(service.note(ADA, **wrong))
 
 
 @pytest.mark.asyncio
@@ -107,7 +108,7 @@ async def test_only_the_account_services_own_signature_counts(
     forged = jwt.encode(
         claims, ec.generate_private_key(ec.SECP256R1()), algorithm="ES256", headers=header
     )
-    unsigned = jwt.encode(claims, None, algorithm="none", headers=header)
+    unsigned = jwt.encode(claims, "", algorithm="none", headers=header)
     shared = jwt.encode(claims, "k" * 32, algorithm="HS256", headers=header)
     for note in (forged, unsigned, shared, "not a token", "", "a" * 5000):
         with pytest.raises(NoteRefusedError):

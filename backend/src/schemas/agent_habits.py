@@ -107,6 +107,7 @@ class AgentCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     occurred_at: AwareDatetime
+    # What leaving it out means is decided in ``services.agent_habits._write``.
     completed_units: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 

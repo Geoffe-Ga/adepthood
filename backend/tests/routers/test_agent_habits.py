@@ -566,7 +566,7 @@ async def test_the_day_is_the_persons_own(
         )
         assert answer.json()["local_day"] == day.isoformat()
         days.append(day)
-    stored = await db_session.execute(select(GoalCompletion.local_day))
+    stored = await db_session.execute(select(col(GoalCompletion.local_day)))
     assert sorted(stored.scalars()) == days
 
 
