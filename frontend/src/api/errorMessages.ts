@@ -139,6 +139,8 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
     'That Workshop account is linked to another Adepthood account. Unlink it there first, or sign in to the Workshop with a different one.',
   workshop_account_already_linked:
     'You are linked to a different Workshop account. Unlink that one first.',
+  workshop_account_not_linked:
+    'Your Workshop account is no longer linked, so Habit Goblin is off. Link it first, then turn this on.',
   only_way_to_sign_in:
     'Your Workshop account is your only way to sign in, so it stays linked. Set a password from the sign-in screen first.',
   // BUG-AUTH-002: synthesised by AuthContext when the backend returns the user_id=0 anti-enumeration sentinel.

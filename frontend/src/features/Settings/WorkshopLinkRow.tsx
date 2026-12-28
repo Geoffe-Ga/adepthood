@@ -3,13 +3,15 @@
  *
  * Absent unless the server says this deployment accepts Workshop accounts, and
  * while it has not answered: nobody is shown a door that may not be there.
- * Nothing is joined without being asked for, and unlinking asks once.
+ * Nothing is joined without being asked for, and unlinking asks once. A linked
+ * account also gets Habit Goblin's switch, where the server offers it (#4186).
  */
 import { Link2 } from 'lucide-react-native';
 import React from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { SETTINGS_ROW_TEXT_INSET, SettingsRow } from './shared/SettingsRow';
+import HabitGoblinRow from './HabitGoblinRow';
+import { SettingsRow } from './shared/SettingsRow';
+import { SettingsRowError } from './shared/SettingsRowError';
 import { useLinking, useUnlinking, useWorkshopLink, type WorkshopLink } from './useWorkshopLink';
 import {
   WORKSHOP_LINK_DESCRIPTION,
@@ -17,6 +19,7 @@ import {
   WORKSHOP_LINKED_DESCRIPTION,
   WORKSHOP_LINKING_DESCRIPTION,
   WORKSHOP_UNLINK_BODY,
+  WORKSHOP_UNLINK_BODY_HABITS,
   WORKSHOP_UNLINK_CANCEL,
   WORKSHOP_UNLINK_CANCEL_A11Y,
   WORKSHOP_UNLINK_CONFIRM,
@@ -27,7 +30,6 @@ import {
 } from './workshopLinkCopy';
 
 import type { WorkshopSignInOffer } from '@/api';
-import { colors, rhythm, surface, type as typeRamp } from '@/design/tokens';
 import ReturnChoiceDialog, { type ReturnChoiceCopy } from '@/features/Return/ReturnChoiceDialog';
 
 const ROW_TEST_ID = 'settings-row-workshop';
@@ -42,6 +44,9 @@ const UNLINK_COPY: ReturnChoiceCopy = {
   cancelA11y: WORKSHOP_UNLINK_CANCEL_A11Y,
   scrimA11y: WORKSHOP_UNLINK_SCRIM_A11Y,
 };
+
+/** The same question while Habit Goblin is on: it stops with the link. */
+const UNLINK_COPY_HABITS: ReturnChoiceCopy = { ...UNLINK_COPY, body: WORKSHOP_UNLINK_BODY_HABITS };
 
 const UnlinkedRow = ({
   link,
@@ -77,7 +82,7 @@ const LinkedRow = ({ link }: { link: WorkshopLink }): React.JSX.Element => {
       />
       <ReturnChoiceDialog
         visible={unlinking.open}
-        copy={UNLINK_COPY}
+        copy={link.status?.habits?.allowed === true ? UNLINK_COPY_HABITS : UNLINK_COPY}
         testID="workshop-unlink-confirm"
         error={unlinking.error}
         pending={unlinking.pending}
@@ -85,24 +90,6 @@ const LinkedRow = ({ link }: { link: WorkshopLink }): React.JSX.Element => {
         onCancel={unlinking.cancel}
       />
     </>
-  );
-};
-
-/**
- * Why the last link did not go through: under the row's own words, inside its
- * hairline. The live region stays mounted while empty, so its text is announced
- * when it arrives.
- */
-const LinkError = ({ error }: { error: string | null }): React.JSX.Element => {
-  const t = typeRamp(useWindowDimensions().width);
-  return (
-    <View style={error === null ? null : styles.error} accessibilityLiveRegion="polite">
-      {error === null ? null : (
-        <Text style={[t.caption, styles.errorText]} testID="workshop-link-error">
-          {error}
-        </Text>
-      )}
-    </View>
   );
 };
 
@@ -121,21 +108,10 @@ const WorkshopLinkRow = (): React.JSX.Element | null => {
   return (
     <>
       {row}
-      <LinkError error={link.error} />
+      <SettingsRowError error={link.error} testID="workshop-link-error" ruled />
+      <HabitGoblinRow link={link} />
     </>
   );
 };
-
-const styles = StyleSheet.create({
-  error: {
-    paddingLeft: SETTINGS_ROW_TEXT_INSET,
-    paddingBottom: rhythm.blockGap,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: surface.hairline,
-  },
-  errorText: {
-    color: colors.destructive.text,
-  },
-});
 
 export default WorkshopLinkRow;

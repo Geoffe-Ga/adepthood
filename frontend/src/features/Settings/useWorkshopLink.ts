@@ -50,20 +50,35 @@ export interface WorkshopLink {
   status: WorkshopLinkStatus | null;
   /** The one line under the row after a link that did not go through. */
   error: string | null;
+  /** Linking and unlinking both leave Habit Goblin off (#4186). */
   setLinked: (_linked: boolean) => void;
+  setHabitsAllowed: (_allowed: boolean) => void;
   setError: (_error: string | null) => void;
   reread: () => void;
 }
 
-/** Read once on mount. No answer leaves nothing to show, and says nothing. */
+/** ``status`` with Habit Goblin on or off; the same where there is no such switch. */
+function withHabits(status: WorkshopLinkStatus, allowed: boolean): WorkshopLinkStatus {
+  return status.habits === undefined
+    ? status
+    : { ...status, habits: { ...status.habits, allowed } };
+}
+
+/**
+ * Read once on mount. No answer leaves nothing to show, and says nothing. An
+ * answer that was already on its way when something here changed is dropped: it
+ * may describe how things stood before.
+ */
 export function useWorkshopLink(): WorkshopLink {
   const [status, setStatus] = useState<WorkshopLinkStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
+  const changes = useRef(0);
   const reread = useCallback((): void => {
+    const asOf = changes.current;
     workshopLink.read().then(
       (answer) => {
-        if (live.current) setStatus(answer);
+        if (live.current && changes.current === asOf) setStatus(answer);
       },
       () => undefined,
     );
@@ -75,10 +90,19 @@ export function useWorkshopLink(): WorkshopLink {
       live.current = false;
     };
   }, [reread]);
-  const setLinked = useCallback((linked: boolean): void => {
-    setStatus((current) => (current === null ? null : { ...current, linked }));
+  const change = useCallback((next: (_from: WorkshopLinkStatus) => WorkshopLinkStatus): void => {
+    changes.current += 1;
+    setStatus((current) => (current === null ? null : next(current)));
   }, []);
-  return { status, error, setLinked, setError, reread };
+  const setLinked = useCallback(
+    (linked: boolean): void => change((from) => withHabits({ ...from, linked }, false)),
+    [change],
+  );
+  const setHabitsAllowed = useCallback(
+    (allowed: boolean): void => change((from) => withHabits(from, allowed)),
+    [change],
+  );
+  return { status, error, setLinked, setHabitsAllowed, setError, reread };
 }
 
 /** What came back from the Workshop's page. */

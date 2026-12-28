@@ -5026,6 +5026,13 @@ export const workshopLink = {
   unlink(token?: string): Promise<void> {
     return request<void>(`/auth/${WORKSHOP_RESOURCE}`, { method: 'DELETE', token });
   },
+  /** Let Habit Goblin see this account's habits and check them off (#4186). */
+  allowHabits(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}/habits`, { method: 'PUT', token });
+  },
+  stopHabits(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}/habits`, { method: 'DELETE', token });
+  },
 };
 
 /** Inbound payload for ``PUT /users/me/timezone`` (issue #261). */
