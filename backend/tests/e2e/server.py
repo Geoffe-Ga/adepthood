@@ -66,6 +66,7 @@ from rate_limit import limiter
 from schemas.gumroad import GumroadPurchase
 from services.clerk_sessions import CLERK_ISSUER_URL_ENV_VAR
 from services.clerk_sign_in import CLERK_OAUTH_CLIENT_ID_ENV_VAR
+from services.workshop_assertions import WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR
 from tests.support.clerk_stand_in import CLIENT_ID, ClerkStandIn, running_stand_in
 
 #: URL of the throwaway database this process owns for its whole lifetime.
@@ -271,6 +272,9 @@ def _trust_the_workshop(stand_in: ClerkStandIn) -> None:
     """
     os.environ[CLERK_ISSUER_URL_ENV_VAR] = stand_in.issuer
     os.environ[CLERK_OAUTH_CLIENT_ID_ENV_VAR] = CLIENT_ID
+    # Settings offers the Habit Goblin switch only where an account service is
+    # named (ADR 0017). This lane never presents a note, so nothing asks it for keys.
+    os.environ[WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR] = stand_in.issuer
 
 
 class _AnnouncingServer(uvicorn.Server):

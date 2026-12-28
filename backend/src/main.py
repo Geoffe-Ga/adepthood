@@ -56,6 +56,7 @@ from request_host import ALLOWED_HOSTS_ENV_VAR, allowed_hosts, unusable_host_ent
 from routers.admin import router as admin_router
 from routers.admin_feedback import router as admin_feedback_router
 from routers.admin_vault_operator_grants import router as admin_vault_operator_grants_router
+from routers.agent_habits import router as agent_habits_router
 from routers.auth import router as auth_router
 from routers.botmason import router as botmason_router
 from routers.corpus import router as corpus_router
@@ -105,7 +106,13 @@ from seed_practice_recipes import seed_practice_recipes
 from seed_practices import seed_practices
 from seed_stages import seed_stages
 from sentry import init_error_monitoring, shutdown_error_monitoring
-from services import app_links, clerk_sessions, email, journal_encryption
+from services import (
+    app_links,
+    clerk_sessions,
+    email,
+    journal_encryption,
+    workshop_assertions,
+)
 from services.account_egress_barrier import load_egress_barrier_rollout, rollout_for
 from services.botmason import STUB_SEAM_ENV_VAR, get_provider, stub_seam_armed
 from services.content_repository import (
@@ -775,20 +782,46 @@ def validate_clerk_sessions_config() -> None:
     down the sign-in people use. The value is never logged: a URL can carry a
     credential in its userinfo.
     """
-    problem = clerk_sessions.issuer_problem()
+    _refuse_a_stand_in_issuer(
+        clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
+        clerk_sessions.issuer_problem(),
+        event="clerk_issuer_unusable",
+        leaves_off="Workshop sessions",
+    )
+
+
+def validate_workshop_assertions_config() -> None:
+    """Refuse a deployed boot that trusts the stand-in account service; warn about a typo.
+
+    The same rule as :func:`validate_clerk_sessions_config`, for the issuer whose
+    notes let Habit Goblin act for a person (ADR 0017).
+    """
+    _refuse_a_stand_in_issuer(
+        workshop_assertions.WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR,
+        workshop_assertions.account_service_problem(),
+        event="workshop_assertion_issuer_unusable",
+        leaves_off="Habit Goblin's use of habits",
+    )
+
+
+def _refuse_a_stand_in_issuer(
+    variable: str, problem: clerk_sessions.IssuerProblem | None, *, event: str, leaves_off: str
+) -> None:
+    """Raise for a loopback stand-in a deployment names; warn for any other bad value."""
     if problem is None:
         return
     if problem is clerk_sessions.IssuerProblem.STAND_IN_OUTSIDE_TEST_LANE:
         msg = (
-            f"{clerk_sessions.CLERK_ISSUER_URL_ENV_VAR} names a plain-http loopback issuer, "
-            "which only the test lanes' stand-in is. Set it to the Workshop account's "
-            "https issuer, or unset it to leave Workshop sessions off."
+            f"{variable} names a plain-http loopback issuer, which only the test lanes' "
+            f"stand-in is. Set it to the real https issuer, or unset it to leave "
+            f"{leaves_off} off."
         )
         raise RuntimeError(msg)
     logger.warning(
-        "clerk_issuer_unusable variable=%s expected=an https origin with no path or "
-        "trailing slash; Workshop sessions stay off",
-        clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
+        "%s variable=%s expected=an https origin with no path or trailing slash; %s stays off",
+        event,
+        variable,
+        leaves_off,
     )
 
 
@@ -1244,6 +1277,7 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # Whose word is taken for who a person is: a deployment that trusts the test
     # lanes' stand-in issuer never goes live, and a typo only leaves the feature off.
     validate_clerk_sessions_config()
+    validate_workshop_assertions_config()
 
     # A model import proves what this process expects, not what its database
     # actually contains. Refuse before seeding and before the lifespan yields so
@@ -1439,6 +1473,7 @@ app.include_router(practice_sessions_router)
 app.include_router(progress_router)
 app.include_router(habits_router)
 app.include_router(habit_goblin_router)
+app.include_router(agent_habits_router)
 app.include_router(journal_router)
 app.include_router(transcription_router)
 app.include_router(reflections_router)

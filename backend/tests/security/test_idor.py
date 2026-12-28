@@ -108,6 +108,7 @@ from services.journal_retention import PURGE_MIN_RETENTION_DAYS
 from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
 from services.user_vault_config import store_vault_config
 from services.vault_agent_activity_copy import ACTIVITY_SOMETHING_ELSE
+from services.workshop_assertions import WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR
 from tests.helpers import oauth as oauth_flow
 from tests.helpers.feedback_triage import (
     DRAFT_BODY,
@@ -116,6 +117,7 @@ from tests.helpers.feedback_triage import (
     row_count,
     seed_report,
 )
+from tests.support.account_service_stand_in import running_account_service
 from tests.support.clerk_stand_in import running_stand_in
 
 # Severity: probe attempts use a sentinel id well above any seeded row so
@@ -4295,3 +4297,59 @@ async def test_idor_workshop_link_is_scoped_to_the_caller(
     rows = await db_session.execute(select(AuthIdentity.user_id, AuthIdentity.subject))
     assert [(row[0], row[1]) for row in rows] == [(alice_id, "user_alices")]
     assert opened == alice_id
+
+
+@pytest.mark.asyncio
+async def test_idor_habit_goblin_reaches_only_the_habits_of_the_person_it_names(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A note for Bob, with Alice's habit id, reads and records nothing of hers (#4184).
+
+    Both linked their Workshop accounts and allowed Habit Goblin, so permission is
+    not what stops it. The answer is the 404 of an id that does not exist, because
+    the caller is another service, and each probe is audited.
+    """
+    monkeypatch.setenv("ENV", "development")
+    ids: dict[str, int] = {}
+    with running_stand_in() as workshop, running_account_service(workshop.issuer) as accounts:
+        monkeypatch.setenv(clerk_sessions.CLERK_ISSUER_URL_ENV_VAR, workshop.issuer)
+        monkeypatch.setenv(WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR, accounts.issuer)
+        for name in ("alice", "bob"):
+            headers, ids[name] = await oauth_flow.signup(async_client, name)
+            proof = {"session_token": workshop.session_token(f"user_{name}")}
+            await async_client.post("/auth/workshop-link", json=proof, headers=headers)
+            allowed = await async_client.put("/auth/workshop-link/habits", headers=headers)
+            assert allowed.status_code == HTTPStatus.NO_CONTENT
+        hers = await _seed_live_habit(db_session, ids["alice"], "Sit")
+        bobs = {"Authorization": f"Bearer {accounts.note('user_bob')}"}
+        yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+
+        listed = await async_client.get(
+            "/agents/habits/today", params={"user_id": ids["alice"]}, headers=bobs
+        )
+        with caplog.at_level(logging.WARNING):
+            read = await async_client.get(
+                "/agents/habits/days",
+                params={"from": yesterday, "to": yesterday, "habit_id": hers},
+                headers=bobs,
+            )
+            recorded = await async_client.post(
+                f"/agents/habits/{hers}/completions",
+                json={"occurred_at": datetime.now(UTC).isoformat()},
+                headers=bobs | {"Idempotency-Key": "probe"},
+            )
+        missing = await async_client.get(
+            "/agents/habits/days",
+            params={"from": yesterday, "to": yesterday, "habit_id": hers + 999},
+            headers=bobs,
+        )
+
+    assert listed.json()["habits"] == []
+    assert read.status_code == recorded.status_code == HTTPStatus.NOT_FOUND
+    assert read.json() == recorded.json() == missing.json() == {"detail": "habit_not_found"}
+    denials = _denial_records(caplog)
+    assert [getattr(row, "user_id", None) for row in denials] == [ids["bob"]] * 2
+    assert (await db_session.execute(select(GoalCompletion))).first() is None
