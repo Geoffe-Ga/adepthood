@@ -17,7 +17,7 @@
 Habit Goblin is one of the Workshop's connectors. People sign in to it with
 their Workshop account and it keeps habits of its own. Adepthood keeps habits
 too, and since ADR 0016's first phase an Adepthood account can be linked to a
-Workshop account. The owner linked his and expected Habit Goblin to show his
+Workshop account. The owner linked theirs and expected Habit Goblin to show their
 Adepthood habits. It did not.
 
 The earlier proposal gave Habit Goblin a second address, where people would sign
