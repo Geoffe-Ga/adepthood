@@ -124,6 +124,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-finished-task-toggle.browser.e2e.test.ts',
   'journal-fold-selected-promoted-quotes.browser.e2e.test.ts',
   'journal-format-toolbar-scroll.browser.e2e.test.ts',
+  'journal-habits-done-count.browser.e2e.test.ts',
   'journal-idle-timer-obstruction.browser.e2e.test.ts',
   'journal-inline-marks.browser.e2e.test.ts',
   'journal-keyless-free-answers.browser.e2e.test.ts',
