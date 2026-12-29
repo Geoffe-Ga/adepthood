@@ -148,6 +148,10 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # bounded client in ``services.oidc``. It holds no database session, and
         # its callers verify before their first query.
         "services.clerk_sessions",
+        # Verifies the account service's notes (ADR 0017) through the same key
+        # fetch. Its one caller, dependencies.habit_goblin, verifies the note
+        # before the dependency that opens the session.
+        "services.workshop_assertions",
         # Trades a Workshop sign-in's one-time code over httpx (#4058). Its one
         # caller, routers.workshop_link, commits the request's transaction first.
         "services.clerk_sign_in",

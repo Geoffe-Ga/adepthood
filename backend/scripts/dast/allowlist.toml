@@ -341,3 +341,16 @@ path     = "/internal/vault-provisioning/agent-token-status"
 category = "admin_only"
 field    = "client_id"
 reason   = "gated on Creek's mounted handoff bearer, an operator credential no user session holds, so both probe identities are refused 401 before the body is read; client_id names the public OAuth client registry and is resolved only as a pair with sub, so another account's agent finds no grant and answers the uniform {active: false} (#3585, tests/security/test_idor.py)"
+
+[[route]]
+method   = "GET"
+path     = "/agents/habits/days"
+category = "no_seed_strategy"
+field    = "habit_id"
+reason   = "answers only the Workshop account service's one-minute note, which no app session can stand in for and which this lane has no signer for: both probe identities get the same 404; tests/security/test_idor.py sends one linked person's note with another's habit_id and gets the 404 of an id that does not exist (#4184)"
+
+[[route]]
+method   = "POST"
+path     = "/agents/habits/{habit_id}/completions"
+category = "no_seed_strategy"
+reason   = "answers only the Workshop account service's one-minute note, as above; tests/security/test_idor.py covers another person's habit_id and asserts nothing is recorded (#4184)"

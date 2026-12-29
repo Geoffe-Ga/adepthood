@@ -8,7 +8,8 @@ import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabi
 /**
  * Linking a Workshop account from Settings (#4058, ADR 0016): the row opens the
  * Workshop's own sign-in in its own window, comes back linked, and unlinks after
- * one question.
+ * one question. A linked account also gets Habit Goblin's switch (#4186), which
+ * the server has to offer, keep, and drop with the link.
  *
  * Jest pins the row and its hook against mocks, and the backend suites pin the
  * code exchange in process. Neither can tell whether a real window comes back to
@@ -21,6 +22,8 @@ import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabi
 const OK = 200;
 const LINK_ROUTE = '/auth/workshop-link';
 const ROW = 'settings-row-workshop';
+const HABIT_GOBLIN = 'settings-row-habit-goblin';
+const HABIT_GOBLIN_ON = 'On. Turn it off and it stops right away. Your habits stay here.';
 const NEIGHBOUR = 'settings-row-timezone';
 const UNLINKED = 'Link the account you use for the Workshop.';
 const LINKED = 'Linked. You still sign in here the same way.';
@@ -51,13 +54,41 @@ async function openWorkshop(page: Page, row: Locator): Promise<Page> {
   return workshop;
 }
 
+/** Press the row, sign in at the Workshop, and come back linked. */
+async function linkThrough(page: Page, row: Locator): Promise<void> {
+  const workshop = await openWorkshop(page, row);
+  await Promise.all([
+    workshop.waitForEvent('close'),
+    workshop.getByRole('link', { name: 'Sign in' }).click(),
+  ]);
+  await expect(row).toContainText(LINKED);
+}
+
+/** Habit Goblin's switch: the native control, which holds the role, focus and state. */
+function habitGoblinSwitch(page: Page): Locator {
+  return page.getByRole('switch', { name: 'Habit Goblin' });
+}
+
+interface Held {
+  linked: boolean;
+  habits: { available: boolean; allowed: boolean };
+}
+
 /** What the server holds, read past the page. */
-async function isLinked(page: Page, token: string): Promise<boolean> {
+async function held(page: Page, token: string): Promise<Held> {
   const answer = await page.request.get(`${backendUrl()}${LINK_ROUTE}`, {
     headers: bearer(token),
   });
   expect(answer.status()).toBe(OK);
-  return ((await answer.json()) as { linked: boolean }).linked;
+  return (await answer.json()) as Held;
+}
+
+async function isLinked(page: Page, token: string): Promise<boolean> {
+  return (await held(page, token)).linked;
+}
+
+async function habitsAllowed(page: Page, token: string): Promise<boolean> {
+  return (await held(page, token)).habits.allowed;
 }
 
 /** How a row is laid out and set, relative to its own box. */
@@ -104,12 +135,7 @@ test('linking opens the Workshop and comes back linked, and unlinking asks once'
   await expect(page.getByTestId('workshop-link-error')).toHaveCount(0);
   expect(await isLinked(page, token)).toBe(false);
 
-  const workshop = await openWorkshop(page, row);
-  await Promise.all([
-    workshop.waitForEvent('close'),
-    workshop.getByRole('link', { name: 'Sign in' }).click(),
-  ]);
-  await expect(row).toContainText(LINKED);
+  await linkThrough(page, row);
   expect(await isLinked(page, token)).toBe(true);
 
   // Still linked after a reload, so it was the server that said so.
@@ -128,6 +154,54 @@ test('linking opens the Workshop and comes back linked, and unlinking asks once'
   await expect(confirm).toHaveCount(0);
   await expect(row).toContainText(UNLINKED);
   expect(await isLinked(page, token)).toBe(false);
+});
+
+test('Habit Goblin is off until it is turned on, and stops with the link', async ({ page }) => {
+  const token = await tokenFor(page.request, await signUp(page, 'habit-goblin'));
+  const row = await openRow(page);
+  const goblin = page.getByTestId(HABIT_GOBLIN);
+  const control = habitGoblinSwitch(page);
+  await expect(goblin).toHaveCount(0);
+
+  await linkThrough(page, row);
+  await expect(control).not.toBeChecked();
+  expect(await held(page, token)).toMatchObject({ habits: { available: true, allowed: false } });
+
+  // By keyboard, and the switch keeps the focus it was pressed with.
+  await control.focus();
+  await control.press('Space');
+  await expect(control).toBeChecked();
+  await expect(control).toBeFocused();
+  await expect(goblin).toContainText(HABIT_GOBLIN_ON);
+  await expect.poll(() => habitsAllowed(page, token)).toBe(true);
+
+  // Still on after a reload, so it was the server that said so.
+  await openRow(page);
+  await expect(control).toBeChecked();
+
+  await control.click();
+  await expect(control).not.toBeChecked();
+  await expect(goblin).not.toContainText(HABIT_GOBLIN_ON);
+  await expect.poll(() => habitsAllowed(page, token)).toBe(false);
+
+  // A tap while a change is on its way does nothing, so start from a fresh page.
+  await openRow(page);
+  await expect(control).not.toBeChecked();
+
+  // Unlinking says it stops, and it does: linking again finds it off.
+  await control.click();
+  await expect.poll(() => habitsAllowed(page, token)).toBe(true);
+  await row.click();
+  const confirm = page.getByTestId('workshop-unlink-confirm-card');
+  await expect(confirm).toContainText('Habit Goblin stops too');
+  await page.getByTestId('workshop-unlink-confirm-accept').click();
+  await expect(row).toContainText(UNLINKED);
+  await expect(goblin).toHaveCount(0);
+  expect(await habitsAllowed(page, token)).toBe(false);
+
+  await linkThrough(page, row);
+  await expect(control).not.toBeChecked();
+  expect(await habitsAllowed(page, token)).toBe(false);
 });
 
 for (const viewport of VIEWPORTS) {
@@ -170,6 +244,32 @@ for (const viewport of VIEWPORTS) {
     expect(await anatomy(row)).toEqual(await anatomy(page.getByTestId(NEIGHBOUR)));
     await shoot(group, `account-linked-${viewport.width}.png`);
     await shoot(page, `settings-linked-${viewport.width}.png`);
+
+    // Habit Goblin's words start where the row above it starts its own.
+    const goblin = page.getByTestId(HABIT_GOBLIN);
+    const above = await row.getByText(LINKED).boundingBox();
+    const allows = goblin.getByText('Let Habit Goblin show your habits');
+    expect((await allows.boundingBox())?.x).toBe(above?.x);
+
+    // A refused change goes back, and says so under the same words.
+    await page.route(
+      (url) => url.pathname === `${LINK_ROUTE}/habits`,
+      (route) => route.fulfill({ status: 400, json: { detail: 'refused' } }),
+    );
+    await habitGoblinSwitch(page).click();
+    const goblinError = page.getByTestId('habit-goblin-error');
+    await expect(goblinError).toContainText('so it is still off');
+    await expect(habitGoblinSwitch(page)).not.toBeChecked();
+    expect((await goblinError.boundingBox())?.x).toBe(above?.x);
+    await shoot(group, `habit-goblin-refused-${viewport.width}.png`);
+    await page.unrouteAll();
+
+    await habitGoblinSwitch(page).click();
+    await expect(goblin).toContainText(HABIT_GOBLIN_ON);
+    await expect(goblinError).toHaveCount(0);
+    const goblinBox = await goblin.boundingBox();
+    expect(goblinBox?.width).toBe((await row.boundingBox())?.width);
+    await shoot(group, `habit-goblin-on-${viewport.width}.png`);
 
     await row.click();
     const confirm = page.getByTestId('workshop-unlink-confirm-card');

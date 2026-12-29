@@ -411,6 +411,16 @@ about you. When you link the account in Settings, Clerk hands Adepthood a
 one-time code, and the server gives that code back to Clerk to learn which
 Workshop account it stands for. It carries nothing else about you.
 
+If you turn on **Habit Goblin** in Settings, the Creekmasons Workshop's own
+Habit Goblin can read the habits on your list, their goals and what you logged,
+and record completions for you. It shows them in the AI chat app you connected
+it to, so that app's provider receives them too, under its own terms. Habit
+Goblin does not keep a copy. It is off until you turn it on, and turning it off,
+or unlinking the account, stops it at the next request. Your journal is never
+part of it. To check that a request is really for you, the server fetches the
+Workshop account service's published keys; that request carries nothing about
+you.
+
 **An agent you connect to your vault**, if you approve one. An agent such as
 Claude Code or a ChatGPT connector asks through Adepthood, and you decide on
 Adepthood's own page what it may do. When an agent identifies itself by a web

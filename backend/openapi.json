@@ -446,6 +446,28 @@
         "title": "AdminUserSummary",
         "type": "object"
       },
+      "AgentAccess": {
+        "description": "What the presented note may do, and the time zone the account's days are in.",
+        "properties": {
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "scopes"
+        ],
+        "title": "AgentAccess",
+        "type": "object"
+      },
       "AgentActivityResponse": {
         "additionalProperties": false,
         "description": "The most recent calls, newest first, or why there is nothing to show.",
@@ -506,6 +528,331 @@
         ],
         "title": "AgentActivityStatus",
         "type": "string"
+      },
+      "AgentCompletion": {
+        "description": "What recording did: the day it landed on, and where the habit stands after it.",
+        "properties": {
+          "day_units": {
+            "title": "Day Units",
+            "type": "number"
+          },
+          "habit_id": {
+            "title": "Habit Id",
+            "type": "integer"
+          },
+          "local_day": {
+            "format": "date",
+            "title": "Local Day",
+            "type": "string"
+          },
+          "reason_code": {
+            "enum": [
+              "streak_incremented",
+              "streak_reset",
+              "streak_held",
+              "already_logged_today",
+              "units_adjusted"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "done",
+              "partly",
+              "open",
+              "not_due",
+              "limit"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "streak": {
+            "title": "Streak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "habit_id",
+          "local_day",
+          "status",
+          "streak",
+          "day_units",
+          "reason_code"
+        ],
+        "title": "AgentCompletion",
+        "type": "object"
+      },
+      "AgentCompletionRequest": {
+        "additionalProperties": false,
+        "description": "A completion to record; rejects unknown fields.\n\n``completed_units`` is an amount to add to the day; omit it to log the\nhabit's own goal once, which is safe to repeat.",
+        "properties": {
+          "completed_units": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Units"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at"
+        ],
+        "title": "AgentCompletionRequest",
+        "type": "object"
+      },
+      "AgentDay": {
+        "description": "What was logged for one habit on one local day.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "local_day": {
+            "format": "date",
+            "title": "Local Day",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "number"
+          }
+        },
+        "required": [
+          "local_day",
+          "units",
+          "done"
+        ],
+        "title": "AgentDay",
+        "type": "object"
+      },
+      "AgentDays": {
+        "description": "Logged days for the person's list, between two days, both included.",
+        "properties": {
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "habits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentHabitDays"
+            },
+            "title": "Habits",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "to": {
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "from",
+          "to",
+          "habits"
+        ],
+        "title": "AgentDays",
+        "type": "object"
+      },
+      "AgentGoal": {
+        "description": "One tier of a habit: what counts, how much, how often.",
+        "properties": {
+          "days_of_week": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Of Week"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "number"
+          },
+          "frequency_unit": {
+            "title": "Frequency Unit",
+            "type": "string"
+          },
+          "is_additive": {
+            "title": "Is Additive",
+            "type": "boolean"
+          },
+          "target": {
+            "title": "Target",
+            "type": "number"
+          },
+          "target_unit": {
+            "title": "Target Unit",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "target",
+          "target_unit",
+          "frequency",
+          "frequency_unit",
+          "days_of_week",
+          "is_additive"
+        ],
+        "title": "AgentGoal",
+        "type": "object"
+      },
+      "AgentHabit": {
+        "description": "One habit on the person's list, and where it stands on the day asked for.",
+        "properties": {
+          "day_units": {
+            "title": "Day Units",
+            "type": "number"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGoal"
+            },
+            "title": "Goals",
+            "type": "array"
+          },
+          "habit_id": {
+            "title": "Habit Id",
+            "type": "integer"
+          },
+          "is_carryover": {
+            "title": "Is Carryover",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "period_units": {
+            "title": "Period Units",
+            "type": "number"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "done",
+              "partly",
+              "open",
+              "not_due",
+              "limit"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "streak": {
+            "title": "Streak",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "habit_id",
+          "name",
+          "stage",
+          "is_carryover",
+          "start_date",
+          "streak",
+          "day_units",
+          "period_units",
+          "status",
+          "goals"
+        ],
+        "title": "AgentHabit",
+        "type": "object"
+      },
+      "AgentHabitDays": {
+        "description": "One habit's logged days, oldest first. Days with nothing logged are left out.",
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "habit_id": {
+            "title": "Habit Id",
+            "type": "integer"
+          },
+          "is_limit": {
+            "title": "Is Limit",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "habit_id",
+          "name",
+          "is_limit",
+          "days"
+        ],
+        "title": "AgentHabitDays",
+        "type": "object"
+      },
+      "AgentToday": {
+        "description": "The person's list on one of their days, and which day and zone that is.",
+        "properties": {
+          "habits": {
+            "items": {
+              "$ref": "#/components/schemas/AgentHabit"
+            },
+            "title": "Habits",
+            "type": "array"
+          },
+          "local_date": {
+            "format": "date",
+            "title": "Local Date",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "local_date",
+          "habits"
+        ],
+        "title": "AgentToday",
+        "type": "object"
       },
       "AgentTokenStatusResponse": {
         "additionalProperties": false,
@@ -4848,6 +5195,25 @@
           "stretch"
         ],
         "title": "HabitGoalsCreate",
+        "type": "object"
+      },
+      "HabitGoblinPermission": {
+        "description": "Whether Habit Goblin is on offer here, and whether this person allowed it (#4185).",
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "allowed"
+        ],
+        "title": "HabitGoblinPermission",
         "type": "object"
       },
       "HabitHistoryItem": {
@@ -14695,11 +15061,14 @@
         "type": "object"
       },
       "WorkshopLinkStatus": {
-        "description": "Answer for ``GET /auth/workshop-link``.\n\n``available`` is whether this deployment accepts Workshop accounts at all;\nwhere it is false there is nothing to show. ``sign_in`` is how to start\nlinking, and is null where the app has no way to. The Clerk user id is never\nsent: the app has no use for it.",
+        "description": "Answer for ``GET /auth/workshop-link``.\n\n``available`` is whether this deployment accepts Workshop accounts at all;\nwhere it is false there is nothing to show. ``sign_in`` is how to start\nlinking, and is null where the app has no way to. ``habits`` does not wait for a\nlink to say what is on offer, so the app can show the switch as soon as one is\nmade. The Clerk user id is never\nsent: the app has no use for it.",
         "properties": {
           "available": {
             "title": "Available",
             "type": "boolean"
+          },
+          "habits": {
+            "$ref": "#/components/schemas/HabitGoblinPermission"
           },
           "linked": {
             "title": "Linked",
@@ -14718,7 +15087,8 @@
         },
         "required": [
           "available",
-          "linked"
+          "linked",
+          "habits"
         ],
         "title": "WorkshopLinkStatus",
         "type": "object"
@@ -17808,6 +18178,493 @@
         ]
       }
     },
+    "/agents/habits/access": {
+      "get": {
+        "description": "Say what the note may do. Reaching this at all means the person allowed it.",
+        "operationId": "read_access_agents_habits_access_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Read Access",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/habits/days": {
+      "get": {
+        "description": "Return what was logged between two days, both included.",
+        "operationId": "read_days_agents_habits_days_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "To",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "habit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Habit Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDays"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Read Days",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/habits/today": {
+      "get": {
+        "description": "Return the person's list on their own today, or on a past day.",
+        "operationId": "read_today_agents_habits_today_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "on",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "On"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentToday"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Read Today",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/habits/{habit_id}/completions": {
+      "post": {
+        "description": "Record a completion on the day ``occurred_at`` falls on for this person.",
+        "operationId": "record_completion_agents_habits__habit_id__completions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "habit_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Habit Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCompletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCompletion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Record Completion",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "operationId": "login_auth_login_post",
@@ -19021,6 +19878,210 @@
           }
         },
         "summary": "Create Workshop Link",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/workshop-link/habits": {
+      "delete": {
+        "description": "Stop Habit Goblin. Its next request is refused, wherever this deployment stands.\n\nNot refused while Habit Goblin is switched off here: a yes that is still\nstored would count again the day it is switched back on.",
+        "operationId": "stop_habit_goblin_auth_workshop_link_habits_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Stop Habit Goblin",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "description": "Let Habit Goblin see this account's habits and check them off.",
+        "operationId": "allow_habit_goblin_auth_workshop_link_habits_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          }
+        },
+        "summary": "Allow Habit Goblin",
         "tags": [
           "auth"
         ]

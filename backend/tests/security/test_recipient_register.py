@@ -58,6 +58,7 @@ from services import (
     creek_provisioning_client,
     creek_vault_client,
     email,
+    workshop_assertions,
 )
 from services.botmason import PROVIDER_REGISTRY, LLMProviderError, generate_response
 from tests.provider_transport import OPENAI_KEY, use_openai
@@ -198,6 +199,7 @@ def test_endpoint_env_vars_match_source_constants() -> None:
     )
     assert RECIPIENTS[RecipientId.WORKSHOP_IDENTITY].endpoint_env_vars == (
         clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
+        workshop_assertions.WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR,
     )
     for provider, recipient in PROVIDER_RECIPIENTS.items():
         assert RECIPIENTS[recipient].endpoint_env_vars == (PROVIDER_BASE_URL_ENV_VARS[provider],)

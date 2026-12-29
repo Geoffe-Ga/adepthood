@@ -884,6 +884,12 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     # address, at the ambient floor that would cap it anyway.
     "routers.vault_provisioning_internal.agent_token_status": ("60 per 1 minute",),
     "routers.workshop_link.create_workshop_link": ("5 per 1 minute",),
+    "routers.workshop_link.allow_habit_goblin": ("20 per 1 minute",),
+    # Habit Goblin's calls, per account rather than per its one address (ADR 0017).
+    "routers.agent_habits.read_access": ("120 per 1 minute",),
+    "routers.agent_habits.read_today": ("120 per 1 minute",),
+    "routers.agent_habits.read_days": ("120 per 1 minute",),
+    "routers.agent_habits.record_completion": ("30 per 1 minute",),
 }
 
 # One sentinel for every ``{param}`` segment. The coverage guard below only

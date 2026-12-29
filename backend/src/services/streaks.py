@@ -45,9 +45,11 @@ __all__ = [
     "StreakScope",
     "SubtractiveContext",
     "check_milestones",
+    "completions_by_habit",
     "compute_consecutive_streak",
     "compute_habit_streak",
     "compute_streak_before_and_after",
+    "day_floor",
     "period_cadence_for_goals",
     "period_streak_before_and_after",
     "subtractive_context_for_goals",
@@ -83,6 +85,17 @@ def _subtractive_threshold_goal(goals: Sequence[Goal], non_additive: Sequence[Go
     clear = _single_clear_goal(goals)
     low = _low_grit_goal(_tier_goals(goals, "low"), _day_amount, subtractive=True)
     return low or clear or non_additive[0]
+
+
+def day_floor(goals: Sequence[Goal]) -> float:
+    """The amount at which an additive habit's day counts: Low Grit, always.
+
+    Without a low tier the clear tier, then the first goal, sets it: the order
+    :func:`_cadence_goal` uses.
+    """
+    low = _low_grit_goal(_tier_goals(goals, "low"), _day_amount, subtractive=False)
+    goal = low or _cadence_goal(goals)
+    return _day_amount(goal) if goal is not None else 0.0
 
 
 def period_cadence_for_goals(goals: Sequence[Goal], start_date: date) -> PeriodCadence | None:
@@ -369,3 +382,24 @@ def check_milestones(
     """
     reached = [t for t in thresholds if old_streak < t <= new_streak]
     return [Milestone(threshold=t) for t in reached]
+
+
+async def completions_by_habit(
+    session: AsyncSession, habit_ids: list[int], user_id: int
+) -> dict[int, list[GoalCompletion]]:
+    """Full-history completions grouped by habit, for streak and day math only.
+
+    One query for a whole list of habits (issue #294). Shared by ``GET /habits``
+    and the habit API Habit Goblin uses, so both read one history.
+    """
+    if not habit_ids:
+        return {}
+    result = await session.execute(
+        select(Goal.habit_id, GoalCompletion)
+        .join(Goal, col(GoalCompletion.goal_id) == col(Goal.id))
+        .where(col(Goal.habit_id).in_(habit_ids), GoalCompletion.user_id == user_id)
+    )
+    by_habit: dict[int, list[GoalCompletion]] = {habit_id: [] for habit_id in habit_ids}
+    for habit_id, completion in result.all():
+        by_habit[habit_id].append(completion)
+    return by_habit

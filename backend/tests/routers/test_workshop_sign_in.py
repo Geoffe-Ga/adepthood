@@ -35,6 +35,8 @@ from tests.support.clerk_stand_in import (
 )
 
 LINK = "/auth/workshop-link"
+#: No account service is configured in this file, so Habit Goblin is not offered (ADR 0017).
+HABITS_OFF = {"available": False, "allowed": False}
 WORKSHOP_USER = "user_2workshopAda"
 REDIRECT = "https://app.example.com/workshop-link"
 VERIFIER = "correct-horse-battery-staple-and-then-some-more"
@@ -99,6 +101,7 @@ async def test_the_offer_says_how_to_start(
             "authorization_endpoint": f"{workshop.issuer}{AUTHORIZE_PATH}",
             "client_id": CLIENT_ID,
         },
+        "habits": HABITS_OFF,
     }
 
 
@@ -117,7 +120,12 @@ async def test_no_client_means_no_offer(
     status = await async_client.get(LINK, headers=headers)
     refused = await _link(async_client, headers, _signed_in(workshop))
 
-    assert status.json() == {"available": True, "linked": False, "sign_in": None}
+    assert status.json() == {
+        "available": True,
+        "linked": False,
+        "sign_in": None,
+        "habits": HABITS_OFF,
+    }
     assert refused.status_code == HTTPStatus.BAD_REQUEST
     assert workshop.trades == []
 
@@ -132,7 +140,12 @@ async def test_a_client_with_no_issuer_is_still_off(
 
     status = await async_client.get(LINK, headers=headers)
 
-    assert status.json() == {"available": False, "linked": False, "sign_in": None}
+    assert status.json() == {
+        "available": False,
+        "linked": False,
+        "sign_in": None,
+        "habits": HABITS_OFF,
+    }
 
 
 # --- finishing a sign-in ------------------------------------------------------

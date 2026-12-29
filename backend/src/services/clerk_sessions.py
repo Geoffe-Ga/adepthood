@@ -60,7 +60,10 @@ __all__ = [
     "issuer_problem",
     "names_a_clerk_user",
     "names_clerk_algorithm",
+    "problem_with_issuer",
     "published_key",
+    "published_key_at",
+    "trusted_issuer",
     "verify_clerk_session",
 ]
 
@@ -94,6 +97,10 @@ KEY_CACHE_SECONDS: Final = 3600.0
 # new key id, an expired cache, or a failure. Key ids come from the caller, so
 # without this a stream of made-up ones would be a stream of outbound requests.
 KEY_REFETCH_COOLDOWN_SECONDS: Final = 30.0
+
+# Clerk's own keys, and the Workshop account service's
+# (``services.workshop_assertions``). Both addresses are configuration.
+_KEY_SETS_KEPT: Final = 2
 
 # Every claim a Clerk session token always has.
 _REQUIRED_CLAIMS: Final = ("exp", "iat", "iss", "nbf", "sid", "sub")
@@ -202,10 +209,19 @@ def _raw_issuer() -> str:
     return os.getenv(CLERK_ISSUER_URL_ENV_VAR, "").strip()
 
 
+def problem_with_issuer(value: str) -> IssuerProblem | None:
+    """Say what is wrong with ``value`` as an issuer; ``None`` when it is good or blank."""
+    return _judge_issuer(value) if value else None
+
+
 def issuer_problem() -> IssuerProblem | None:
     """Say what is wrong with the configured issuer; ``None`` when it is good or unset."""
-    value = _raw_issuer()
-    return _judge_issuer(value) if value else None
+    return problem_with_issuer(_raw_issuer())
+
+
+def trusted_issuer(value: str) -> str | None:
+    """Return ``value`` when it may be trusted as an issuer, else ``None``."""
+    return value if value and _judge_issuer(value) is None else None
 
 
 def configured_issuer() -> str | None:
@@ -214,8 +230,7 @@ def configured_issuer() -> str | None:
     Read on every call, and judged on every call: the stand-in is refused here
     as well as at boot, so no order of events leaves a deployment trusting it.
     """
-    value = _raw_issuer()
-    return value if value and _judge_issuer(value) is None else None
+    return trusted_issuer(_raw_issuer())
 
 
 def clerk_sessions_enabled() -> bool:
@@ -232,13 +247,13 @@ def _permitted_origins() -> frozenset[str]:
 # ── Signing keys ──────────────────────────────────────────────────────────────
 
 
-def _fetch_key_document(issuer: str) -> dict[str, Any]:
-    """Fetch the issuer's published keys: this module's only outbound request.
+def _fetch_key_document(jwks_url: str) -> dict[str, Any]:
+    """Fetch an issuer's published keys: this module's only outbound request.
 
     It sends nothing about anybody. Follows no redirect and gives up after the
     same few seconds as Google's and Apple's key fetches.
     """
-    document: dict[str, Any] = build_bounded_jwk_client(f"{issuer}{_JWKS_PATH}").fetch_data()
+    document: dict[str, Any] = build_bounded_jwk_client(jwks_url).fetch_data()
     return document
 
 
@@ -256,7 +271,7 @@ class _SigningKeys:
     the pool that password sign-in hashes in.
     """
 
-    issuer: str
+    jwks_url: str
     _keys: dict[str, jwt.PyJWK] = field(default_factory=dict)
     _fetched_at: float | None = None
     _attempted_at: float | None = None
@@ -289,7 +304,7 @@ class _SigningKeys:
             return
         self._attempted_at = monotonic()
         try:
-            document = await asyncio.to_thread(_fetch_key_document, self.issuer)
+            document = await asyncio.to_thread(_fetch_key_document, self.jwks_url)
             self._keys = _keys_by_id(document)
         except (jwt.PyJWTError, ValueError):
             # PyJWT lets the error through when the answer is not JSON at all.
@@ -305,22 +320,31 @@ class _SigningKeys:
         return current[kid]
 
 
-@lru_cache(maxsize=1)
-def _signing_keys(issuer: str) -> _SigningKeys:
-    """The process-wide key cache for the one configured issuer."""
-    return _SigningKeys(issuer)
+@lru_cache(maxsize=_KEY_SETS_KEPT)
+def _signing_keys(jwks_url: str) -> _SigningKeys:
+    """The process-wide key cache for one configured issuer's key address."""
+    return _SigningKeys(jwks_url)
 
 
 async def published_key(issuer: str, header: dict[str, Any]) -> jwt.PyJWK:
-    """Return the key ``header`` says a token was signed with.
+    """Return the key ``header`` says a Clerk token was signed with.
 
     Raises:
         ClerkSessionError: The header names no key, or none this issuer publishes.
     """
+    return await published_key_at(f"{issuer}{_JWKS_PATH}", header)
+
+
+async def published_key_at(jwks_url: str, header: dict[str, Any]) -> jwt.PyJWK:
+    """Return the key ``header`` names, from the set published at ``jwks_url``.
+
+    Raises:
+        ClerkSessionError: The header names no key, or none published there.
+    """
     kid = header.get("kid")
     if not isinstance(kid, str):
         raise ClerkSessionError(ClerkRefusal.MALFORMED)
-    return await _signing_keys(issuer).get(kid)
+    return await _signing_keys(jwks_url).get(kid)
 
 
 def forget_signing_keys() -> None:

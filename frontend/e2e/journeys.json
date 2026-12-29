@@ -2731,7 +2731,7 @@
   },
   {
     "id": "settings.link-workshop-account",
-    "description": "A signed-in person links their Workshop account from Settings and unlinks it again (#4058, ADR 0016). Settings > Account carries 'Workshop account' only where GET /auth/workshop-link says linking is available and gives a way to start; nowhere does today's sign-in change. Pressing it opens the Workshop's own sign-in in its own window. Turning back there links nothing and says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server trades it for who signed in. The row then reads linked, and still does after a reload. Pressing it again asks once, and only 'Unlink' DELETEs the link. A Workshop account already tied to another Adepthood account is refused in words under the row. The covering spec reads the link back from the server past the page at each step, and compares the row's layout and type with the Time zone row's at 390px and 1280px; screenshots land in e2e/artifacts/settings-workshop-link-4058. The Workshop is the lane's stand-in issuer, not Clerk.",
+    "description": "A signed-in person links their Workshop account from Settings, lets Habit Goblin use their habits, and unlinks it again (#4058, #4186, ADR 0016). Settings > Account carries 'Workshop account' only where GET /auth/workshop-link says linking is available and gives a way to start; nowhere does today's sign-in change. Pressing it opens the Workshop's own sign-in in its own window. Turning back there links nothing and says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server trades it for who signed in. The row then reads linked, and still does after a reload. Pressing it again asks once, and only 'Unlink' DELETEs the link. A Workshop account already tied to another Adepthood account is refused in words under the row. While linked, and where the server offers it, a Habit Goblin switch sits under the row, off. Turning it on PUTs the permission and turning it off DELETEs it; it holds across a reload, a refused change goes back and says so, and unlinking removes it, so linking again finds it off. The covering spec reads the link and the permission back from the server past the page at each step, and compares the row's layout and type with the Time zone row's at 390px and 1280px; screenshots land in e2e/artifacts/settings-workshop-link-4058. The Workshop is the lane's stand-in issuer, not Clerk.",
     "crosses": {
       "screen": "frontend/src/features/Settings/WorkshopLinkRow.tsx",
       "client": ["auth", "workshopLink"],
@@ -2739,7 +2739,9 @@
         "POST /auth/signup",
         "GET /auth/workshop-link",
         "POST /auth/workshop-link",
-        "DELETE /auth/workshop-link"
+        "DELETE /auth/workshop-link",
+        "PUT /auth/workshop-link/habits",
+        "DELETE /auth/workshop-link/habits"
       ],
       "tables": ["user", "authidentity"]
     },

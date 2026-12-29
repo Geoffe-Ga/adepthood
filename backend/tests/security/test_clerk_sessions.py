@@ -452,7 +452,7 @@ async def test_an_unreachable_issuer_is_asked_once_per_cooldown(
     monkeypatch.setattr(clerk_sessions, "_fetch_key_document", _down)
     assert await _refusal(token) is ClerkRefusal.KEYS_UNAVAILABLE
     assert await _refusal(token) is ClerkRefusal.KEYS_UNAVAILABLE
-    assert attempts == [workshop.issuer]
+    assert attempts == [f"{workshop.issuer}/.well-known/jwks.json"]
 
     monkeypatch.undo()
     monkeypatch.setenv("ENV", "development")

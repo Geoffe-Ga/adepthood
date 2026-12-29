@@ -33,6 +33,8 @@ LINK = "/auth/workshop-link"
 ANY_ROUTE = "/auth/workshop-link"
 WORKSHOP_USER = "user_2workshopAda"
 OTHER_WORKSHOP_USER = "user_2workshopBea"
+#: No account service is configured in this file, so Habit Goblin is not offered (ADR 0017).
+HABITS_OFF = {"available": False, "allowed": False}
 
 Headers = dict[str, str]
 
@@ -94,7 +96,12 @@ async def test_with_no_issuer_nothing_changes(async_client: AsyncClient) -> None
         token = stand_in.session_token(WORKSHOP_USER)
 
     status = await async_client.get(LINK, headers=headers)
-    assert status.json() == {"available": False, "linked": False, "sign_in": None}
+    assert status.json() == {
+        "available": False,
+        "linked": False,
+        "sign_in": None,
+        "habits": HABITS_OFF,
+    }
     assert (await _link(async_client, headers, token)).status_code == HTTPStatus.NOT_FOUND
     assert (await async_client.delete(LINK, headers=headers)).status_code == HTTPStatus.NOT_FOUND
 
@@ -222,12 +229,22 @@ async def test_linking_and_unlinking_show_in_the_status(
     """Available, then linked, then not; and unlinking ends the Workshop's way in."""
     headers, user_id = await signup(async_client, "ada")
     before = await async_client.get(LINK, headers=headers)
-    assert before.json() == {"available": True, "linked": False, "sign_in": None}
+    assert before.json() == {
+        "available": True,
+        "linked": False,
+        "sign_in": None,
+        "habits": HABITS_OFF,
+    }
 
     token = workshop.session_token(WORKSHOP_USER)
     assert (await _link(async_client, headers, token)).status_code == HTTPStatus.NO_CONTENT
     linked = await async_client.get(LINK, headers=headers)
-    assert linked.json() == {"available": True, "linked": True, "sign_in": None}
+    assert linked.json() == {
+        "available": True,
+        "linked": True,
+        "sign_in": None,
+        "habits": HABITS_OFF,
+    }
     assert await _linked_subjects(db_session) == [(user_id, WORKSHOP_USER)]
 
     unlinked = await async_client.delete(LINK, headers=headers)
@@ -342,9 +359,9 @@ async def test_the_key_fetch_holds_no_database_connection(
     monkeypatch.setattr(AsyncSession, "commit", _remember)
     fetch = clerk_sessions._fetch_key_document  # noqa: SLF001
 
-    def _observed(issuer: str) -> dict[str, object]:
+    def _observed(jwks_url: str) -> dict[str, object]:
         open_transactions.append(any(session.in_transaction() for session in sessions))
-        return fetch(issuer)
+        return fetch(jwks_url)
 
     monkeypatch.setattr(clerk_sessions, "_fetch_key_document", _observed)
     linked = await _link(async_client, headers, workshop.session_token(WORKSHOP_USER))

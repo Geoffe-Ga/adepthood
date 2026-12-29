@@ -1986,12 +1986,15 @@ export type ConnectedAgentT = z.infer<typeof connectedAgentSchema>;
 /**
  * Whether a Workshop (Clerk) account can be linked here, whether one is, and
  * how to start (mirrors the backend ``WorkshopLinkStatus``, #4058). ``sign_in``
- * is null where the server has no way to finish a sign-in.
+ * is null where the server has no way to finish a sign-in. ``habits`` is whether
+ * Habit Goblin may use this account's habits (#4186); a server from before that
+ * switch leaves it out.
  */
 export const workshopLinkStatusSchema = z.object({
   available: z.boolean(),
   linked: z.boolean(),
   sign_in: z.object({ authorization_endpoint: z.string(), client_id: z.string() }).nullable(),
+  habits: z.object({ available: z.boolean(), allowed: z.boolean() }).optional(),
 });
 
 export type WorkshopLinkStatusT = z.infer<typeof workshopLinkStatusSchema>;

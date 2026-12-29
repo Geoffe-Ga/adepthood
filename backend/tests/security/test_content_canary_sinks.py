@@ -106,6 +106,7 @@ IDENTITY_JWKS_URLS: Final = (
     GOOGLE_JWKS_URL,
     APPLE_JWKS_URL,
     "https://clerk.workshop.example/.well-known/jwks.json",
+    "https://auth.workshop.example/.well-known/workshop-assertion-keys.json",
 )
 
 # One leg per register row that is dialled and receives no content. A recipient
@@ -118,7 +119,7 @@ CANARY_LEGS: Final[dict[RecipientId, str]] = {
     RecipientId.SENTRY: "an exception whose frame, request and extras hold the sentinel",
     RecipientId.GOOGLE_IDENTITY: "Google JWKS fetch",
     RecipientId.APPLE_IDENTITY: "Apple JWKS fetch",
-    RecipientId.WORKSHOP_IDENTITY: "Workshop (Clerk) JWKS fetch",
+    RecipientId.WORKSHOP_IDENTITY: "Workshop (Clerk and account service) JWKS fetches",
     RecipientId.CONNECTED_AGENT: "an agent's client metadata document, fetched at sign-in",
 }
 
