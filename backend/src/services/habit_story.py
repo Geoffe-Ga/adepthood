@@ -15,7 +15,7 @@ from domain.habit_story_types import GoalLogFact, HabitStoryContext
 from models.goal import Goal
 from models.goal_log_event import GoalLogEvent
 from models.stage_progress import StageProgress
-from services.streaks import period_cadence_for_goals, subtractive_context_for_goals
+from services.streaks import day_floor, period_cadence_for_goals, subtractive_context_for_goals
 
 if TYPE_CHECKING:
     from models.habit import Habit
@@ -68,6 +68,7 @@ async def read_habit_story(
         timezone=timezone,
         subtractive=subtractive_context_for_goals(habit.goals, habit.start_date),
         cadence=period_cadence_for_goals(habit.goals, habit.start_date),
+        floor=day_floor(habit.goals),
         program_started_on=await _program_started_on(session, user_id, timezone),
     )
     rows = [row for goal in habit.goals for row in goal.completions if row.user_id == user_id]

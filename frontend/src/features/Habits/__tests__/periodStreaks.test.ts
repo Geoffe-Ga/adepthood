@@ -294,3 +294,41 @@ describe('optimistic weekly log', () => {
     expect(third.streak).toBe(3);
   });
 });
+
+describe('logging toward a daily habit moves the streak at Low Grit', () => {
+  const NOW = new Date('2026-03-11T19:00:00Z');
+  const daily = (additive = true): Habit =>
+    habitFor({
+      name: 'daily',
+      timezone: 'UTC',
+      today: '2026-03-11',
+      start_date: '2026-03-01',
+      is_additive: additive,
+      frequency: 1,
+      frequency_unit: 'per_day',
+      targets: { low: 100, clear: 135, stretch: 150 },
+      completions: [],
+      expected: { current: 0, longest: 0 },
+    });
+  const streaksAfter = (habit: Habit, amounts: number[], on = NOW): number[] => {
+    let current = habit;
+    return amounts.map((amount) => {
+      current = logHabitUnits(current, amount, on, 'UTC');
+      return current.streak;
+    });
+  };
+
+  it('waits for the log that reaches it, counts the day once, and lets go again', () => {
+    expect(streaksAfter({ ...daily(), streak: 4 }, [37, 63, 50, -60])).toEqual([4, 5, 5, 4]);
+  });
+
+  it('holds a backfilled day to its own total, not to what today has', () => {
+    const today = logHabitUnits({ ...daily(), streak: 4 }, 100, NOW, 'UTC');
+    expect(streaksAfter(today, [40, 60], new Date('2026-03-09T12:00:00Z'))).toEqual([5, 6]);
+  });
+
+  it('counts any amount for a habit with no goals, and never moves a limit habit', () => {
+    expect(streaksAfter({ ...daily(), goals: [] }, [0.5, 1])).toEqual([1, 1]);
+    expect(streaksAfter({ ...daily(false), streak: 4 }, [37, 200])).toEqual([4, 4]);
+  });
+});

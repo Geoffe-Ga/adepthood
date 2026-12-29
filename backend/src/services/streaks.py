@@ -16,7 +16,6 @@ which calendar date is today for recency and subtractive streak walks.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import date
 from typing import cast
 
@@ -31,6 +30,7 @@ from domain.streaks import (
     PeriodUnit,
     SubtractiveContext,
     current_consecutive_streak,
+    met_days,
     period_current_streak,
     subtractive_current_streak,
     sum_units_by_user_day,
@@ -40,18 +40,13 @@ from models.goal_completion import GoalCompletion
 from schemas.milestone import Milestone
 
 __all__ = [
-    "PendingCompletion",
     "PeriodCadence",
-    "StreakScope",
     "SubtractiveContext",
     "check_milestones",
     "completions_by_habit",
-    "compute_consecutive_streak",
     "compute_habit_streak",
-    "compute_streak_before_and_after",
     "day_floor",
     "period_cadence_for_goals",
-    "period_streak_before_and_after",
     "subtractive_context_for_goals",
 ]
 
@@ -194,157 +189,26 @@ def _single_clear_goal(goals: Sequence[Goal]) -> Goal | None:
     return clear_goals[0] if clear_goals else None
 
 
-async def compute_consecutive_streak(
-    session: AsyncSession,
-    goal_id: int,
-    user_id: int,
-    user_timezone: str = "UTC",
-    subtractive: SubtractiveContext | None = None,
-) -> int:
-    """Count consecutive *days* with completed check-ins for a goal.
-
-    Collapses multiple rows on the same calendar day into a single day,
-    fixing BUG-HABITS-011 where the old code counted rows instead of
-    unique days. Calendar membership comes from persisted ``local_day``;
-    ``user_timezone`` selects which date is today (BUG-STREAK-002). Routers
-    should pass :func:`services.users.get_user_timezone` so the recency gate
-    ticks over at the user's midnight rather than UTC's.
-
-    For subtractive habits, pass ``subtractive`` to flip the success
-    polarity: a day with no log = perfect abstention (success), and the
-    chain only breaks on a day where the user logged above
-    ``subtractive.threshold``.  Omitting ``subtractive`` keeps
-    legacy additive behavior, so callers that don't know the habit's
-    polarity stay safe.
-    """
-    day_totals = await _fetch_day_totals(session, goal_id, user_id)
-    return _streak_from_day_totals(day_totals, user_timezone, subtractive)
-
-
-async def _fetch_day_totals(session: AsyncSession, goal_id: int, user_id: int) -> dict[date, float]:
-    """Sum a goal's completion units per canonical ``local_day`` (one query)."""
-    rows = await session.execute(
-        select(GoalCompletion)
-        .where(GoalCompletion.goal_id == goal_id, GoalCompletion.user_id == user_id)
-        .order_by(col(GoalCompletion.timestamp).desc())
-    )
-    return sum_units_by_user_day(rows.scalars().all())
-
-
-def _additive_streak_from_day_totals(day_totals: dict[date, float], user_timezone: str) -> int:
-    """Additive consecutive-day streak from bucketed per-day totals.
-
-    Backs :func:`compute_consecutive_streak` and
-    :func:`compute_streak_before_and_after` — the per-goal DB / check-in +
-    milestone path.  It filters ``day_totals`` to the user-local days that were
-    actually completed (total > 0) and delegates the ordering-sensitive work to
-    the shared :func:`domain.streaks.current_consecutive_streak`, which owns the
-    recency grace gate + backward walk (and returns 0 for an empty sequence).
-
-    Because only completed days are passed on, a most-recent
-    ``completed_units == 0`` "did not complete" row is ignored like an absent
-    day.  That keeps this DB path in lockstep with the in-memory
-    :func:`services.streaks.compute_habit_streak` path, which applies the same
-    completed-days filter + grace gate.
-    """
-    completed_days = sorted((d for d in day_totals if day_totals[d] > 0), reverse=True)
-    return current_consecutive_streak(completed_days, today_in_tz(user_timezone))
-
-
-def _streak_from_day_totals(
-    day_totals: dict[date, float],
-    user_timezone: str,
-    subtractive: SubtractiveContext | None,
-) -> int:
-    """Count the consecutive-day streak from pre-bucketed day totals."""
-    if subtractive is not None:
-        return subtractive_current_streak(day_totals, user_timezone, subtractive)
-    return _additive_streak_from_day_totals(day_totals, user_timezone)
-
-
-@dataclass(frozen=True)
-class StreakScope:
-    """The goal + calendar + polarity that fully specify a streak computation."""
-
-    goal_id: int
-    user_id: int
-    user_timezone: str
-    subtractive: SubtractiveContext | None
-
-
-@dataclass(frozen=True)
-class PendingCompletion:
-    """A not-yet-persisted completion to fold into the post-insert streak."""
-
-    day: date
-    units: float
-
-
-async def compute_streak_before_and_after(
-    session: AsyncSession,
-    scope: StreakScope,
-    pending: PendingCompletion,
-) -> tuple[int, int]:
-    """Return ``(streak_before, streak_after)`` from a single history read.
-
-    Lets the check-in path obtain the pre- and post-insert streak without
-    computing the streak twice. ``pending`` is folded into the day buckets
-    exactly as the about-to-be-inserted ``GoalCompletion`` would be, so
-    ``streak_after`` matches recomputing after the insert.
-    """
-    day_totals = await _fetch_day_totals(session, scope.goal_id, scope.user_id)
-    before = _streak_from_day_totals(day_totals, scope.user_timezone, scope.subtractive)
-    after_totals = dict(day_totals)
-    after_totals[pending.day] = after_totals.get(pending.day, 0.0) + pending.units
-    after = _streak_from_day_totals(after_totals, scope.user_timezone, scope.subtractive)
-    return before, after
-
-
-def _completed_user_dates(
-    completions: Sequence[GoalCompletion],
-) -> set[date]:
-    """Return canonical user-local calendar days where the goal was met.
-
-    Split out so :func:`compute_habit_streak` stays at xenon rank A; the
-    inner generator + filter pushed the parent block over the threshold.
-    """
-    return {c.local_day for c in completions if c.completed_units > 0}
-
-
-def period_streak_before_and_after(
-    completions: Sequence[GoalCompletion],
-    user_timezone: str,
-    cadence: PeriodCadence,
-    pending: PendingCompletion,
-) -> tuple[int, int]:
-    """Period streak before and after folding in a not-yet-persisted completion.
-
-    The period counterpart of :func:`compute_streak_before_and_after`, over the
-    habit's every-tier history so it agrees with ``GET /habits``.
-    """
-    day_totals = sum_units_by_user_day(completions)
-    today = today_in_tz(user_timezone)
-    before = period_current_streak(day_totals, today, cadence)
-    day_totals[pending.day] = day_totals.get(pending.day, 0.0) + pending.units
-    return before, period_current_streak(day_totals, today, cadence)
-
-
 def compute_habit_streak(
     completions: Sequence[GoalCompletion],
     user_timezone: str = "UTC",
     subtractive: SubtractiveContext | None = None,
     cadence: PeriodCadence | None = None,
+    floor: float = 0.0,
 ) -> int:
-    """Compute current consecutive-day streak from in-memory completions.
+    """Compute a habit's current streak from its every-tier completions.
 
-    Used by ``GET /habits`` to populate streak without a per-goal DB query.
+    The one owner behind ``GET /habits``, check-in responses and Habit Goblin.
     Each completion's persisted ``local_day`` supplies calendar membership;
     ``user_timezone`` defines only which calendar date is today.  This keeps
     database uniqueness, adjustment responses, and later habit reads aligned
     even when an audit timestamp reflects the user's former timezone.
 
-    For **additive** habits (the default — ``subtractive=None``),
-    enforces the recency gate the frontend ``streakFromCompletions``
+    For **additive** habits (the default — ``subtractive=None``), a day
+    counts when its total reaches ``floor``, the habit's :func:`day_floor`:
+    Low Grit keeps the run alive, and less than Low Grit does not. Without a
+    floor any logged amount counts, which is only right for a habit with no
+    goals. The walk enforces the recency gate the frontend ``streakFromCompletions``
     helper uses (BUG-FE-HABIT-207): if the most recent completion is
     older than yesterday in the user's calendar, the streak is broken
     and the helper returns 0.
@@ -363,11 +227,10 @@ def compute_habit_streak(
         return period_current_streak(
             sum_units_by_user_day(completions), today_in_tz(user_timezone), cadence
         )
+    day_totals = sum_units_by_user_day(completions)
     if subtractive is not None:
-        day_totals = sum_units_by_user_day(completions)
         return subtractive_current_streak(day_totals, user_timezone, subtractive)
-    sorted_dates = sorted(_completed_user_dates(completions), reverse=True)
-    return current_consecutive_streak(sorted_dates, today_in_tz(user_timezone))
+    return current_consecutive_streak(met_days(day_totals, floor)[::-1], today_in_tz(user_timezone))
 
 
 def check_milestones(

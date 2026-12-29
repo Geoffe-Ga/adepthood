@@ -14,6 +14,7 @@ from models.goal_completion import GoalCompletion
 from models.habit import Habit
 from services.streaks import (
     compute_habit_streak,
+    day_floor,
     period_cadence_for_goals,
     subtractive_context_for_goals,
 )
@@ -79,6 +80,7 @@ def test_story_matches_every_canonical_cadence_fixture(case: _ParityCase) -> Non
         timezone=case.timezone,
         subtractive=subtractive_context_for_goals(habit.goals, habit.start_date),
         cadence=period_cadence_for_goals(habit.goals, habit.start_date),
+        floor=day_floor(habit.goals),
     )
     story = build_habit_story(habit, rows, [], context=context)
     assert story.continuity.current_run == case.expected["current"]

@@ -204,6 +204,17 @@ def sum_units_by_user_day(
     return day_totals
 
 
+def met_days(day_totals: dict[date, float], floor: float) -> list[date]:
+    """The days an additive daily run counts, oldest first.
+
+    A day counts when something was logged and its total reaches ``floor``, the
+    habit's Low Grit amount (:func:`services.streaks.day_floor`). A day with
+    less is treated like a day with nothing: it never extends a run, and today
+    stays grace until the floor is reached.
+    """
+    return sorted(day for day, units in day_totals.items() if units > 0 and units >= floor)
+
+
 def current_consecutive_streak(sorted_days_desc: Sequence[date], today: date) -> int:
     """Count the current additive consecutive-day streak (the single owner).
 
@@ -213,8 +224,8 @@ def current_consecutive_streak(sorted_days_desc: Sequence[date], today: date) ->
     (``domain.habit_story_continuity``) delegate here so the same goal can
     never report two different streak counts.
 
-    ``sorted_days_desc`` must be the distinct user-local completion days sorted
-    *descending* (most recent first).  Two rules apply:
+    ``sorted_days_desc`` must be the distinct user-local days that count (see
+    :func:`met_days`) sorted *descending* (most recent first).  Two rules apply:
 
     * **Recency grace gate** — if the most recent day is older than yesterday
       (``most_recent < today - 1``) the chain is stale and the streak is 0.  The
@@ -240,7 +251,7 @@ def current_consecutive_streak(sorted_days_desc: Sequence[date], today: date) ->
 
 
 def longest_consecutive_streak(sorted_days_asc: Sequence[date]) -> int:
-    """Count the longest run of consecutive recorded additive days."""
+    """Count the longest run of consecutive days that count (see :func:`met_days`)."""
     longest = 0
     run = 0
     previous: date | None = None

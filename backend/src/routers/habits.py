@@ -49,6 +49,7 @@ from services.habit_story import read_habit_story
 from services.streaks import (
     completions_by_habit,
     compute_habit_streak,
+    day_floor,
     period_cadence_for_goals,
     subtractive_context_for_goals,
 )
@@ -197,7 +198,9 @@ def _populate_streak(habit: Habit, completions: list[GoalCompletion], user_timez
     """
     subtractive = subtractive_context_for_goals(habit.goals, habit.start_date)
     cadence = period_cadence_for_goals(habit.goals, habit.start_date)
-    habit.streak = compute_habit_streak(completions, user_timezone, subtractive, cadence)
+    habit.streak = compute_habit_streak(
+        completions, user_timezone, subtractive, cadence, day_floor(habit.goals)
+    )
 
 
 async def _populate_streaks_for(

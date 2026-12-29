@@ -236,7 +236,7 @@ export const dayKeyToInstant = (dayKey: string, tz: string): Date => {
 };
 
 /**
- * Compute the user's current streak from completion timestamps.
+ * Compute the user's current streak from the days that count.
  *
  * Closes BUG-FE-HABIT-207: the previous implementation never compared
  * the most recent completion to "today", so a user who completed every
@@ -249,7 +249,8 @@ export const dayKeyToInstant = (dayKey: string, tz: string): Date => {
  *      most recent day, whichever is more recent — a missed day at the
  *      front of the sequence breaks the streak immediately).
  *
- * @param timestamps ISO-8601 strings (or `YYYY-MM-DD` keys) of completions
+ * @param timestamps ISO-8601 strings (or `YYYY-MM-DD` keys) of the days that count;
+ *   for a habit, the caller has already held each day to Low Grit
  * @param tz user's IANA timezone
  * @param now optional override for "today", primarily for tests
  */

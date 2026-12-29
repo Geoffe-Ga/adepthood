@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from domain.dates import to_user_date
 from models.goal import Goal
@@ -16,14 +17,14 @@ from schemas.milestone import Milestone
 from services.streaks import (
     SubtractiveContext,
     check_milestones,
-    compute_consecutive_streak,
     compute_habit_streak,
+    day_floor,
 )
 from tests.support.frozen_clock import freeze_domain_clock
 
 # ── Frozen clock for date-coupled tests (§5.4 un-flake) ────────────────────
 #
-# ``compute_consecutive_streak`` walks backwards from ``today_in_tz(...)``,
+# ``compute_habit_streak`` walks backwards from ``today_in_tz(...)``,
 # whose single wall-clock seam is ``now_in_tz`` inside ``domain.dates``
 # (``today_in_tz`` resolves ``now_in_tz`` through the module namespace, so
 # patching the latter freezes both for every caller).  Tests that pin
@@ -47,6 +48,22 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> datetime:
     scattered call sites.  Returns the frozen instant for assertions.
     """
     return freeze_domain_clock(monkeypatch, _FROZEN_NOW)
+
+
+async def _stored_streak(
+    session: AsyncSession,
+    goal_id: int,
+    user_id: int,
+    user_timezone: str = "UTC",
+    subtractive: SubtractiveContext | None = None,
+) -> int:
+    """The streak of one goal's completions as the database returns them."""
+    rows = await session.execute(
+        select(GoalCompletion).where(
+            col(GoalCompletion.goal_id) == goal_id, col(GoalCompletion.user_id) == user_id
+        )
+    )
+    return compute_habit_streak(list(rows.scalars().all()), user_timezone, subtractive)
 
 
 async def _make_goal(session: AsyncSession, user_id: int) -> Goal:
@@ -134,7 +151,7 @@ async def test_compute_consecutive_streak_counts_unique_days(
         )
     await db_session.commit()
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id) == 3
+    assert await _stored_streak(db_session, goal.id, user.id) == 3
 
 
 @pytest.mark.asyncio
@@ -153,7 +170,7 @@ async def test_compute_consecutive_streak_collapses_same_day_rows(
         )
     await db_session.commit()
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id) == 1
+    assert await _stored_streak(db_session, goal.id, user.id) == 1
 
 
 @pytest.mark.asyncio
@@ -188,7 +205,7 @@ async def test_compute_consecutive_streak_ignores_most_recent_zero_unit_row(
     )
     await db_session.commit()
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id) == 1
+    assert await _stored_streak(db_session, goal.id, user.id) == 1
 
 
 @pytest.mark.asyncio
@@ -221,7 +238,7 @@ async def test_compute_consecutive_streak_matches_compute_habit_streak_on_zero_u
     db_session.add(today_zero_row)
     await db_session.commit()
 
-    db_streak = await compute_consecutive_streak(db_session, goal.id, user.id, "UTC")
+    db_streak = await _stored_streak(db_session, goal.id, user.id, "UTC")
     memory_streak = compute_habit_streak([yesterday_completion, today_zero_row], "UTC")
 
     assert db_streak == memory_streak
@@ -262,7 +279,7 @@ async def test_compute_consecutive_streak_zero_unit_row_does_not_extend_grace(
     )
     await db_session.commit()
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id, "UTC") == 0
+    assert await _stored_streak(db_session, goal.id, user.id, "UTC") == 0
 
 
 @pytest.mark.asyncio
@@ -274,7 +291,7 @@ async def test_compute_consecutive_streak_returns_zero_for_new_goal(
     goal = await _make_goal(db_session, user.id)
     assert goal.id is not None
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id) == 0
+    assert await _stored_streak(db_session, goal.id, user.id) == 0
 
 
 # ── BUG-STREAK-002: streak counted in user TZ, not server UTC ──────────────
@@ -324,9 +341,9 @@ async def test_streak_uses_persisted_local_day_across_utc_midnight(
 
     # Calendar membership is durable; the supplied timezone only determines
     # which date is "today" for the recency gate.
-    assert await compute_consecutive_streak(db_session, goal.id, user.id, "UTC") == 2
+    assert await _stored_streak(db_session, goal.id, user.id, "UTC") == 2
     assert (
-        await compute_consecutive_streak(
+        await _stored_streak(
             db_session,
             goal.id,
             user.id,
@@ -396,16 +413,8 @@ async def test_streak_buckets_to_different_dates_pago_pago_vs_kiritimati(
     )
     await db_session.commit()
 
-    assert (
-        await compute_consecutive_streak(db_session, pago_goal.id, user.id, "Pacific/Pago_Pago")
-        == 1
-    )
-    assert (
-        await compute_consecutive_streak(
-            db_session, kiritimati_goal.id, user.id, "Pacific/Kiritimati"
-        )
-        == 1
-    )
+    assert await _stored_streak(db_session, pago_goal.id, user.id, "Pacific/Pago_Pago") == 1
+    assert await _stored_streak(db_session, kiritimati_goal.id, user.id, "Pacific/Kiritimati") == 1
 
 
 # ── BUG-FE-HABIT-207 backend parity: recency gate on stale chains ──────────
@@ -503,7 +512,7 @@ async def test_compute_consecutive_streak_returns_zero_when_chain_is_stale(
         )
     await db_session.commit()
 
-    assert await compute_consecutive_streak(db_session, goal.id, user.id, "UTC") == 0
+    assert await _stored_streak(db_session, goal.id, user.id, "UTC") == 0
 
 
 # ── Subtractive habits: no-log days count as abstention success ────────────
@@ -614,7 +623,7 @@ async def test_compute_consecutive_streak_subtractive_no_logs(
 
     today_date = datetime.now(UTC).date()
     ctx = SubtractiveContext(threshold=5.0, start_date=today_date - timedelta(days=3))
-    assert await compute_consecutive_streak(db_session, goal.id, user.id, "UTC", ctx) == 4
+    assert await _stored_streak(db_session, goal.id, user.id, "UTC", ctx) == 4
 
 
 @pytest.mark.asyncio
@@ -642,4 +651,52 @@ async def test_compute_consecutive_streak_subtractive_breaks_on_transgression(
     ctx = SubtractiveContext(threshold=5.0, start_date=today_date - timedelta(days=10))
     # Today + yesterday are abstention days (streak=2), then day -2 is a
     # transgression that breaks the chain.
-    assert await compute_consecutive_streak(db_session, goal.id, user.id, "UTC", ctx) == 2
+    assert await _stored_streak(db_session, goal.id, user.id, "UTC", ctx) == 2
+
+
+# ── Low Grit is the bar for an additive day (#4191) ─────────────────────
+
+
+def _logged(*amounts: tuple[int, float]) -> list[GoalCompletion]:
+    """Completions ``days_ago`` before the frozen today, in the given amounts."""
+    today = _FROZEN_NOW.date()
+    return [
+        GoalCompletion(
+            goal_id=1, user_id=1, local_day=today - timedelta(days=ago), completed_units=units
+        )
+        for ago, units in amounts
+    ]
+
+
+@pytest.mark.usefixtures("frozen_clock")
+@pytest.mark.parametrize(
+    ("amounts", "expected"),
+    [
+        ([(1, 100), (0, 37)], 1),  # today short of the floor is grace
+        ([(2, 100), (1, 37), (0, 100)], 1),  # yesterday short breaks the run
+        ([(1, 100), (0, 100)], 2),  # exactly the floor counts
+        ([(1, 99.5), (0, 99.5)], 0),
+        ([(1, 100), (0, 60), (0, 40)], 2),  # tiers of one day add up
+        ([(1, 100), (0, 120), (0, -30)], 1),  # a correction below the floor
+    ],
+)
+def test_additive_day_counts_only_at_the_floor(
+    amounts: list[tuple[int, float]], expected: int
+) -> None:
+    """Less than Low Grit never extends a run, however often it was logged."""
+    assert compute_habit_streak(_logged(*amounts), "UTC", floor=100) == expected
+
+
+@pytest.mark.usefixtures("frozen_clock")
+def test_a_zero_floor_still_needs_something_logged() -> None:
+    """A habit with no goals, or a zero target, counts any amount but not a miss."""
+    assert day_floor([]) == 0
+    assert compute_habit_streak(_logged((1, 0.5), (0, 1)), "UTC", floor=day_floor([])) == 2
+    assert compute_habit_streak(_logged((1, 1), (0, 0)), "UTC", floor=0) == 1
+
+
+@pytest.mark.usefixtures("frozen_clock")
+def test_the_floor_never_reaches_a_limit_habit() -> None:
+    """A subtractive habit is judged by its limit alone."""
+    limit = SubtractiveContext(threshold=3, start_date=_FROZEN_NOW.date() - timedelta(days=2))
+    assert compute_habit_streak(_logged((1, 2)), "UTC", limit, floor=3) == 3

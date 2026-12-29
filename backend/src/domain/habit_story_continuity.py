@@ -10,6 +10,7 @@ from domain.habit_story_rollups import cadence_unit, count_returns, lifetime_day
 from domain.streaks import (
     current_consecutive_streak,
     longest_consecutive_streak,
+    met_days,
     period_current_streak,
     period_longest_streak,
     subtractive_current_streak,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 
 def _runs(totals: dict[date, float], context: HabitStoryContext) -> tuple[int, int]:
-    """Preserve canonical cadence, polarity, recency grace, and recorded-day rules."""
+    """Preserve canonical cadence, polarity, recency grace, and Low Grit day rules."""
     if context.cadence:
         return (
             period_current_streak(totals, context.today, context.cadence),
@@ -38,10 +39,8 @@ def _runs(totals: dict[date, float], context: HabitStoryContext) -> tuple[int, i
                 totals, context.timezone, context.subtractive, today=context.today
             ),
         )
-    recorded = sorted(day for day, amount in totals.items() if amount > 0)
-    return current_consecutive_streak(recorded[::-1], context.today), longest_consecutive_streak(
-        recorded
-    )
+    met = met_days(totals, context.floor)
+    return current_consecutive_streak(met[::-1], context.today), longest_consecutive_streak(met)
 
 
 def build_continuity(

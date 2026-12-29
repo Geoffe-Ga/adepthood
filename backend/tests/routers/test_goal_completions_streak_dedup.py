@@ -1,10 +1,9 @@
-"""A check-in must compute the consecutive streak at most once (audit §5.3).
+"""A check-in must read the habit's history at most once (audit §5.3).
 
-The handler used to call ``compute_consecutive_streak`` in several branches of
-the same request. It now derives the pre- and post-insert streak from a single
-history read, so ``compute_consecutive_streak`` is invoked at most once per
-request — while the persisted/response values stay identical, including the
-backfill case where deriving from ``update_streak`` (old + 1) would be wrong.
+The handler used to compute the streak in several branches of the same request.
+It now derives the pre- and post-insert streak from a single history read, while
+the persisted/response values stay identical, including the backfill case where
+deriving from ``update_streak`` (old + 1) would be wrong.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from domain.dates import today_in_tz
 from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from models.habit import Habit
-from services.streaks import PendingCompletion, StreakScope, SubtractiveContext
 
 
 def _noon(day: date) -> datetime:
@@ -83,38 +81,19 @@ async def _seed_completion(db_session: AsyncSession, goal: Goal, user_id: int, d
     await db_session.commit()
 
 
-def _spy_streak_calls(monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[int]]:
-    """Count BOTH streak entry points so a regression on either path is caught.
+def _count_history_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the habit-history reads every streak in a check-in is computed from."""
+    reads = [0]
+    real = checkin_module.completions_by_habit
 
-    Returns ``(consecutive_calls, before_after_calls)``. The persist path uses
-    ``compute_streak_before_and_after``; the held/idempotent paths use
-    ``compute_consecutive_streak``. Spying only one would let a double-call on
-    the other slip through.
-    """
-    consecutive = [0]
-    before_after = [0]
-    real_consecutive = checkin_module.compute_consecutive_streak
-    real_before_after = checkin_module.compute_streak_before_and_after
+    async def _counted(
+        session: AsyncSession, habit_ids: list[int], user_id: int
+    ) -> dict[int, list[GoalCompletion]]:
+        reads[0] += 1
+        return await real(session, habit_ids, user_id)
 
-    async def _count_consecutive(
-        session: AsyncSession,
-        goal_id: int,
-        user_id: int,
-        user_timezone: str = "UTC",
-        subtractive: SubtractiveContext | None = None,
-    ) -> int:
-        consecutive[0] += 1
-        return await real_consecutive(session, goal_id, user_id, user_timezone, subtractive)
-
-    async def _count_before_after(
-        session: AsyncSession, scope: StreakScope, pending: PendingCompletion
-    ) -> tuple[int, int]:
-        before_after[0] += 1
-        return await real_before_after(session, scope, pending)
-
-    monkeypatch.setattr(checkin_module, "compute_consecutive_streak", _count_consecutive)
-    monkeypatch.setattr(checkin_module, "compute_streak_before_and_after", _count_before_after)
-    return consecutive, before_after
+    monkeypatch.setattr(checkin_module, "completions_by_habit", _counted)
+    return reads
 
 
 @pytest.mark.asyncio
@@ -124,7 +103,7 @@ async def test_checkin_computes_streak_at_most_once(
     """A fresh check-in computes the streak exactly once (one combined read)."""
     headers, user_id = await _signup(async_client)
     goal = await _seed_goal(db_session, user_id)
-    consecutive, before_after = _spy_streak_calls(monkeypatch)
+    reads = _count_history_reads(monkeypatch)
 
     resp = await async_client.post(
         "/goal_completions/", json={"goal_id": goal.id, "did_complete": True}, headers=headers
@@ -132,9 +111,7 @@ async def test_checkin_computes_streak_at_most_once(
 
     assert resp.status_code == HTTPStatus.OK
     assert resp.json()["streak"] == 1  # work still happened
-    # Persist path: one combined read, no separate consecutive recompute.
-    assert before_after[0] == 1
-    assert consecutive[0] == 0
+    assert reads == [1]
 
 
 @pytest.mark.asyncio
@@ -148,15 +125,13 @@ async def test_idempotent_checkin_computes_streak_at_most_once(
         "/goal_completions/", json={"goal_id": goal.id, "did_complete": True}, headers=headers
     )
 
-    consecutive, before_after = _spy_streak_calls(monkeypatch)
+    reads = _count_history_reads(monkeypatch)
     resp = await async_client.post(
         "/goal_completions/", json={"goal_id": goal.id, "did_complete": True}, headers=headers
     )
 
     assert resp.status_code == HTTPStatus.OK
-    # Idempotent path: one consecutive read, no persist-path combined read.
-    assert consecutive[0] == 1
-    assert before_after[0] == 0
+    assert reads == [1]
 
 
 @pytest.mark.asyncio

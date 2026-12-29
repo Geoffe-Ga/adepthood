@@ -3226,7 +3226,7 @@
   },
   {
     "id": "habits.journal-count-needs-the-goal",
-    "description": "A user logs part of a habit's day and opens the journal: the shelf's \"Today's habits\" count still reads 0/1 done, and turns to 1/1 done only once the day's total reaches Low Grit (#4188). The count used to take any amount above zero, so 37 g toward a 100 g floor read as done. The covering Playwright spec logs half of Low Grit twice over POST /goal_completions/, which adds amounts on one day into one row, and reads the shelf after a reload each time, so both counts come from rows the browser fetched with GET /habits/. Weekly and monthly habits, limits and corrections are pinned in Jest (habitCounts.test.ts).",
+    "description": "A user logs part of a habit's day and opens the journal: the shelf's \"Today's habits\" count still reads 0/1 done, and turns to 1/1 done only once the day's total reaches Low Grit (#4188). The count used to take any amount above zero, so 37 g toward a 100 g floor read as done. The covering Playwright spec logs half of Low Grit twice over POST /goal_completions/, which adds amounts on one day into one row, and reads the shelf after a reload each time, so both counts come from rows the browser fetched with GET /habits/. The Habits tile's run follows the same rule: 0-day after the first half, 1-day after the second. Weekly and monthly habits, limits and corrections are pinned in Jest (habitCounts.test.ts) and in the parity fixture the client and the server share.",
     "crosses": {
       "screen": "frontend/src/features/Journal/HabitsStatTile.tsx",
       "client": ["auth", "habits"],

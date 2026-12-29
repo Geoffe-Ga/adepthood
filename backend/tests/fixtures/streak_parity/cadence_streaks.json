@@ -170,6 +170,73 @@
       "expected": { "current": 3, "longest": 3 }
     },
     {
+      "name": "daily additive: a day short of Low Grit breaks the run",
+      "timezone": "America/Los_Angeles",
+      "today": "2026-03-11",
+      "start_date": "2026-03-01",
+      "is_additive": true,
+      "frequency": 1,
+      "frequency_unit": "per_day",
+      "targets": { "low": 100, "clear": 135, "stretch": 150 },
+      "completions": [
+        ["2026-03-05", 100],
+        ["2026-03-06", 150],
+        ["2026-03-07", 100],
+        ["2026-03-08", 37],
+        ["2026-03-09", 120],
+        ["2026-03-10", 100]
+      ],
+      "expected": { "current": 2, "longest": 3 }
+    },
+    {
+      "name": "daily additive: today short of Low Grit is still grace",
+      "timezone": "America/Los_Angeles",
+      "today": "2026-03-11",
+      "start_date": "2026-03-01",
+      "is_additive": true,
+      "frequency": 1,
+      "frequency_unit": "per_day",
+      "targets": { "low": 100, "clear": 135, "stretch": 150 },
+      "completions": [
+        ["2026-03-09", 100],
+        ["2026-03-10", 100],
+        ["2026-03-11", 37]
+      ],
+      "expected": { "current": 2, "longest": 2 }
+    },
+    {
+      "name": "daily additive: logs on one day reach Low Grit together",
+      "timezone": "America/Los_Angeles",
+      "today": "2026-03-11",
+      "start_date": "2026-03-01",
+      "is_additive": true,
+      "frequency": 1,
+      "frequency_unit": "per_day",
+      "targets": { "low": 100, "clear": 135, "stretch": 150 },
+      "completions": [
+        ["2026-03-10", 60],
+        ["2026-03-10", 40],
+        ["2026-03-11", 100]
+      ],
+      "expected": { "current": 2, "longest": 2 }
+    },
+    {
+      "name": "daily additive: only days short of Low Grit keep no run",
+      "timezone": "America/Los_Angeles",
+      "today": "2026-03-11",
+      "start_date": "2026-03-01",
+      "is_additive": true,
+      "frequency": 1,
+      "frequency_unit": "per_day",
+      "targets": { "low": 100, "clear": 135, "stretch": 150 },
+      "completions": [
+        ["2026-03-09", 99],
+        ["2026-03-10", 37],
+        ["2026-03-11", 37]
+      ],
+      "expected": { "current": 0, "longest": 0 }
+    },
+    {
       "name": "daily subtractive keeps the consecutive abstention-day streak",
       "timezone": "America/Los_Angeles",
       "today": "2026-03-11",
