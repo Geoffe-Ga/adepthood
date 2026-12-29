@@ -3225,6 +3225,24 @@
     "coveredBy": "frontend/e2e/practice-unconfirmed-stage.browser.e2e.test.ts"
   },
   {
+    "id": "habits.journal-count-needs-the-goal",
+    "description": "A user logs part of a habit's day and opens the journal: the shelf's \"Today's habits\" count still reads 0/1 done, and turns to 1/1 done only once the day's total reaches Low Grit (#4188). The count used to take any amount above zero, so 37 g toward a 100 g floor read as done. The covering Playwright spec logs half of Low Grit twice over POST /goal_completions/, which adds amounts on one day into one row, and reads the shelf after a reload each time, so both counts come from rows the browser fetched with GET /habits/. Weekly and monthly habits, limits and corrections are pinned in Jest (habitCounts.test.ts).",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/HabitsStatTile.tsx",
+      "client": ["auth", "habits"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /auth/login",
+        "POST /habits/",
+        "POST /goal_completions/",
+        "GET /habits/"
+      ],
+      "tables": ["user", "habit", "goal", "goalcompletion"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-habits-done-count.browser.e2e.test.ts"
+  },
+  {
     "id": "habits.day-turns-over-on-a-mounted-screen",
     "description": "A user completes a habit, leaves the app open across their local midnight, and looks again: the habit reads as not-yet-done today, its tier stars return to unlit, and the journal shelf's \"Today's habits\" count is back to zero -- with nothing remounted and no completion rewritten. Returning to the Habits tab or the shelf also re-reads habits from the server rather than showing whatever the store held when the tab was first opened, and so does foregrounding the app onto the tab the user never left -- the half #2764's acceptance criteria missed, since navigation reports no focus for a screen that never lost it (#2847). The covering Playwright spec pins the browser to Los Angeles, checks in a revealed habit's stretch tier over POST /goal_completions/, and installs the page clock on the day the server recorded that completion. On a Habits screen at 23:58 the tile reads ACHIEVED TODAY! with met tier stars; three minutes later, on the same page with no reload, it reads neither. The midnight boundary is not purely client-side any more: since #2847 it re-reads GET /habits/ on the focused screen, and the spec answers exactly that one read 404 (not retried, not applied), so the turnover comes from the client re-deriving today from rows it already held rather than from fresh server data. No POST /goal_completions/ crosses the boundary and GET /habits/{id} still carries the original completion on its original local_day. The shelf reads 1/1 done before midnight and 0/1 after while mounted, and each drawer hop costs exactly one paginated GET /habits/: one on arriving at Habits (the arrival is not double-fetched), one on returning to the shelf, one on returning to Habits. A hidden-then-visible visibilitychange -- what react-native-web's AppState reports as background and active -- re-reads the never-left tab exactly once. What the browser cannot isolate is either surface's own day subscription: the boundary read toggles the store's loading slice, which re-renders the shelf and makes the Habits screen swap its grid for a spinner, so the tiles mount afresh whether or not they listen to the day. Both subscriptions stay pinned in Jest (HabitTileDayRollover, useHabitsSummary and ResumedSessionDayBoundary). The resumed-session half is registered separately as habits.resumed-session-reads-its-own-calendar.",
     "crosses": {

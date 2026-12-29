@@ -793,7 +793,9 @@ const dayFloor = (habit: Habit): number => {
 /**
  * Whether today counts as done: something was logged, and it reaches Low Grit.
  * A day logged in an already met week or month counts too. A habit with a limit
- * counts while what was logged stays within it. The additive rule mirrors the
+ * counts while what was logged stays within it. So on a "3 a week, 1 at a time"
+ * habit, half a session counts only when it completes the week, and a full one
+ * always does; a weekly limit looks at the week alone. The additive rule mirrors the
  * backend ``_Ledger.status`` that Habit Goblin shows; change both together.
  */
 export const isDoneToday = (habit: Habit, tz: string = DEFAULT_TIMEZONE): boolean => {
