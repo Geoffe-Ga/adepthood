@@ -775,6 +775,38 @@ const subtractiveStreakInputs = (
   };
 };
 
+/** Whether the week or month holding today is met; `false` for a daily habit. */
+const isPeriodMet = (habit: Habit, tz: string): boolean => {
+  const goal = streakCadenceGoal(habit);
+  const cadence = periodStreakCadence(habit, tz);
+  if (!goal || !cadence) return false;
+  return periodMet(unitsInCurrentPeriod(habit, goal, tz), cadence);
+};
+
+/** The amount an additive habit's day counts at. Mirrors the backend ``day_floor``. */
+const dayFloor = (habit: Habit): number => {
+  const lows = habit.goals.filter((g) => g.tier === 'low');
+  const goal = lowGritGoal(lows, dayAmount, false) ?? streakCadenceGoal(habit);
+  return goal ? dayAmount(goal) : 0;
+};
+
+/**
+ * Whether today counts as done: something was logged, and it reaches Low Grit.
+ * A day logged in an already met week or month counts too. A habit with a limit
+ * counts while what was logged stays within it. So on a "3 a week, 1 at a time"
+ * habit, half a session counts only when it completes the week, and a full one
+ * always does; a weekly limit looks at the week alone. The additive rule mirrors the
+ * backend ``_Ledger.status`` that Habit Goblin shows; change both together.
+ */
+export const isDoneToday = (habit: Habit, tz: string = DEFAULT_TIMEZONE): boolean => {
+  const units = calculateTodaysProgress(habit, tz);
+  if (units <= 0) return false;
+  const limit = subtractiveStreakInputs(habit, tz);
+  const dayMet = limit ? units <= limit.threshold : units >= dayFloor(habit);
+  if (streakPeriodKind(habit) === 'day') return dayMet;
+  return isPeriodMet(habit, tz) || (!limit && dayMet);
+};
+
 /**
  * Wrap the centralized streak helper so this file's call sites keep their
  * existing signature.  The shared helper compares against "today" in the

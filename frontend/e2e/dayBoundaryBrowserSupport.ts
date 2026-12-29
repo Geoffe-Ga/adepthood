@@ -82,6 +82,7 @@ interface CompletionRead {
 interface GoalRead {
   id: number;
   tier: string;
+  target: number;
   completions?: CompletionRead[];
 }
 
@@ -113,6 +114,48 @@ export interface SeededCompletion {
   localDay: string;
 }
 
+/** A habit unlocked from the start: the journal shelf counts unlocked habits only. */
+export async function seedRevealedHabit(
+  request: APIRequestContext,
+  token: string,
+  name: string,
+): Promise<HabitRead> {
+  const created = await request.post(`${backendUrl()}/habits/`, {
+    headers: bearer(token),
+    data: {
+      name,
+      icon: '★',
+      start_date: HABIT_START_DATE,
+      energy_cost: HABIT_ENERGY_COST,
+      energy_return: HABIT_ENERGY_RETURN,
+      revealed: true,
+    },
+  });
+  expect(created.ok(), `seeding ${name} failed`).toBe(true);
+  return readHabit(request, token, ((await created.json()) as { id: number }).id);
+}
+
+/** The habit's goal on `tier`. */
+export function goalOn(habit: HabitRead, tier: string): GoalRead {
+  const goal = habit.goals.find((candidate) => candidate.tier === tier);
+  if (goal === undefined) throw new Error(`the seeded habit has no ${tier} tier`);
+  return goal;
+}
+
+/** Check in on a goal now: a typed amount adds to the day, none logs the full target. */
+export async function checkIn(
+  request: APIRequestContext,
+  token: string,
+  goalId: number,
+  completedUnits?: number,
+): Promise<void> {
+  const response = await request.post(`${backendUrl()}${COMPLETIONS_PATH}`, {
+    headers: bearer(token),
+    data: { goal_id: goalId, did_complete: true, completed_units: completedUnits },
+  });
+  expect(response.ok(), 'seeding the check-in failed').toBe(true);
+}
+
 /**
  * A revealed habit with every tier met today, as the server reckons today.
  *
@@ -130,31 +173,11 @@ export async function seedRevealedHabitDoneToday(
   token: string,
   name: string,
 ): Promise<SeededCompletion> {
-  const created = await request.post(`${backendUrl()}/habits/`, {
-    headers: bearer(token),
-    data: {
-      name,
-      icon: '★',
-      start_date: HABIT_START_DATE,
-      energy_cost: HABIT_ENERGY_COST,
-      energy_return: HABIT_ENERGY_RETURN,
-      revealed: true,
-    },
-  });
-  expect(created.ok(), `seeding ${name} failed`).toBe(true);
-  const habitId = ((await created.json()) as { id: number }).id;
-  const stretch = (await readHabit(request, token, habitId)).goals.find(
-    (goal) => goal.tier === 'stretch',
-  );
-  if (stretch === undefined) throw new Error('the seeded habit has no stretch tier to meet');
-  const checkIn = await request.post(`${backendUrl()}${COMPLETIONS_PATH}`, {
-    headers: bearer(token),
-    data: { goal_id: stretch.id, did_complete: true },
-  });
-  expect(checkIn.ok(), 'seeding the check-in failed').toBe(true);
-  const [completion] = completionsOf(await readHabit(request, token, habitId));
+  const habit = await seedRevealedHabit(request, token, name);
+  await checkIn(request, token, goalOn(habit, 'stretch').id);
+  const [completion] = completionsOf(await readHabit(request, token, habit.id));
   if (completion === undefined) throw new Error('the seeded check-in did not land');
-  return { habitId, localDay: completion.local_day };
+  return { habitId: habit.id, localDay: completion.local_day };
 }
 
 /** Tier markers drawn met: only the met star carries a gradient fill. */
