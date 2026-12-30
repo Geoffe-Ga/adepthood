@@ -2466,6 +2466,8 @@ export interface ResonanceResponse {
 
 export interface MarginaliaListResponse {
   items: Marginalia[];
+  /** Whether praxis pages go with this entry (#4210); absent on legacy responses. */
+  has_praxis?: boolean;
 }
 
 /**
@@ -5556,10 +5558,12 @@ export const vault = {
   /**
    * Every Praxis page this account's own vault admits (#3908), each saying who
    * made its two judgments. Always a 200: ``vault_status`` says why there is no
-   * list when there is none. Read-only; no trailing slash.
+   * list when there is none. Read-only; no trailing slash. ``entryId`` narrows
+   * it to the pages that go with one journal entry (#4210).
    */
-  praxis(token?: string): Promise<VaultPraxisList> {
-    return request<VaultPraxisList>('/vault/praxis', {
+  praxis({ entryId, token }: { entryId?: number; token?: string } = {}): Promise<VaultPraxisList> {
+    const path = entryId === undefined ? '/vault/praxis' : `/vault/praxis?entry_id=${entryId}`;
+    return request<VaultPraxisList>(path, {
       token,
       schema: vaultPraxisListResponseSchema,
       timeoutMs: VAULT_READ_TIMEOUT_MS,

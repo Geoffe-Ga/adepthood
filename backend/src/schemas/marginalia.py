@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from domain.care import CareKind
 from domain.contraction import ContractionVariant
 from domain.creek_vault import VaultKeyProvider, VaultPraxisKind, VaultPraxisStatus
+from domain.praxis_words import PraxisText
 from domain.vault_past_notes import VaultPastNoteRelation
 from domain.vault_related import VaultReplyVoice, VaultThreadStatus
 from models.marginalia import (
@@ -245,7 +246,7 @@ class RelatedPraxisResponse(BaseModel):
     title: str
     praxis_type: VaultPraxisKind
     status: VaultPraxisStatus
-    excerpt: str
+    excerpt: PraxisText
 
 
 class RelatedEddyResponse(BaseModel):
@@ -388,3 +389,6 @@ class MarginaliaListResponse(BaseModel):
     """All marginalia for an entry (active + stale)."""
 
     items: list[MarginaliaResponse]
+    #: Whether praxis pages were shown beside this entry (#4210), so a reader
+    #: knows to ask ``GET /vault/praxis?entry_id=`` for them.
+    has_praxis: bool

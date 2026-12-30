@@ -23,6 +23,9 @@ export const PRAXIS_NONE_YET =
 /** Under the heading until the list comes; the page keeps asking for it. */
 export const PRAXIS_STILL_LOADING = 'Still loading your praxis pages.';
 
+/** Where the pages that go with an entry never came; opening the entry again asks again. */
+export const PRAXIS_DID_NOT_LOAD = "Your praxis pages didn't load this time.";
+
 /** The heading over a page's sources. */
 export const PRAXIS_DRAWN_FROM = 'Drawn from';
 
@@ -43,11 +46,12 @@ const KIND_LABELS: Record<Kind, string> = {
   practice: 'Practice',
 };
 
-const LIFECYCLE_LABELS: Record<Lifecycle, string> = {
+/** A page starts as ``proposed``, which tells a reader nothing, so it is not said (#4210). */
+const LIFECYCLE_LABELS: Record<Lifecycle, string | null> = {
   active: 'Active',
   integrated: 'Integrated',
-  proposed: 'Proposed',
-  released: 'Released',
+  proposed: null,
+  released: 'Set down',
 };
 
 const CADENCE_LABELS: Record<Cadence, string> = {
@@ -64,9 +68,11 @@ export function praxisCadenceLabel(cadence: Cadence): string {
   return CADENCE_LABELS[cadence];
 }
 
-/** "Insight · Active": what kind of practice a page is, and where it sits. */
-export function praxisMetaLine(page: VaultPraxisPage): string {
-  return `${KIND_LABELS[page.praxis_type]} · ${LIFECYCLE_LABELS[page.status]}`;
+/** "Insight · Active": what kind of practice a page is, and where it sits once it has moved. */
+export function praxisMetaLine(page: Pick<VaultPraxisPage, 'praxis_type' | 'status'>): string {
+  const lifecycle = LIFECYCLE_LABELS[page.status];
+  const kind = KIND_LABELS[page.praxis_type];
+  return lifecycle === null ? kind : `${kind} · ${lifecycle}`;
 }
 
 function pagesWord(count: number): string {

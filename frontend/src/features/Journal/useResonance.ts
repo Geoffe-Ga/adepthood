@@ -24,6 +24,7 @@ import { mergeByIdSorted, useHydrateOnOpen } from './entryList';
 import { fundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import { optimisticRemove } from './optimisticRemove';
+import { useEntryPraxis, type EntryPraxis } from './useEntryPraxis';
 
 import { ApiTimeoutError, completionSuggestions, resonance } from '@/api';
 import type {
@@ -174,6 +175,8 @@ export interface UseResonanceResult {
   /** Current pass only; undefined on load/reset, null for an unrecorded pass. */
   passProvenance: ResonanceResponse['provenance'];
   /** Compiled praxis pages related by the latest completed resonance pass. */
+  /** The praxis pages that go with the entry, each with the id that opens it (#4210). */
+  entryPraxis: EntryPraxis;
   relatedPraxis: RelatedPraxis[];
   /** Recurring corpus patterns related by the latest completed resonance pass. */
   relatedEddies: RelatedEddy[];
@@ -504,11 +507,17 @@ function useLatestPassState(): LatestPassState {
   };
 }
 
+/** Where a pass puts its answer, told which entry it was about. */
+interface PassSurfaces {
+  clear: () => void;
+  receive: (_result: ResonanceResponse, _entryId: number) => void;
+}
+
 interface GeneratePassDeps {
   flush: () => Promise<PassFlushResult>;
   setMarginalia: Dispatch<SetStateAction<Marginalia[]>>;
   mergeFromGenerate: (_incoming: CompletionSuggestion[]) => void;
-  latestPass: Pick<LatestPassState, 'clear' | 'receive'>;
+  latestPass: PassSurfaces;
   reportPassError: (_message: string) => void;
   clearError: () => void;
 }
@@ -691,7 +700,7 @@ function usePassRunner(deps: GeneratePassDeps): {
         const result = await pass.call(entryId);
         setMarginalia((prev) => mergeByIdSorted(prev, result.marginalia));
         mergeFromGenerate(result.suggestions);
-        receiveLatestPass(result);
+        receiveLatestPass(result, entryId);
         return 'completed';
       } catch (err) {
         return settlePassFailure(err, pass.detectOnFailure ? entryId : null, {
@@ -738,6 +747,50 @@ function useGeneratePass(deps: GeneratePassDeps): GeneratePass {
   return { loading, requestResonance, requestFreeExits };
 }
 
+/** The two moments an entry's praxis pages are asked for: it is opened, or a pass showed some (#4210). */
+function usePraxisBesideNotes(
+  routeEntryId: number | null,
+  { clear, receive }: Pick<LatestPassState, 'clear' | 'receive'>,
+): {
+  entryPraxis: EntryPraxis;
+  openNotes: (_entryId: number) => ReturnType<typeof resonance.list>;
+  passSurfaces: PassSurfaces;
+} {
+  const { entryPraxis, askForPraxis } = useEntryPraxis(routeEntryId);
+  const openNotes = useCallback(
+    async (entryId: number) => {
+      const notes = await resonance.list(entryId);
+      if (notes.has_praxis === true) askForPraxis(entryId);
+      return notes;
+    },
+    [askForPraxis],
+  );
+  const receivePass = useCallback(
+    (result: ResonanceResponse, entryId: number) => {
+      receive(result);
+      if (result.related_praxis?.length) askForPraxis(entryId);
+    },
+    [receive, askForPraxis],
+  );
+  return { entryPraxis, openNotes, passSurfaces: { clear, receive: receivePass } };
+}
+
+/** Read the entry's notes again, replacing the ones on the page. */
+function useRefreshNotes(
+  routeEntryId: number | null,
+  setMarginalia: Dispatch<SetStateAction<Marginalia[]>>,
+): () => Promise<void> {
+  return useCallback(async (): Promise<void> => {
+    if (routeEntryId == null) return;
+    try {
+      const res = await resonance.list(routeEntryId);
+      setMarginalia(res.items);
+    } catch {
+      // A failed refresh leaves the current notes in place; nothing to surface.
+    }
+  }, [routeEntryId, setMarginalia]);
+}
+
 export function useResonance({
   routeEntryId,
   flush,
@@ -747,13 +800,15 @@ export function useResonance({
   const latestPass = useLatestPassState();
   const marginError = useMarginError();
 
-  useHydrateOnOpen(routeEntryId, resonance.list, setMarginalia);
+  const { entryPraxis, openNotes, passSurfaces } = usePraxisBesideNotes(routeEntryId, latestPass);
+
+  useHydrateOnOpen(routeEntryId, openNotes, setMarginalia);
   const sug = useSuggestions(routeEntryId, marginError, userTimezone);
   const pass = useGeneratePass({
     flush,
     setMarginalia,
     mergeFromGenerate: sug.mergeFromGenerate,
-    latestPass,
+    latestPass: passSurfaces,
     reportPassError: marginError.reportPass,
     clearError: marginError.clear,
   });
@@ -762,15 +817,7 @@ export function useResonance({
     setMarginalia((prev) => mergeByIdSorted(prev, [updated]));
   }, []);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    if (routeEntryId == null) return;
-    try {
-      const res = await resonance.list(routeEntryId);
-      setMarginalia(res.items);
-    } catch {
-      // A failed refresh leaves the current notes in place; nothing to surface.
-    }
-  }, [routeEntryId]);
+  const refresh = useRefreshNotes(routeEntryId, setMarginalia);
 
   return {
     marginalia,
@@ -782,6 +829,7 @@ export function useResonance({
     noNotesMessage: latestPass.noNotesMessage,
     passProvenance: latestPass.passProvenance,
     relatedPraxis: latestPass.relatedPraxis,
+    entryPraxis,
     relatedEddies: latestPass.relatedEddies,
     relatedThreads: latestPass.relatedThreads,
     completedPasses: latestPass.completedPasses,

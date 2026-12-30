@@ -5,6 +5,9 @@ admits, each with who made its two judgments, and how many are keyword-made.
 Always a ``200``: a vault that is absent, out, or too old to serve the read
 (contract 0.49) leaves ``pages`` empty and says which in ``vault_status``.
 
+``?entry_id=`` narrows the list to the pages that go with one of the caller's
+journal entries (#4210); ``404 journal_entry_not_found`` when it is not theirs.
+
 ``GET /vault/praxis/{praxis_id}`` opens one page to its markdown. ``404
 praxis_not_available`` when the vault will not serve that id -- Creek's one
 answer for an id that is missing, ambiguous or above the ceiling, so it means
@@ -23,17 +26,19 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Path, status
+from fastapi import Depends, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bounds import INT32_MAX, MIN_ROW_ID
 from database import get_session
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import CreekVaultPipelineClient
 from domain.vault_praxis import PRAXIS_ID_MAX_LENGTH, PRAXIS_ID_PATTERN
 from error_responses import build_router
-from errors import conflict, service_unavailable
+from errors import conflict, not_found, service_unavailable
 from routers.auth import get_current_user
 from schemas.vault_praxis import VaultPraxisDetailResponse, VaultPraxisListResponse
+from services.entry_praxis import own_live_entry, read_entry_praxis
 from services.vault_praxis_pages import PraxisOpenRefusal, open_praxis_page, read_praxis_pages
 
 router = build_router(
@@ -61,9 +66,18 @@ async def list_vault_praxis(
     user_id: Annotated[int, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
     vault: Annotated[CreekVaultPipelineClient, Depends(get_creek_vault_client)],
+    entry_id: Annotated[
+        int | None,
+        Query(ge=MIN_ROW_ID, le=INT32_MAX, description="Only the pages that go with this entry."),
+    ] = None,
 ) -> VaultPraxisListResponse:
-    """Every Praxis page this account's own vault admits, grouped by the client by cadence."""
-    return await read_praxis_pages(session, user_id, vault)
+    """This account's Praxis pages, or only the ones that go with one of its entries."""
+    if entry_id is None:
+        return await read_praxis_pages(session, user_id, vault)
+    entry = await own_live_entry(session, user_id, entry_id)
+    if entry is None:
+        raise not_found("journal_entry")
+    return await read_entry_praxis(session, vault, entry)
 
 
 @router.get("/praxis/{praxis_id}", response_model=VaultPraxisDetailResponse)

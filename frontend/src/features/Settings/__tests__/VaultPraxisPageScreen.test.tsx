@@ -86,7 +86,7 @@ describe('VaultPraxisPageScreen', () => {
     await waitFor(() => expect(screen.getByTestId('praxis-page-markdown')).toBeTruthy());
     expect(mockPraxisPage).toHaveBeenCalledWith(PAGE_ID);
     expect(screen.getByText('A ten-minute morning sit')).toBeTruthy();
-    expect(screen.getByTestId('praxis-page-meta')).toHaveTextContent('Habit · Proposed');
+    expect(screen.getByTestId('praxis-page-meta')).toHaveTextContent('Habit');
     expect(screen.getByTestId('praxis-page-markdown')).toHaveTextContent(
       'Ten minutes, before the phone.',
     );
