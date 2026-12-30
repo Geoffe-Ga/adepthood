@@ -408,6 +408,118 @@ async def test_no_candidates_skips_detection_llm(
     assert calls == []  # the detection LLM was never called (cost guard)
 
 
+async def _turn_off(client: AsyncClient, headers: dict[str, str], *rings: str) -> None:
+    resp = await client.patch(
+        "/depth-preferences", json=dict.fromkeys(rings, False), headers=headers
+    )
+    assert resp.status_code == HTTPStatus.OK
+
+
+async def _seed_practice(session: AsyncSession, user_id: int, name: str) -> None:
+    practice = Practice(
+        name=name,
+        stage_number=1,
+        mode="count_up",
+        mode_config={"mode": "count_up"},
+        description="d",
+        instructions="i",
+        default_duration_minutes=5.0,
+    )
+    session.add(practice)
+    await session.flush()
+    session.add(
+        UserPractice(
+            user_id=user_id,
+            practice_id=practice.id,
+            stage_number=1,
+            start_date=today_in_tz("UTC"),
+        )
+    )
+    await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["resonance", "suggestions/detect"])
+@pytest.mark.parametrize("declined", ["enable_habits", "enable_practices"])
+async def test_a_declined_rings_names_never_reach_the_model(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    declined: str,
+) -> None:
+    """Someone who turned a screen off is not asked about what lives on it (#3073)."""
+    calls: list[str] = []
+    _fake(monkeypatch, hits=[], detection_calls=calls)
+    headers = await _signup(async_client, "ring-off")
+    uid = await _user_id(db_session, "ring-off")
+    await _seed_habit(db_session, uid, "River Meditation")
+    await _seed_practice(db_session, uid, "Slow Breathing")
+    await _turn_off(async_client, headers, declined)
+    entry_id = await _create_entry(async_client, headers)
+
+    resp = await async_client.post(f"/journal/{entry_id}/{route}", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    (prompt,) = calls
+    kept = "Slow Breathing" if declined == "enable_habits" else "River Meditation"
+    assert [name for name in ("River Meditation", "Slow Breathing") if name in prompt] == [kept]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["resonance", "suggestions/detect"])
+async def test_with_both_rings_declined_no_check_is_made_at_all(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+) -> None:
+    calls: list[str] = []
+    _fake(monkeypatch, hits=[], detection_calls=calls)
+    headers = await _signup(async_client, "rings-off")
+    uid = await _user_id(db_session, "rings-off")
+    await _seed_habit(db_session, uid)
+    await _seed_practice(db_session, uid, "Slow Breathing")
+    await _turn_off(async_client, headers, "enable_habits", "enable_practices")
+    entry_id = await _create_entry(async_client, headers)
+
+    resp = await async_client.post(f"/journal/{entry_id}/{route}", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_unanswered_card_waits_while_its_ring_is_off(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The card goes quiet and comes back; what was already answered stays listed (#3073)."""
+    headers = await _signup(async_client, "quiet-card")
+    uid = await _user_id(db_session, "quiet-card")
+    await _seed_habit(db_session, uid)
+    entry_id = await _create_entry(async_client, headers)
+    await _seed_mixed_statuses(db_session, entry_id=entry_id, user_id=uid)
+    url = f"/journal/{entry_id}/suggestions"
+
+    async def listed() -> set[str]:
+        resp = await async_client.get(url, headers=headers)
+        assert resp.status_code == HTTPStatus.OK
+        return {item["status"] for item in resp.json()["items"]}
+
+    everything = {status.value for status in SuggestionStatus}
+    await _turn_off(async_client, headers, "enable_practices")
+    assert await listed() == everything  # another ring's switch leaves a habit card alone
+
+    await _turn_off(async_client, headers, "enable_habits")
+    assert await listed() == everything - {SuggestionStatus.PENDING.value}
+
+    resp = await async_client.patch(
+        "/depth-preferences", json={"enable_habits": True}, headers=headers
+    )
+    assert resp.status_code == HTTPStatus.OK
+    assert await listed() == everything
+
+
 def _detection_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     """Return the records the detection-failure handler emitted, newest last."""
     return [

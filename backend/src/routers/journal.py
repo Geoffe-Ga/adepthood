@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Final, cast
 
 from fastapi import Body, Depends, Header, HTTPException, Query, Request, Response, status
-from sqlalchemy import ColumnElement, Select
+from sqlalchemy import ColumnElement, Select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -2662,6 +2662,19 @@ async def list_marginalia(
     return MarginaliaListResponse(items=[demo_visibility.served_note(r) for r in rows])
 
 
+#: The ring each kind of check-off card belongs to.
+_RING_OF_TARGET: Final = {
+    CompletionTargetType.HABIT: DepthRing.HABITS,
+    CompletionTargetType.PRACTICE: DepthRing.PRACTICES,
+}
+
+
+async def _offered_targets(session: AsyncSession, user_id: int) -> set[CompletionTargetType]:
+    """The kinds of check-off this writer is offered: those whose ring is on."""
+    rings = await load_enabled_rings(session, user_id)
+    return {target for target, ring in _RING_OF_TARGET.items() if ring in rings}
+
+
 @router.get("/{entry_id}/suggestions", response_model=CompletionSuggestionListResponse)
 async def list_suggestions(
     entry_id: RowIdPath,
@@ -2678,6 +2691,10 @@ async def list_suggestions(
     (enumeration-safe, matching the marginalia list). ``user_id`` is never
     returned. The optional ``status`` query param narrows to a single lifecycle
     state (e.g. ``?status=pending``); omitting it returns every status.
+
+    An unanswered card about a ring the writer has since turned off is held back,
+    and is there again if they turn it on (#3073). What they already answered is
+    their own record and always listed.
     """
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
@@ -2690,6 +2707,14 @@ async def list_suggestions(
         )
         .order_by(col(CompletionSuggestion.anchor_start))
     )
+    quiet = _RING_OF_TARGET.keys() - await _offered_targets(session, current_user)
+    if quiet:
+        query = query.where(
+            or_(
+                col(CompletionSuggestion.status) != SuggestionStatus.PENDING,
+                col(CompletionSuggestion.target_type).not_in(quiet),
+            )
+        )
     if suggestion_status is not None:
         query = query.where(CompletionSuggestion.status == suggestion_status)
     result = await session.execute(query)
@@ -2779,8 +2804,19 @@ async def _persist_detected_suggestions(
 async def _unoffered_candidates(
     session: AsyncSession, *, entry_id: int, user_id: int
 ) -> list[DetectionCandidate]:
-    """Return only tracked targets this entry has never offered before."""
-    candidates = await gather_candidates(session, user_id, include_practices=True)
+    """Return only tracked targets this entry has never offered before.
+
+    A ring the writer turned off is left out before anything is read, so its
+    names reach no model and no vault (#3073). With both off nothing is left to
+    ask, and neither route dials.
+    """
+    offered = await _offered_targets(session, user_id)
+    candidates = await gather_candidates(
+        session,
+        user_id,
+        include_habits=CompletionTargetType.HABIT in offered,
+        include_practices=CompletionTargetType.PRACTICE in offered,
+    )
     existing = await _existing_suggestion_targets(session, entry_id, user_id)
     return [
         candidate
