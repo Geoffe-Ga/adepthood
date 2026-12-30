@@ -303,6 +303,12 @@
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary",
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_echoing_the_prompt_as_its_model_ships_no_canary_to_the_usage_row",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary",
+      "backend/tests/security/test_log_calls_take_no_exception_text.py::test_no_log_call_is_given_an_exceptions_text",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[exception_reason-C12]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[scrub_event-C12]"
     ],
@@ -327,14 +333,24 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.root_log": [
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_rejected_patch_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.access_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_share_token_never_reaches_the_access_log",
@@ -342,7 +358,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.uvicorn_error_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_uvicorns_own_traceback_is_content_free",
@@ -350,7 +371,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.uvicorn_access_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_uvicorns_access_logger_is_switched_off"
@@ -361,7 +387,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.rate_limit_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_a_rate_limited_share_token_never_reaches_the_log"
@@ -376,14 +407,15 @@
         "backend/tests/security/test_cli_telemetry_sentinels.py::test_a_thread_exiting_via_system_exit_prints_nothing"
       ],
       "telemetry.vault_telemetry": [
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary"
       ],
       "db.llmusagelog": [
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_echoing_the_prompt_as_its_model_ships_no_canary_to_the_usage_row"
       ]
     },
     "issue": 3064,
-    "gap": "frontend envelope is Jest-only (JournalEditorCrashEnvelope.test.tsx); vault telemetry is driven on a failed journal ingest only, llmusagelog on the resonance path only"
+    "gap": "frontend envelope is Jest-only (JournalEditorCrashEnvelope.test.tsx); vault telemetry is driven on a failed journal ingest and a failed upload only, llmusagelog on the resonance path only"
   },
   "C13": {
     "status": "partial",
