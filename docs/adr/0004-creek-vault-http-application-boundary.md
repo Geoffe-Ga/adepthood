@@ -1719,3 +1719,24 @@ same rule. An empty reflection gives nothing away and is not refused.
 Charging after the fact was rejected because the writer was never shown a
 price for a key-paid pass (#623). Classification is not billed (R1-2), and its
 receipt is unchanged. `inference_pool` stays parsed and ignored.
+
+## Note, 2026-12-30 — where seeding is written down, and which half is whose
+
+Issue #2255. Writing a person already has somewhere else reaches their vault
+through the upload route the 2026-08-21 note above records, and since contract
+0.58 through its bundle form. Until now only this record said so.
+
+- `NORTH-STAR.md` section 2 says why: the corpus may be seeded, from sources
+  the person chooses one at a time.
+- Root `DESIGN.md`, "How writing from elsewhere comes in", lists each source
+  beside the vault capability it needs.
+- `docs/your-data.md`, "Bringing in writing from elsewhere", tells the person
+  how each source comes in and what happens to a file.
+
+`backend/tests/test_seeding_docs.py` holds the three to each other and to the
+capabilities the code uses. Creek's half of the work is
+Geoffe-Ga/Creek-Vault#1523 and Geoffe-Ga/Creek-Vault#1528.
+
+**Nothing is decided here.** The transport is the 2026-08-21 note's, and MCP
+stays retired. Google Drive is forthcoming: `drive-connector` is recognised in
+a handshake, as the 2026-08-30 note says, and still has no caller.
