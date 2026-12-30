@@ -29,7 +29,7 @@ from domain.creek_vault import (
 )
 from models.journal_entry import JournalEntry
 from schemas.vault_pipeline import VaultStatusReach
-from schemas.vault_praxis import VaultPraxisListResponse
+from schemas.vault_praxis import VaultPraxisListResponse, VaultPraxisPageResponse
 from services.vault_praxis_pages import read_praxis_pages
 
 #: How many pages one entry keeps: four passes' worth, the newest first.
@@ -76,38 +76,62 @@ def _nothing_shown() -> VaultPraxisListResponse:
     )
 
 
-async def own_live_entry(session: AsyncSession, user_id: int, entry_id: int) -> JournalEntry | None:
-    """``user_id``'s own entry, or ``None`` when it is not theirs or is deleted."""
+async def _marks_of(session: AsyncSession, user_id: int, entry_id: int) -> frozenset[str] | None:
+    """The marks on ``user_id``'s own entry; none for a private one, ``None`` when not theirs.
+
+    The rollback ends the read, so no connection is held while the vault is asked.
+    """
     found = await session.execute(
-        select(JournalEntry).where(
-            JournalEntry.id == entry_id,
-            JournalEntry.user_id == user_id,
+        select(JournalEntry.classification, JournalEntry.praxis_shown).where(
+            col(JournalEntry.id) == entry_id,
+            col(JournalEntry.user_id) == user_id,
             col(JournalEntry.deleted_at).is_(None),
         )
     )
-    return found.scalars().first()
+    entry = found.first()
+    await session.rollback()
+    if entry is None:
+        return None
+    classification, marks = entry
+    if tier_ceiling_for(classification) is VaultTierCeiling.INTIMATE:
+        return frozenset()
+    return frozenset(marks or [])
 
 
-async def read_entry_praxis(
-    session: AsyncSession, client: CreekVaultPipelineClient, entry: JournalEntry
+def _goes_with(
+    page: VaultPraxisPageResponse, marks: frozenset[str], user_id: int, entry_id: int
+) -> bool:
+    """Whether a page was shown beside the entry, or was made from it."""
+    if praxis_mark(user_id, page.praxis_type.value, page.title) in marks:
+        return True
+    return any(source.journal_entry_id == entry_id for source in page.sources)
+
+
+def _narrowed(
+    listing: VaultPraxisListResponse, pages: list[VaultPraxisPageResponse]
 ) -> VaultPraxisListResponse:
-    """The praxis pages that go with ``entry``, as the vault holds them now.
-
-    Those shown beside it, and those made from it. A vault that cannot list says
-    why, exactly as the whole listing does. A private entry shows none.
-    """
-    marks = frozenset(entry.praxis_shown or [])
-    if not marks or tier_ceiling_for(entry.classification) is VaultTierCeiling.INTIMATE:
-        return _nothing_shown()
-    user_id, entry_id = entry.user_id, entry.id
-    listing = await read_praxis_pages(session, user_id, client)
-    pages = [
-        page
-        for page in listing.pages
-        if praxis_mark(user_id, page.praxis_type.value, page.title) in marks
-        or any(source.journal_entry_id == entry_id for source in page.sources)
-    ]
+    """``listing`` with only ``pages``, its keyword-made count over those alone."""
     keyword_made = sum(
         "keyword" in (page.derivation.potential, page.derivation.cadence) for page in pages
     )
     return listing.model_copy(update={"pages": pages, "keyword_derived": keyword_made})
+
+
+async def read_entry_praxis(
+    session: AsyncSession, client: CreekVaultPipelineClient, *, user_id: int, entry_id: int
+) -> VaultPraxisListResponse | None:
+    """The praxis pages that go with one entry, as the vault holds them now.
+
+    A vault that cannot list says why, exactly as the whole listing does. An
+    entry with nothing to show asks no vault; ``None`` is an entry that is not
+    ``user_id``'s own.
+    """
+    marks = await _marks_of(session, user_id, entry_id)
+    if marks is None:
+        return None
+    if not marks:
+        return _nothing_shown()
+    listing = await read_praxis_pages(session, user_id, client)
+    return _narrowed(
+        listing, [page for page in listing.pages if _goes_with(page, marks, user_id, entry_id)]
+    )

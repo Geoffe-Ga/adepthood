@@ -167,6 +167,7 @@
       "corpusfragment.content",
       "corpusfragment.embedding",
       "journalentry.message",
+      "journalentry.praxis_shown",
       "journalentry.title",
       "journalentry.vault_tags",
       "marginalia.anchor_text",
@@ -573,7 +574,7 @@
         "source": "repo:frontend/nginx.conf"
       },
       "primary_copy_removal": {
-        "value": "The 16 in-scope EncryptedString columns of journal_scope_proposal (of the 23; feedback and the two vault credentials stay out), DERIVED_FROM_PROSE plaintext, completion detection output, Creek copies, vendor copies and backups are re-encrypted client-side, withdrawn or expired before an account is labelled protected.",
+        "value": "The 17 in-scope EncryptedString columns of journal_scope_proposal (of the 25; feedback and the two vault credentials stay out), DERIVED_FROM_PROSE plaintext, completion detection output, Creek copies, vendor copies and backups are re-encrypted client-side, withdrawn or expired before an account is labelled protected.",
         "source": "repo:backend/src/services/encryption_inventory.py::encrypted_columns"
       },
       "threat_actors": {

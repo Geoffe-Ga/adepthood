@@ -38,7 +38,7 @@ from error_responses import build_router
 from errors import conflict, not_found, service_unavailable
 from routers.auth import get_current_user
 from schemas.vault_praxis import VaultPraxisDetailResponse, VaultPraxisListResponse
-from services.entry_praxis import own_live_entry, read_entry_praxis
+from services.entry_praxis import read_entry_praxis
 from services.vault_praxis_pages import PraxisOpenRefusal, open_praxis_page, read_praxis_pages
 
 router = build_router(
@@ -74,10 +74,10 @@ async def list_vault_praxis(
     """This account's Praxis pages, or only the ones that go with one of its entries."""
     if entry_id is None:
         return await read_praxis_pages(session, user_id, vault)
-    entry = await own_live_entry(session, user_id, entry_id)
-    if entry is None:
+    beside = await read_entry_praxis(session, vault, user_id=user_id, entry_id=entry_id)
+    if beside is None:
         raise not_found("journal_entry")
-    return await read_entry_praxis(session, vault, entry)
+    return beside
 
 
 @router.get("/praxis/{praxis_id}", response_model=VaultPraxisDetailResponse)
