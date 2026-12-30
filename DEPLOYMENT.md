@@ -924,10 +924,11 @@ listed by `backend/src/services/encryption_inventory.py`. Every other column tha
 can hold text is classified, with a reason, in
 `backend/tests/test_column_classification.py`, and a new unclassified column
 fails the suite. Some of those plaintext columns are derived from encrypted
-writing — `corpusfragment.embedding` and `frequency_weights`, and
-`journalentry.vault_tags`, `classification` and `tag` — and some are short text
-a person typed: goal, habit and group names, a renamed practice, a display name.
-They are stored in the clear today.
+writing: `corpusfragment.frequency_weights` and `tier`, and
+`journalentry.classification`, `tag` and `reflection_scope_key`. Others are
+short text a person typed: goal, habit and group names, a renamed practice, a
+display name, the name of a file they sent to their vault. They are stored in
+the clear today.
 
 **Who can read it.** The keys live in the same Railway project as the database.
 Anyone who can read the service's variables and reach the database can read

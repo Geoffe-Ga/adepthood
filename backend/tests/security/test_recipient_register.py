@@ -165,6 +165,14 @@ def test_the_smtp_relay_is_a_registered_dial() -> None:
     assert claimants == [RecipientId.SMTP_RELAY]
 
 
+@pytest.mark.parametrize("rid", [RecipientId.RESEND, RecipientId.SMTP_RELAY])
+def test_a_relays_trigger_names_what_it_carries(rid: RecipientId) -> None:
+    """The register said "password-reset or operator alert" after #3887 added a third kind."""
+    (scope,) = RECIPIENTS[rid].scopes
+    for kind in ("password", "support access to a vault", "operator alert"):
+        assert kind in scope.trigger
+
+
 def test_shared_factory_claimants_are_told_apart_downstream() -> None:
     """A site two rows share is shared only because each claimant has its own distinct way in.
 
