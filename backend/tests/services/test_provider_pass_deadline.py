@@ -25,6 +25,12 @@ from tests.support.fake_llm import real_provider_response
 # or never return, so no assertion rests on how long a sleep happened to take.
 _TEST_BUDGET_SECONDS = 0.2
 
+# For the test that lets both dials answer: long enough that no runner spends it.
+_AMPLE_BUDGET_SECONDS = 60.0
+
+# Long enough for the loop's clock to move between two dials.
+_A_MOMENT_SECONDS = 0.01
+
 
 async def _hang(*_args: object, **_kwargs: object) -> LLMResponse:
     """A provider dial that never answers."""
@@ -63,28 +69,34 @@ async def test_a_dial_that_outlives_the_budget_fails_as_a_provider_error(
 async def test_every_dial_of_one_pass_shares_the_one_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A second dial gets what the first left, not a fresh budget of its own."""
-    dials: list[str] = []
+    """A second dial gets what the first left, not a fresh budget of its own.
 
-    async def first_slow_then_hang(prompt: str, *_args: object, **_kwargs: object) -> LLMResponse:
-        dials.append(prompt)
-        if len(dials) == 1:
-            await asyncio.sleep(_TEST_BUDGET_SECONDS / 2)
-            return real_provider_response("[]")
-        return await _hang()
+    It reads the deadline each dial was given and never times one: a busy runner
+    once took most of a second to cut a dial that was due in a tenth (#4224).
+    """
+    monkeypatch.setattr(marginalia_service, "PROVIDER_PASS_DEADLINE_SECONDS", _AMPLE_BUDGET_SECONDS)
+    deadlines: list[float | None] = []
+    real_timeout_at = asyncio.timeout_at
 
-    monkeypatch.setattr(marginalia_service, "generate_response", first_slow_then_hang)
+    def recording_timeout_at(when: float | None) -> asyncio.Timeout:
+        deadlines.append(when)
+        return real_timeout_at(when)
+
+    async def answer_after_a_moment(*_args: object, **_kwargs: object) -> LLMResponse:
+        await asyncio.sleep(_A_MOMENT_SECONDS)
+        return real_provider_response("[]")
+
+    monkeypatch.setattr(asyncio, "timeout_at", recording_timeout_at)
+    monkeypatch.setattr(marginalia_service, "generate_response", answer_after_a_moment)
     llm = BotmasonResonanceLLM(None)
-    loop = asyncio.get_running_loop()
 
     await llm.complete("first")
-    started = loop.time()
-    with pytest.raises(ProviderPassDeadlineError):
-        await llm.complete("second")
+    await llm.complete("second")
 
-    # The second dial was cut at the first dial's deadline, well inside a fresh one.
-    assert loop.time() - started < _TEST_BUDGET_SECONDS
-    assert len(llm.usage) == 1
+    # A fresh budget would end at least a moment later than the first one.
+    first, second = deadlines
+    assert first is not None
+    assert second == first
 
 
 @pytest.mark.asyncio
