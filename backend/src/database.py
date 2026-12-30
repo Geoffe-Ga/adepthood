@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from security.pg_text_guard import register_pg_text_guard
+from session_writes import register_session_write_tracking
 
 # Installed at import rather than at app startup, and idempotently, because the
 # guard has to cover every ``Session`` in the process -- the sessions this
@@ -13,6 +14,9 @@ from security.pg_text_guard import register_pg_text_guard
 # Nothing can open a session without importing this module, which is what makes
 # the coverage total; :func:`register_pg_text_guard` absorbs a repeat import.
 register_pg_text_guard()
+# For the same reason: the account egress barrier asks any session it is handed
+# whether a write is in flight (#4076).
+register_session_write_tracking()
 
 
 def normalize_database_url(url: str) -> str:
