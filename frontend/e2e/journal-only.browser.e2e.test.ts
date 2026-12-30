@@ -50,6 +50,11 @@ import { withoutBackgroundReads, type VaultArrival } from './vaultBackgroundRead
  * the live route.
  *
  * Time is Playwright's clock, as in `journal-unlinked-timer-nudge`.
+ *
+ * A second case opens the declined screens by address (#3073 AC16): each lands
+ * on the Journal, on a device that knows the choices and on one that has yet to
+ * hear them, and neither a practice's own page nor a damaged practice address
+ * leads into the tab that is off.
  */
 
 const TITLE = 'Only the page';
@@ -235,6 +240,67 @@ test('a writer who declines every depth keeps a whole journal and is offered no 
   expect(invitations.ok()).toBe(true);
   expect(await invitations.json()).toEqual([]);
   expect(await egressSnapshot(page.request)).toEqual(before);
+});
+
+/** Every address that opens a screen of a ring this journey declines. */
+const DECLINED_ADDRESSES = ['/habits', '/practice/3', '/course/2'];
+/** Where this account's device copy of its screen choices lives, whoever the account is. */
+const DEVICE_CHOICES_PREFIX = '@adepthood/depth_preferences';
+
+/** Open an address outright, and see the person stand on their Journal home instead. */
+async function expectLandsOnJournal(page: Page, address: string): Promise<void> {
+  await page.goto(`${frontendUrl()}${address}`);
+  await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/journal');
+}
+
+test("the address of a screen that is off opens the Journal, and a practice's own page still goes back there", async ({
+  page,
+}) => {
+  const email = await signUp(page, 'journal-only-links');
+  const { token } = await sessionFor(page.request, email);
+  await declineEveryRing(page, bearer(token));
+
+  for (const address of DECLINED_ADDRESSES) await expectLandsOnJournal(page, address);
+
+  // A device that has not heard yet opens the screen, and leaves it on hearing.
+  await page.evaluate((prefix) => {
+    const held = Object.keys(localStorage).filter((key) => key.startsWith(prefix));
+    if (held.length === 0) throw new Error('this device holds no copy of the choices to forget');
+    for (const key of held) localStorage.removeItem(key);
+  }, DEVICE_CHOICES_PREFIX);
+  await expectLandsOnJournal(page, '/habits');
+
+  // One practice's page is something the person opened by name, so it opens;
+  // its way back is the Journal, not a tab that is not there.
+  const listed = await page.request.get(`${backendUrl()}/practices/?stage_number=1`, {
+    headers: bearer(token),
+  });
+  expect(listed.ok()).toBe(true);
+  const [practice] = (await listed.json()) as Array<{ id: number; name: string }>;
+  if (practice === undefined) throw new Error('the stage-1 catalog is empty');
+  await page.goto(`${frontendUrl()}/practices/${practice.id}`);
+  await expect(page.getByTestId('practice-detail-instructions')).toBeVisible();
+  await page.getByRole('link', { name: /back$/iu }).click();
+  await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
+
+  // A damaged one says so without pointing at the tab that is off.
+  await page.goto(`${frontendUrl()}/practices/nope`);
+  const damaged = page.getByTestId('practice-link-invalid');
+  await expect(damaged).toBeVisible();
+  await expect(damaged).not.toContainText('Practice tab');
+  mkdirSync(join(__dirname, 'artifacts', 'hidden-links'), { recursive: true });
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.screenshot({
+      path: join(__dirname, 'artifacts', 'hidden-links', `damaged-${viewport.width}.png`),
+    });
+  }
+  await damaged.getByRole('button', { name: 'Go back' }).click();
+  await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
 });
 
 const SETTINGS_LAYOUTS = [
