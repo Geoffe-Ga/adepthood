@@ -267,8 +267,15 @@
       "backend/tests/security/test_voice_draft_lost_ack_withdrawal.py::test_a_voice_draft_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart",
       "backend/tests/test_journal_vault_write.py::test_failed_intimate_withdrawal_is_visible_and_retryable_from_persisted_state",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_no_mirror_lands_after_an_intimate_reclassification_in_another_process",
+      "backend/tests/security/test_intimate_egress_matrix.py::test_a_mirrored_review_gives_up_a_quoted_page_that_became_intimate",
+      "backend/tests/test_review_withholding.py::test_making_a_page_intimate_replaces_the_review_copies_that_quote_it",
+      "backend/tests/test_review_withholding.py::test_a_review_quoting_the_pages_letter_is_replaced_too",
+      "backend/tests/test_review_withholding.py::test_a_copy_that_could_not_be_replaced_is_owed_and_the_sweep_withdraws_it",
+      "backend/tests/test_review_withholding.py::test_a_copy_in_a_vault_since_left_waits_for_that_vault",
+      "backend/tests/test_review_withholding.py::test_what_is_owed_is_committed_with_the_tier",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[admits_egress-C11]",
-      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C11]"
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C11]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[owe_quoting_reviews-C11]"
     ],
     "sinks": [
       "net.creek_vault_connected",
@@ -280,6 +287,7 @@
       "net.creek_vault_connected": [
         "backend/tests/security/test_intimate_egress_matrix.py::test_intimate_canary_reaches_no_forbidden_sink",
         "backend/tests/security/test_intimate_egress_matrix.py::test_a_copy_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart",
+        "backend/tests/security/test_intimate_egress_matrix.py::test_a_mirrored_review_gives_up_a_quoted_page_that_became_intimate",
         "backend/tests/security/test_voice_draft_lost_ack_withdrawal.py::test_a_voice_draft_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart"
       ]
     },

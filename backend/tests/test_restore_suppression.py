@@ -41,6 +41,7 @@ from models.journal_withdrawal_obligation import (
 )
 from models.letter_source import LetterSource
 from models.marginalia import Marginalia, MarginaliaKind
+from models.promoted_quote import PromotedQuote
 from models.restore_marker import RestoreMarker, RestoreState
 from models.user import User
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
@@ -1304,6 +1305,85 @@ async def test_reapply_rerecords_an_owed_withdrawal(
     assert await _retraction_states(factory, entry_id) == _OWED_ESSAYS
     again = await reapply_tombstones(factory, tombstones, restore_id="drill-2")
     assert (again.obligations_reapplied, again.obligations_absent) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_reapply_owes_a_reviews_copy_without_withdrawing_the_review(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A review that owes only its vault copy is staying (#3060).
+
+    Its corpus copy and its essays are not what is owed, so the reapply records
+    the debt again and leaves both where they are.
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    rue = await _signup(client, "rue")
+    entry_id = await _seed_offered_page(factory, rue)
+    snapshot = await _snapshot(factory, tmp_path)
+    essays = await _retraction_states(factory, entry_id)
+    await _owe(factory, rue, entry_id, JournalWithdrawalState.PENDING_WITHHOLD)
+    tombstones = await _export(factory)
+    await _restore(factory, snapshot)
+
+    receipt = await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+
+    assert receipt.obligations_reapplied == 1
+    assert await _obligation(factory, entry_id) == (
+        JournalWithdrawalState.PENDING_WITHHOLD.value,
+        _DESTINATION,
+    )
+    assert await _fragments(factory, entry_id) == 1
+    assert await _retraction_states(factory, entry_id) == essays
+
+
+@pytest.mark.asyncio
+async def test_reapplying_an_intimate_tier_owes_the_reviews_that_quote_the_page(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The restored review says it is mirrored and current, from before the page went Intimate.
+
+    What the live database had settled is lost with it, so the review is owed
+    again rather than trusted (#3060).
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    sol = await _signup(client, "sol")
+    page_id = await _write(client, sol, "A line about the weir.")
+    review_id = await _write(client, sol, "The week, and: A line about the weir.")
+    async with factory() as session:
+        review = await session.get_one(JournalEntry, review_id)
+        review.vault_ref, review.vault_destination = "frag", _DESTINATION
+        session.add(review)
+        session.add(
+            PromotedQuote(
+                user_id=sol.user_id,
+                source_entry_id=page_id,
+                anchor_start=0,
+                anchor_end=len("A line about the weir."),
+                anchor_text="A line about the weir.",
+                included_in_entry_id=review_id,
+            )
+        )
+        await session.commit()
+    snapshot = await _snapshot(factory, tmp_path)
+    async with factory() as session:
+        page = await session.get_one(JournalEntry, page_id)
+        page.classification = JournalClassification.INTIMATE
+        session.add(page)
+        await session.commit()
+    tombstones = await _export(factory)
+    await _restore(factory, snapshot)
+
+    receipt = await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+
+    assert receipt.intimate_reapplied == 1
+    assert await _obligation(factory, review_id) == (
+        JournalWithdrawalState.PENDING_WITHHOLD.value,
+        _DESTINATION,
+    )
 
 
 @pytest.mark.asyncio

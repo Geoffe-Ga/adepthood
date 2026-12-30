@@ -17,7 +17,12 @@ One row per (account, journal entry) moves through a closed lifecycle:
   chose to delete the page here anyway. The page is erased locally; this row
   is the only record that a copy may remain in that vault. Nothing reports the
   copy withdrawn while a row is here.
-* ``confirmed`` -- the vault that received the copy confirmed it absent.
+* ``pending_withhold`` -- the page is a review that stays, but its copy was sent
+  before a page it quotes stopped being sendable (Intimate), so the copy still
+  holds that page's words (#3060). It is owed until a masked copy replaces it
+  or the vault confirms it withdrawn.
+* ``confirmed`` -- the vault that received the copy confirmed it absent, or, for
+  a ``pending_withhold`` row, took the masked copy in its place.
 
 ``journal_entry_id`` is deliberately not a foreign key: the obligation
 describes a remote copy and must outlive any purge of the local row.
@@ -47,6 +52,7 @@ class JournalWithdrawalState(enum.StrEnum):
 
     PENDING_DELETE = "pending_delete"
     UNCONFIRMED = "unconfirmed"
+    PENDING_WITHHOLD = "pending_withhold"
     CONFIRMED = "confirmed"
 
 
@@ -54,6 +60,7 @@ class JournalWithdrawalState(enum.StrEnum):
 OPEN_STATES: tuple[str, ...] = (
     JournalWithdrawalState.PENDING_DELETE.value,
     JournalWithdrawalState.UNCONFIRMED.value,
+    JournalWithdrawalState.PENDING_WITHHOLD.value,
 )
 
 _STATES = tuple(state.value for state in JournalWithdrawalState)

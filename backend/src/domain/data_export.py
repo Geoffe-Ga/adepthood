@@ -369,10 +369,11 @@ MANIFEST: Mapping[str, ExportRule] = {
         "reference. It belongs to no live account, so no export can reach it.",
     ),
     "journalwithdrawalobligation": Omitted(
-        "Content-free bookkeeping of which deleted pages still owe a withdrawal "
-        "of the copy kept outside Adepthood, and whether the storage holding it "
-        "confirmed. The pages themselves are deleted; this is housekeeping, as "
-        "voicedraftretraction is.",
+        "Content-free bookkeeping of which pages still owe a withdrawal of the "
+        "copy kept outside Adepthood, and whether the storage holding it "
+        "confirmed: a page being deleted, or a review whose copy holds words it "
+        "may no longer carry. The writing itself is exported or deleted on its "
+        "own; this is housekeeping, as voicedraftretraction is.",
     ),
     "lettersource": Omitted(
         "Content-free bookkeeping of which pages each letter was read beside, so "

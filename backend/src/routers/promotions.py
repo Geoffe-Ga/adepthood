@@ -60,6 +60,7 @@ from schemas.promotion import (
 )
 from security import TextTooLongError, sanitize_user_text
 from services import demo_visibility
+from services.account_egress_barrier import ensure_account_live, hold_account
 from services.folded_quote_privacy import (
     refuse_unfoldable_quote,
     refuse_unquotable_letter_span,
@@ -69,7 +70,10 @@ from services.journal_withdrawal_obligation import refuse_if_deletion_pending
 
 logger = logging.getLogger(__name__)
 
-router = build_router(tags=["promotions"], extra_statuses=(status.HTTP_409_CONFLICT,))
+router = build_router(
+    tags=["promotions"],
+    extra_statuses=(status.HTTP_409_CONFLICT, status.HTTP_503_SERVICE_UNAVAILABLE),
+)
 
 # A list read, limited like the journal list it sits beside (#2865).
 LIST_PROMOTIONS_RATE_LIMIT = "30/minute"
@@ -464,16 +468,22 @@ async def update_promotion(
     carries a passage restricted that way) is 409 ``quote_source_restricted``
     (#3059, owner decision R5-2); returning one to pending is always allowed.
     """
-    quote = await _load_owned_quote(session, promotion_id, current_user)
-    if quote is None:
-        raise not_found("promotion")
-    if payload.included_in_entry_id is not None:
-        await _validate_inclusion_target(session, payload.included_in_entry_id, current_user)
-        await refuse_unfoldable_quote(session, quote)
-    quote.included_in_entry_id = payload.included_in_entry_id
-    session.add(quote)
-    await session.commit()
-    await session.refresh(quote)
+    # Ordered by the account barrier against a change of tier. A fold landing
+    # between the check of its source and that source becoming Intimate would be
+    # missed by the change, which asks what is folded where, and the review's
+    # vault copy would keep the words with nothing owing them (#3060).
+    async with hold_account(session, current_user):
+        await ensure_account_live(session, current_user)
+        quote = await _load_owned_quote(session, promotion_id, current_user)
+        if quote is None:
+            raise not_found("promotion")
+        if payload.included_in_entry_id is not None:
+            await _validate_inclusion_target(session, payload.included_in_entry_id, current_user)
+            await refuse_unfoldable_quote(session, quote)
+        quote.included_in_entry_id = payload.included_in_entry_id
+        session.add(quote)
+        await session.commit()
+        await session.refresh(quote)
     logger.info(
         "quote_promotion_updated", extra={"user_id": current_user, "quote_id": promotion_id}
     )

@@ -224,6 +224,8 @@ _REQUIRED_GUARDS: Final = frozenset(
         ("services.folded_quote_privacy", "fold_source_admits_egress"),
         # #3658: promoting a letter span holds it to its entry's tier.
         ("services.folded_quote_privacy", "refuse_unquotable_letter_span"),
+        # #3060: a mirrored review owes its copy once a page it quotes goes Intimate.
+        ("services.review_withholding", "owe_quoting_reviews"),
         # #3214: a restore keeps an Intimate request and an owed withdrawal.
         ("services.restore_suppression", "_reapply_intimate"),
         ("services.restore_suppression", "_reapply_obligation"),
