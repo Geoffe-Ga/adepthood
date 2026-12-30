@@ -70,16 +70,24 @@ SHUTDOWN_FLUSH_TIMEOUT_SECONDS: Final = 2.0
 
 # Environment variables whose *value* is a credential.  An opaque vault key has
 # no recognisable shape, so the only reliable way to spot one that reached a
-# message is to look for the literal this deployment was configured with.
+# message is to look for the literal this deployment was configured with. A test
+# compares these two lists with every secret-named variable the code reads.
 _SECRET_ENV_VARS: Final = (
     "SECRET_KEY",
     "CREEK_VAULT_API_KEY",
-    "JOURNAL_ENCRYPTION_KEYS",
     "LLM_API_KEY",
     "GUMROAD_API_TOKEN",
     "GUMROAD_WEBHOOK_SECRET",
     "SMTP_PASSWORD",
+    "RESEND_API_KEY",
+    "HABIT_GOBLIN_TOKEN_SECRET",
 )
+# Variables that hold several keys at once, comma separated or as PEM blocks.
+# Code handles one key at a time, so each is looked for on its own as well.
+_SECRET_LIST_ENV_VARS: Final = ("JOURNAL_ENCRYPTION_KEYS", "OAUTH_SIGNING_KEYS")
+# What stands between two keys, or two lines of one PEM key. The PEM labels are
+# separators too: they are the same in every key and hide nothing.
+_BETWEEN_KEYS: Final = re.compile(r"-----[A-Z0-9 ]+-----|\\n|[,\s]+")
 # Below this length a "secret" is either unset, a placeholder, or so short that
 # redacting every occurrence of it would shred unrelated text.
 MIN_REDACTABLE_SECRET_CHARS: Final = 8
@@ -156,9 +164,16 @@ APPROVED_INTEGRATIONS: Final[frozenset[str]] = frozenset()
 
 
 def _configured_secret_values() -> tuple[str, ...]:
-    """Return this deployment's credential values, long enough to be redactable."""
-    values = (os.getenv(name, "") for name in _SECRET_ENV_VARS)
-    return tuple(v for v in values if len(v) >= MIN_REDACTABLE_SECRET_CHARS)
+    """Return this deployment's credential values, long enough to be redactable.
+
+    Longest first, so a value that contains another is replaced whole rather
+    than left with its own remainder showing.
+    """
+    values = {os.getenv(name, "") for name in _SECRET_ENV_VARS + _SECRET_LIST_ENV_VARS}
+    for name in _SECRET_LIST_ENV_VARS:
+        values.update(_BETWEEN_KEYS.split(os.getenv(name, "")))
+    redactable = (value for value in values if len(value) >= MIN_REDACTABLE_SECRET_CHARS)
+    return tuple(sorted(redactable, key=lambda value: (-len(value), value)))
 
 
 def redact_text(text: str, secrets: tuple[str, ...] = ()) -> str:
