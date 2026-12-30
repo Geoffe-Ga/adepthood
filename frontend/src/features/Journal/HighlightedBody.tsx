@@ -5,7 +5,7 @@
  * reader-promoted quote spans share the same body, resolved to one anchor stream.
  */
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { useFocusScroll, type FocusScrollValue } from './focusSpanScroll';
 import {
@@ -33,6 +33,7 @@ import {
   renderMarkdownRun,
   webRole,
 } from './ReadOnlyMarkdownText';
+import { sourceStartProps } from './renderedSourceSpan';
 import { lineSlice } from './renderedSpans';
 import StaleQuoteNotes from './StaleQuoteNotes';
 
@@ -52,7 +53,10 @@ const JOURNAL_QUOTE_RULE_WIDTH = 3;
 // React Native's public ViewProps omit the click callback that both the native
 // host view and React Native Web support. Keeping it on a View avoids Pressable's
 // implicit button-like tab stop and pointer cursor around the journal reader.
-type BodyViewProps = React.ComponentProps<typeof View> & { onClick?: () => void };
+type BodyViewProps = React.ComponentProps<typeof View> & {
+  onClick?: () => void;
+  ref?: React.Ref<View>;
+};
 const BodyView = View as React.ComponentType<BodyViewProps>;
 
 export interface HighlightedBodyProps {
@@ -71,6 +75,8 @@ export interface HighlightedBodyProps {
   onDismissRemove?: () => void;
   /** Finished-entry task glyphs become controls only when this is supplied. */
   onTaskPress?: TaskPress;
+  /** The rendered body's own element, so the web can map a selection of its words (#3661). */
+  bodyRef?: React.Ref<View>;
 }
 
 /** A promoted-quote span: washed while pending, quietly dimmed once folded in. */
@@ -165,6 +171,20 @@ function RemoveQuoteCard({
   );
 }
 
+/**
+ * On the web, say where a drawn piece of the body starts in its source, so a
+ * selection of the rendered words can be read back exactly (#3661). Native has
+ * no such selection and draws the piece as it is.
+ */
+function withSourceStart(start: number, content: React.ReactNode): React.ReactNode {
+  if (Platform.OS !== 'web') return content;
+  return (
+    <Text key={`source-${start}`} {...sourceStartProps(start)}>
+      {content}
+    </Text>
+  );
+}
+
 /** Visible Markdown content, or the literal syntax that is itself anchored. */
 function anchoredSliceContent(
   document: JournalMarkdownDocument,
@@ -173,11 +193,14 @@ function anchoredSliceContent(
   hasAnchor: boolean,
 ): React.ReactNode[] {
   const runs = markdownRuns(document, start, end);
-  if (runs.length > 0) return hasAnchor ? renderAnchoredRuns(runs) : runs.map(renderMarkdownRun);
+  if (runs.length > 0) {
+    const drawn = hasAnchor ? renderAnchoredRuns(runs) : runs.map(renderMarkdownRun);
+    return drawn.map((content, index) => withSourceStart(runs[index]!.start, content));
+  }
   // A selection may consist solely of hidden Markdown punctuation. Showing that
   // tiny literal only while it owns an anchor keeps the saved note/promotion
   // discoverable and removable instead of creating an unreachable database row.
-  return hasAnchor ? [document.chars.slice(start, end).join('')] : [];
+  return hasAnchor ? [withSourceStart(start, document.chars.slice(start, end).join(''))] : [];
 }
 
 /** Everything the block renderers share for one pass over the body. */
@@ -477,6 +500,7 @@ function HighlightedBody({
   onConfirmRemove = NOOP,
   onDismissRemove,
   onTaskPress,
+  bodyRef,
 }: HighlightedBodyProps): React.JSX.Element {
   const segments = React.useMemo(
     () => buildAnchoredSegments(body, notes, quotes),
@@ -500,6 +524,7 @@ function HighlightedBody({
   return (
     <>
       <BodyView
+        ref={bodyRef}
         accessible={false}
         style={styles.bodyContainer}
         testID="journal-body-read"

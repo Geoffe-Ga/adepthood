@@ -142,6 +142,7 @@
   "practice-unconfirmed-stage.browser.e2e.test.ts": 6,
   "practice-weekly-count.browser.e2e.test.ts": 6,
   "privacy-choices.browser.e2e.test.ts": 185,
+  "promote-by-highlighting.browser.e2e.test.ts": 16,
   "promote-from-reading.browser.e2e.test.ts": 10,
   "prompts-history.browser.e2e.test.ts": 23,
   "prompts-recovery.browser.e2e.test.ts": 5,

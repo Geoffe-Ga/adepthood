@@ -65,6 +65,8 @@ import { readingScrollStyle } from './readingSurfaceStyles';
 import { formatQuotePrefill } from './reflectionCopy';
 import ReflectionSourcesPanel from './ReflectionSourcesPanel';
 import { useRefreshAfterEdit } from './refreshAfterEdit';
+import RenderedSelectionPromote from './RenderedSelectionPromote';
+import { journalSourceSpan, type RenderedSpanMapper } from './renderedSourceSpan';
 import { isStoredAs, replayReconcilePatch, type SentPage } from './replayReconcile';
 import ResonanceEssayModal from './ResonanceEssayModal';
 import ResonanceExplainerDialog from './ResonanceExplainerDialog';
@@ -77,10 +79,11 @@ import { useGrowingFieldHeight } from './useGrowingFieldHeight';
 import { useLinkedHabitCheckOff } from './useLinkedHabitCheckOff';
 import { useMarginSlots } from './useMarginSlots';
 import { usePromotedQuoteHandoff } from './usePromotedQuoteHandoff';
-import { usePromoteExplainer, type PromoteExplainerGate } from './usePromoteExplainer';
+import { usePromoteGate, type PromoteGate } from './usePromoteGate';
 import { usePromotions } from './usePromotions';
 import { useQuickLaunchedSession } from './useQuickLaunchedSession';
 import { useReflectionMode } from './useReflectionMode';
+import { useRenderedSelection } from './useRenderedSelection';
 import { PAGE_NOT_SAVED, type PassFlushResult, useResonance } from './useResonance';
 import { useResonanceExplainer } from './useResonanceExplainer';
 import {
@@ -3131,7 +3134,7 @@ interface QuotePromotion {
   /** Dismiss the revealed remove card without removing (tap elsewhere in the body). */
   dismissRemove: () => void;
   /** The one-time note in front of "Promote a quote"; its ``onPress`` is the button's. */
-  explainer: PromoteExplainerGate;
+  explainer: PromoteGate;
 }
 
 /** The gesture slice of {@link QuotePromotion} owned by {@link useQuoteInteraction}. */
@@ -3198,7 +3201,7 @@ function useQuotePromotion(routeEntryId: number | null): QuotePromotion {
   const interaction = useQuoteInteraction(promote, removePromotion);
   // Composed here rather than in the action row, so the flag outlives the row
   // unmounting while the reader is selecting.
-  const explainer = usePromoteExplainer(interaction.startSelecting);
+  const explainer = usePromoteGate(interaction.startSelecting, promote);
   return { quotes, hint, promoting, promoted, retryPromote, refresh, ...interaction, explainer };
 }
 
@@ -3257,6 +3260,7 @@ function ReadModeControls({ quote }: { quote: QuotePromotion }): React.JSX.Eleme
       <ReadActions quote={quote} />
       <PromoteExplainerDialog
         visible={explainer.visible}
+        passageChosen={explainer.passageChosen}
         dontShowAgain={explainer.dontShowAgain}
         onToggleDontShowAgain={explainer.onToggleDontShowAgain}
         onContinue={explainer.onContinue}
@@ -3269,11 +3273,13 @@ function ReadModeControls({ quote }: { quote: QuotePromotion }): React.JSX.Eleme
 /** The read-mode passage tree: highlighted body plus the promote-lifecycle notice. */
 function ReadBodyContent({
   body,
+  bodyRef,
   notes,
   quote,
   onOpen,
   onTaskPress,
 }: {
+  bodyRef: React.RefObject<View | null>;
   body: string;
   notes: Marginalia[];
   quote: QuotePromotion;
@@ -3292,6 +3298,7 @@ function ReadBodyContent({
         onConfirmRemove={quote.confirmRemove}
         onDismissRemove={quote.dismissRemove}
         onTaskPress={onTaskPress}
+        bodyRef={bodyRef}
       />
       <PromotionFeedback
         promoting={quote.promoting}
@@ -3300,6 +3307,30 @@ function ReadBodyContent({
         retryPromote={quote.retryPromote}
       />
     </>
+  );
+}
+
+/** On the web, the pill that comes to words highlighted on the page itself (#3661). */
+function HighlightToPromote({
+  body,
+  bodyRef,
+  quote,
+}: {
+  body: string;
+  bodyRef: React.RefObject<View | null>;
+  quote: QuotePromotion;
+}): React.JSX.Element | null {
+  const toSourceSpan = useCallback<RenderedSpanMapper>(
+    (root, range) => journalSourceSpan(body, root, range),
+    [body],
+  );
+  const selection = useRenderedSelection(bodyRef, toSourceSpan);
+  return (
+    <RenderedSelectionPromote
+      selection={selection}
+      onPromote={quote.explainer.promotePassage}
+      busy={quote.promoting}
+    />
   );
 }
 
@@ -3328,6 +3359,7 @@ function ReadColumn({
   onRetrySave,
   onTaskPress,
 }: ReadColumnProps) {
+  const bodyRef = useRef<View>(null);
   return (
     <View style={[styles.writingColumn, readingScrollStyle]}>
       <View style={styles.writingColumnContent}>
@@ -3343,6 +3375,7 @@ function ReadColumn({
         ) : (
           <ReadBodyContent
             body={body}
+            bodyRef={bodyRef}
             notes={notes}
             quote={quote}
             onOpen={onOpen}
@@ -3351,6 +3384,9 @@ function ReadColumn({
         )}
         <ReadSaveStatus saveState={saveState} justSaved={justSaved} onRetry={onRetrySave} />
         {quote.selecting ? null : <ReadModeControls quote={quote} />}
+        {quote.selecting ? null : (
+          <HighlightToPromote body={body} bodyRef={bodyRef} quote={quote} />
+        )}
       </View>
     </View>
   );

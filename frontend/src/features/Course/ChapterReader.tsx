@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
+  Platform,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -19,14 +20,15 @@ import { ContentContainer } from '../../components/layout/ContentContainer';
 import { colors, rhythm, surface } from '../../design/tokens';
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 import type { FloatingSecondaryAction } from '../Journal/FloatingPromoteButton';
-import PromoteExplainerDialog from '../Journal/PromoteExplainerDialog';
 import QuoteSelectionSurface, { type CodePointSpan } from '../Journal/QuoteSelectionSurface';
 import { webRole } from '../Journal/ReadOnlyMarkdownText';
-import type { PromoteExplainerGate } from '../Journal/usePromoteExplainer';
 
 import { resolveChapterHighlight, type ChapterHighlightSpan } from './chapterHighlight';
+import ChapterHighlightPromote from './ChapterHighlightPromote';
 import { ChapterPicture, ChapterPicturesProvider } from './ChapterPicture';
+import ChapterPromoteExplainer from './ChapterPromoteExplainer';
 import ChapterPromotionNotice from './ChapterPromotionNotice';
+import { placeOf } from './chapterSourceMarks';
 import { chapterTableRules } from './ChapterTable';
 import styles, { markdownStyles } from './Course.styles';
 import { chapterMarkdown, QUOTE_SOURCE_NODE } from './quoteSource';
@@ -130,8 +132,14 @@ function isExternalWebUrl(url: string): boolean {
  * hands out with the page, or an absolute web address; anything else draws
  * nothing, so no arbitrary URI scheme reaches the native image loader.
  */
-const markdownRules: RenderRules = {
+export const markdownRules: RenderRules = {
   ...chapterTableRules,
+  // Code says where it was typed, as the table rules' text does (#3661).
+  code_inline: (node, _children, _parents, sheet, inherited = {}) => (
+    <Text key={node.key} style={[inherited, sheet.code_inline]} {...placeOf(node)}>
+      {node.content}
+    </Text>
+  ),
   image: (node: { key?: string; attributes?: { src?: string; alt?: string } }): React.ReactNode => {
     const src = node.attributes?.src ?? '';
     if (!isExternalWebUrl(src)) {
@@ -348,8 +356,24 @@ interface PassageSelection {
   cancelSelection: () => void;
   handleSelectionChange: (_span: CodePointSpan) => void;
   openDialog: () => void;
+  /** Offer a note on words highlighted on the page, with no selection field open (#3661). */
+  beginNoteOn: (_span: CodePointSpan) => void;
   closeDialog: () => void;
   confirmNote: () => void;
+}
+
+/** The reader's scroll offset, and the one captured when a note was begun. */
+function useScrollCapture(): Pick<PassageSelection, 'onScroll'> & {
+  capture: () => void;
+  capturedOffset: number;
+} {
+  const latest = useRef(0);
+  const [capturedOffset, setCapturedOffset] = useState(0);
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    latest.current = event.nativeEvent.contentOffset.y;
+  }, []);
+  const capture = useCallback(() => setCapturedOffset(latest.current), []);
+  return { onScroll, capture, capturedOffset };
 }
 
 /**
@@ -371,17 +395,12 @@ function usePassageSelection(
   const [selecting, setSelecting] = useState(initialSeed != null);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [span, setSpan] = useState<CodePointSpan | null>(initialSeed ?? null);
-  const [capturedOffset, setCapturedOffset] = useState(0);
-  const scrollOffsetRef = useRef(0);
-
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
-  }, []);
+  const { onScroll, capture, capturedOffset } = useScrollCapture();
 
   const beginSelection = useCallback(() => {
-    setCapturedOffset(scrollOffsetRef.current);
+    capture();
     setSelecting(true);
-  }, []);
+  }, [capture]);
 
   const cancelSelection = useCallback(() => {
     setSeed(undefined);
@@ -390,7 +409,19 @@ function usePassageSelection(
   }, []);
   const handleSelectionChange = useCallback((next: CodePointSpan) => setSpan(next), []);
   const openDialog = useCallback(() => setDialogVisible(true), []);
-  const closeDialog = useCallback(() => setDialogVisible(false), []);
+  const beginNoteOn = useCallback(
+    (highlighted: CodePointSpan) => {
+      capture();
+      setSpan(highlighted);
+      setDialogVisible(true);
+    },
+    [capture],
+  );
+  const closeDialog = useCallback(() => {
+    setDialogVisible(false);
+    // The field keeps its passage; one highlighted on the page was let go already.
+    if (!selecting) setSpan(null);
+  }, [selecting]);
 
   const confirmNote = useCallback(() => {
     if (onWriteNote && span) {
@@ -402,19 +433,9 @@ function usePassageSelection(
     setSelecting(false);
   }, [onWriteNote, span, markdown, sourceTitle, capturedOffset]);
 
-  return {
-    selecting,
-    seed,
-    span,
-    dialogVisible,
-    onScroll,
-    beginSelection,
-    cancelSelection,
-    handleSelectionChange,
-    openDialog,
-    closeDialog,
-    confirmNote,
-  };
+  const dialog = { dialogVisible, openDialog, beginNoteOn, closeDialog, confirmNote };
+  const field = { selecting, seed, span, beginSelection, cancelSelection, handleSelectionChange };
+  return { ...field, ...dialog, onScroll };
 }
 
 interface EssayEndHandlers {
@@ -515,6 +536,8 @@ interface ReadingSheetProps {
   onLayout: (_event: LayoutChangeEvent) => void;
   onContentSizeChange: (_width: number, _height: number) => void;
   onBeginNote: () => void;
+  /** The element the chapter's words are drawn in. */
+  textRef: React.RefObject<View | null>;
 }
 
 /** The reading view: the markdown sheet plus the calm invitation to select a passage. */
@@ -528,6 +551,7 @@ const ReadingSheet = ({
   onLayout,
   onContentSizeChange,
   onBeginNote,
+  textRef,
 }: ReadingSheetProps): React.JSX.Element => (
   <ScrollView
     style={styles.readerScroll}
@@ -552,14 +576,16 @@ const ReadingSheet = ({
             <Text style={styles.readerWriteNoteLink}>{SELECT_PASSAGE_LABEL}</Text>
           </TouchableOpacity>
         )}
-        <Markdown
-          style={markdownStyles}
-          rules={markdownRules}
-          markdownit={chapterMarkdown}
-          onLinkPress={isExternalWebUrl}
-        >
-          {markdown}
-        </Markdown>
+        <View ref={textRef} testID="chapter-text">
+          <Markdown
+            style={markdownStyles}
+            rules={markdownRules}
+            markdownit={chapterMarkdown}
+            onLinkPress={isExternalWebUrl}
+          >
+            {markdown}
+          </Markdown>
+        </View>
       </View>
     </ContentContainer>
   </ScrollView>
@@ -623,6 +649,12 @@ function SelectionScroll({
   );
 }
 
+/** The pill over highlighted words, named as over the selection field. */
+const PILL_NAMING = {
+  promote: { label: PROMOTE_LABEL, accessibilityLabel: PROMOTE_A11Y },
+  note: { label: WRITE_NOTE_CONFIRM_LABEL, accessibilityLabel: WRITE_NOTE_A11Y },
+} as const;
+
 /** The surface's footer way out, named for a chapter: Done, back to the rendered text. */
 const DONE_NAMING = { cancelLabel: DONE_LABEL, cancelAccessibilityLabel: DONE_A11Y } as const;
 
@@ -636,25 +668,6 @@ function useWriteNoteAction(openDialog: () => void): FloatingSecondaryAction {
       testID: `${PASSAGE_SELECT_TEST_ID}-confirm`,
     }),
     [openDialog],
-  );
-}
-
-/** The first Promote's one-time note, worded for a chapter whose passage is already chosen. */
-function ChapterPromoteExplainer({
-  explainer,
-}: {
-  explainer: PromoteExplainerGate;
-}): React.JSX.Element {
-  return (
-    <PromoteExplainerDialog
-      visible={explainer.visible}
-      sourceKind="course"
-      passageChosen
-      dontShowAgain={explainer.dontShowAgain}
-      onToggleDontShowAgain={explainer.onToggleDontShowAgain}
-      onContinue={explainer.onContinue}
-      onCancel={explainer.onCancel}
-    />
   );
 }
 
@@ -715,18 +728,55 @@ interface ReaderBodyProps {
   onEndReachedChange: (_reached: boolean) => void;
 }
 
+interface ReadingViewProps extends Omit<
+  ReadingSheetProps,
+  'canSelect' | 'onBeginNote' | 'textRef'
+> {
+  selection: PassageSelection;
+  /** The chapter a passage can be taken from; null for an introduction or a resource. */
+  promoteFrom: PromoteSource | null;
+  onHighlightChange: (_highlighted: boolean) => void;
+}
+
 /**
  * The rendered chapter under its bottom fade. The veil covers the reading sheet
  * for all but the last inch of the scroll, so the sheet's own ground is the
  * only color it can honestly resolve to; fading toward the desk behind the
  * sheet printed a band of a color that was nowhere under the text.
  */
-const ReadingView = (props: ReadingSheetProps): React.JSX.Element => (
-  <>
-    <ReadingSheet {...props} />
-    <BottomFade color={surface.canvas} testID="reader-bottom-fade" />
-  </>
-);
+const ReadingView = ({
+  selection,
+  promoteFrom,
+  onHighlightChange,
+  ...sheet
+}: ReadingViewProps): React.JSX.Element => {
+  const textRef = useRef<View>(null);
+  return (
+    <>
+      <ReadingSheet
+        {...sheet}
+        canSelect={promoteFrom !== null}
+        onBeginNote={selection.beginSelection}
+        textRef={textRef}
+      />
+      <BottomFade color={surface.canvas} testID="reader-bottom-fade" />
+      {Platform.OS === 'web' && promoteFrom !== null ? (
+        <>
+          <ChapterHighlightPromote
+            {...promoteFrom}
+            markdown={sheet.markdown}
+            title={sheet.title}
+            textRef={textRef}
+            naming={PILL_NAMING}
+            onWriteNote={selection.beginNoteOn}
+            onHighlightChange={onHighlightChange}
+          />
+          <WriteNoteDialog selection={selection} />
+        </>
+      ) : null}
+    </>
+  );
+};
 
 /**
  * Keep the chapter controls (mark read, reflect, prev / next) out of selection
@@ -743,6 +793,34 @@ function useControlsAwayWhileSelecting(
   }, [selecting, onEndReachedChange]);
 }
 
+/**
+ * The same while words are highlighted on the page: the pill rides where the
+ * chapter controls would, so they step aside and come back when it goes.
+ */
+function useControlsAwayWhileHighlighted(onEndReachedChange: (_reached: boolean) => void): {
+  reportEnd: (_reached: boolean) => void;
+  onHighlightChange: (_highlighted: boolean) => void;
+} {
+  const atEnd = useRef(false);
+  const highlighted = useRef(false);
+  const reportEnd = useCallback(
+    (reached: boolean) => {
+      atEnd.current = reached;
+      onEndReachedChange(reached && !highlighted.current);
+    },
+    [onEndReachedChange],
+  );
+  const onHighlightChange = useCallback(
+    (next: boolean) => {
+      if (next === highlighted.current) return;
+      highlighted.current = next;
+      onEndReachedChange(atEnd.current && !next);
+    },
+    [onEndReachedChange],
+  );
+  return { reportEnd, onHighlightChange };
+}
+
 /** The chapter a passage can be promoted from, or null for an introduction or a resource. */
 function usePromoteSource(contentId: number | null, served: string): PromoteSource | null {
   return useMemo(() => (contentId === null ? null : { contentId, served }), [contentId, served]);
@@ -757,18 +835,18 @@ const ReaderBody = ({
   initialHighlight,
   onEndReachedChange,
 }: ReaderBodyProps): React.JSX.Element => {
-  const markdown = useMemo(
-    () => stripLeadingTitleHeading(body.body_markdown, body.title),
-    [body.body_markdown, body.title],
-  );
-  const seed = resolveChapterHighlight(body.body_markdown, body.title, initialHighlight);
-  const selection = usePassageSelection(markdown, body.title, onWriteNote, seed);
+  const { body_markdown: served, title } = body;
+  const markdown = useMemo(() => stripLeadingTitleHeading(served, title), [served, title]);
+  const seed = resolveChapterHighlight(served, title, initialHighlight);
+  const selection = usePassageSelection(markdown, title, onWriteNote, seed);
   const eyebrow = READER_EYEBROWS[body.content_type];
   const isEmpty = markdown.trim() === '';
-  const essayEnd = useEssayEndSignal(onEndReachedChange, isEmpty);
+  const { reportEnd, onHighlightChange } = useControlsAwayWhileHighlighted(onEndReachedChange);
+  const essayEnd = useEssayEndSignal(reportEnd, isEmpty);
   const handleScroll = useMergedScroll(selection.onScroll, essayEnd.onScroll);
-  useControlsAwayWhileSelecting(selection.selecting, onEndReachedChange);
-  const promoteFrom = usePromoteSource(contentId, body.body_markdown);
+  useControlsAwayWhileSelecting(selection.selecting, reportEnd);
+  const promoteFrom = usePromoteSource(contentId, served);
+  const canTakePassage = onWriteNote != null ? promoteFrom : null;
 
   if (isEmpty) {
     return <EmptyView />;
@@ -782,7 +860,7 @@ const ReaderBody = ({
         <SelectingSheet
           markdown={markdown}
           eyebrow={eyebrow}
-          title={body.title}
+          title={title}
           selection={selection}
           promoteFrom={promoteFrom}
         />
@@ -790,13 +868,14 @@ const ReaderBody = ({
         <ReadingView
           markdown={markdown}
           eyebrow={eyebrow}
-          title={body.title}
-          canSelect={onWriteNote != null && promoteFrom !== null}
+          title={title}
+          selection={selection}
+          promoteFrom={canTakePassage}
+          onHighlightChange={onHighlightChange}
           initialScrollOffset={initialScrollOffset}
           onScroll={handleScroll}
           onLayout={essayEnd.onLayout}
           onContentSizeChange={essayEnd.onContentSizeChange}
-          onBeginNote={selection.beginSelection}
         />
       )}
     </View>
