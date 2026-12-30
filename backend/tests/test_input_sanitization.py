@@ -241,7 +241,7 @@ async def test_legacy_empty_entry_refuses_completion_detection_before_candidate_
     await db_session.refresh(entry)
     assert entry.id is not None
     candidates = AsyncMock(side_effect=AssertionError("candidate/provider path reached"))
-    monkeypatch.setattr(journal_router, "_unoffered_candidates", candidates)
+    monkeypatch.setattr(journal_router, "unoffered_candidates", candidates)
     before = await _journal_side_effect_counts(db_session)
 
     resp = await async_client.post(f"/journal/{entry.id}/suggestions/detect", headers=headers)

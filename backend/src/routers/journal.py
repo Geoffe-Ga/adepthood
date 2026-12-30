@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Final, cast
 
 from fastapi import Body, Depends, Header, HTTPException, Query, Request, Response, status
-from sqlalchemy import ColumnElement, Select, or_
+from sqlalchemy import ColumnElement, Select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -145,7 +145,6 @@ from services.checkin import (
     lock_habit_for_completion_mutation,
     record_goal_completion,
 )
-from services.completion_candidates import gather_candidates
 from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
@@ -278,6 +277,11 @@ from services.review_withholding import (
     owe_quoting_reviews,
     quoting_reviews,
     replace_owed_reviews,
+)
+from services.suggestion_reads import (
+    listed_suggestions,
+    offered_already,
+    unoffered_candidates,
 )
 from services.usage import get_monthly_cap
 from services.users import get_user_timezone
@@ -2671,19 +2675,6 @@ async def list_marginalia(
     return MarginaliaListResponse(items=[demo_visibility.served_note(r) for r in rows])
 
 
-#: The ring each kind of check-off card belongs to.
-_RING_OF_TARGET: Final = {
-    CompletionTargetType.HABIT: DepthRing.HABITS,
-    CompletionTargetType.PRACTICE: DepthRing.PRACTICES,
-}
-
-
-async def _offered_targets(session: AsyncSession, user_id: int) -> set[CompletionTargetType]:
-    """The kinds of check-off this writer is offered: those whose ring is on."""
-    rings = await load_enabled_rings(session, user_id)
-    return {target for target, ring in _RING_OF_TARGET.items() if ring in rings}
-
-
 @router.get("/{entry_id}/suggestions", response_model=CompletionSuggestionListResponse)
 async def list_suggestions(
     entry_id: RowIdPath,
@@ -2708,49 +2699,10 @@ async def list_suggestions(
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
         raise not_found("journal_entry")
-    query = (
-        select(CompletionSuggestion)
-        .where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == current_user,  # defense-in-depth
-        )
-        .order_by(col(CompletionSuggestion.anchor_start))
-    )
-    quiet = _RING_OF_TARGET.keys() - await _offered_targets(session, current_user)
-    if quiet:
-        query = query.where(
-            or_(
-                col(CompletionSuggestion.status) != SuggestionStatus.PENDING,
-                col(CompletionSuggestion.target_type).not_in(quiet),
-            )
-        )
-    if suggestion_status is not None:
-        query = query.where(CompletionSuggestion.status == suggestion_status)
-    result = await session.execute(query)
-    rows = result.scalars().all()
+    rows = await listed_suggestions(session, entry_id, current_user, suggestion_status)
     return CompletionSuggestionListResponse(
         items=[CompletionSuggestionResponse.model_validate(r, from_attributes=True) for r in rows]
     )
-
-
-async def _existing_suggestion_targets(
-    session: AsyncSession, entry_id: int, user_id: int
-) -> set[tuple[str, int]]:
-    """Targets this entry has already offered, including decided suggestions."""
-    result = await session.execute(
-        select(CompletionSuggestion).where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == user_id,
-        )
-    )
-    targets: set[tuple[str, int]] = set()
-    for row in result.scalars().all():
-        target_id = (
-            row.goal_id if row.target_type == CompletionTargetType.HABIT else row.user_practice_id
-        )
-        if target_id is not None:
-            targets.add((row.target_type, target_id))
-    return targets
 
 
 async def _lock_detection_entry(session: AsyncSession, entry_id: int, user_id: int) -> None:
@@ -2771,7 +2723,7 @@ async def _lock_and_filter_suggestion_hits(
 ) -> list[CompletionDetected]:
     """Serialize offer writes and discard targets another request already staged."""
     await _lock_detection_entry(session, entry_id, user_id)
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
+    existing = await offered_already(session, entry_id, user_id)
     return [hit for hit in hits if (hit.target_type, hit.target_id) not in existing]
 
 
@@ -2810,30 +2762,6 @@ async def _persist_detected_suggestions(
     )
 
 
-async def _unoffered_candidates(
-    session: AsyncSession, *, entry_id: int, user_id: int
-) -> list[DetectionCandidate]:
-    """Return only tracked targets this entry has never offered before.
-
-    A ring the writer turned off is left out before anything is read, so its
-    names reach no model and no vault (#3073). With both off nothing is left to
-    ask, and neither route dials.
-    """
-    offered = await _offered_targets(session, user_id)
-    candidates = await gather_candidates(
-        session,
-        user_id,
-        include_habits=CompletionTargetType.HABIT in offered,
-        include_practices=CompletionTargetType.PRACTICE in offered,
-    )
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
-    return [
-        candidate
-        for candidate in candidates
-        if (candidate.target_type, candidate.target_id) not in existing
-    ]
-
-
 async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> DetectionInputs:
     """Everything one detection pass needs from the database, read in one place.
 
@@ -2845,7 +2773,7 @@ async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> De
     ``to_user_date``: the latter refuses naive datetimes, and SQLite hands
     back exactly those for a timezone-aware column.
     """
-    candidates = await _unoffered_candidates(
+    candidates = await unoffered_candidates(
         session, entry_id=cast("int", entry.id), user_id=entry.user_id
     )
     user_tz = await get_user_timezone(session, entry.user_id)

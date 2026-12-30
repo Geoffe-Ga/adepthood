@@ -32651,7 +32651,7 @@
     },
     "/journal/{entry_id}/suggestions": {
       "get": {
-        "description": "List the caller's completion suggestions for an entry, ordered by anchor.\n\nOwnership-scoped: a missing, soft-deleted, or foreign entry resolves to 404\n(enumeration-safe, matching the marginalia list). ``user_id`` is never\nreturned. The optional ``status`` query param narrows to a single lifecycle\nstate (e.g. ``?status=pending``); omitting it returns every status.",
+        "description": "List the caller's completion suggestions for an entry, ordered by anchor.\n\nOwnership-scoped: a missing, soft-deleted, or foreign entry resolves to 404\n(enumeration-safe, matching the marginalia list). ``user_id`` is never\nreturned. The optional ``status`` query param narrows to a single lifecycle\nstate (e.g. ``?status=pending``); omitting it returns every status.\n\nAn unanswered card about a ring the writer has since turned off is held back,\nand is there again if they turn it on (#3073). What they already answered is\ntheir own record and always listed.",
         "operationId": "list_suggestions_journal__entry_id__suggestions_get",
         "parameters": [
           {
