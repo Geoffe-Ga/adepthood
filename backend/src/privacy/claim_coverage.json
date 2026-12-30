@@ -510,7 +510,16 @@
     "tests": [
       "backend/tests/test_custody_decision_record.py::test_no_affirmative_present_tense_custody_claim",
       "backend/tests/test_custody_decision_record.py::test_no_unscoped_custody_claim_in_the_policy_terms_or_app_copy",
-      "backend/tests/test_custody_decision_record.py::test_server_env_keys_alone_recover_every_in_scope_journal_column"
+      "backend/tests/test_custody_decision_record.py::test_server_env_keys_alone_recover_every_in_scope_journal_column",
+      "backend/tests/test_creek_vault_tenancy.py::test_the_bound_owner_gets_the_vault_and_every_other_user_gets_the_fallback",
+      "backend/tests/test_per_user_vault_config.py::test_each_user_is_handed_the_vault_their_own_row_names",
+      "backend/tests/test_per_user_vault_config.py::test_one_users_writing_only_ever_reaches_their_own_vault",
+      "backend/tests/test_vault_activation.py::test_authenticated_handoff_cannot_mix_two_activations",
+      "backend/tests/security/test_idor.py::test_idor_vault_pipeline_shows_only_the_callers_receipts_runs_and_vault",
+      "backend/tests/security/test_vault_tenant_isolation.py::test_each_check_opens_the_callers_vault_with_the_callers_credential",
+      "backend/tests/security/test_vault_tenant_isolation.py::test_no_request_replaces_or_removes_another_accounts_connection",
+      "backend/tests/security/test_vault_tenant_isolation.py::test_an_activation_is_invisible_and_untouchable_from_another_account",
+      "backend/tests/security/test_vault_tenant_isolation.py::test_deleting_an_account_tears_down_only_its_own_vault"
     ],
     "sinks": [
       "db.journalentry.message",
@@ -521,7 +530,7 @@
       "vault.creek_volume"
     ],
     "issue": 3058,
-    "gap": "no test maps each UI 'encrypted' or 'private vault' phrase to a runtime capability; tenant credential, URL and receipt isolation are unpinned"
+    "gap": "no test maps each UI 'encrypted' or 'private vault' phrase to a runtime capability; restoring one tenant's vault volume without another's is Creek's to prove"
   },
   "C21": {
     "status": "partial",
