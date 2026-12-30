@@ -77,6 +77,20 @@ export const getWritingHabitLinkGeneration = (): number => generation;
  */
 let accountEpoch = 0;
 
+/** Picks the writer has made, in order, and the latest one the server took. */
+let picksMade = 0;
+let latestPickTaken = 0;
+
+/** A mark in the order of picks, to hold against {@link wasLinkPickedAfter}. */
+export const markWritingHabitLinkPicks = (): number => picksMade;
+
+/**
+ * Whether the link now held was picked after ``mark``. A session that ended
+ * before the link was known must not take the habit picked once it was over:
+ * that pick is for the next one.
+ */
+export const wasLinkPickedAfter = (mark: number): boolean => latestPickTaken > mark;
+
 export const useWritingHabitLinkStore = create<WritingHabitLinkState>((set, get) => ({
   ...INITIAL_STATE,
 
@@ -105,10 +119,13 @@ export const useWritingHabitLinkStore = create<WritingHabitLinkState>((set, get)
 
   setLink: async (habitId, token) => {
     const startedIn = accountEpoch;
+    picksMade += 1;
+    const pick = picksMade;
     try {
       const flags = await uiFlags.update({ writing_session_habit_id: habitId }, token);
       // The account that asked has gone; its answer is not this store's.
       if (startedIn !== accountEpoch) return false;
+      latestPickTaken = Math.max(latestPickTaken, pick);
       set({ habitId: flags.writing_session_habit_id, hydrated: true });
       return true;
     } catch {
