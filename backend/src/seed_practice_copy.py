@@ -63,17 +63,26 @@ _S4 = (
     ),
 )
 
-#: Stage 5 — Wim Hof method (meditation_timer).
+#: Stage 5 — Wim Hof method (meditation_timer). The warning is the Course's own
+#: (chapter orange-8), and comes before the first breath on purpose. Rewording it
+#: needs a migration too: the seeder never rewrites a row it already inserted.
 _S5 = (
     (
         "Twenty minutes of Wim Hof breathing: three rounds of big, fast breaths, "
         "a breath-hold after each round, then quiet rest."
     ),
     (
+        "Sit comfortably on a cushion or lie on your back. This breathing can "
+        "cause lightheadedness, tingling in the extremities, or—rarely—temporary "
+        "loss of motor control. For this reason, you must NOT practice in water, "
+        "while standing, or anywhere you could injure yourself if you lose "
+        "consciousness. "
         "Take 30-40 deep, full breaths in through the nose or mouth, exhaling "
         "passively. After the final exhale, hold without breath until the "
         "natural urge returns; then inhale fully and hold for 15 seconds. "
-        "Repeat three rounds, then rest in the stillness that follows."
+        "Ease off and breathe normally if you feel lightheaded; resume only "
+        "when it passes. Repeat three rounds, then rest in the stillness that "
+        "follows."
     ),
 )
 
