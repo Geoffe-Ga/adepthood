@@ -98,6 +98,7 @@ from services.journal_finish_classify import (
 from services.journal_vault_landing import owe_landing, settle_landing
 from services.journal_vault_late_copy import withdraw_late_copy
 from services.journal_vault_revision import bump_vault_revision
+from services.journal_withdrawal_obligation import settle_replaced_copy
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.voice_draft_privacy import journal_vault_mutations
 
@@ -292,7 +293,12 @@ class _Answered:
 async def _record_answer(
     session: AsyncSession, entry: JournalEntry, answered: _Answered, binding: _Binding
 ) -> None:
-    """Reconcile the entry's vault columns to one answered write, committing only a change."""
+    """Reconcile the entry's vault columns to one answered write, committing only a change.
+
+    A write that landed replaced the vault's copy, so it also settles what a
+    review owed for holding a page's words after that page became Intimate
+    (#3060), in the same commit.
+    """
     outcome = answered.outcome
     # Bitwise ``|``, not ``or``: every helper mutates ``entry`` and must run.
     if (
@@ -301,6 +307,8 @@ async def _record_answer(
         | settle_landing(entry, answered.landing)
     ):
         session.add(entry)
+        if outcome.status is VaultWriteStatus.INGESTED:
+            await settle_replaced_copy(session, entry)
         await session.commit()
         await session.refresh(entry)
 

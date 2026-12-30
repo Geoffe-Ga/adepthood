@@ -128,7 +128,7 @@ class ResendBackoff:
 _BACKOFF: Final = ResendBackoff()
 
 
-def _vault_struggled(outcome: VaultWriteOutcome | None) -> bool:
+def vault_struggled(outcome: VaultWriteOutcome | None) -> bool:
     """Whether a send found the vault unable to take writing just now."""
     return outcome is not None and (
         outcome.retryable
@@ -214,7 +214,7 @@ async def _send_batch(session: AsyncSession, target: VaultTarget) -> tuple[int, 
     landed = 0
     for entry_id in ids:
         outcome = await offer_to_vault(session, target, entry_id)
-        if _vault_struggled(outcome):
+        if vault_struggled(outcome):
             return landed, True
         landed += outcome is not None and outcome.status is VaultWriteStatus.INGESTED
     return landed, False

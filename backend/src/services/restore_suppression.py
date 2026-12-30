@@ -83,6 +83,7 @@ from services.corpus_ingest import withdraw_journal_entry as withdraw_local_jour
 from services.creek_vault_voice_drafts import mark_entry_retractions_pending
 from services.journal_withdrawal_obligation import open_obligation, record_obligation
 from services.past_notes import forget_past_note
+from services.review_withholding import owe_quoting_reviews, quoting_reviews
 
 logger = logging.getLogger(__name__)
 
@@ -649,10 +650,11 @@ async def _reapply_obligation(
 ) -> None:
     """Re-record one owed withdrawal, so the background sweep finishes it.
 
-    The local half of the request is repeated in the same commit, as
+    The local half of a deletion is repeated in the same commit, as
     ``begin_deletion`` does it: the corpus copy goes and every essay offer is
-    owed. The obligation keeps its recorded vault binding, so only that vault's
-    confirmation can clear it.
+    owed. A review that only owes its vault copy (``pending_withhold``) is not
+    going anywhere, so nothing of it is withdrawn here. The obligation keeps its
+    recorded vault binding, so only that vault's confirmation can clear it.
     """
     async with factory() as session:
         entry = await session.get(JournalEntry, tombstone.entry_id)
@@ -665,7 +667,8 @@ async def _reapply_obligation(
         if await _already_owed(session, tombstone):
             tally.obligations_absent += 1
             return
-        await _withdraw_locally(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
+        if tombstone.state is not JournalWithdrawalState.PENDING_WITHHOLD:
+            await _withdraw_locally(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
         await record_obligation(
             session,
             user_id=tombstone.user_id,
@@ -684,7 +687,9 @@ async def _reapply_intimate(
 
     The tier, the corpus withdrawal and the essay retractions share one commit,
     as the Intimate PATCH commits them (#3162): a reapply killed midway leaves
-    either nothing done or all of it. The page's vault marker is left held, so
+    either nothing done or all of it. So does what the reviews quoting the page
+    owe (#3060): the restored copies' columns say nothing of a masked re-send
+    the backup predates. The page's vault marker is left held, so
     the background sweep withdraws whatever copy it still names.
     """
     async with factory() as session:
@@ -695,9 +700,11 @@ async def _reapply_intimate(
         if not _is_described_page(entry, user_id=tombstone.user_id, timestamp=tombstone.timestamp):
             tally.identity_mismatches += 1
             return
+        quoting = await quoting_reviews(session, entry, JournalClassification.INTIMATE)
         entry.classification = JournalClassification.INTIMATE
         await _withdraw_locally(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
         session.add(entry)
+        await owe_quoting_reviews(session, entry, quoting)
         await session.commit()
         tally.intimate_reapplied += 1
 

@@ -175,6 +175,13 @@ async def _every_letter_span_is_quotable(
     del session, entry, text
 
 
+async def _owe_nothing_for_a_quote(
+    session: AsyncSession, entry: JournalEntry, before: object
+) -> None:
+    """Commit the tier and forget which mirrored reviews hold the page's words."""
+    del session, entry, before
+
+
 def _letters_pass_as_published(kind: object, entry_tier: object, letter_tier: object) -> bool:
     """``fold_source_admits_egress`` with the letter join deleted (#3657).
 
@@ -310,6 +317,14 @@ PRIVACY_GUARDS: Final[tuple[GuardMutation, ...]] = (
         "refuse_unquotable_letter_span",
         ("C10",),
         _every_letter_span_is_quotable,
+    ),
+    # #3060: a review already mirrored owes its copy once a page it quotes goes Intimate.
+    GuardMutation(
+        "owe_quoting_reviews",
+        "services.review_withholding",
+        "owe_quoting_reviews",
+        ("C11",),
+        _owe_nothing_for_a_quote,
     ),
 )
 

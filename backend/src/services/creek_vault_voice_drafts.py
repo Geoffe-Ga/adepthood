@@ -65,6 +65,7 @@ from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_upload import _expressible_on_the_wire
 from services.creek_vault_withdraw import (
     CopyBinding,
+    is_pre_binding_copy,
     withdraw_journal_copy,
     withdraw_unconfirmed_copy,
 )
@@ -120,6 +121,7 @@ _PENDING = VoiceDraftRetractionState.PENDING.value
 _MIRROR_INTENT = VoiceDraftRetractionState.MIRROR_INTENT.value
 _CONFIRMED = VoiceDraftRetractionState.CONFIRMED.value
 _PENDING_DELETE = JournalWithdrawalState.PENDING_DELETE.value
+_PENDING_WITHHOLD = JournalWithdrawalState.PENDING_WITHHOLD.value
 
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultPipelineClient]]
 DestinationResolver = Callable[[AsyncSession, int], Awaitable[str | None]]
@@ -937,7 +939,7 @@ async def _retry_journal_copy(
     An entry with an open :class:`JournalWithdrawalObligation` is worked from
     that durable marker whatever its classification (#3098); one without is
     retried only while it is Intimate and still holds its vault marker, exactly
-    as before. A live, non-Intimate page nobody asked to delete is never dialled.
+    as before. A live, non-Intimate page that owes nothing is never dialled.
     """
     target = attempt.target
     obligation = await open_obligation(session, user_id=target.user_id, entry_id=target.entry_id)
@@ -986,32 +988,67 @@ async def _finish_obligation(
     owed: _OwedCopy,
     moment: datetime,
 ) -> bool:
-    """Drive one open obligation to confirmed when its vault confirms; report whether it did.
+    """Drive one open obligation to confirmed when its vault confirms; report whether it did."""
+    target = attempt.target
+    if not await _withdraw_what_is_owed(session, client, attempt, owed=owed, moment=moment):
+        return False
+    await settle_confirmed(session, user_id=target.user_id, entry_id=target.entry_id)
+    await session.commit()
+    return True
+
+
+async def _withdraw_what_is_owed(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    attempt: _JournalAttempt,
+    *,
+    owed: _OwedCopy,
+    moment: datetime,
+) -> bool:
+    """Withdraw one obligation's copy as its state asks; whether its vault confirmed.
 
     ``pending_delete``: the page is still live, so its own marker is withdrawn
     (bound to the vault that received it) and, once every essay withdrawal is
-    confirmed too, the deletion the writer asked for is stamped. ``unconfirmed``
+    confirmed too, the deletion the writer asked for is stamped.
+    ``pending_withhold``: the page is a review that stays, and only its copy
+    goes (:func:`_withdraw_unmasked_copy`). ``unconfirmed``
     (or a purged page): the page is already gone here, so only the recorded
     vault's confirmation can clear the row.
     """
     target = attempt.target
     entry = await _entry_row(session, target)
     if owed.state == _PENDING_DELETE and entry is not None:
-        confirmed = await _finish_pending_delete(session, client, attempt, entry, moment=moment)
-    else:
-        confirmed = await withdraw_unconfirmed_copy(
-            session,
-            entry,
-            client,
-            binding=CopyBinding(
-                entry_id=target.entry_id, recorded=owed.recorded, current=attempt.destination
-            ),
-        )
-    if not confirmed:
+        return await _finish_pending_delete(session, client, attempt, entry, moment=moment)
+    if owed.state == _PENDING_WITHHOLD and entry is not None:
+        return await _withdraw_unmasked_copy(session, client, attempt, entry)
+    return await withdraw_unconfirmed_copy(
+        session,
+        entry,
+        client,
+        binding=CopyBinding(
+            entry_id=target.entry_id, recorded=owed.recorded, current=attempt.destination
+        ),
+    )
+
+
+async def _withdraw_unmasked_copy(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    attempt: _JournalAttempt,
+    entry: JournalEntry,
+) -> bool:
+    """Withdraw a review's copy that still holds words it may no longer carry (#3060).
+
+    The review stays here; with its marker cleared, the background re-send puts
+    a masked copy back for an account that consents to it. A copy that predates
+    destination binding can never be confirmed (#3095), so once the connected
+    vault holds the review's current, masked text there is nothing left to ask
+    it: withdrawing that would only take the review away again on every pass.
+    """
+    if is_pre_binding_copy(entry) and entry.vault_ingested_version == entry.content_version:
+        await session.commit()
         return False
-    await settle_confirmed(session, user_id=target.user_id, entry_id=target.entry_id)
-    await session.commit()
-    return True
+    return await withdraw_journal_copy(session, entry, client, destination=attempt.destination)
 
 
 async def _finish_pending_delete(
