@@ -1366,6 +1366,23 @@
     "coveredBy": "frontend/e2e/journal-sort-the-rest-offer.browser.e2e.test.ts"
   },
   {
+    "id": "journal.notes-above-the-page-leave-it-room",
+    "description": "A writer asks for resonance on a finished page, and whatever note arrives above it -- the corpus invitation, or the offer to sort the rest of their writing -- their own page stays on screen and every answer to the note can be reached (#4120). The Journal screen itself cannot scroll, so the notes above the page (crisis support, the foundation reflection, From your creek, and the corpus offers) share one area that takes at most 60% of the space under the header and scrolls past that. Before this the invitation alone squeezed the page to nothing on a 390x844 phone at normal text, and at 200% text its Not now and Do not ask again were below the bottom edge of the screen. At 390x844 and 1280x800, at normal and doubled text, the spec requires the sheet to keep at least a quarter of the screen's height, brings each of the offer's three controls fully into view, presses Do not ask again at the larger size, and requires the page to take the room back. On a 320x568 phone it reads the invitation to its end, turns the page into one the server's distress screen flags, asks again, and requires the crisis-support card to open at its heading and hotline rather than part-way down. Nothing is routed at the browser: the accounts, consent, passes and the care surface are the server's own. That From your creek and both offers sit inside the area is also pinned by the JournalEntryScreenCreek, CorpusInvitation and CorpusSweepOffer Jest specs; how the care card itself behaves is journal-care-support.browser.e2e.test.ts.",
+    "crosses": {
+      "screen": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "client": ["resonance", "corpusInvitation", "corpus"],
+      "routes": [
+        "POST /journal/{entry_id}/resonance",
+        "GET /corpus/invitation",
+        "PUT /corpus/invitation",
+        "GET /corpus/sweep"
+      ],
+      "tables": ["corpusinvitationstate", "corpusconsentevent", "journalentry"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/journal-notes-above-page.browser.e2e.test.ts"
+  },
+  {
     "id": "corpus.decline-the-offer-and-be-left-alone",
     "description": "A writer who has never decided about their corpus completes a first resonance pass and is offered the decision; they set it aside with Not now and are not asked again on the very next pass; later they say Do not ask again, and a softer Not now afterwards does not undo it. A cold login on a fresh session reads the same standing, because the decision is the server's to remember rather than the device's; a request with no session is refused; and a neighbour's account is still un-asked until its own first pass opens its own offer. The pass that opens the offer is real -- the lane's provider is the stub, so it resolves as a refunded no-notes 200, which is still a completed pass by design -- so the seam this spec pins is the whole of it: the settlement counting the pass, the read the note makes, the verb and shape of both declines, and that the count itself never crosses the wire. Both halves are green on their own -- the note's tests mock the client, the router's tests never see it -- and this is the one place they agree.",
     "crosses": {

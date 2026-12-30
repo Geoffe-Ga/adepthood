@@ -155,6 +155,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'journal-morning-page-title.browser.e2e.test.ts',
   'journal-morning-pages-dismiss.browser.e2e.test.ts',
   'journal-morning-pages-never-offer.browser.e2e.test.ts',
+  'journal-notes-above-page.browser.e2e.test.ts',
   'journal-notification-center.browser.e2e.test.ts',
   'journal-only.browser.e2e.test.ts',
   'journal-ordered-list-edit.browser.e2e.test.ts',

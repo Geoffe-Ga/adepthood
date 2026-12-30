@@ -5171,34 +5171,6 @@ function EntryWritingCanvas({
   );
 }
 
-/**
- * The two screen-level care siblings rendered ABOVE the page (NORTH-STAR §10):
- * the acute-distress support surface first, then the warmer foundation reflection,
- * so a distress signal always reads before the gentler nudge. Both are siblings of
- * the page — never nested in the margin column — and hide on a healthy pass.
- *
- * They scroll within a share of the screen: at 200% text on a phone the support
- * card is taller than the screen, which cannot scroll, so its last resources
- * were cut off with no way to reach them (#3480).
- */
-function EntryCareSurfaces({ ctl }: { ctl: Controller }): React.JSX.Element {
-  return (
-    <ScrollView
-      style={styles.careSurfaces}
-      contentContainerStyle={styles.careSurfacesContent}
-      keyboardShouldPersistTaps="handled"
-      testID="journal-care-surfaces"
-    >
-      <CareSupportNote care={ctl.resonance.care} />
-      {/* Names a thinning habit foundation, so a declined habits ring quiets it
-          here as well as on the server (#3073). */}
-      <DepthGate ring="habits">
-        <ContractionReflectionNote contraction={ctl.resonance.contraction} />
-      </DepthGate>
-    </ScrollView>
-  );
-}
-
 /** Corpus-level vault pages sit beside the journal page, never in its margin. */
 function EntryCreekSurface({ ctl }: { ctl: Controller }): React.JSX.Element | null {
   return (
@@ -5262,15 +5234,61 @@ function EntryCorpusInvitation({
 }
 
 /**
- * Nothing is offered beside the crisis-support card. The invitation is also long
- * enough to push the page off a screen that cannot scroll (#3480). Unmounted
- * rather than hidden, so an offer that returns asks the server again first.
+ * Nothing is offered beside the crisis-support card (#3480). Unmounted rather
+ * than hidden, so an offer that returns asks the server again first.
  */
 function EntryCorpusOffers(props: {
   ctl: Controller;
   navigation: ScreenNavigation;
 }): React.JSX.Element | null {
   return props.ctl.resonance.care === null ? <EntryCorpusInvitation {...props} /> : null;
+}
+
+/**
+ * Every note rendered ABOVE the page (NORTH-STAR §10): the acute-distress support
+ * surface first, so a distress signal always reads before anything else, then the
+ * warmer foundation reflection, the vault's related pages, and any corpus offer.
+ * All are siblings of the page -- never nested in the margin column -- and hide
+ * when they have nothing to say.
+ *
+ * They share one area that scrolls within a share of the screen, because the
+ * screen itself cannot scroll: at 200% text on a phone the support card alone is
+ * taller than it (#3480), and the invitation squeezed the page to nothing at any
+ * text size (#4120). One area rather than one each, so two notes together still
+ * leave the page its room.
+ */
+function EntryNotesAbovePage({
+  ctl,
+  navigation,
+}: {
+  ctl: Controller;
+  navigation: ScreenNavigation;
+}): React.JSX.Element {
+  const area = useRef<ScrollView>(null);
+  const { care } = ctl.resonance;
+  // The area keeps its place between passes, so a support card arriving after
+  // someone read an offer to its end would open below its own crisis line.
+  useEffect(() => {
+    if (care !== null) area.current?.scrollTo({ y: 0, animated: false });
+  }, [care]);
+  return (
+    <ScrollView
+      ref={area}
+      style={styles.careSurfaces}
+      contentContainerStyle={styles.careSurfacesContent}
+      keyboardShouldPersistTaps="handled"
+      testID="journal-care-surfaces"
+    >
+      <CareSupportNote care={care} />
+      {/* Names a thinning habit foundation, so a declined habits ring quiets it
+          here as well as on the server (#3073). */}
+      <DepthGate ring="habits">
+        <ContractionReflectionNote contraction={ctl.resonance.contraction} />
+      </DepthGate>
+      <EntryCreekSurface ctl={ctl} />
+      <EntryCorpusOffers ctl={ctl} navigation={navigation} />
+    </ScrollView>
+  );
 }
 
 /**
@@ -5323,9 +5341,7 @@ function JournalEntryScreen({
   const openApiKey = useOpenApiKey(navigation, ctl.explainer.cancelPending);
   return (
     <SafeAreaView style={styles.safeArea} testID="journal-screen">
-      <EntryCareSurfaces ctl={ctl} />
-      <EntryCreekSurface ctl={ctl} />
-      <EntryCorpusOffers ctl={ctl} navigation={navigation} />
+      <EntryNotesAbovePage ctl={ctl} navigation={navigation} />
       <EntryNotices autosave={ctl.autosave} />
       <EntryExits
         ctl={ctl}

@@ -135,7 +135,10 @@ describe('JournalEntryScreen — related Creek pages', () => {
     expect(
       within(view.getByTestId('journal-margin-column')).queryByTestId('from-your-creek'),
     ).toBeNull();
-    expect(band).toBeTruthy();
+    // It shares one capped, scrolling area with every other note above the page (#4120).
+    expect(within(view.getByTestId('journal-care-surfaces')).getByTestId('from-your-creek')).toBe(
+      band,
+    );
 
     fireEvent.press(view.getByTestId('from-your-creek-toggle'));
     expect(view.getByText('Morning pages')).toBeTruthy();

@@ -139,15 +139,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.paper.desk,
   },
   /**
-   * The care notes above the page: as tall as they need, up to a share of the
-   * screen that leaves the page in sight, and scrolling past that (#3480).
+   * The notes above the page, care first: as tall as they need, up to a share of
+   * the screen that leaves the page in sight, and scrolling past that (#3480, #4120).
    */
   careSurfaces: {
     flexGrow: 0,
     flexShrink: 0,
     maxHeight: '60%',
   },
-  /** The care cards share the sheet's margins; the scroller itself stays full width. */
+  /** The notes share the sheet's margins; the scroller itself stays full width. */
   careSurfacesContent: contentColumn,
   /**
    * The writing desk, and the dock for the sources panel (#2883). The panel
