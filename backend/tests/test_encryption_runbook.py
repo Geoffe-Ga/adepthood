@@ -8,17 +8,25 @@ would have been. What actually finishes a rotation is the sweep command, so the
 runbook has to name that command exactly as the code spells it, name the
 platform variable the production guard reads, and must not grow the lazy claim
 back.
+
+It also went on saying that embeddings and vault tags are stored in the clear
+after #3263 encrypted them. So the columns it calls plaintext are held to the
+encryption inventory, and the ones derived from somebody's writing to the
+column classification, in both directions.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Final
 
 import pytest
 
 from scripts import journal_encryption_sweep
 from services import journal_encryption
+from services.encryption_inventory import encrypted_columns
+from tests.test_column_classification import _PLAINTEXT_COLUMNS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEPLOYMENT_DOC = _REPO_ROOT / "DEPLOYMENT.md"
@@ -26,6 +34,9 @@ _DEPLOYMENT_DOC = _REPO_ROOT / "DEPLOYMENT.md"
 # in one after being fixed in the other.
 _ROTATION_DOCS = (_DEPLOYMENT_DOC, _REPO_ROOT / "backend" / ".env.example")
 _SECTION_HEADING = "## Journal Encryption at Rest"
+_PLAINTEXT_LEAD: Final = "**What is not encrypted.**"
+# A backticked ``table.column``, or a bare ``column`` of the table named before it.
+_COLUMN_NAME: Final = re.compile(r"`(?:([a-z]+)\.)?([a-z_]+)`")
 _NEXT_SECTION = re.compile(r"^## ", re.MULTILINE)
 # ``scripts/journal_encryption_sweep.py`` -> ``scripts.journal_encryption_sweep``.
 _SWEEP_MODULE = journal_encryption_sweep.__name__
@@ -81,6 +92,25 @@ def test_the_section_states_the_sweep_exit_codes(section: str) -> None:
 def test_the_section_names_the_platform_production_signal(section: str) -> None:
     """The guard reads Railway's own environment name; the runbook says which variable."""
     assert journal_encryption.PLATFORM_ENVIRONMENT_NAME_ENV_VARS[0] in section
+
+
+def _columns_named(paragraph: str) -> set[str]:
+    """Every ``table.column`` a paragraph names, a bare column taking the last table."""
+    columns: set[str] = set()
+    table = ""
+    for owner, column in _COLUMN_NAME.findall(paragraph):
+        table = owner or table
+        columns.add(f"{table}.{column}")
+    return columns
+
+
+def test_the_plaintext_list_names_exactly_the_derived_plaintext_columns(section: str) -> None:
+    """Nothing encrypted is called plaintext, and nothing derived and plaintext is left out."""
+    paragraph = section.partition(_PLAINTEXT_LEAD)[2].partition("\n\n")[0]
+    named = _columns_named(paragraph)
+
+    assert named.isdisjoint({column.qualified for column in encrypted_columns()})
+    assert named == _PLAINTEXT_COLUMNS["DERIVED_FROM_PROSE"]
 
 
 @pytest.mark.parametrize("path", _ROTATION_DOCS, ids=lambda path: path.name)
