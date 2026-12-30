@@ -89,13 +89,14 @@ async def _row(
     failure_code: str | None = None,
     stage: VaultPipelineStage = VaultPipelineStage.CLASSIFY,
 ) -> None:
-    """Persist one content-free pipeline row for ``user_id``."""
+    """Persist one content-free pipeline row for ``user_id``, whose pass carried the key."""
     session.add(
         VaultPipelineRun(
             user_id=user_id,
             stage=stage.value,
             outcome=outcome.value,
             failure_code=failure_code,
+            keyed=True,
             fragments_seen=0,
             fragments_touched=0,
             fragments_lost=0,

@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import Context, ContextVar, copy_context
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from domain.creek_vault import VaultKeyProvider
@@ -53,6 +54,36 @@ _FORWARDED_PROVIDER_KEY: ContextVar[VaultProviderKey | None] = ContextVar(
 _FORWARDED_KEY_RETAINABLE: ContextVar[bool] = ContextVar(
     "creek_vault_forwarded_key_retainable", default=True
 )
+
+
+@dataclass
+class KeySends:
+    """Whether any send made while this was being noted carried the writer's key."""
+
+    sent: bool = False
+
+
+# Where :func:`relay_headers` notes that a key left, if anyone asked. Mutable, so
+# a send made in a task the dial started is seen by the code that started it.
+_KEY_SENDS: ContextVar[KeySends | None] = ContextVar("creek_vault_key_sends", default=None)
+
+
+@contextmanager
+def noting_key_sends() -> Iterator[KeySends]:
+    """Note whether the sends inside this block carry the writer's key (#4156).
+
+    Having a key to relay is not having sent it: the last condition, that the
+    vault advertises the key's vendor, is only settled as a send is built.
+
+    Yields:
+        The note, true once a send has carried a key.
+    """
+    sends = KeySends()
+    token = _KEY_SENDS.set(sends)
+    try:
+        yield sends
+    finally:
+        _KEY_SENDS.reset(token)
 
 
 @contextmanager
@@ -147,6 +178,9 @@ def relay_headers(*, spends_key: bool, handshake: HandshakeResult) -> Mapping[st
     key = _FORWARDED_PROVIDER_KEY.get() if spends_key else None
     if key is None or not handshake.accepts_key(key.provider):
         return {}
+    sends = _KEY_SENDS.get()
+    if sends is not None:
+        sends.sent = True
     return {PROVIDER_HEADER: key.provider.value, PROVIDER_KEY_HEADER: key.reveal()}
 
 

@@ -9,10 +9,13 @@ about two different rows on purpose.
 of any rung that spends the key (:data:`KEYED_STAGES`): classification, and
 voice since ADR 0009's amendment of 2026-12-22, so a key refused on a voice
 pass reads the same as one refused on a sort, and a later pass on either rung
-is the newer verdict.
+is the newer verdict. Only a pass whose submit carried the writer's key counts
+(#4156). A refused key's stored copy is deleted, so the next background pass
+runs without one, and how it ends says nothing about a key it never spent. A row
+recorded before the pipeline noted this counts, as it always did.
 "Settled" excludes ``queued`` and ``attempted`` rows: a pass still in flight has
-not answered, so it neither raises nor clears the notice. Any later pass that
-lands -- completed, incomplete, failed for another reason, or ambiguous --
+not answered, so it neither raises nor clears the notice. Any later keyed pass
+that lands -- completed, incomplete, failed for another reason, or ambiguous --
 supersedes the refusal, because it is newer evidence about the key in use now.
 The one exception is a pass that failed for a *transient* reason -- Creek 0.29's
 ``busy``, another writer holding the vault's lock -- which stopped before it
@@ -38,7 +41,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from sqlalchemy import ColumnElement, or_
+from sqlalchemy import ColumnElement, false, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -65,10 +68,11 @@ class VaultClassificationStatus:
     """The two facts, each read from its own row.
 
     Attributes:
-        key_rejected: The latest settled keyed pass (classify or voice) failed
-            because the writer's own provider key was refused (Creek contract
-            0.26). A pass that failed ``busy`` (0.29) never reached a provider
-            and is not counted.
+        key_rejected: The latest settled pass that carried the writer's own
+            provider key (classify or voice) failed because that key was refused
+            (Creek contract 0.26). A pass that ran without the key is not
+            counted, nor is one that failed ``busy`` (0.29) before it reached a
+            provider.
         landed_outcome: The outcome of the latest pass that landed labels, or
             ``None`` when none has.
     """
@@ -109,10 +113,15 @@ def _classify_rows_in(user_id: int, outcomes: frozenset[str]) -> tuple[ColumnEle
 
 
 def _keyed_rows_settled(user_id: int) -> tuple[ColumnElement[bool], ...]:
-    """The filter selecting ``user_id``'s own settled rows on any rung that spends the key."""
+    """The filter selecting ``user_id``'s own settled rows whose pass carried the writer's key.
+
+    Not false, rather than true: a row recorded before ``keyed`` was noted holds
+    ``NULL`` and counts.
+    """
     return (
         col(VaultPipelineRun.user_id) == user_id,
         col(VaultPipelineRun.stage).in_(_KEYED_STAGE_VALUES),
+        col(VaultPipelineRun.keyed).is_not(false()),
         col(VaultPipelineRun.outcome).in_(_SETTLED),
     )
 
