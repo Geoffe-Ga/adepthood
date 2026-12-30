@@ -819,6 +819,12 @@ def test_letter_grounding_forgives_only_the_first_letters_case(quote: str, groun
         ("The last time we stood here, the water was low.", False, True),
         ("The last time we stood here, you told me about the river.", True, True),
         ("When we last spoke, the water was low.", True, True),
+        ("As I remember, the water was low.", True, False),
+        ("As I recall it, the water was low.", True, False),
+        ("As I remember, the water was low.", False, True),
+        ("As I remember, you told me the water was low.", True, True),
+        ("The last time we talked, the water was low.", True, True),
+        ("Last time we spoke, the water was low.", True, True),
     ],
 )
 def test_a_shared_past_needs_an_earlier_page_and_is_never_a_conversation(

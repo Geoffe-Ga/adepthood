@@ -12,10 +12,14 @@ Ground rules, all load-bearing:
 * **Invented text only.** Every entry in :mod:`tests.reflection_eval.corpus`
   is synthetic. No real journal, no production export, and nothing a person
   wrote may be added to the corpus or to a fixture here.
-* **No network.** Nothing in this package makes a provider call. The models it
-  scores are scripted doubles or the in-process stub. Paid live runs are an
-  owner action and belong to the armed ``tests/live`` lane (``LIVE_RESONANCE_CHECK``),
-  never to this package.
+* **No network.** No test in this package makes a provider call. The models they
+  score are scripted doubles or the in-process stub. Paid live runs are an
+  owner action and belong to ``tests/live/test_reflection_quality.py``, which
+  runs only when ``LIVE_RESONANCE_CHECK`` arms it.
+* **Read as production reads.** The app's own distress screen decides whether a
+  case gets the careful reading and the careful letter, and a case's earlier
+  pages go where the app sends them: to the notes always, to the letter only
+  when it is not the careful one.
 * **Demo output is never scored.** A reflection any part of which the stub
   answered (B07 receipt ``source=demo``) is recorded as excluded and counts for
   nothing (:data:`tests.reflection_eval.rubric.DEMO_SOURCES`).

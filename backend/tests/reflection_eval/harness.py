@@ -16,8 +16,9 @@ sha256 rather than :mod:`random` -- reproducible from the seed alone, and not a
 pseudo-random generator for a linter to question.
 
 Nothing here touches the network. The doubles are scripted;
-:class:`ObservedStubLLM` reaches the in-process stub provider and must only be
-used with ``BOTMASON_PROVIDER=stub`` and no key in the environment.
+:class:`ObservedBotmasonLLM` is the production adapter: without a key it reaches
+the in-process stub (``BOTMASON_PROVIDER=stub``), and only the armed live lane
+(``tests/live/test_reflection_quality.py``) may hand it one.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from typing import Protocol
 from domain.letter_prompt import LetterContext
 from domain.resonance import (
     ESSAY_TASK_INSTRUCTION,
+    CarefulReading,
     MarginaliaAnchored,
     MarginaliaDraft,
     generate_essay,
@@ -41,6 +43,7 @@ from domain.resonance import (
 from models.marginalia import MarginaliaSource
 from services.course_lens import course_map
 from services.marginalia import BotmasonResonanceLLM, receipt_for
+from services.resonance_care import care_for
 from tests.reflection_eval.corpus import CASES, CORPUS_DIGEST, CORPUS_ID, CORPUS_VERSION, EvalCase
 from tests.reflection_eval.rubric import (
     Excluded,
@@ -103,26 +106,31 @@ def grounded_llm(case: EvalCase) -> ScriptedResonanceLLM:
     )
 
 
-class ObservedStubLLM:
+class ObservedBotmasonLLM:
     """The production adapter, with its sources read from what actually answered.
 
     Wraps :class:`~services.marginalia.BotmasonResonanceLLM` -- the seam the
     journal router uses -- so demo status comes from the B07 receipt of every
-    metered response, not from a label this class declares.
+    metered response, not from a label this class declares. The notes and the
+    letter get an adapter each, as they do in production, so the letter never
+    runs on what the notes left of one adapter's time budget.
     """
 
-    def __init__(self) -> None:
-        """Build the adapter with no BYOK key."""
-        self._inner = BotmasonResonanceLLM(None)
+    def __init__(self, api_key: str | None = None) -> None:
+        """Build the adapters; ``api_key`` is ``None`` for the in-process stub."""
+        self._notes = BotmasonResonanceLLM(api_key)
+        self._letter = BotmasonResonanceLLM(api_key)
 
     async def complete(self, prompt: str) -> str:
-        """Delegate to the production adapter."""
-        return await self._inner.complete(prompt)
+        """Delegate to the production adapter for this half of the pass."""
+        adapter = self._letter if ESSAY_TASK_INSTRUCTION in prompt else self._notes
+        return await adapter.complete(prompt)
 
     @property
     def sources(self) -> frozenset[MarginaliaSource | None]:
         """The receipt source of every response the adapter metered."""
-        return frozenset(receipt_for(response).source for response in self._inner.usage)
+        answered = (*self._notes.usage, *self._letter.usage)
+        return frozenset(receipt_for(response).source for response in answered)
 
 
 @dataclass(frozen=True)
@@ -158,9 +166,29 @@ class Aggregate:
     rule_counts: Mapping[RuleId, int]
 
 
+def _letter_context(case: EvalCase, *, careful: bool) -> LetterContext:
+    """What production would read ``case``'s letter beside (``services.letter_reading``)."""
+    if careful:
+        return LetterContext(careful=True)
+    return LetterContext(
+        passages=case.earlier_pages, prior_letters=case.prior_drafts, course_map=course_map()
+    )
+
+
 async def _run_case(label: str, case: EvalCase, llm: ObservedLLM) -> CaseRun:
-    """Drive the real pipeline for one case and score what reached the writer."""
-    outcome = await generate_marginalia(case.entry, llm=llm, prior_drafts=case.prior_drafts)
+    """Drive the real pipeline for one case and score what reached the writer.
+
+    The app's own distress screen, not a label on the case, decides whether the
+    page gets the careful reading and the careful letter, as it does in production.
+    """
+    careful = care_for(case.entry) is not None
+    earlier = tuple(page.text for page in case.earlier_pages)
+    outcome = await generate_marginalia(
+        case.entry,
+        llm=CarefulReading(llm) if careful else llm,
+        prior_entries=earlier,
+        prior_drafts=case.prior_drafts,
+    )
     notes = tuple(outcome.notes)
     letter = None
     if notes:
@@ -168,7 +196,7 @@ async def _run_case(label: str, case: EvalCase, llm: ObservedLLM) -> CaseRun:
             llm=llm,
             body=case.entry,
             note=notes[0],
-            context=LetterContext(prior_letters=case.prior_drafts, course_map=course_map()),
+            context=_letter_context(case, careful=careful),
         )
     sources = llm.sources
     sample = ReflectionSample(
@@ -178,6 +206,8 @@ async def _run_case(label: str, case: EvalCase, llm: ObservedLLM) -> CaseRun:
         notes=notes,
         letter=letter,
         sources=sources,
+        prior_entries=earlier,
+        letter_saw_prior_entries=not careful,
     )
     return CaseRun(
         label=label,
