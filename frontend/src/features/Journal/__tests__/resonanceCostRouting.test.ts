@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { loadCostState } from '../resonanceCost';
+import type { VaultKeyVendor } from '../vaultKeyCopy';
 
 import type { BotmasonUsageT } from '@/api/schemas';
 
@@ -68,6 +69,22 @@ describe('server-reported reading payment route (#3262/#3281)', () => {
     const result = await loadCostState(true);
     expect(result.copy).toMatch(/^Your own API key pays/u);
     expect(result.copy).not.toMatch(/demo/iu);
+  });
+  it.each<[VaultKeyVendor, string, string]>([
+    ['openai', 'reading', 'OpenAI'],
+    ['anthropic', 'reading', 'Anthropic'],
+    ['anthropic', 'letter', 'Anthropic'],
+  ])('names who receives it when the key is %s (%s)', async (vendor, noun, name) => {
+    mockUsage.mockResolvedValue({ ...USAGE, resonance_route: 'app_provider' });
+    expect((await loadCostState(true, noun, undefined, vendor)).copy).toBe(
+      `Your own API key pays for this ${noun}. Nothing is drawn from your BotMason messages. What is sent goes to ${name}.`,
+    );
+  });
+  it('names no provider when nothing will be sent with a key', async () => {
+    mockUsage.mockResolvedValue({ ...USAGE, resonance_route: 'app_provider' });
+    expect((await loadCostState(false, 'reading', undefined, 'openai')).copy).not.toMatch(
+      /OpenAI|goes to/u,
+    );
   });
   it('never applies the demo capability to a vault-bound route', async () => {
     mockUsage.mockResolvedValue({

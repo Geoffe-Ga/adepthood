@@ -1073,7 +1073,7 @@ for (const width of WIDTHS) {
     await page.getByRole('button', { name: 'Get resonance' }).click();
     const cost = page.getByTestId('resonance-explainer-cost');
     await expect(cost).toHaveText(
-      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages.',
+      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages. What is sent goes to OpenAI.',
     );
     await expect(page.getByTestId('resonance-explainer-payer-changed')).toHaveCount(0);
     const refused = page.waitForResponse(
@@ -1125,7 +1125,7 @@ for (const width of WIDTHS) {
     await page.getByTestId(`margin-note-open-${note!.id}`).click();
     const letterCost = page.getByTestId('essay-ask-cost');
     await expect(letterCost).toHaveText(
-      'Your own API key pays for this letter. Nothing is drawn from your BotMason messages.',
+      'Your own API key pays for this letter. Nothing is drawn from your BotMason messages. What is sent goes to OpenAI.',
     );
     const letterRefused = page.waitForResponse(
       (reply) =>
@@ -1182,7 +1182,7 @@ for (const width of WIDTHS) {
     await openPage(page, id);
     await page.getByRole('button', { name: 'Get resonance' }).click();
     await expect(page.getByTestId('resonance-explainer-cost')).toHaveText(
-      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages.',
+      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages. What is sent goes to OpenAI.',
     );
     await doubleText(page);
     const proceed = page.getByTestId('resonance-explainer-continue');

@@ -109,12 +109,10 @@ describe('picker to request body', () => {
     });
   });
 
-  test('carries the intimate tier through unchanged', async () => {
-    mockFetch.mockReturnValueOnce(corpusReply('tier_refused'));
+  test('settles an Intimate document on the device, unread and unsent (#4197)', async () => {
+    expect(await importSeedDocument(document(), 'intimate')).toBe('tier_refused');
 
-    await importSeedDocument(document(), 'intimate');
-
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('intimate');
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });
 

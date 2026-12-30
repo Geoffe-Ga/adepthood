@@ -226,6 +226,13 @@ function attemptForError(error: unknown): SeedAttempt {
   return { status, answered: true, retryAfterSeconds: null, ...sent };
 }
 
+/**
+ * The level that never leaves the device (#4197). The server refuses it too,
+ * before any vault is contacted; deciding it here is what makes "it stayed on
+ * this device" true rather than only "nothing was kept".
+ */
+const DEVICE_ONLY_TIER: JournalClassification = 'intimate';
+
 /** An attempt that never became a request. */
 export function decidedOnDevice(status: SettledSeedStatus): SeedAttempt {
   return { status, answered: false, retryAfterSeconds: null, sent: false, passRunning: false };
@@ -294,6 +301,20 @@ function conflictField(
 }
 
 /**
+ * Why a document is refused before it is opened, or null when it may go on.
+ * One the device already skipped keeps its own reason (#3798), and a
+ * device-only one goes nowhere, online or not (#4197).
+ */
+function refusedUnopened(
+  document: PickedDocument,
+  classification: JournalClassification,
+): Parameters<typeof decidedOnDevice>[0] | null {
+  if (document.skipped !== undefined) return document.skipped;
+  if (!document.seedable) return 'unsupported_format';
+  return classification === DEVICE_ONLY_TIER ? 'tier_refused' : null;
+}
+
+/**
  * Make one attempt at a document: refuse it on device, or send it once and read
  * the answer. Never retries and never waits; the run decides what a 429 costs.
  * Never throws, for the same reason {@link importSeedDocument} does not.
@@ -317,13 +338,9 @@ export async function attemptSeedDocument(
   answer?: SeedConflictAnswer,
   contentBase64?: string,
 ): Promise<SeedAttempt> {
-  // A document the device already skipped keeps its own reason, and is
-  // refused here before the read step could open it (#3798).
-  if (document.skipped !== undefined) {
-    return decidedOnDevice(document.skipped);
-  }
-  if (!document.seedable) {
-    return decidedOnDevice('unsupported_format');
+  const refused = refusedUnopened(document, classification);
+  if (refused !== null) {
+    return decidedOnDevice(refused);
   }
   // Checked before the file is opened (#3868): an offline device has no use
   // for its bytes, and the run holds the document until it is back online.
@@ -412,6 +429,9 @@ export async function attemptSeedBundle(
   runId: string,
   signal?: AbortSignal,
 ): Promise<SeedAttempt> {
+  if (classification === DEVICE_ONLY_TIER) {
+    return decidedOnDevice('tier_refused');
+  }
   if (isDeviceKnownOffline()) {
     return { ...decidedOnDevice('offline'), connection: 'offline' };
   }

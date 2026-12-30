@@ -97,6 +97,13 @@ describe('one bundle attempt (#3993)', () => {
     ]);
   });
 
+  test('an Intimate bundle is settled on the device, and nothing is sent (#4197)', async () => {
+    const attempt = await attemptSeedBundle(BUNDLE, 'intimate', RUN);
+
+    expect(attempt).toMatchObject({ status: 'tier_refused', sent: false });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   test('a vault that cannot take bundles answers for the whole bundle, with no members', async () => {
     mockFetch.mockReturnValueOnce(whole('capability_unsupported'));
 
