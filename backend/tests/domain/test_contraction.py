@@ -270,3 +270,9 @@ def test_contraction_message_uses_the_house_dash(
     assert invitation.variant == variant
     assert dashed_clause in invitation.message
     assert _ASCII_DOUBLE_HYPHEN_DASH.search(invitation.message) is None
+
+
+def test_active_return_arc_downgrades_return_offer_to_ease_off() -> None:
+    """An eligible user already in a Return is never re-offered it (#3949)."""
+    invitation = build_contraction_invitation(RETURN_MIN_HIGHEST_STAGE, return_arc_active=True)
+    assert invitation.variant is ContractionVariant.SIMPLE_EASE_OFF

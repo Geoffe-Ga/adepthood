@@ -34,8 +34,14 @@
  * paint, so stamping it makes the stored field agree with the visible one
  * instead of introducing a third answer.
  */
+import { dayKeyInTZ, dayKeyToInstant } from '../../../utils/dateUtils';
 import type { Habit } from '../Habits.types';
-import { carryoverSlot, isCarryoverHabit, stageAtIndex } from '../HabitUtils';
+import {
+  calculateHabitStartDate,
+  carryoverSlot,
+  isCarryoverHabit,
+  stageAtIndex,
+} from '../HabitUtils';
 
 /**
  * All a row has to say about itself for its lap to be known.
@@ -115,6 +121,23 @@ export const insertAt = <T>(rows: readonly T[], row: T, position: number): T[] =
  * Returns new rows; the input array and its objects are left alone, so a caller
  * can hold the pre-write snapshot for a rollback.
  */
+/**
+ * Lay the program cadence out from ``dayKey`` (``YYYY-MM-DD`` in the account
+ * zone) -- over the program habits only, counted by their own position among
+ * program habits. A carryover habit's date is history, not a slot on the
+ * cadence, so it is left alone. Shared by the reorder modal's preview and the
+ * Settings start-date edit, so both re-lay rows exactly alike (#3097).
+ */
+export const layProgramRows = (habits: readonly Habit[], dayKey: string, tz: string): Habit[] => {
+  const accountAnchor = dayKeyToInstant(dayKey, tz);
+  const slots = displaySlots(habits);
+  return habits.map((habit, index) => {
+    const slot = slots[index] ?? 0;
+    if (slot < 0) return habit;
+    return { ...habit, start_date: calculateHabitStartDate(accountAnchor, slot) };
+  });
+};
+
 export const stampPositionalOrder = (ordered: readonly Habit[]): Habit[] => {
   const stages = stagePreview(ordered);
   return ordered.map((habit, index) => ({
@@ -122,4 +145,38 @@ export const stampPositionalOrder = (ordered: readonly Habit[]): Habit[] => {
     sort_order: index,
     stage: stages[index] ?? habit.stage,
   }));
+};
+
+/**
+ * Whether ``habit`` is being recalculated when a pending pass moves (#3762):
+ * a program habit still locked -- laid for the pass and waiting for it. A habit
+ * already unlocked is one the person is meeting every day, so it keeps its own
+ * date whatever that date is; a carryover habit's date is its history; a demo
+ * tile carries no program date at all.
+ */
+export const isRecalculated = (habit: Habit): boolean =>
+  habit.revealed === false && habit.isDemoSeed !== true && !isCarryoverHabit(habit);
+
+/**
+ * Re-cascade the habits waiting for a pending pass from its new day ``toDay``
+ * (#3762), the way the Reorder lay does (``layProgramRows``): each recalculated
+ * row keeps its program slot and lands on ``toDay`` plus that slot's interval
+ * -- 21 days apart, 42 for habits 9 and 10 -- so a row's date always matches
+ * its position, kept rows around it included. Every other row is returned as
+ * the very object passed in, as is a recalculated row already on its day, so a
+ * writer can tell what moved by identity.
+ */
+export const recalculatePassRows = (
+  habits: readonly Habit[],
+  toDay: string,
+  tz: string,
+): Habit[] => {
+  const laid = layProgramRows(habits, toDay, tz);
+  return habits.map((habit, index) => {
+    const relaid = laid[index];
+    if (relaid === undefined || !isRecalculated(habit)) return habit;
+    // Already on its day in the account zone: nothing to write.
+    const same = dayKeyInTZ(relaid.start_date, tz) === dayKeyInTZ(habit.start_date, tz);
+    return same ? habit : relaid;
+  });
 };

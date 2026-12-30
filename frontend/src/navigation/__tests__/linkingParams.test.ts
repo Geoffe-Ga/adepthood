@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import { MAX_STAGE, MIN_STAGE } from '@/features/Practice/constants';
 import {
   parseContentIdParam,
+  parsePracticeIdParam,
   parseScrollOffsetParam,
   parseStageNumberParam,
 } from '@/navigation/linkingParams';
@@ -37,15 +38,18 @@ describe('parseStageNumberParam', () => {
   });
 });
 
-describe('parseContentIdParam', () => {
+describe.each([
+  ['parseContentIdParam', parseContentIdParam],
+  ['parsePracticeIdParam', parsePracticeIdParam],
+])('%s', (_name, parseId) => {
   it('accepts a positive integer id', () => {
-    expect(parseContentIdParam('5')).toBe(5);
+    expect(parseId('5')).toBe(5);
   });
 
   it.each(['0', '-3', '2.5', 'x', '', '1e1', '0x5', ' 5', UNSAFE_INTEGER])(
     'rejects %p as undefined',
     (raw) => {
-      expect(parseContentIdParam(raw)).toBeUndefined();
+      expect(parseId(raw)).toBeUndefined();
     },
   );
 });

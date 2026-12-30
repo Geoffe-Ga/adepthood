@@ -2,7 +2,7 @@
 id: clearlight-13
 stage: 10
 chapter: 13
-order: 13
+order: 16
 slug: the-bodhisattva-vow-clear-light-as-service
 title: "The Bodhisattva Vow: Clear Light as Service"
 content_type: chapter
@@ -11,6 +11,12 @@ media: []
 ---
 
 ## The Bodhisattva Vow: Clear Light as Service
+
+> Nobody cares.
+>
+> ~ Wavy Gravy, campaigning for Nobody for President; quoted in *The Michigan Daily*, February 15, 1984
+
+It's a clown's joke about politicians, and it's also decent dharma. Once there's nobody in there left to protect, that nobody is free to care.
 
 Clear Light is where practice stops being about you and becomes about everyone.
 

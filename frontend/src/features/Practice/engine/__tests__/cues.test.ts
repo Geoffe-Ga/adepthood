@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { DEFAULT_BELL_SOUND } from '../bells';
 import { scheduledCues } from '../cues';
 import type {
   CardMeditationConfig,
@@ -24,16 +25,16 @@ describe('scheduledCues — meditation_timer', () => {
       end_bell: true,
     };
     expect(scheduledCues(config)).toEqual([
-      { atMs: 0, kind: 'start_bell' },
-      { atMs: 5 * MIN, kind: 'halfway_bell' },
-      { atMs: 10 * MIN, kind: 'end_bell' },
+      { atMs: 0, kind: 'start_bell', bell: DEFAULT_BELL_SOUND.start },
+      { atMs: 5 * MIN, kind: 'halfway_bell', bell: DEFAULT_BELL_SOUND.halfway },
+      { atMs: 10 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
     ]);
   });
 
   it('omits halfway when default and emits empty list when all bells off', () => {
     expect(scheduledCues({ mode: 'meditation_timer', duration_minutes: 10 })).toEqual([
-      { atMs: 0, kind: 'start_bell' },
-      { atMs: 10 * MIN, kind: 'end_bell' },
+      { atMs: 0, kind: 'start_bell', bell: DEFAULT_BELL_SOUND.start },
+      { atMs: 10 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
     ]);
     expect(
       scheduledCues({
@@ -127,17 +128,18 @@ describe('scheduledCues — interval_bell', () => {
       mode: 'interval_bell',
       duration_minutes: 20,
       interval_minutes: 5,
-      bell_tone: 'bowl',
+      bell_tone: 'tibetan_bell',
     };
     const cues = scheduledCues(config);
     const intervalCues = cues.filter((c) => c.kind === 'interval_bell');
     expect(intervalCues.map((c) => c.atMs)).toEqual([5 * MIN, 10 * MIN, 15 * MIN]);
     expect(cues.filter((c) => c.kind === 'start_bell')).toHaveLength(1);
     expect(cues.filter((c) => c.kind === 'end_bell')).toHaveLength(1);
-    // Interval cues carry the configured bell tone; boundary cues carry none.
-    expect(intervalCues.every((c) => c.tone === 'bowl')).toBe(true);
-    const boundaryCues = cues.filter((c) => c.kind !== 'interval_bell');
-    expect(boundaryCues.every((c) => c.tone === undefined)).toBe(true);
+    // Interval cues ring the configured bell; boundary cues ring their own
+    // place's default, never the strike's bell.
+    expect(intervalCues.every((c) => c.bell === 'tibetan_bell')).toBe(true);
+    expect(cues.find((c) => c.kind === 'start_bell')?.bell).toBe(DEFAULT_BELL_SOUND.start);
+    expect(cues.find((c) => c.kind === 'end_bell')?.bell).toBe(DEFAULT_BELL_SOUND.end);
   });
 
   it('schedules exactly one cue at the endpoint and it is the end_bell when the interval divides the duration', () => {
@@ -145,7 +147,7 @@ describe('scheduledCues — interval_bell', () => {
       mode: 'interval_bell',
       duration_minutes: 20,
       interval_minutes: 5,
-      bell_tone: 'bowl',
+      bell_tone: 'tibetan_bell',
     });
     const atEnd = cues.filter((c) => c.atMs === 20 * MIN);
     expect(atEnd.map((c) => c.kind)).toEqual(['end_bell']);
@@ -156,7 +158,7 @@ describe('scheduledCues — interval_bell', () => {
       mode: 'interval_bell',
       duration_minutes: 22,
       interval_minutes: 5,
-      bell_tone: 'chime',
+      bell_tone: 'tingsha',
     });
     const intervalCues = cues.filter((c) => c.kind === 'interval_bell');
     expect(intervalCues.map((c) => c.atMs)).toEqual([5 * MIN, 10 * MIN, 15 * MIN, 20 * MIN]);
@@ -172,21 +174,21 @@ describe('scheduledCues — interval_bell', () => {
       bell_tone: 'gong',
     });
     expect(cues).toEqual([
-      { atMs: 0, kind: 'start_bell' },
-      { atMs: 10 * MIN, kind: 'end_bell' },
+      { atMs: 0, kind: 'start_bell', bell: DEFAULT_BELL_SOUND.start },
+      { atMs: 10 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
     ]);
   });
 
-  it('uses cue_offsets_minutes verbatim, tagging the tone (chime), and degrades to untoned start+end when neither offset field is set (gong)', () => {
+  it('uses cue_offsets_minutes verbatim, tagging the bell (tingsha), and degrades to start+end on their default bells when neither offset field is set (gong)', () => {
     const offsetCues = scheduledCues({
       mode: 'interval_bell',
       duration_minutes: 15,
       cue_offsets_minutes: [3, 7, 12],
-      bell_tone: 'chime',
+      bell_tone: 'tingsha',
     });
     expect(offsetCues).toHaveLength(5);
     expect(
-      offsetCues.filter((c) => c.kind === 'interval_bell').every((c) => c.tone === 'chime'),
+      offsetCues.filter((c) => c.kind === 'interval_bell').every((c) => c.bell === 'tingsha'),
     ).toBe(true);
 
     const gongCues = scheduledCues({
@@ -195,10 +197,9 @@ describe('scheduledCues — interval_bell', () => {
       bell_tone: 'gong',
     });
     expect(gongCues).toEqual([
-      { atMs: 0, kind: 'start_bell' },
-      { atMs: 10 * MIN, kind: 'end_bell' },
+      { atMs: 0, kind: 'start_bell', bell: DEFAULT_BELL_SOUND.start },
+      { atMs: 10 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
     ]);
-    expect(gongCues.every((c) => c.tone === undefined)).toBe(true);
   });
 });
 
@@ -207,7 +208,9 @@ describe('scheduledCues — tarot', () => {
     ['explicit per_card_minutes', { mode: 'tarot', deck: 'major_arcana', per_card_minutes: 5 }],
     ['default per_card_minutes', { mode: 'tarot', deck: 'major_arcana' }],
   ])('emits a single end cue (%s)', (_label, config) => {
-    expect(scheduledCues(config)).toEqual([{ atMs: 5 * MIN, kind: 'end_bell' }]);
+    expect(scheduledCues(config)).toEqual([
+      { atMs: 5 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
+    ]);
   });
 });
 
@@ -219,7 +222,9 @@ describe('scheduledCues — card_meditation', () => {
     ],
     ['default per_card_minutes', { mode: 'card_meditation', deck_id: 'rws', cards: null }],
   ])('emits a single end cue (%s)', (_label, config) => {
-    expect(scheduledCues(config)).toEqual([{ atMs: 5 * MIN, kind: 'end_bell' }]);
+    expect(scheduledCues(config)).toEqual([
+      { atMs: 5 * MIN, kind: 'end_bell', bell: DEFAULT_BELL_SOUND.end },
+    ]);
   });
 });
 

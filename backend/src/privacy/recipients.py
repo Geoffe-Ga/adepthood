@@ -50,12 +50,14 @@ class RecipientId(enum.StrEnum):
     CREEK_VAULT_DEPLOYMENT = "creek_vault_deployment"
     CREEK_PROVISIONING = "creek_provisioning"
     CREEK_DOWNSTREAM_MODEL = "creek_downstream_model"
+    HABIT_GOBLIN = "habit_goblin"
     GUMROAD = "gumroad"
     RESEND = "resend"
     SMTP_RELAY = "smtp_relay"
     SENTRY = "sentry"
     GOOGLE_IDENTITY = "google_identity"
     APPLE_IDENTITY = "apple_identity"
+    WORKSHOP_IDENTITY = "workshop_identity"
     HOSTING_PLATFORM = "hosting_platform"
     FLY = "fly"
     CONNECTED_AGENT = "connected_agent"
@@ -267,11 +269,13 @@ _DEPLOYMENT_VAULT_FACTORY: Final = ("services.creek_vault_client", "build_creek_
 _POOLED_VAULT_SITE: Final = DialSite(
     "services.creek_vault_client", "_build_pooled_vault_client", "httpx.AsyncClient"
 )
+_WORKSHOP_CODE_SITE: Final = DialSite("services.clerk_sign_in", "_trade", "httpx.AsyncClient")
 _JWKS_SITE: Final = DialSite("services.oidc", "build_bounded_jwk_client", "jwt.PyJWKClient")
 
 _CONTENT: Final = frozenset({DataClass.CONTENT, DataClass.METADATA})
 _CONTENT_AND_KEY: Final = frozenset({DataClass.CONTENT, DataClass.METADATA, DataClass.CREDENTIAL})
 _METADATA: Final = frozenset({DataClass.METADATA})
+_CREDENTIAL: Final = frozenset({DataClass.CREDENTIAL})
 _NOTHING: Final = frozenset({DataClass.NONE})
 
 #: The frontend module that sends a page read straight from the device (#3067).
@@ -280,6 +284,7 @@ _DEVICE_DIRECT_MODULE: Final = "src/api/byokDirect.ts"
 #: Lead-ins one privacy-policy paragraph shares between several rows.
 _EMAIL_RELAY_LEAD_IN: Final = "An email relay (Resend, or the deployment's own mail server)"
 _IDENTITY_LEAD_IN: Final = "Google and Apple"
+_WORKSHOP_LEAD_IN: Final = "Your Workshop account (Clerk)"
 
 
 def _llm_provider(
@@ -441,6 +446,31 @@ _ROWS: Final[tuple[Recipient, ...]] = (
         ),
     ),
     Recipient(
+        id=RecipientId.HABIT_GOBLIN,
+        legal_name="The deployment's Habit Goblin",
+        short_name="Habit Goblin",
+        role=Role.PROCESSOR,
+        endpoint_env_vars=("HABIT_GOBLIN_URL",),
+        dial_sites=frozenset(
+            {
+                DialSite(
+                    "services.habit_goblin_client",
+                    "get_habit_goblin_client",
+                    "httpx.AsyncClient",
+                )
+            }
+        ),
+        policy_lead_in="Your Habit Goblin",
+        scopes=(
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _CONTENT_AND_KEY,
+                "a Habit read or write through the Adepthood adapter",
+                conditional_on="HABIT_GOBLIN_URL",
+            ),
+        ),
+    ),
+    Recipient(
         id=RecipientId.GUMROAD,
         legal_name="Gumroad",
         short_name="Gumroad",
@@ -558,6 +588,36 @@ _ROWS: Final[tuple[Recipient, ...]] = (
         ),
     ),
     Recipient(
+        id=RecipientId.WORKSHOP_IDENTITY,
+        legal_name="Clerk",
+        short_name="Clerk",
+        role=Role.PROCESSOR,
+        endpoint_env_vars=("CLERK_ISSUER_URL", "WORKSHOP_ASSERTION_ISSUER_URL"),
+        dial_sites=frozenset({_JWKS_SITE, _WORKSHOP_CODE_SITE}),
+        policy_lead_in=_WORKSHOP_LEAD_IN,
+        scopes=(
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _NOTHING,
+                "a JWKS fetch to verify a Workshop account's session token",
+                conditional_on="CLERK_ISSUER_URL",
+            ),
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _CREDENTIAL,
+                "the one-time code from a finished Workshop sign-in, traded for who signed in",
+                conditional_on="CLERK_OAUTH_CLIENT_ID",
+            ),
+            Scope(
+                ScopeKind.DEPLOYMENT_CONFIGURED,
+                _NOTHING,
+                "a key fetch from the Workshop's account service, to verify the note Habit Goblin "
+                "presents for a person who allowed it",
+                conditional_on="WORKSHOP_ASSERTION_ISSUER_URL",
+            ),
+        ),
+    ),
+    Recipient(
         id=RecipientId.HOSTING_PLATFORM,
         legal_name="Railway",
         short_name="Railway",
@@ -613,12 +673,19 @@ RECIPIENTS: Final[Mapping[RecipientId, Recipient]] = MappingProxyType(
 
 #: Dial sites more than one row may claim, and exactly which rows.
 #:
-#: The JWKS factory is told apart by the URL each identity provider hands it;
+#: The JWKS factory is told apart by the URL each identity provider hands it,
+#: a literal host for Google and Apple and a configured issuer for the Workshop;
 #: the pooled vault client by the public factory each kind of vault is built
 #: through. Any other multiply-claimed site is a register defect.
 SHARED_FACTORY_SITES: Final[Mapping[DialSite, frozenset[RecipientId]]] = MappingProxyType(
     {
-        _JWKS_SITE: frozenset({RecipientId.GOOGLE_IDENTITY, RecipientId.APPLE_IDENTITY}),
+        _JWKS_SITE: frozenset(
+            {
+                RecipientId.GOOGLE_IDENTITY,
+                RecipientId.APPLE_IDENTITY,
+                RecipientId.WORKSHOP_IDENTITY,
+            }
+        ),
         _POOLED_VAULT_SITE: frozenset(
             {RecipientId.CREEK_VAULT_CONNECTED, RecipientId.CREEK_VAULT_DEPLOYMENT}
         ),

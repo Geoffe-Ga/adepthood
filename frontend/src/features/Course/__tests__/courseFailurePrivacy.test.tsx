@@ -87,7 +87,7 @@ describe('Course failure privacy and recovery (#3210)', () => {
       });
       await act(async () => fireEvent.press(screen.getByTestId('resource-mark-read-button')));
       expect(onMarkedRead).toHaveBeenCalledTimes(1);
-      expect(screen.getByText('✓ Read')).toBeTruthy();
+      expect(screen.getByText('Read')).toBeTruthy();
     },
   );
 

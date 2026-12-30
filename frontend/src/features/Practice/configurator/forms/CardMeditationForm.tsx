@@ -14,6 +14,7 @@ import {
 } from '../../engine/types';
 import { pickCardPhoto } from '../../utils/pickCardPhoto';
 
+import { BellSoundPicker } from './BellSoundPicker';
 import { useStableRowKeys } from './rowKeys';
 import {
   AddRowButton,
@@ -281,6 +282,13 @@ const AdvancedFields = ({ value, onChange }: Props): React.JSX.Element => (
         testID="card-meditation-per-card"
       />
     </LabeledRow>
+    <BellSoundPicker
+      label="Closing bell"
+      value={value.end_bell_sound}
+      place="end"
+      onChange={(end_bell_sound) => onChange({ ...value, end_bell_sound })}
+      testID="card-meditation-end-bell-sound"
+    />
     <ToggleRow
       label="Shuffle the deck"
       value={value.shuffle ?? true}

@@ -19,8 +19,13 @@ import { useAccountScope } from '@/storage/useActiveUser';
 export interface StoredDismissal {
   /** The answer if it is already in hand, or ``null`` while the read is out. */
   known: () => boolean | null;
-  /** The answer, waiting for the read if it has not landed yet. */
-  read: () => Promise<boolean>;
+  /**
+   * The answer, waiting for the read if it has not landed yet, or ``null`` when
+   * the account changed while it was out (#3320). ``null`` is not "not
+   * dismissed": whatever was waiting belongs to an account that has gone, so
+   * the caller must drop it rather than disclose anything to the next one.
+   */
+  read: () => Promise<boolean | null>;
   /** Record the reader's "don’t show this again", in memory and on disk. */
   markDismissed: () => void;
 }
@@ -42,7 +47,7 @@ export function useStoredDismissal(
   const scope = useRef({ epoch, paymentScope });
   const revision = useRef(0);
   const settled = useRef<boolean | null>(null);
-  const pending = useRef<Promise<boolean> | null>(null);
+  const pending = useRef<Promise<boolean | null> | null>(null);
 
   if (scope.current.epoch !== epoch || scope.current.paymentScope !== paymentScope) {
     scope.current = { epoch, paymentScope };
@@ -53,10 +58,10 @@ export function useStoredDismissal(
 
   const capturedScope = scope.current;
 
-  const read = useCallback((): Promise<boolean> => {
+  const read = useCallback((): Promise<boolean | null> => {
     const atStart = revision.current;
     pending.current ??= load().then((stored) => {
-      if (scope.current !== capturedScope || !isCurrent()) return false;
+      if (scope.current !== capturedScope || !isCurrent()) return null;
       if (atStart === revision.current) settled.current = stored;
       return settled.current ?? stored;
     });

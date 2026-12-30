@@ -46,8 +46,8 @@ pins that those three operations never reach the app-provider dial under
 
 Declared limits, so none hides behind a green row:
 
-* **A condition an operation never meets is vacuous for it.** Standalone
-  detection under ``VAULT_BOUND`` never dials the vault, so "replaced
+* **A condition an operation never meets is vacuous for it.** Page
+  transcription under ``VAULT_BOUND`` never dials the vault, so "replaced
   mid-request" cannot fire there; the row still asserts the dial set.
 * **The Creek half of C13** -- that the vault's own model is local, pinned and
   serving -- is out of this repository (Geoffe-Ga/Creek-Vault#1849, #2871).
@@ -59,7 +59,7 @@ from __future__ import annotations
 import enum
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from http import HTTPStatus
@@ -79,6 +79,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import SQLModel, col, select
 
 from domain.creek_vault import CONTRACT_VERSION
+from domain.vault_completions import COMPLETION_CHECKS_SINCE_MINOR
 from models.goal import Goal
 from models.habit import Habit
 from models.journal_entry import JournalEntry
@@ -89,7 +90,7 @@ from services import botmason, creek_vault_url_resolution, journal_encryption
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
 from services.botmason import ImagePayload, LLMResponse
-from services.creek_vault_pipeline import wait_for_vault_pipeline_tasks
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE
 from services.user_vault_config import store_vault_config
 from tests.provider_transport import OPENAI_KEY, OPENAI_MODEL
@@ -101,6 +102,8 @@ _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 _BODY: Final = "I meditated for twenty minutes by the river and the willow bent without breaking."
 _QUOTE: Final = "the willow bent without breaking"
 _VAULT_NOTE: Final = "The vault reads: you bend and return."
+#: What the vault quotes back for the seeded habit (#4159).
+_HIT_QUOTE: Final = "I meditated for twenty minutes"
 _VAULT_LETTER: Final = "The vault writes: you bent, and you came back."
 _BYOK_HEADER: Final = "X-LLM-API-Key"
 _VAULT_KEY: Final = "creek-vault-matrix-key"  # pragma: allowlist secret
@@ -122,6 +125,7 @@ _CAPABILITIES_PATH: Final = "/v1/capabilities"
 _JOURNAL_PATH: Final = "/v1/journal-entries/"
 _REFLECTIONS_PATH: Final = "/v1/reflections"
 _LETTERS_PATH: Final = "/v1/letters/"
+_CHECKS_PATH: Final = "/v1/completion-checks"
 _MINOR_COMPONENTS: Final = 2
 _CONTRACT_MINOR: Final = ".".join(CONTRACT_VERSION.split(".")[:_MINOR_COMPONENTS])
 _FIXTURES: Final = Path(__file__).resolve().parents[1] / "fixtures" / "creek_v1" / "examples"
@@ -136,10 +140,16 @@ def _fixture(capability: str, state: str) -> dict[str, object]:
 
 _HANDSHAKE: Final[dict[str, object]] = {
     "vault": {"available": True},
-    "capabilities": ["journal-upsert", "reflections", "voice-drafts", "letters"],
+    "capabilities": [
+        "journal-upsert",
+        "reflections",
+        "voice-drafts",
+        "letters",
+        "completion-checks",
+    ],
     "contract_version": CONTRACT_VERSION,
     "contract_minor": _CONTRACT_MINOR,
-    "supported_contract_minors": [_CONTRACT_MINOR],
+    "supported_contract_minors": [_CONTRACT_MINOR, COMPLETION_CHECKS_SINCE_MINOR],
     "ontology_version": "1.0.0",
     "attestation": None,
 }
@@ -147,16 +157,31 @@ _HANDSHAKE: Final[dict[str, object]] = {
 #: Anthropic or OpenAI key, sent per request, and runs the classification pass.
 _MANAGED_HANDSHAKE: Final[dict[str, object]] = {
     **_HANDSHAKE,
-    "capabilities": ["journal-upsert", "reflections", "voice-drafts", "letters", "pipeline"],
+    "capabilities": [
+        "journal-upsert",
+        "reflections",
+        "voice-drafts",
+        "letters",
+        "completion-checks",
+        "pipeline",
+    ],
     "request_key_providers": ["anthropic", "openai"],
+    # 0.40 serves a journal Finish's scoped classification, the only journal
+    # path that classifies since #3859.
+    "supported_contract_minors": [_CONTRACT_MINOR, "0.40", COMPLETION_CHECKS_SINCE_MINOR],
 }
 _PROVIDER_KEY_HEADER: Final = "X-Creek-Provider-Key"
 _PROVIDER_HEADER: Final = "X-Creek-Provider"
 #: The model-backed answers a vault labels with the route that wrote them
 #: (contract 0.19 ``inference_source``), so the only ones this edge stamps.
-_LABELLED_PATHS: Final = (_REFLECTIONS_PATH, _LETTERS_PATH)
+_LABELLED_PATHS: Final = (_REFLECTIONS_PATH, _LETTERS_PATH, _CHECKS_PATH)
 #: The only vault routes that call a model, so the only ones a key may ride.
-_KEYED_PATHS: Final = (_REFLECTIONS_PATH, _LETTERS_PATH, "/v1/classifications")
+_KEYED_PATHS: Final = (
+    _REFLECTIONS_PATH,
+    _LETTERS_PATH,
+    _CHECKS_PATH,
+    "/v1/classifications",
+)
 _REFLECTION: Final[dict[str, object]] = {
     "status": "ok",
     "notes": [{"kind": "pattern", "quote": _QUOTE, "note": _VAULT_NOTE}],
@@ -165,12 +190,17 @@ _REFLECTION: Final[dict[str, object]] = {
     "routed_tier": "personal",
     "tier_ceiling": "personal",
 }
+_CHECKED: Final[dict[str, object]] = {
+    "status": "checked",
+    "hits": [{"index": 0, "quote": _HIT_QUOTE, "amount": 20, "unit": "minutes", "when": None}],
+}
 _UNAVAILABLE: Final = _fixture("reflections", "unavailable-service")
 #: What a healthy vault answers, by path prefix: the journal upsert is keyed by
 #: the entry's id under its collection path.
 _SERVED: Final[tuple[tuple[str, dict[str, object]], ...]] = (
     (_JOURNAL_PATH, _fixture("journal-upsert", "success")),
     (_REFLECTIONS_PATH, _REFLECTION),
+    (_CHECKS_PATH, _CHECKED),
 )
 
 
@@ -433,12 +463,7 @@ async def network_edge(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Network
     # their own real asyncio sleep and cannot spin on this fixture's database.
     monkeypatch.setattr(botmason, "_RETRY_BASE_DELAY", 0.0)
     monkeypatch.setenv("LLM_MODEL", OPENAI_MODEL)
-    try:
-        yield edge
-    finally:
-        # The network patch and StaticPool schema must outlive the bounded
-        # continuation this real request admitted.
-        await wait_for_vault_pipeline_tasks()
+    yield edge
 
 
 @dataclass(frozen=True, slots=True)
@@ -599,12 +624,29 @@ async def _essay(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Re
 
 
 async def _classify(client: AsyncClient, writer: Writer, *, byok: bool) -> httpx.Response:
-    response = await client.post(
-        "/journal/",
-        json={"message": _BODY, "classification": "personal"},
-        headers=writer.with_key(byok=byok),
+    """Save then Finish an entry: the Finish is the classification pass (#3859)."""
+    return await _finish_new_entry(client, writer.with_key(byok=byok))
+
+
+async def _finish_new_entry(client: AsyncClient, headers: Mapping[str, str]) -> httpx.Response:
+    """Turn sorting on, create a personal entry, then press Finish on it, all under ``headers``.
+
+    A Finish asks the vault to sort only under a standing journal grant (#4002),
+    so the switch is turned on first: this is the classification pass.
+    """
+    granted = await client.put("/corpus/consent/journal", json={"granted": True}, headers=headers)
+    if granted.status_code != HTTPStatus.OK:
+        return granted
+    created = await client.post(
+        "/journal/", json={"message": _BODY, "classification": "personal"}, headers=headers
     )
-    await wait_for_vault_pipeline_tasks()
+    if created.status_code != HTTPStatus.CREATED:
+        return created
+    response = await client.patch(
+        f"/journal/{created.json()['id']}", json={"status": "finished"}, headers=headers
+    )
+    # The Finish's scoped pass goes out just after the Finish answers (#4038).
+    await wait_for_deferred_journal_writes()
     return response
 
 
@@ -657,9 +699,16 @@ _OPERATIONS: Final = (
         _resonance,
         relays_key=True,
         asks_vault=True,
-        vault_answer=_VAULT_NOTE,
+        vault_answer=_HIT_QUOTE,
     ),
-    Operation("standalone_detect", _arrange_entry_with_candidate, _detect, relays_key=True),
+    Operation(
+        "standalone_detect",
+        _arrange_entry_with_candidate,
+        _detect,
+        relays_key=True,
+        asks_vault=True,
+        vault_answer=_HIT_QUOTE,
+    ),
     Operation(
         "essay",
         _arrange_note,
@@ -897,9 +946,15 @@ async def test_the_seam_spy_sees_an_app_provider_writer(
 # ── A managed vault spends the writer's own key (#3437, Creek-Vault ADR-0015) ────────
 
 #: The operations whose vault call runs a model, so the ones a managed vault is
-#: handed the writer's key for. Detection and page reading have no vault
-#: capability and never carry it.
-_KEY_SPENDING: Final = ("resonance", "reflection_detection", "essay", "corpus_classification")
+#: handed the writer's key for. Page reading has no vault capability and never
+#: carries it.
+_KEY_SPENDING: Final = (
+    "resonance",
+    "reflection_detection",
+    "standalone_detect",
+    "essay",
+    "corpus_classification",
+)
 
 
 @pytest.mark.asyncio
@@ -914,7 +969,8 @@ async def test_a_managed_vault_writer_dials_only_their_vault_which_alone_is_hand
 
     A vault-bound writer whose managed vault advertises request keys still
     dials nothing but that vault. When they carry a key, it rides only on the
-    vault's model routes -- reflections, letters, the classification pass --
+    vault's model routes -- reflections, letters, completion checks, the
+    classification pass --
     and on nothing else this request sends; without one, nothing carries a key.
     """
     op = _BY_NAME[operation]
@@ -1277,7 +1333,7 @@ async def test_a_relayed_key_is_never_logged_persisted_or_echoed(
     sweep -- every column of every table, read past the codec -- finds nothing.
     """
     writer = await _vault_bound_writer(harness, f"canary_{canary[:6]}")
-    await _arrange_entry(harness.client, harness.session, writer)
+    await _arrange_entry_with_candidate(harness.client, harness.session, writer)
     entry_id = writer.target
     await _arrange_note(harness.client, harness.session, writer)
     harness.edge.managed = True
@@ -1291,12 +1347,7 @@ async def test_a_relayed_key_is_never_logged_persisted_or_echoed(
                 f"/journal/marginalia/{writer.target}/essay", json={}, headers=keyed
             )
         )
-        responses.append(
-            await harness.client.post(
-                "/journal/", json={"message": _BODY, "classification": "personal"}, headers=keyed
-            )
-        )
-        await wait_for_vault_pipeline_tasks()
+        responses.append(await _finish_new_entry(harness.client, keyed))
         responses.append(await harness.client.get("/user/usage", headers=keyed))
         responses.append(await harness.client.get(_VENDORS, headers=keyed))
         harness.edge.condition = Condition.VAULT_TIMEOUT

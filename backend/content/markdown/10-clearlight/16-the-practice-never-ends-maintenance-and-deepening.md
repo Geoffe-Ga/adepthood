@@ -2,7 +2,7 @@
 id: clearlight-16
 stage: 10
 chapter: 16
-order: 16
+order: 19
 slug: the-practice-never-ends-maintenance-and-deepening
 title: "The Practice Never Ends: Maintenance and Deepening"
 content_type: chapter
@@ -11,6 +11,12 @@ media: []
 ---
 
 ## The Practice Never Ends: Maintenance and Deepening
+
+> … in the awakening of the heart there is no such thing as enlightened retirement. That is not how it happens to us.
+>
+> ~ Jack Kornfield, *After the Ecstasy, the Laundry* (2000)
+
+Nobody hands you a gold watch at the end of this. You get another morning, and a cushion.
 
 Let me be clear: Clear Light is not the finish line. It isn't a plateau either. It's one more note—one you'll keep losing and finding. The practice continues.
 

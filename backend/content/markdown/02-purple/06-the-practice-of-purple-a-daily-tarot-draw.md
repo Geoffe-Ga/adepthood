@@ -12,7 +12,11 @@ media: []
 
 ## The Practice of Purple: A Daily Tarot Draw
 
-![](../images/images/image6.png)
+![Tarot, the practice of meditating on symbolism, as a six-phase lavender wave. Rising: gaze gently at the card without excessive effort. Peaking: awaken to the fact that your mind has been wandering. Withdrawal: review what you were just thinking about. Diminishing: relate those thoughts to an aspect of the card’s artwork. Bottoming Out: allow what you have learned about the card and yourself to begin to fade. Restoration: refocus your attention.](assets/purple-practice-tarot.png)
+
+This is your five minutes, drawn as a wave. You gaze, you drift, you wake up, you look at where you went, and you let it go and come back.
+
+The drawing follows your *attention*, and the walk-through below follows the *feeling*, so the two run about a beat apart. The drawing puts the Peak at the moment you notice you’ve wandered. I like that. Most people think that’s the moment they blew it.
 
 The Practice of Purple is a daily meditation on symbolism, most often expressed through the Tarot. Each morning (or whenever you feel called), you’re invited to draw a card from the Major Arcana and sit with it for five minutes, allowing its imagery, archetypal tone, and symbolic resonance to steep into your consciousness like tea leaves unfurling in hot water.
 

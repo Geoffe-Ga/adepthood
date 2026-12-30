@@ -2,7 +2,7 @@
 id: clearlight-12
 stage: 10
 chapter: 12
-order: 12
+order: 15
 slug: the-90-minute-sit-the-practice-of-adepts
 title: "The 90-Minute Sit: The Practice of Adepts"
 content_type: chapter

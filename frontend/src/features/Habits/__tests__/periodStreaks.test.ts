@@ -157,6 +157,112 @@ describe('period streak walk', () => {
   });
 });
 
+describe('period streak target', () => {
+  const lowGritCase = (): ParityCase =>
+    cases.find((c) => c.name.startsWith('weekly additive: a week that meets only Low Grit'))!;
+
+  it('keeps an additive run at the Low Grit floor, not the clear tier', () => {
+    const cadence = periodStreakCadence(habitFor(lowGritCase()), 'UTC');
+    expect(cadence?.periodTarget).toBe(1);
+  });
+
+  it("uses the low tier's own frequency for a 1x / 3x / 5x weekly ladder", () => {
+    const base = habitFor(lowGritCase());
+    const frequencies = [1, 3, 5];
+    const habit: Habit = {
+      ...base,
+      goals: base.goals.map((g, index) => ({ ...g, target: 1, frequency: frequencies[index]! })),
+    };
+    expect(periodStreakCadence(habit, 'UTC')?.periodTarget).toBe(1);
+  });
+
+  it('falls back to the clear tier when the low tier counts in another period', () => {
+    const base = habitFor(lowGritCase());
+    const habit: Habit = {
+      ...base,
+      goals: base.goals.map((g) =>
+        g.tier === 'low' ? { ...g, frequency_unit: 'per_day' as const } : g,
+      ),
+    };
+    const cadence = periodStreakCadence(habit, 'UTC');
+    expect(cadence?.kind).toBe('week');
+    expect(cadence?.periodTarget).toBe(3);
+  });
+
+  it('keeps a subtractive run within the Low Grit limit, not the clear tier', () => {
+    const subtractive = cases.find((c) => c.name.startsWith('weekly subtractive: abstention'))!;
+    expect(periodStreakCadence(habitFor(subtractive), 'UTC')?.periodTarget).toBe(
+      subtractive.targets.low * subtractive.frequency,
+    );
+  });
+
+  it('resolves duplicate low tiers to the most forgiving one', () => {
+    const additive = habitFor(lowGritCase());
+    const easierLow = { ...additive.goals[0]!, id: 9, target: 0.5 };
+    expect(
+      periodStreakCadence({ ...additive, goals: [...additive.goals, easierLow] }, 'UTC')
+        ?.periodTarget,
+    ).toBe(0.5);
+
+    const subtractive = habitFor(
+      cases.find((c) => c.name.startsWith('weekly subtractive: abstention'))!,
+    );
+    const looserLow = { ...subtractive.goals[0]!, id: 9, target: 6 };
+    expect(
+      periodStreakCadence({ ...subtractive, goals: [...subtractive.goals, looserLow] }, 'UTC')
+        ?.periodTarget,
+    ).toBe(6);
+  });
+});
+
+/**
+ * With two Low Grit rows, the most forgiving one is picked by the amount the
+ * streak compares (#3690): a day is held to `target`, a week to
+ * `target × frequency`. `6 × 1` and `4 × 2` rank in opposite orders by those
+ * two amounts. Mirrors the backend's `test_period_streaks.py` pair.
+ */
+describe('duplicate Low Grit rows rank by the amount their streak compares (#3690)', () => {
+  const orders = [
+    ['loaded first', false],
+    ['loaded last', true],
+  ] as const;
+  const laddered = (prefix: string, flip: boolean): { habit: Habit; base: ParityCase } => {
+    const base = cases.find((c) => c.name.startsWith(prefix))!;
+    const habit = habitFor(base);
+    const [low, ...rest] = habit.goals;
+    const lows: Goal[] = [
+      { ...low!, id: 8, target: 6, frequency: 1 },
+      { ...low!, id: 9, target: 4, frequency: 2 },
+    ];
+    return { base, habit: { ...habit, goals: [...(flip ? lows.reverse() : lows), ...rest] } };
+  };
+
+  it.each(orders)('holds a day to the larger raw target, %s', (_name, flip) => {
+    const { habit, base } = laddered('daily subtractive keeps', flip);
+    freezeToday(base);
+    const logged = (units: number): Habit['completions'] => [
+      {
+        id: 'today',
+        timestamp: dayKeyToInstant(base.today, base.timezone),
+        local_day: base.today,
+        completed_units: units,
+      },
+    ];
+    const streakAt = (units: number): number =>
+      computeCurrentStreak(habit, logged(units) ?? [], base.timezone);
+
+    // Six is within the kept limit, so the day counts like a clean one; seven breaks it.
+    expect(streakAt(6)).toBe(streakAt(0));
+    expect(streakAt(6)).toBeGreaterThan(0);
+    expect(streakAt(7)).toBe(0);
+  });
+
+  it.each(orders)('holds a week to the larger target × frequency, %s', (_name, flip) => {
+    const { habit } = laddered('weekly subtractive: abstention', flip);
+    expect(periodStreakCadence(habit, 'UTC')?.periodTarget).toBe(8);
+  });
+});
+
 describe('streak copy', () => {
   it('keeps the daily copy and pluralises weeks and months', () => {
     expect(formatStreakCount(1, 'day')).toBe('1 days');
@@ -186,5 +292,43 @@ describe('optimistic weekly log', () => {
 
     const third = logHabitUnits(second, 1, now, weeklyCase!.timezone);
     expect(third.streak).toBe(3);
+  });
+});
+
+describe('logging toward a daily habit moves the streak at Low Grit', () => {
+  const NOW = new Date('2026-03-11T19:00:00Z');
+  const daily = (additive = true): Habit =>
+    habitFor({
+      name: 'daily',
+      timezone: 'UTC',
+      today: '2026-03-11',
+      start_date: '2026-03-01',
+      is_additive: additive,
+      frequency: 1,
+      frequency_unit: 'per_day',
+      targets: { low: 100, clear: 135, stretch: 150 },
+      completions: [],
+      expected: { current: 0, longest: 0 },
+    });
+  const streaksAfter = (habit: Habit, amounts: number[], on = NOW): number[] => {
+    let current = habit;
+    return amounts.map((amount) => {
+      current = logHabitUnits(current, amount, on, 'UTC');
+      return current.streak;
+    });
+  };
+
+  it('waits for the log that reaches it, counts the day once, and lets go again', () => {
+    expect(streaksAfter({ ...daily(), streak: 4 }, [37, 63, 50, -60])).toEqual([4, 5, 5, 4]);
+  });
+
+  it('holds a backfilled day to its own total, not to what today has', () => {
+    const today = logHabitUnits({ ...daily(), streak: 4 }, 100, NOW, 'UTC');
+    expect(streaksAfter(today, [40, 60], new Date('2026-03-09T12:00:00Z'))).toEqual([5, 6]);
+  });
+
+  it('counts any amount for a habit with no goals, and never moves a limit habit', () => {
+    expect(streaksAfter({ ...daily(), goals: [] }, [0.5, 1])).toEqual([1, 1]);
+    expect(streaksAfter({ ...daily(false), streak: 4 }, [37, 200])).toEqual([4, 4]);
   });
 });

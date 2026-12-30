@@ -76,6 +76,35 @@ class ExportSubject:
     email: str
 
 
+@dataclass(frozen=True)
+class AuthoritativeHabitExport:
+    """Habit Goblin's owner-scoped snapshot, or an explicit incomplete marker."""
+
+    complete: bool
+    export: dict[str, Any] | None
+
+    @classmethod
+    def available(cls, document: dict[str, Any]) -> AuthoritativeHabitExport:
+        """Wrap one successfully read authoritative service snapshot."""
+        return cls(complete=True, export=document)
+
+    @classmethod
+    def unavailable(cls) -> AuthoritativeHabitExport:
+        """Say plainly that the independent authoritative store was not read."""
+        return cls(complete=False, export=None)
+
+    def as_json(self) -> dict[str, Any]:
+        """Render the stable portable envelope carried by Adepthood's archive."""
+        document: dict[str, Any] = {
+            "source": "habit-goblin",
+            "complete": self.complete,
+            "export": self.export,
+        }
+        if not self.complete:
+            document["incomplete_reason"] = "service_unavailable"
+        return document
+
+
 @dataclass
 class _Tally:
     """How many rows an in-flight archive has written, for the audit line."""
@@ -236,9 +265,19 @@ def _archive_preamble() -> str:
     return "{" + fields + ',"records":{'
 
 
-def _archive_epilogue() -> str:
+def _archive_epilogue(authoritative_habits: AuthoritativeHabitExport) -> str:
     """The closing brace, plus what the archive deliberately does not contain."""
-    return "}," + _encode("not_included") + ":" + _encode(dict(omitted_rules())) + "}"
+    return (
+        "},"
+        + _encode("authoritative_habits")
+        + ":"
+        + _encode(authoritative_habits.as_json())
+        + ","
+        + _encode("not_included")
+        + ":"
+        + _encode(dict(omitted_rules()))
+        + "}"
+    )
 
 
 def _record_audit(subject: ExportSubject, tally: _Tally, archive_format: str) -> None:
@@ -256,6 +295,7 @@ def _record_audit(subject: ExportSubject, tally: _Tally, archive_format: str) ->
 async def stream_json_export(
     session: AsyncSession,
     subject: ExportSubject,
+    authoritative_habits: AuthoritativeHabitExport | None = None,
 ) -> AsyncIterator[str]:
     """Yield the complete JSON archive for one account, chunk by chunk.
 
@@ -271,7 +311,7 @@ async def stream_json_export(
         separator = ","
         async for chunk in _stream_collection(session, table, rule, subject, tally):
             yield chunk
-    yield _archive_epilogue()
+    yield _archive_epilogue(authoritative_habits or AuthoritativeHabitExport.unavailable())
     _record_audit(subject, tally, EXPORT_FORMAT)
 
 

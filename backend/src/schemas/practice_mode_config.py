@@ -8,9 +8,11 @@ self-tagged so callers never have to branch on it manually.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
 
 _BPM_MIN = 20
 _BPM_MAX = 240
@@ -90,7 +92,60 @@ SESSION_DURATION_MAX_SECONDS = _DURATION_MAX_MINUTES * _SECONDS_PER_MINUTE
 REP_TARGET_MAX = 1_000_000
 
 Sense = Literal["sight", "touch", "hearing", "smell", "taste"]
-BellTone = Literal["bowl", "chime", "gong"]
+
+#: The five recorded bells the app can ring, in the order its picker lists
+#: them. Mirrors ``BELL_SOUNDS`` in
+#: ``frontend/src/features/Practice/engine/bells.ts``
+#: (``tests/schemas/test_bell_sounds_frontend_parity.py`` holds them equal).
+BellSound = Literal["meditation_bell", "tibetan_bell", "tingsha", "gong", "singing_bowl"]
+
+#: Where in a practice a bell rings; each place has its own default bell.
+BellPlace = Literal["start", "halfway", "interval", "end"]
+
+#: The bell each place rings until the user picks another. Mirrors the
+#: frontend's ``DEFAULT_BELL_SOUND`` so a config the server fills in plays
+#: the same bell as one the app fills in.
+DEFAULT_BELL_SOUND: Final[Mapping[BellPlace, BellSound]] = MappingProxyType(
+    {
+        "start": "meditation_bell",
+        "halfway": "tingsha",
+        "interval": "tibetan_bell",
+        "end": "singing_bowl",
+    }
+)
+
+# Retired synthesized tones -> their recorded successors.
+#
+# Until the recorded library, the app synthesized its bells and stored
+# ``bell_tone`` as "bowl", "chime" or "gong". Those strings still sit in
+# stored JSON -- ``Practice.mode_config``, ``UserPractice.mode_config_override``
+# and materialised practice recipes -- and will for as long as those rows
+# exist. There is deliberately no Alembic data migration: mapping on read
+# (the ``BeforeValidator`` on :data:`BellChoice`) keeps every saved practice
+# valid without rewriting rows, covers payloads an older client still sends,
+# and means the API only ever writes back current bells. "bowl" was the
+# shipped interval default rather than a deliberate pick, so it takes the new
+# interval default; "chime" keeps its light character as the tingsha. "gong"
+# is still a current bell and needs no entry. Mirrors the frontend's
+# ``LEGACY_BELL_SOUNDS``.
+LEGACY_BELL_SOUNDS: Final[Mapping[str, BellSound]] = MappingProxyType(
+    {"bowl": "tibetan_bell", "chime": "tingsha"}
+)
+
+
+def _upgrade_legacy_bell_sound(value: object) -> object:
+    """Map a retired synthesized tone to its recorded successor, else pass through.
+
+    Anything that is not a retired tone is left for the ``BellSound`` literal
+    to accept or reject, so the map widens nothing beyond the two old names.
+    """
+    if isinstance(value, str):
+        return LEGACY_BELL_SOUNDS.get(value, value)
+    return value
+
+
+#: A bell field: one of the five recorded bells, reading retired tones too.
+BellChoice = Annotated[BellSound, BeforeValidator(_upgrade_legacy_bell_sound)]
 
 
 class _ConfigBase(BaseModel):
@@ -107,6 +162,9 @@ class MeditationTimerConfig(_ConfigBase):
     start_bell: bool = True
     halfway_bell: bool = False
     end_bell: bool = True
+    start_bell_sound: BellChoice = DEFAULT_BELL_SOUND["start"]
+    halfway_bell_sound: BellChoice = DEFAULT_BELL_SOUND["halfway"]
+    end_bell_sound: BellChoice = DEFAULT_BELL_SOUND["end"]
 
 
 class CountUpConfig(_ConfigBase):
@@ -160,7 +218,9 @@ class IntervalBellConfig(_ConfigBase):
     duration_minutes: float = Field(ge=_DURATION_MIN_MINUTES, le=_DURATION_MAX_MINUTES)
     interval_minutes: float | None = Field(default=None, ge=_DURATION_MIN_MINUTES)
     cue_offsets_minutes: list[float] | None = None
-    bell_tone: BellTone = "bowl"
+    bell_tone: BellChoice = DEFAULT_BELL_SOUND["interval"]
+    start_bell_sound: BellChoice = DEFAULT_BELL_SOUND["start"]
+    end_bell_sound: BellChoice = DEFAULT_BELL_SOUND["end"]
 
     @model_validator(mode="after")
     def _check_exclusive_fields(self) -> Self:
@@ -195,10 +255,12 @@ class RandomIntervalBellConfig(_ConfigBase):
     max_interval_seconds: int = Field(
         ge=_RANDOM_BELL_MAX_INTERVAL_FLOOR, le=_RANDOM_BELL_INTERVAL_CEILING
     )
-    bell_tone: BellTone = "bowl"
+    bell_tone: BellChoice = DEFAULT_BELL_SOUND["interval"]
     max_bells: int | None = Field(default=None, ge=1, le=_RANDOM_BELL_MAX_BELLS_CEILING)
     start_bell: bool = True
     end_bell: bool = True
+    start_bell_sound: BellChoice = DEFAULT_BELL_SOUND["start"]
+    end_bell_sound: BellChoice = DEFAULT_BELL_SOUND["end"]
 
     @model_validator(mode="after")
     def _check_interval_bounds(self) -> Self:
@@ -290,6 +352,7 @@ class TarotConfig(_ConfigBase):
     deck: Literal["major_arcana"] = "major_arcana"
     per_card_minutes: float = Field(default=5, ge=_DURATION_MIN_MINUTES, le=_DURATION_MAX_MINUTES)
     hide_timer_during_meditation: bool = True
+    end_bell_sound: BellChoice = DEFAULT_BELL_SOUND["end"]
 
 
 class MindfulAnchorOption(_ConfigBase):
@@ -426,6 +489,7 @@ class CardMeditationConfig(_ConfigBase):
     cards: list[CardMeditationCard] | None = Field(
         default=None, max_length=CARD_MEDITATION_CARDS_MAX
     )
+    end_bell_sound: BellChoice = DEFAULT_BELL_SOUND["end"]
 
     @model_validator(mode="after")
     def _check_custom_deck_carries_cards(self) -> Self:

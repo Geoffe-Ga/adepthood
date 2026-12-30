@@ -391,3 +391,77 @@ async def test_contraction_variant_does_not_drift_from_domain_enum(
     assert contraction is not None
     valid_variants = {v.value for v in ContractionVariant}
     assert contraction["variant"] in valid_variants
+
+
+# ---------------------------------------------------------------------------
+# 7. A running Return is never re-offered (#3949)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_active_return_arc_downgrades_offer_to_ease_off(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An eligible, flagged user already inside a Return is not told it is open to them.
+
+    The journal card that names the Return is the card that can begin one, and a
+    second arc cannot begin while one is active — so the reflection falls back to
+    the plain ease-off variant rather than naming an offer nobody can accept.
+    """
+    _fake_llm(monkeypatch, {"kind": "theme", "quote": "the willow bent", "note": "It holds."})
+    headers, user_id = await _signup(async_client, "activearcuser")
+    await _make_flagged_habit(db_session, user_id)
+    db_session.add(
+        StageProgress(
+            user_id=user_id,
+            current_stage=5,
+            completed_stages=[1, 2, 3, 4],
+            cycle_number=1,
+            highest_stage_reached=5,
+        )
+    )
+    await db_session.commit()
+    started = await async_client.post("/metta-return/arc", headers=headers)
+    assert started.status_code == HTTPStatus.CREATED, started.text
+
+    entry_id = await _create_entry(async_client, headers, classification="personal")
+    resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    contraction = resp.json()["contraction"]
+    assert contraction is not None
+    assert contraction["variant"] == ContractionVariant.SIMPLE_EASE_OFF.value
+
+
+@pytest.mark.asyncio
+async def test_left_return_arc_restores_the_offer(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the arc is left, the eligible flagged user is offered the Return again."""
+    _fake_llm(monkeypatch, {"kind": "theme", "quote": "the willow bent", "note": "It holds."})
+    headers, user_id = await _signup(async_client, "leftarcuser")
+    await _make_flagged_habit(db_session, user_id)
+    db_session.add(
+        StageProgress(
+            user_id=user_id,
+            current_stage=5,
+            completed_stages=[1, 2, 3, 4],
+            cycle_number=1,
+            highest_stage_reached=5,
+        )
+    )
+    await db_session.commit()
+    assert (await async_client.post("/metta-return/arc", headers=headers)).status_code == (
+        HTTPStatus.CREATED
+    )
+    assert (await async_client.post("/metta-return/arc/leave", headers=headers)).status_code == (
+        HTTPStatus.OK
+    )
+
+    entry_id = await _create_entry(async_client, headers, classification="personal")
+    resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    contraction = resp.json()["contraction"]
+    assert contraction is not None
+    assert contraction["variant"] == ContractionVariant.RETURN_OFFER.value

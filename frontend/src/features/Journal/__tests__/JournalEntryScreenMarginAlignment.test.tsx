@@ -13,6 +13,7 @@ import { note, suggestion } from './resonanceTestKit';
 
 import type { CompletionSuggestion, JournalMessage } from '@/api';
 import { journalLayout } from '@/design/tokens';
+import { settle } from '@/testing/asyncSettle';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockList = jest.fn() as jest.MockedFunction<(_id: number) => Promise<{ items: unknown[] }>>;
@@ -120,17 +121,13 @@ const flat = (view: RenderResult, testID: string) =>
 
 const SLOT_IDS = ['margin-slot-note-1', 'margin-slot-note-2', 'margin-slot-suggestion-90'];
 
-/** RNTL's own default wait for a findBy query. */
-const DEFAULT_FIND_MS = 1000;
-
-async function renderWithNotes(
-  overrides: Partial<JournalMessage> = {},
-  findTimeout = DEFAULT_FIND_MS,
-): Promise<RenderResult> {
+/** Every read below is already fulfilled, so the page settles without a clock (#3571). */
+async function renderWithNotes(overrides: Partial<JournalMessage> = {}): Promise<RenderResult> {
   mockGet.mockResolvedValue(entry(overrides));
   const view = renderScreen();
-  await view.findByTestId('margin-note-2', {}, { timeout: findTimeout });
-  await view.findByTestId('suggestion-90', {}, { timeout: findTimeout });
+  await settle();
+  expect(view.getByTestId('margin-note-2')).toBeTruthy();
+  expect(view.getByTestId('suggestion-90')).toBeTruthy();
   return view;
 }
 
@@ -169,13 +166,24 @@ const WARM_UP_BUDGET_MS = 60_000;
 
 beforeAll(async () => {
   arrangeColumn();
-  const view = await renderWithNotes({}, WARM_UP_BUDGET_MS);
+  const view = await renderWithNotes();
   view.unmount();
 }, WARM_UP_BUDGET_MS);
 
 beforeEach(arrangeColumn);
 
 describe('JournalEntryScreen -- margin notes beside their passages (#2418)', () => {
+  it('sets the page up without moving a fake clock (#3571)', async () => {
+    jest.useFakeTimers();
+    try {
+      const before = Date.now();
+      await renderWithNotes();
+      expect(Date.now()).toBe(before);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps the flow layout until the slots and stream have been measured', async () => {
     const view = await renderWithNotes();
 

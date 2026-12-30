@@ -1,13 +1,14 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
+import { ArrowRight } from 'lucide-react-native';
 import React from 'react';
 
 import StatTile from '../StatTile';
 
 const baseProps = {
   title: 'Today',
-  cue: 'Open →',
+  cue: 'Open',
   accessibilityLabel: 'Today. Open',
   testID: 'stat-tile',
 };
@@ -33,7 +34,12 @@ describe('StatTile', () => {
     const { queryByTestId, getByText } = render(<StatTile {...baseProps} onPress={jest.fn()} />);
     expect(queryByTestId('stat-tile-skeleton')).toBeNull();
     expect(getByText('Today')).toBeTruthy();
-    expect(getByText('Open →')).toBeTruthy();
+    expect(getByText('Open')).toBeTruthy();
+  });
+
+  it('draws an arrow after the cue, hidden from readers: the label names the tile', () => {
+    const { UNSAFE_getByType } = render(<StatTile {...baseProps} onPress={jest.fn()} />);
+    expect(UNSAFE_getByType(ArrowRight).props['aria-hidden']).toBe(true);
   });
 
   it('is a button that fires onPress when tapped', () => {

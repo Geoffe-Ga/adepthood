@@ -19,6 +19,7 @@ function jsonResponse(data: unknown, status = 200) {
 const ALL_SEEN: UiFlags = {
   has_seen_welcome: true,
   energy_scaffolding_archived: false,
+  screen_chooser_pending: false,
   course_last_stage: null,
   writing_session_habit_id: null,
 };
@@ -64,6 +65,7 @@ describe('uiFlags.get', () => {
       jsonResponse({
         has_seen_welcome: 'yes',
         energy_scaffolding_archived: false,
+        screen_chooser_pending: false,
       }),
     );
     await expect(uiFlags.get('tok')).rejects.toBeInstanceOf(ApiValidationError);
@@ -74,12 +76,28 @@ describe('uiFlags.get', () => {
       jsonResponse({
         has_seen_welcome: true,
         energy_scaffolding_archived: false,
+        screen_chooser_pending: false,
         unexpected_field: 'should be stripped',
       }),
     );
     const result = await uiFlags.get('tok');
     expect(result).toEqual(ALL_SEEN);
     expect((result as Record<string, unknown>).unexpected_field).toBeUndefined();
+  });
+});
+
+describe('uiFlags screen_chooser_pending (#4047 follow-up)', () => {
+  test('reads a chooser still owed to an older account through as true', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ ...ALL_SEEN, screen_chooser_pending: true }));
+    expect((await uiFlags.get('tok')).screen_chooser_pending).toBe(true);
+  });
+
+  test('a server that predates the flag owes no chooser', async () => {
+    const legacy = Object.fromEntries(
+      Object.entries(ALL_SEEN).filter(([key]) => key !== 'screen_chooser_pending'),
+    );
+    mockFetch.mockReturnValueOnce(jsonResponse(legacy));
+    expect((await uiFlags.get('tok')).screen_chooser_pending).toBe(false);
   });
 });
 
@@ -98,6 +116,7 @@ describe('uiFlags writing_session_habit_id', () => {
       jsonResponse({
         has_seen_welcome: true,
         energy_scaffolding_archived: false,
+        screen_chooser_pending: false,
         course_last_stage: null,
         writing_session_habit_id: LINKED_HABIT_ID,
       }),
@@ -113,6 +132,7 @@ describe('uiFlags writing_session_habit_id', () => {
         jsonResponse({
           has_seen_welcome: true,
           energy_scaffolding_archived: false,
+          screen_chooser_pending: false,
           course_last_stage: null,
           writing_session_habit_id: bad,
         }),
@@ -134,6 +154,7 @@ describe('uiFlags.update', () => {
     const fullResponse: UiFlags = {
       has_seen_welcome: true,
       energy_scaffolding_archived: false,
+      screen_chooser_pending: false,
       course_last_stage: null,
       writing_session_habit_id: null,
     };

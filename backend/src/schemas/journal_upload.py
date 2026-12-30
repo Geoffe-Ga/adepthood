@@ -40,6 +40,7 @@ from domain.upload_source import (
     normalize_source_text,
     source_basename,
 )
+from domain.vault_upload_conflict import MAX_UPLOAD_FILENAME_LENGTH, UploadOnConflict
 from models.journal_entry import JournalClassification
 
 # The decoded-bytes ceiling for one document. Ten megabytes comfortably admits a
@@ -53,6 +54,14 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # ``+ 4`` absorbs the padding block so a legitimately max-sized document is not
 # rejected by rounding. The same shape ``routers/transcription.py`` uses.
 MAX_UPLOAD_BASE64_CHARS = (MAX_UPLOAD_BYTES * 4) // 3 + 4
+
+# A Seed run's id (#3770): an opaque token the client mints once per run so its
+# documents can share one capability handshake. Letters, digits, ``_`` and
+# ``-`` only, long enough to be unguessable in practice and short enough to be
+# a cheap memo key. It is never stored, logged, or forwarded to a vault.
+UPLOAD_RUN_PATTERN = r"^[A-Za-z0-9_-]+$"
+MIN_UPLOAD_RUN_LENGTH = 16
+MAX_UPLOAD_RUN_LENGTH = 64
 
 
 class DocumentTooLargeError(ValueError):
@@ -95,8 +104,9 @@ def decode_document(content_base64: str) -> bytes:
 
 
 # Longest filename accepted. Generous for real documents, and short enough that a
-# name cannot itself become a payload.
-MAX_FILENAME_LENGTH = 255
+# name cannot itself become a payload. The same bound a kept-both sibling name
+# is held to (#3869).
+MAX_FILENAME_LENGTH = MAX_UPLOAD_FILENAME_LENGTH
 
 # The two characters that turn a name into a path. Rejected rather than escaped,
 # because the name is what the vault reads an ingestor choice off -- a name whose
@@ -207,6 +217,31 @@ class UploadDocumentRequest(BaseModel):
         repr=False,
     )
 
+    upload_run: str | None = Field(
+        default=None,
+        min_length=MIN_UPLOAD_RUN_LENGTH,
+        max_length=MAX_UPLOAD_RUN_LENGTH,
+        pattern=UPLOAD_RUN_PATTERN,
+        description=(
+            "Optional: an opaque id the client mints once per bulk upload run, so the "
+            "run's documents share one vault capability handshake. Decides nothing "
+            "about the document."
+        ),
+    )
+
+    # What to do when a loose file's name already holds a different document
+    # (#3869). Absent behaves as ``replace``, so a client that predates the field
+    # is answered exactly as before.
+    on_conflict: UploadOnConflict | None = Field(
+        default=None,
+        description=(
+            "Loose files only: what to do when this filename already holds a different "
+            "document. ask stores nothing and answers name_conflict; replace replaces it; "
+            "keep_both stores this one beside it under the first free name "
+            "'{stem} ({n}){ext}', answered in stored_as. Absent means replace."
+        ),
+    )
+
     @field_validator("filename")
     @classmethod
     def _reject_unsafe_filename(cls, value: str) -> str:
@@ -270,6 +305,19 @@ class UploadDocumentRequest(BaseModel):
         _require_path_to_name_the_file(path, self.filename)
         return self
 
+    @model_validator(mode="after")
+    def _keep_the_choice_to_a_loose_file(self) -> UploadDocumentRequest:
+        """Refuse ``on_conflict`` beside any folder field (#3869).
+
+        A folder file's identity is its path, and re-importing a folder updates
+        in place by design: there is no name conflict to choose on.
+        """
+        has_source = self.source_namespace is not None or self.source_relative_path is not None
+        if self.on_conflict is not None and has_source:
+            message = "on_conflict applies to a single file, not a folder import"
+            raise ValueError(message)
+        return self
+
 
 # What each upload outcome tells the person who sent the document. Every line
 # names what happened, why, and the one thing they can do next -- none of them
@@ -277,11 +325,11 @@ class UploadDocumentRequest(BaseModel):
 UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
     {
         VaultUploadStatus.ACCEPTED: (
-            "Your document is in your vault. It will show up in reflections from here on."
+            "Your document is in your Corpus. It will show up in reflections from here on."
         ),
         VaultUploadStatus.VAULT_UNAVAILABLE: (
-            "Your vault didn't answer, so the document wasn't sent. Check that your vault "
-            "is running and reachable, then upload it again."
+            "Where your Corpus is kept didn't answer, so the document wasn't sent. Check "
+            "that it is running and reachable, then upload it again."
         ),
         # Reached three ways, and the message has to serve all three without
         # misdirecting any: the vault never offered uploads, it offers a route
@@ -294,12 +342,12 @@ UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
         # Nothing here promises a retry of the same request, because none of the
         # three is cleared by one.
         VaultUploadStatus.CAPABILITY_UNSUPPORTED: (
-            "This document wasn't sent, and nothing in your vault changed — journal "
+            "This document wasn't sent, and nothing in your Corpus changed — journal "
             "entries still save as usual. If you marked it Intimate, that tier stays on "
-            "this device and never goes to a vault; choose a different tier if you want "
-            "it there. Otherwise file uploads aren't working between Adepthood and your "
-            "vault yet — update your vault if a newer version is out, and keep the file "
-            "until one of you has caught up."
+            "this device and never goes into your Corpus; choose a different tier if you "
+            "want it there. Otherwise file uploads aren't working between Adepthood and "
+            "where your Corpus is kept yet — update the software behind your Corpus if a "
+            "newer version is out, and keep the file until one of them has caught up."
         ),
         # Answered after the document went over the wire, so it cannot say the
         # vault is unchanged: a vault can keep the file and then have its reply
@@ -307,9 +355,51 @@ UPLOAD_MESSAGES: Mapping[VaultUploadStatus, str] = MappingProxyType(
         # thing true of every path here. Sending again is safe because the
         # upload's external id is stable, so a re-send updates in place.
         VaultUploadStatus.DEGRADED: (
-            "We couldn't confirm whether the upload finished — your vault may or may "
+            "We couldn't confirm whether the upload finished — your Corpus may or may "
             "not have the document. Please try again; sending the same file again "
             "updates it in place rather than adding a second copy."
+        ),
+        # A refusal for now, before anything was written (#3770): Creek sheds
+        # with ``temporarily_unavailable`` while a pass holds its lock, so the
+        # document is not in the vault yet and saying so is true. The wait is in
+        # ``retry_after_seconds``; this sentence is for a client that shows it.
+        VaultUploadStatus.VAULT_BUSY: (
+            "Your Corpus is busy settling what it already holds, so it hasn't taken "
+            "this document yet. Give it a moment, then send the same file again — "
+            "it updates in place rather than adding a second copy."
+        ),
+        # The vault refused the file's type with ``415 unsupported_source``
+        # (#3771) before writing anything, so "nothing was stored" is a fact.
+        # It offers no resend: the same file is refused the same way.
+        VaultUploadStatus.UNSUPPORTED_SOURCE: (
+            "Your Corpus doesn't take this kind of file as a document, so nothing was "
+            "stored. The file is still with you."
+        ),
+        # The call went out and no answer came back (#3852): a timeout or a
+        # dropped connection, so it cannot say whether the document arrived.
+        # It is a wait like ``vault_busy``, not a settled answer. The client
+        # sends the same file again after ``retry_after_seconds``, and that is
+        # safe because the upload's external id is stable.
+        VaultUploadStatus.VAULT_UNRESPONSIVE: (
+            "Your Corpus is slow to answer right now, so we couldn't tell yet whether "
+            "this document arrived. Give it a little while, then send the same file "
+            "again — it updates in place rather than adding a second copy."
+        ),
+        # The upload asked not to replace, and its name holds a different
+        # document (#3869): nothing was stored and the first is untouched. A
+        # question rather than a failure, so it names both answers. Static, like
+        # every message here, so it quotes no filename.
+        VaultUploadStatus.NAME_CONFLICT: (
+            "A different document with this name is already in your Corpus. Nothing "
+            "was changed. Choose whether to replace it or keep both."
+        ),
+        # A busy vault kept the document to file once its pass lets go (#4006).
+        # Pending, never success: it says the document is held, not landed, and
+        # asks for no resend, because Creek orders a resend behind the kept copy.
+        VaultUploadStatus.STAGED: (
+            "Your Corpus is busy, so it kept this document to file as soon as it "
+            "is free. There is nothing more to do; it shows in your list once it "
+            "lands."
         ),
     }
 )

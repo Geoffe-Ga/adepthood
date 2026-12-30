@@ -25,7 +25,7 @@ import { fundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import { optimisticRemove } from './optimisticRemove';
 
-import { completionSuggestions, resonance } from '@/api';
+import { ApiTimeoutError, completionSuggestions, resonance } from '@/api';
 import type {
   CareResponse,
   CheckInResult,
@@ -33,6 +33,7 @@ import type {
   ContractionReflection,
   Marginalia,
   RelatedEddy,
+  RelatedThread,
   RelatedPraxis,
   ResonanceResponse,
   ResonanceRoute,
@@ -65,6 +66,16 @@ export type PassFlushResult = number | null | typeof PAGE_NOT_SAVED;
  */
 export const UNSAVED_PAGE_MESSAGE =
   "Your latest words haven't saved yet, so resonance would read an older copy. Once they save, ask again — nothing was spent.";
+
+/**
+ * The margin's answer when the phone stopped waiting on a pass (#3915, ADR 0012).
+ * The server does not stop with it: a pass the phone gave up on still runs, and
+ * any notes it saves are what its charge pays for. They are read back at once
+ * and on every open of the entry, so the line promises them rather than asking
+ * for a second pass that would be charged on its own.
+ */
+export const LATE_REFLECTION_MESSAGE =
+  'This reflection is taking longer than usual. If it finishes, its notes will appear in the margin, here or the next time you open this entry.';
 
 const completionsCheckedAfterResonanceError = (reason: string, retryInvited: boolean): string =>
   retryInvited
@@ -166,9 +177,12 @@ export interface UseResonanceResult {
   relatedPraxis: RelatedPraxis[];
   /** Recurring corpus patterns related by the latest completed resonance pass. */
   relatedEddies: RelatedEddy[];
+  /** Narrative threads the latest completed resonance pass named (#3778). */
+  relatedThreads: RelatedThread[];
   /**
    * How many generate passes have resolved on this screen, excluding any the
-   * privacy floor withheld (``private: true``). A signal, not a thing to show:
+   * privacy floor withheld (``private: true``) and any that came back with the
+   * crisis-support card (``care``). A signal, not a thing to show:
    * ``CorpusInvitationNote`` asks the server whether a moment has arrived when
    * it moves (#2407). It starts at zero on every mount and never counts the
    * load-on-open read or a rejected pass.
@@ -336,14 +350,10 @@ interface AcceptDeps {
  * which on its own leaves the Habits tab and the shelf's "Today's habits" tile
  * disagreeing with the card the writer just watched settle: both load their
  * habits on mount and both stay mounted underneath this screen, so returning to
- * either re-runs nothing. A practice target has no habit row to refresh — the
- * journal-attested session it logs carries no check-in and no streak.
+ * either re-runs nothing. A practice's card can mark off the habit it is linked
+ * to (#4161), and only the server knows which, so it re-reads them too.
  */
-function refreshHabitsAfterAccept(
-  target: CompletionSuggestion['target_type'],
-  userTimezone: string,
-): void {
-  if (target !== 'habit') return;
+function refreshHabitsAfterAccept(userTimezone: string): void {
   void habitManager.loadHabits(userTimezone);
 }
 
@@ -360,7 +370,7 @@ async function runAccept(id: number, deps: AcceptDeps): Promise<void> {
     // its own: another card's failure is still live, and that card is still
     // pending and still needs the reader's attention.
     deps.retire(id);
-    refreshHabitsAfterAccept(result.suggestion.target_type, deps.userTimezone);
+    refreshHabitsAfterAccept(deps.userTimezone);
   } catch (err) {
     // The row stays pending, so the card is still on screen to press again —
     // which only helps if the writer is told, hence the named failure.
@@ -393,6 +403,17 @@ export type ResonanceRequestOutcome =
  */
 const PAYMENT_UNCONFIRMED_DETAIL = 'resonance_payment_unconfirmed';
 
+/** The 424 a vault-bound pass gets when the writer's provider refused their key. */
+const KEY_REJECTED_STATUS = 424;
+const KEY_REJECTED_DETAIL = 'reflection_key_rejected';
+
+/** Only a replaced key can clear this refusal, so the margin must not invite a retry. */
+function keyRejected(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const response = error as { status?: unknown; detail?: unknown };
+  return response.status === KEY_REJECTED_STATUS && response.detail === KEY_REJECTED_DETAIL;
+}
+
 function paymentUnconfirmed(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const response = error as { status?: unknown; detail?: unknown };
@@ -408,7 +429,8 @@ interface LatestPassState {
   passProvenance: ResonanceResponse['provenance'];
   relatedPraxis: RelatedPraxis[];
   relatedEddies: RelatedEddy[];
-  /** Resolved, non-intimate passes so far; survives ``clear`` because it counts history. */
+  relatedThreads: RelatedThread[];
+  /** Resolved passes that may prompt an offer; survives ``clear`` because it counts history. */
   completedPasses: number;
   clear: () => void;
   receive: (_result: ResonanceResponse) => void;
@@ -422,6 +444,10 @@ function receivedPassProvenance(result: ResonanceResponse): ResonanceResponse['p
   return parsed.success ? parsed.data : null;
 }
 
+/** Whether a resolved pass is a moment for a corpus offer: neither private nor in distress. */
+const mayPromptOffer = (result: ResonanceResponse): boolean =>
+  result.private !== true && !result.care;
+
 /** Own every surface that describes only the latest completed resonance pass. */
 function useLatestPassState(): LatestPassState {
   const [care, setCare] = useState<CareResponse | null>(null);
@@ -431,6 +457,7 @@ function useLatestPassState(): LatestPassState {
   const [passProvenance, setPassProvenance] = useState<ResonanceResponse['provenance']>(undefined);
   const [relatedPraxis, setRelatedPraxis] = useState<RelatedPraxis[]>([]);
   const [relatedEddies, setRelatedEddies] = useState<RelatedEddy[]>([]);
+  const [relatedThreads, setRelatedThreads] = useState<RelatedThread[]>([]);
   const [completedPasses, setCompletedPasses] = useState(0);
 
   const clear = useCallback((): void => {
@@ -441,6 +468,7 @@ function useLatestPassState(): LatestPassState {
     setPassProvenance(undefined);
     setRelatedPraxis([]);
     setRelatedEddies([]);
+    setRelatedThreads([]);
   }, []);
 
   const receive = useCallback((result: ResonanceResponse): void => {
@@ -452,10 +480,13 @@ function useLatestPassState(): LatestPassState {
     setPassProvenance(receivedPassProvenance(result));
     setRelatedPraxis(result.related_praxis ?? []);
     setRelatedEddies(result.related_eddies ?? []);
+    setRelatedThreads(result.related_threads ?? []);
     // The server never counts an intimate pass, and neither does this: a
     // client that did would ask for an offer and render "sent once to the
     // language-model provider" beneath the line saying this entry stays put.
-    if (result.private !== true) setCompletedPasses((n) => n + 1);
+    // A pass that raised the crisis-support card is no moment for an offer
+    // either: the server still holds it for a later one.
+    if (mayPromptOffer(result)) setCompletedPasses((n) => n + 1);
   }, []);
 
   return {
@@ -466,6 +497,7 @@ function useLatestPassState(): LatestPassState {
     passProvenance,
     relatedPraxis,
     relatedEddies,
+    relatedThreads,
     completedPasses,
     clear,
     receive,
@@ -482,6 +514,7 @@ interface GeneratePassDeps {
 }
 
 interface PassFailureContext {
+  setMarginalia: Dispatch<SetStateAction<Marginalia[]>>;
   mergeFromGenerate: (_incoming: CompletionSuggestion[]) => void;
   reportPassError: (_message: string) => void;
   isCurrent: () => boolean;
@@ -493,7 +526,8 @@ interface PassFailureDeps extends PassFailureContext {
    * Whether the line may invite another pass "whenever you like". False for a
    * generation-guardrail refusal (#623), whose own copy says when asking again
    * can work: once the one in flight finishes, or after midnight UTC. False too
-   * for a revoked entitlement (#1938), where asking again cannot succeed.
+   * for a revoked entitlement (#1938), where asking again cannot succeed, and
+   * for a refused writer key, which only replacing the key in Settings clears.
    */
   retryInvited: boolean;
 }
@@ -535,6 +569,33 @@ async function reportPassFailure(
   }
 }
 
+function timedOut(error: unknown): boolean {
+  // A suite that mocks ``@/api`` wholesale leaves the class undefined, and
+  // ``instanceof undefined`` throws, so the name is the fallback check.
+  if (ApiTimeoutError && error instanceof ApiTimeoutError) return true;
+  return error instanceof Error && error.name === 'ApiTimeoutError';
+}
+
+/**
+ * Read back what a pass the phone gave up on has saved so far (#3915).
+ *
+ * The server's own pass checks for completed habits too, so its offers are read
+ * back with its notes rather than asked for again. A read that fails leaves the
+ * margin as it is: the next open of the entry reads it again.
+ */
+async function readBackLatePass(entryId: number, deps: PassFailureContext): Promise<void> {
+  const [notes, offers] = await Promise.allSettled([
+    resonance.list(entryId),
+    completionSuggestions.list(entryId),
+  ]);
+  if (!deps.isCurrent()) return;
+  if (notes.status === 'fulfilled') {
+    deps.setMarginalia((prev) => mergeByIdSorted(prev, notes.value.items));
+  }
+  if (offers.status === 'fulfilled') deps.mergeFromGenerate(offers.value.items);
+  deps.reportPassError(LATE_REFLECTION_MESSAGE);
+}
+
 async function settlePassFailure(
   error: unknown,
   entryId: number | null,
@@ -543,13 +604,19 @@ async function settlePassFailure(
   // Nothing was refused that the writer must hear about: the gate discloses
   // the price that now applies before anything else is asked.
   if (paymentUnconfirmed(error)) return 'payment_unconfirmed';
+  // The phone stopped waiting; the server did not. Deliver late (ADR 0012).
+  if (timedOut(error) && entryId != null) {
+    await readBackLatePass(entryId, deps);
+    return 'failed';
+  }
   const funding = fundingOutcome(error);
   const failure = reportPassFailure(entryId, formatApiError(error), {
     ...deps,
     // Funding has its own immediate, actionable surface. Detection still runs
     // and merges offers, but must not announce a contradictory retry error.
     surfaceError: funding === null,
-    retryInvited: generationRefusal(error) === null && !aiAccessRevoked(error),
+    retryInvited:
+      generationRefusal(error) === null && !aiAccessRevoked(error) && !keyRejected(error),
   });
   if (funding !== null) {
     // Payment recovery is local and actionable. Do not hold it behind the
@@ -628,6 +695,7 @@ function usePassRunner(deps: GeneratePassDeps): {
         return 'completed';
       } catch (err) {
         return settlePassFailure(err, pass.detectOnFailure ? entryId : null, {
+          setMarginalia,
           mergeFromGenerate,
           reportPassError,
           isCurrent: () => generationRef.current === generation,
@@ -715,6 +783,7 @@ export function useResonance({
     passProvenance: latestPass.passProvenance,
     relatedPraxis: latestPass.relatedPraxis,
     relatedEddies: latestPass.relatedEddies,
+    relatedThreads: latestPass.relatedThreads,
     completedPasses: latestPass.completedPasses,
     ...pass,
     error: marginError.message,

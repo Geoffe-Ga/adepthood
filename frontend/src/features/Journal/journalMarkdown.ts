@@ -14,7 +14,7 @@
  *
  * This module is the facade. The line and block model lives in
  * ``journalMarkdownLines.ts``, inline emphasis in ``journalMarkdownInline.ts``,
- * and caret / reveal geometry in ``journalMarkdownCaret.ts``; everything this
+ * links and tags in ``journalMarkdownLinks.ts``, and caret / reveal geometry in ``journalMarkdownCaret.ts``; everything this
  * file exported before is still exported from here.
  *
  * It deliberately imports nothing from React or React Native so both the
@@ -26,7 +26,7 @@
  * marks or a ZWJ emoji sequence comes back changed. That is deliberate security
  * policy, not a defect in this model.
  */
-import { applyInlineFormatting } from './journalMarkdownInline';
+import { NO_INLINE_STYLES, applyInlineFormatting, sameStyling } from './journalMarkdownInline';
 import { bulletIndentWidths, buildBlocks, hideBlockPrefixes } from './journalMarkdownLines';
 import type {
   CharacterFormat,
@@ -45,8 +45,17 @@ import type {
 export { codePointToUtf16 as sourceToUtf16, utf16ToCodePoint as utf16ToSource } from './codePoints';
 
 export { BULLET_MARKERS, JOURNAL_TAB_COLUMNS, classifyLine } from './journalMarkdownLines';
-export { INLINE_DELIMITERS, UNDERLINE_DELIMITER, isWordChar } from './journalMarkdownInline';
-export type { InlineDelimiterPair } from './journalMarkdownInline';
+export {
+  INLINE_DELIMITERS,
+  INLINE_STYLES,
+  NO_INLINE_STYLES,
+  UNDERLINE_DELIMITER,
+  isWordChar,
+  sameStyling,
+  stylingOf,
+} from './journalMarkdownInline';
+export type { DelimitedStyle, InlineDelimiterPair } from './journalMarkdownInline';
+export { isLinkHref, linkDestination } from './journalMarkdownLinks';
 export {
   revealedDelimiters,
   sourceToVisible,
@@ -59,6 +68,8 @@ export type {
   CharacterFormat,
   InlineSpan,
   InlineStyle,
+  InlineStyleFlags,
+  InlineStyling,
   JournalMarkdownBlock,
   JournalMarkdownDocument,
   JournalMarkdownLine,
@@ -71,12 +82,7 @@ export type {
 /** Parse a journal body for read-mode presentation, retaining raw source offsets. */
 export function parseJournalMarkdown(body: string): JournalMarkdownDocument {
   const chars = Array.from(body);
-  const formats = chars.map(() => ({
-    visible: true,
-    bold: false,
-    italic: false,
-    underline: false,
-  }));
+  const formats = chars.map(() => ({ ...NO_INLINE_STYLES, visible: true, href: null }));
   const blocks = buildBlocks(chars);
   hideBlockPrefixes(formats, blocks);
   const inlineSpans = applyInlineFormatting(chars, formats, blocks);
@@ -93,10 +99,6 @@ export function parseJournalMarkdown(body: string): JournalMarkdownDocument {
  */
 export function serializeJournalMarkdown(document: JournalMarkdownDocument): string {
   return document.chars.join('');
-}
-
-function sameStyle(a: CharacterFormat, b: CharacterFormat): boolean {
-  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline;
 }
 
 /** Group one source interval into runs of equal presentation. */
@@ -120,15 +122,7 @@ function buildRuns(
       text.push(document.chars[index]!);
       index += 1;
     }
-    runs.push({
-      start: runStart,
-      end: index,
-      text: text.join(''),
-      visible: format.visible,
-      bold: format.bold,
-      italic: format.italic,
-      underline: format.underline,
-    });
+    runs.push({ ...format, start: runStart, end: index, text: text.join('') });
   }
   return runs;
 }
@@ -139,7 +133,9 @@ function continuesRun(
   format: CharacterFormat,
 ): boolean {
   const candidate = document.formats[index];
-  return candidate != null && candidate.visible === format.visible && sameStyle(candidate, format);
+  return (
+    candidate != null && candidate.visible === format.visible && sameStyling(candidate, format)
+  );
 }
 
 /** Visible, equally styled runs inside one raw-source interval. */

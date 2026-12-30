@@ -530,7 +530,7 @@ describe('CourseScreen', () => {
 
     await settle();
     expect(getByTestId('stage-cover-celebration')).toBeTruthy();
-    expect(getByText('✓ Stage complete')).toBeTruthy();
+    expect(getByText('Stage complete')).toBeTruthy();
   });
 
   it('renders content items in the list', async () => {

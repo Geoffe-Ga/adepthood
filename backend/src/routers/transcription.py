@@ -25,6 +25,7 @@ refused ``llm_key_required`` unless the armed stub test seam answers it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
@@ -87,6 +88,15 @@ TIER_REFUSED = "tier_refused"
 
 # A page is one dial: there is no corrective retry on the transcription path.
 _TRANSCRIPTION_ATTEMPTS = 1
+
+# How long one page may spend at the app provider, every retry and backoff
+# included (#3920). ``generate_response`` alone may take three 30 s attempts
+# plus backoff, well past the phone's ``TRANSCRIBE_TIMEOUT_MS``, so the phone
+# could give up on a page the server was still reading. One budget for the
+# whole climb keeps the server's answer, or its refusal, inside the phone's
+# wait; the frontend mirrors it as ``TRANSCRIBE_PROVIDER_DEADLINE_MS`` and
+# ``tests/test_provider_client_timeouts.py`` pins the mirror.
+TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS = 45.0
 
 router = build_router(
     prefix="/journal",
@@ -261,17 +271,20 @@ async def _run_transcription(
     spent-balance arms this once mapped needed a writer's key reaching a vendor
     from here, which no longer happens -- a device with a key reads the page
     itself -- so a provider failure is the one condition left, and it rolls the
-    staged debit back before answering 502 ``llm_provider_error``.
+    staged debit back before answering 502 ``llm_provider_error``. Running out
+    of :data:`TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS` is one more provider
+    failure and is answered the same way (#3920).
     """
     require_app_provider_boundary(boundary)
     try:
-        return await generate_response(
-            "",
-            [],
-            system_prompt=build_transcription_prompt(),
-            images=[image],
-        )
-    except LLMProviderError as exc:
+        async with asyncio.timeout(TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS):
+            return await generate_response(
+                "",
+                [],
+                system_prompt=build_transcription_prompt(),
+                images=[image],
+            )
+    except (LLMProviderError, TimeoutError) as exc:
         await session.rollback()
         raise bad_gateway("llm_provider_error") from exc
 

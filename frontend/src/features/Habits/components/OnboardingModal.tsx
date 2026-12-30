@@ -1,4 +1,5 @@
 import Slider from '@react-native-community/slider';
+import { GripVertical, Pencil, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutAnimation,
@@ -20,13 +21,24 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
 import { goalGroups as goalGroupsApi, type ApiGoalGroup } from '../../../api';
+import { decorativeHidden } from '../../../components/a11yHidden';
 import DatePicker, { parseISODate, toISODate } from '../../../components/DatePicker';
+import { Glyph } from '../../../components/Glyph';
 import { colors, STAGE_COLORS } from '../../../design/tokens';
 import { selectProgramStartDate, useProgramStore } from '../../../store/useProgramStore';
+import { detectDeviceTimezone } from '../../../utils/dateUtils';
+import {
+  notAfterLatest,
+  pickerFloor,
+  scaffoldOpeningDay,
+  useScaffoldStartRange,
+  type ProgramStartRange,
+} from '../../Program/programStartRange';
 import { MAX_HABITS } from '../constants';
 import styles from '../Habits.styles';
 import type { Habit, HabitMergePlan, OnboardingHabit, OnboardingModalProps } from '../Habits.types';
 import { calculateHabitStartDate, calculateNetEnergy, stageAtIndex } from '../HabitUtils';
+import { useScaffoldOpensPass } from '../services/scaffoldPass';
 
 import { ConfirmDialog } from './ConfirmDialog';
 import HabitEmojiPicker from './HabitEmojiPicker';
@@ -51,6 +63,9 @@ import { HABIT_NAME_MAX_LENGTH, validateAndAddHabit } from './onboardingValidati
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+
+/** Side of the change-icon pencil on a habit row, in dp. */
+const EDIT_ICON_SIZE = 18;
 
 const REVEAL_STAGGER_MS = 150;
 const REVEAL_SORT_PAUSE_MS = 500;
@@ -95,8 +110,13 @@ const HabitChip = ({ habit, onRemove }: HabitChipProps) => (
     <Text style={styles.habitChipText}>
       {habit.icon} {habit.name}
     </Text>
-    <TouchableOpacity style={styles.removeHabitChip} onPress={onRemove}>
-      <Text style={styles.removeHabitChipText}>×</Text>
+    <TouchableOpacity
+      style={styles.removeHabitChip}
+      onPress={onRemove}
+      accessibilityRole="button"
+      accessibilityLabel={`Remove ${habit.name}`}
+    >
+      <Glyph icon={X} textStyle={styles.removeHabitChipText} />
     </TouchableOpacity>
   </View>
 );
@@ -161,7 +181,7 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
       >
         <View style={styles.habitDragInfo}>
           <View accessibilityLabel={`Reorder ${item.name}`} style={styles.dragHandle}>
-            <Text style={styles.dragHandleText}>≡</Text>
+            <Glyph icon={GripVertical} textStyle={styles.dragHandleText} />
           </View>
           <View style={styles.habitDragText}>
             <Text style={styles.habitListItemDate}>
@@ -174,8 +194,13 @@ const ReorderItem = ({ item, index, drag, isActive, onEditIcon }: ReorderItemPro
               {item.icon} {item.name}
             </Text>
           </View>
-          <TouchableOpacity style={styles.iconEditButton} onPress={() => onEditIcon(index)}>
-            <Text style={styles.iconEditButtonText}>📝</Text>
+          <TouchableOpacity
+            style={styles.iconEditButton}
+            onPress={() => onEditIcon(index)}
+            accessibilityRole="button"
+            accessibilityLabel={`Change icon for ${item.name}`}
+          >
+            <Pencil {...decorativeHidden()} color={colors.text.secondary} size={EDIT_ICON_SIZE} />
           </TouchableOpacity>
         </View>
         <View style={styles.habitEnergyInfo}>
@@ -458,21 +483,20 @@ interface ReorderHeaderProps {
   startDate: Date;
   onDateChange: (_iso: string) => void;
   postReveal?: boolean;
+  /**
+   * What the server accepts (#3097): the pass window when the save opens a new
+   * pass, the program window on a first save (#3728). Never locked -- a
+   * scaffolding save always has a day to choose.
+   */
+  range: ProgramStartRange;
 }
 
-/**
- * The floor the picker offers. Today, ordinarily: a program cannot begin before
- * the user is standing here. But a returning user's picker opens on the day
- * their program already began, which is usually in the past, and a floor above
- * the value on display would refuse to give back the date it was showing a
- * moment ago.
- */
-const earliestSelectable = (startDate: Date): Date => {
-  const today = new Date();
-  return startDate < today ? startDate : today;
-};
+const START_DATE_LABEL = 'Beige begins on:';
 
-const ReorderHeader = ({ startDate, onDateChange, postReveal }: ReorderHeaderProps) => (
+/** The dialog title over a start day that did not take; the message says why. */
+const START_DAY_NOTICE_TITLE = "Your start day didn't save";
+
+const ReorderHeader = ({ startDate, onDateChange, postReveal, range }: ReorderHeaderProps) => (
   <>
     <Text style={styles.onboardingTitle}>
       {postReveal ? 'Your optimal habit order:' : 'Reorder Your Habits'}
@@ -483,10 +507,11 @@ const ReorderHeader = ({ startDate, onDateChange, postReveal }: ReorderHeaderPro
         : 'Habits are ordered by energy efficiency. You can drag to reorder if needed.'}
     </Text>
     <View style={styles.startDateContainer}>
-      <Text style={styles.startDateLabel}>Beige begins on:</Text>
+      <Text style={styles.startDateLabel}>{START_DATE_LABEL}</Text>
       <DatePicker
         value={toISODate(startDate)}
-        minDate={toISODate(earliestSelectable(startDate))}
+        minDate={pickerFloor(range, toISODate(startDate))}
+        maxDate={range.maxDay}
         onChange={onDateChange}
       />
     </View>
@@ -542,6 +567,7 @@ const RevealStep = ({ habits, revealedScoreCount, revealPhase }: RevealStepProps
 interface ReorderStepProps {
   habits: OnboardingHabit[];
   startDate: Date;
+  range: ProgramStartRange;
   showEmojiPicker: boolean;
   selectedHabitIndex: number | null;
   postReveal?: boolean;
@@ -568,6 +594,7 @@ const renderReorderItem =
 const ReorderStep = ({
   habits,
   startDate,
+  range,
   showEmojiPicker,
   selectedHabitIndex,
   postReveal,
@@ -595,6 +622,7 @@ const ReorderStep = ({
             startDate={startDate}
             onDateChange={onDateChange}
             postReveal={postReveal}
+            range={range}
           />
         }
         ListFooterComponent={<ContinueToTemplatesButton onPress={onGoToTemplates} />}
@@ -969,18 +997,36 @@ const useRevealIntegration = (
   return { reveal, unsortedHabits, prepareHabitsForReorder };
 };
 
+/** What the start-date seed reads: the server's answers, as the store holds them now. */
+interface StartSeed {
+  anchor: Date | null;
+  range: ProgramStartRange;
+  /** The save opens a new pass (#3728) rather than correcting pass 1. */
+  opensPass: boolean;
+  /** The day a pass already held for the future begins, if one is. */
+  pending: string | null;
+}
+
 /**
- * Where the modal opens, for a user with habits and for one without.
+ * The day the picker opens on.
  *
- * The start date is seeded from the program anchor the user already chose, not
- * from today. Saving a scaffolding pass is an explicit anchor write -- it
- * records a day the user picked -- so a picker that quietly re-answers it with
- * today moves the whole program calendar for a returning user who never touched
- * it. Today is right only when there is no answer yet.
+ * A save that opens a new pass (#3728) opens on the pass already held for the
+ * future, else today: the running pass's own day would open a pass replacing
+ * it on the day it began. A first save corrects pass 1 itself, so it opens on
+ * the anchor the user already chose (#3097) -- a picker that quietly re-answered
+ * it with today would move the whole program calendar -- and on today only
+ * when there is no answer yet. Either way it is pulled inside the window, so a
+ * date the server refuses is never shown and then saved.
  */
-const entryStateFor = (existingHabits: readonly Habit[], anchor: Date | null) => {
+const seededDay = ({ anchor, range, opensPass, pending }: StartSeed): string => {
+  if (opensPass) return scaffoldOpeningDay(pending, range);
+  return notAfterLatest(anchor === null ? range.today : toISODate(anchor), range);
+};
+
+/** Where the modal opens, for a user with habits and for one without. */
+const entryStateFor = (existingHabits: readonly Habit[], seed: StartSeed) => {
   const rows = buildReviewRows(existingHabits);
-  return { rows, step: entryStepFor(rows), startDate: anchor ?? new Date() };
+  return { rows, step: entryStepFor(rows), startDate: parseISODate(seededDay(seed)) };
 };
 
 type EntryState = ReturnType<typeof entryStateFor>;
@@ -989,9 +1035,14 @@ const useComposedState = (
   onClose: () => void,
   onSaveHabits: OnboardingModalProps['onSaveHabits'],
   existingHabits: readonly Habit[],
+  userTimezone: string,
 ) => {
   const anchor = useProgramStore(selectProgramStartDate);
-  const [entry] = useState<EntryState>(() => entryStateFor(existingHabits, anchor));
+  const pending = useProgramStore((s) => s.pendingPassStartsOn);
+  const opensPass = useScaffoldOpensPass(existingHabits, userTimezone);
+  const range = useScaffoldStartRange(userTimezone, opensPass);
+  const seed: StartSeed = { anchor, range, opensPass, pending };
+  const [entry] = useState<EntryState>(() => entryStateFor(existingHabits, seed));
   const [step, setStep] = useState(entry.step);
   const [habits, setHabits] = useState<OnboardingHabit[]>([]);
   const [reviewRows, setReviewRows] = useState<readonly ReviewRow[]>(entry.rows);
@@ -1007,7 +1058,9 @@ const useComposedState = (
     setHabits,
     reviewRows,
     setReviewRows,
-    anchor,
+    seed,
+    range,
+    opensPass,
     startDate,
     setStartDate,
     showEmojiPicker,
@@ -1112,11 +1165,11 @@ const useReviewActions = (handle: ReviewStateHandle) => {
 const useEntryReset = (
   visible: boolean,
   existingHabits: readonly Habit[],
-  anchor: Date | null,
+  seed: StartSeed,
   apply: (_entry: EntryState) => void,
 ) => {
-  const latest = useRef({ existingHabits, anchor, apply });
-  latest.current = { existingHabits, anchor, apply };
+  const latest = useRef({ existingHabits, seed, apply });
+  latest.current = { existingHabits, seed, apply };
   const wasOpen = useRef(false);
   useEffect(() => {
     if (!visible) {
@@ -1126,7 +1179,7 @@ const useEntryReset = (
     if (wasOpen.current) return;
     wasOpen.current = true;
     const current = latest.current;
-    current.apply(entryStateFor(current.existingHabits, current.anchor));
+    current.apply(entryStateFor(current.existingHabits, current.seed));
   }, [visible]);
 };
 
@@ -1141,7 +1194,7 @@ const useScaffoldReview = (
   existingHabits: readonly Habit[],
   cs: ReturnType<typeof useComposedState>,
 ) => {
-  const { setStep, setHabits, setReviewRows, setStartDate, reviewRows, habits, anchor } = cs;
+  const { setStep, setHabits, setReviewRows, setStartDate, reviewRows, habits, seed } = cs;
   const review = useReviewActions({
     reviewRows,
     setReviewRows,
@@ -1158,10 +1211,10 @@ const useScaffoldReview = (
     },
     [setReviewRows, setStep, setStartDate, setHabits],
   );
-  useEntryReset(visible, existingHabits, anchor, applyEntry);
+  useEntryReset(visible, existingHabits, seed, applyEntry);
   return {
     ...review,
-    resetToEntry: () => applyEntry(entryStateFor(existingHabits, anchor)),
+    resetToEntry: () => applyEntry(entryStateFor(existingHabits, seed)),
     buildResult: (): readonly OnboardingHabit[] | HabitMergePlan =>
       reviewRows.length > 0 ? buildMergePlan(habits, reviewRows, existingHabits) : habits,
   };
@@ -1188,20 +1241,32 @@ const useOnboardingPieces = (
   onSaveHabits: OnboardingModalProps['onSaveHabits'],
   existingHabits: readonly Habit[],
   visible: boolean,
+  userTimezone: string,
 ) => {
-  const cs = useComposedState(onClose, onSaveHabits, existingHabits);
+  const cs = useComposedState(onClose, onSaveHabits, existingHabits, userTimezone);
   const { step, habits, setHabits, setStep, startDate } = cs;
   const revealParts = useRevealIntegration(step, habits, setHabits, setStep, startDate);
   useOnboardingEffects(step, cs.scrollRef, revealParts.prepareHabitsForReorder);
   const review = useScaffoldReview(visible, existingHabits, cs);
   const input = useHabitInput(habits, setHabits, setStep);
+  // A start day that did not take is said here, in a dialog this component
+  // owns (#3728): it outlives the modal's close, and unlike ``Alert.alert`` it
+  // renders on the web.
+  const [startDayNotice, setStartDayNotice] = useState<string | null>(null);
+  // The picked day goes with the picks, as picked: the program is anchored to
+  // this YYYY-MM-DD, never to a day read back out of a device-local instant.
+  const saveWithStartDay: OnboardingModalProps['onSaveHabits'] = (result) =>
+    onSaveHabits(result, toISODate(startDate), {
+      notify: setStartDayNotice,
+      opensPass: cs.opensPass,
+    });
   const nav = useOnboardingNavigation(
     review.buildResult,
     review.resetToEntry,
     setStep,
     cs.setGoalGroupTemplates,
     onClose,
-    onSaveHabits,
+    saveWithStartDay,
   );
   const act = useOnboardingActions(
     habits,
@@ -1219,6 +1284,8 @@ const useOnboardingPieces = (
     input,
     nav,
     act,
+    startDayNotice,
+    dismissStartDayNotice: () => setStartDayNotice(null),
     // A chip the user is taking off the add-habits step may be a habit they
     // already had, and dropping one of those from the list is a release the
     // plain filter would perform without ever asking.
@@ -1231,19 +1298,27 @@ const useOnboardingState = (
   onSaveHabits: OnboardingModalProps['onSaveHabits'],
   existingHabits: readonly Habit[],
   visible: boolean,
+  userTimezone: string,
 ) => {
-  const { cs, revealParts, review, input, nav, act, removeHabit } = useOnboardingPieces(
-    onClose,
-    onSaveHabits,
-    existingHabits,
-    visible,
-  );
+  const {
+    cs,
+    revealParts,
+    review,
+    input,
+    nav,
+    act,
+    removeHabit,
+    startDayNotice,
+    dismissStartDayNotice,
+  } = useOnboardingPieces(onClose, onSaveHabits, existingHabits, visible, userTimezone);
   return {
     step: cs.step,
     setStep: cs.setStep,
     habits: cs.habits,
     reviewRows: cs.reviewRows,
     startDate: cs.startDate,
+    range: cs.range,
+    opensPass: cs.opensPass,
     showEmojiPicker: cs.showEmojiPicker,
     selectedHabitIndex: cs.selectedHabitIndex,
     scrollRef: cs.scrollRef,
@@ -1255,6 +1330,8 @@ const useOnboardingState = (
     ...review,
     // After the spreads, deliberately: this one overrides `act.removeHabit`.
     removeHabit,
+    startDayNotice,
+    dismissStartDayNotice,
   };
 };
 
@@ -1264,6 +1341,7 @@ const OnboardingStepReview = ({ s }: { s: ReturnType<typeof useOnboardingState> 
     onToggleKeep={s.handleToggleKeep}
     onSelectDestination={s.handleSelectDestination}
     onContinue={s.handleContinueFromReview}
+    newPassDay={s.opensPass ? toISODate(s.startDate) : null}
   />
 );
 
@@ -1287,6 +1365,7 @@ const OnboardingStepReorder = ({ s }: { s: ReturnType<typeof useOnboardingState>
   <ReorderStep
     habits={s.habits}
     startDate={s.startDate}
+    range={s.range}
     showEmojiPicker={s.showEmojiPicker}
     selectedHabitIndex={s.selectedHabitIndex}
     postReveal={s.reveal.revealPhase === 'complete'}
@@ -1385,9 +1464,29 @@ const ReleaseConfirmDialog = ({ s }: { s: ReturnType<typeof useOnboardingState> 
   />
 );
 
+/**
+ * What a save said about its start day (#3728): a refusal, or a pick that never
+ * reached the server. Information, not a decision -- the habits saved either
+ * way -- so it has one way out.
+ */
+const StartDayNoticeDialog = ({ s }: { s: ReturnType<typeof useOnboardingState> }) => (
+  <ConfirmDialog
+    visible={s.startDayNotice !== null}
+    title={START_DAY_NOTICE_TITLE}
+    message={s.startDayNotice ?? undefined}
+    testID="start-day-notice"
+    confirmTestID="start-day-notice-ok"
+    cancelLabel={null}
+    confirmLabel="OK"
+    onCancel={s.dismissStartDayNotice}
+    onConfirm={s.dismissStartDayNotice}
+  />
+);
+
 const OnboardingDialogs = ({ s }: { s: ReturnType<typeof useOnboardingState> }) => (
   <>
     <ReleaseConfirmDialog s={s} />
+    <StartDayNoticeDialog s={s} />
     <ConfirmDialog
       visible={s.showDiscardDialog}
       title="Discard all changes?"
@@ -1426,8 +1525,9 @@ export const OnboardingModal = ({
   onClose,
   onSaveHabits,
   existingHabits = NO_EXISTING_HABITS,
+  userTimezone = detectDeviceTimezone(),
 }: OnboardingModalProps) => {
-  const s = useOnboardingState(onClose, onSaveHabits, existingHabits, visible);
+  const s = useOnboardingState(onClose, onSaveHabits, existingHabits, visible, userTimezone);
 
   return (
     <>
@@ -1450,7 +1550,7 @@ export const OnboardingModal = ({
               style={styles.modalClose}
               onPress={s.handleAttemptClose}
             >
-              <Text style={styles.modalCloseText}>×</Text>
+              <Glyph icon={X} textStyle={styles.modalCloseText} />
             </TouchableOpacity>
             {renderOnboardingStep(s)}
           </View>

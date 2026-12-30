@@ -5,6 +5,8 @@ import React from 'react';
 
 import type { UserPractice } from '@/api';
 import ActiveRitualSession from '@/features/Practice/components/ActiveRitualSession';
+import { BELL_ASSETS } from '@/features/Practice/engine/adapters/bellAssets';
+import { BELL_SOUNDS, DEFAULT_BELL_SOUND } from '@/features/Practice/engine/bells';
 import type {
   AudioAdapter,
   MeditationTimerConfig,
@@ -31,7 +33,7 @@ const randomBellConfig: RandomIntervalBellConfig = {
   duration_minutes: 1,
   min_interval_seconds: 5,
   max_interval_seconds: 10,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 function createAudioSpy(): AudioAdapter {
@@ -82,7 +84,7 @@ describe('ActiveRitualSession audio wiring', () => {
       fireEvent.press(getByTestId('ritual-start'));
     });
 
-    expect(spy.play).toHaveBeenCalledWith('start_bell');
+    expect(spy.play).toHaveBeenCalledWith('start_bell', DEFAULT_BELL_SOUND.start);
   });
 
   it('plays the halfway_bell then the end_bell exactly once each as the session progresses', () => {
@@ -119,11 +121,12 @@ describe('ActiveRitualSession audio wiring', () => {
     });
 
     // Not merely "a player was constructed": that was true of six 0-byte mp3s
-    // for months, which is exactly why this test never caught #1419. The source
-    // string is the thing that carries sound.
-    expect(createAudioPlayer).toHaveBeenCalledWith(
-      expect.stringMatching(/^data:audio\/wav;base64,/),
-    );
+    // for months, which is exactly why this test never caught #1419. Each player
+    // must be built from a bundled bell, and bellAssets.test.ts holds those
+    // files to being real, full-length MP3s.
+    for (const bell of BELL_SOUNDS) {
+      expect(createAudioPlayer).toHaveBeenCalledWith(BELL_ASSETS[bell]);
+    }
   });
 
   it('disposes the injected audio adapter exactly once on unmount', () => {

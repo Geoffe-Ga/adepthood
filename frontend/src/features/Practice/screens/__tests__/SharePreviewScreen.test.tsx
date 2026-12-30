@@ -6,7 +6,7 @@ import { Dimensions, StyleSheet } from 'react-native';
 
 import { ApiError } from '@/api';
 import type { ShareLinkImportResponse, ShareLinkPreviewResponse } from '@/api/practiceShare';
-import { ink, type as typeRamp } from '@/design/tokens';
+import { contentColumn, ink, type as typeRamp } from '@/design/tokens';
 
 const samplePreview: ShareLinkPreviewResponse = {
   practice_id: 99,
@@ -86,6 +86,13 @@ describe('SharePreviewScreen', () => {
     expect(view.getByTestId('share-preview-loading')).toBeTruthy();
     const sender = await view.findByTestId('share-preview-sender');
     expect(sender.props.children.join('')).toContain('alice');
+  });
+
+  it('holds the preview to the shared reading margin', async () => {
+    mockPreview.mockResolvedValueOnce(samplePreview);
+    const { view } = renderScreen();
+    const page = await view.findByTestId('share-preview-screen');
+    expect(StyleSheet.flatten(page.props.contentContainerStyle)).toMatchObject(contentColumn);
   });
 
   it('imports the practice when the user taps Import', async () => {

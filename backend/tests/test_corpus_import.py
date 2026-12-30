@@ -171,7 +171,9 @@ class ScriptedVault(NoPipelineVaultDouble):
         """Return no tags -- the import surface never calls vault classify."""
         return VaultClassification(tags=())
 
-    async def reflect(self, _body: str, _ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection -- the import surface never reflects."""
         return _empty_reflection()
 

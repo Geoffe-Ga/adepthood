@@ -15,6 +15,8 @@
  * place that turns those contract strings into copy that a real person can
  * act on. If you add a new backend error code, add its translation here too.
  */
+import { TOTAL_PROGRAM_WEEKS } from '../constants/program';
+
 import { isDeviceKnownOffline } from './networkSignal';
 
 import { ApiError, ApiTimeoutError, ApiValidationError } from './index';
@@ -53,9 +55,19 @@ const ADD_LICENSE_KEY = 'Add the license key from your Gumroad receipt to contin
  * (#3262); it makes no privacy promise (B24, #3076 gates those).
  */
 export const INSUFFICIENT_OFFERINGS_COPY =
-  "You're out of BotMason credits, so nothing was charged. Credits pay for readings and letters your vault answers; page reading needs your own OpenAI or Anthropic API key, which you can add in Settings.";
+  "You're out of BotMason credits, so nothing was charged. Credits pay for readings and letters your Corpus writes; page reading needs your own OpenAI or Anthropic API key, which you can add in Settings.";
 // Owner-approved wording (ADR 0009 phase (a), #3067; #3262): says plainly that
 // credits no longer pay for cloud AI. No privacy promise; B24 (#3076) gates those.
+/**
+ * A vault-bound reading or letter whose vault relayed the writer's own API key
+ * and whose AI provider turned that key down (Creek contract 0.28). Unlike the
+ * retryable ``reflection_source_unavailable`` it never says to wait: the same
+ * key fails the same way, so the copy names who refused, what was spared and
+ * the one remedy. It names no status, never repeats the key or the provider's
+ * words, and matches the Settings key-rejected notice's voice.
+ */
+export const REFLECTION_KEY_REJECTED_COPY =
+  'Your AI provider turned down your own API key, so nothing was charged. Your entry is saved. Replace the key in Settings → API key, then try again.';
 export const LLM_KEY_REQUIRED_COPY =
   "BotMason's cloud AI needs an API key of your own — credits don't pay for it — so nothing was charged. Add your OpenAI or Anthropic key in Settings to continue.";
 // Owner-approved wording (#1938, B21 E1; #3262): a revoked entitlement -- a
@@ -70,7 +82,7 @@ export const AI_ACCESS_REVOKED_COPY =
 // and permanent until a key is added, so it names the remedy and never asks the
 // writer to wait.
 export const VAULT_KEY_REQUIRED_COPY =
-  'Your vault writes reflections and letters only with your own API key for now, so nothing was charged. Add your OpenAI or Anthropic key in Settings to continue.';
+  'Your Corpus writes reflections and letters only with your own API key for now, so nothing was charged. Add your OpenAI or Anthropic key in Settings to continue.';
 
 const MONTHLY_FREE_MESSAGES_USED =
   "You've used up this month's free BotMason messages. Add your own API key in Settings, or wait for next month's fresh batch.";
@@ -122,6 +134,16 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   // rejects a stored token outright (forged / revoked).  Treat as a
   // hard sign-back-in rather than a transient session lapse.
   invalid_token: 'You have been signed out for security. Sign in again to continue.',
+  // Linking a Workshop account in Settings (#4058).
+  invalid_workshop_session: 'That did not go through, so nothing was linked. Try again.',
+  workshop_account_in_use:
+    'That Workshop account is linked to another Adepthood account. Unlink it there first, or sign in to the Workshop with a different one.',
+  workshop_account_already_linked:
+    'You are linked to a different Workshop account. Unlink that one first.',
+  workshop_account_not_linked:
+    'Your Workshop account is no longer linked, so Habit Goblin is off. Link it first, then turn this on.',
+  only_way_to_sign_in:
+    'Your Workshop account is your only way to sign in, so it stays linked. Set a password from the sign-in screen first.',
   // BUG-AUTH-002: synthesised by AuthContext when the backend returns the user_id=0 anti-enumeration sentinel.
   email_in_use:
     'That email may already be registered. Try logging in, or use a different email to sign up.',
@@ -212,17 +234,17 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   // Only the deletion surface can add its recorded-delete/edit-lock context.
   // Every shared message keeps remote removal explicitly unconfirmed.
   vault_withdrawal_pending:
-    'Removal of a copy from your Creek vault has not been confirmed. Adepthood retries while that vault is reachable.',
+    'Removal of a copy from where your Corpus is kept has not been confirmed. Adepthood retries while it can reach there.',
   vault_withdrawal_previous_vault:
-    'Removal has not been confirmed by your previous Creek vault. Reconnect that vault in Settings to allow retry.',
+    'Removal has not been confirmed by the storage you were connected to before. Reconnect it in Settings to allow retry.',
   vault_withdrawal_disconnected_vault:
-    'Removal has not been confirmed by the Creek vault you disconnected. Reconnect that vault in Settings to allow retry.',
+    'Removal has not been confirmed by the storage you disconnected. Reconnect it in Settings to allow retry.',
   // A copy made before Adepthood recorded which vault received it (#3095). No
   // vault can confirm it, so this never promises the deletion finishes on its own.
   vault_withdrawal_unrecorded_vault:
-    'Adepthood cannot identify the vault that received this older copy, so removal cannot be confirmed. It may remain in a vault you connected earlier.',
+    'Adepthood cannot identify the storage that received this older copy, so removal cannot be confirmed. It may remain in storage you connected earlier.',
   journal_entry_deletion_pending:
-    "This page is set to be deleted, so it can't be edited. Deletion finishes once your Creek vault confirms its copy is gone.",
+    "This page is set to be deleted, so it can't be edited. Deletion finishes once the storage that keeps your Corpus confirms its copy is gone.",
   // A promote or fold refused because the passage is from a page marked
   // Intimate (#3059, owner decision R5-2). Describes the behaviour only; it makes
   // no privacy promise (B24, #3076 gates those).
@@ -232,6 +254,25 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   // still there but carries no letter the server will serve. Nothing is stored
   // and nothing is lost, which is the whole of what the reader needs to know.
   letter_not_found: "This letter can't be quoted any more. Nothing was changed.",
+
+  // --- Program start date (#3097) --------------------------------------
+  // The person picks the day their program began. Each refusal names the
+  // range, or why there is none, and says the earlier date still stands.
+  // A start may now be set ahead of today (#3728), but no further than one
+  // whole program: the server's window ends there.
+  program_start_in_future: `That day is further ahead than a start date can be set: it has to fall within ${TOTAL_PROGRAM_WEEKS} weeks of today. Pick an earlier day; your earlier start date still stands.`,
+  program_start_too_early:
+    "That's before the earliest start date we can offer. Pick a later date; your earlier start date still stands.",
+  program_start_fixed_after_first_cycle:
+    "Your start date is set once you begin again, because each cycle starts where the last one ended. It can't be changed now.",
+  // A scaffolding save opens a new pass (#3728); it may start on the day the
+  // running pass did, or later, never before it.
+  pass_start_before_current_pass:
+    "A new pass can't start before the pass you're in began. Pick that day or a later one; your current pass keeps running.",
+  // Begin-again with no finished cycle to loop -- most often because a pass the
+  // person set ahead has already begun (#3728), putting them at its start.
+  cycle_not_complete:
+    'There is no finished cycle to begin again yet: the pass you are in is still under way. Nothing has changed.',
 
   // --- Wallet / BotMason quota -----------------------------------------
   payment_required: MONTHLY_FREE_MESSAGES_USED,
@@ -277,6 +318,7 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   // makes no claim about where writing is or is not processed.
   reflection_source_unavailable:
     "The reflection couldn't be prepared just now, and nothing was charged. Your entry is saved, so give it a moment and try again.",
+  reflection_key_rejected: REFLECTION_KEY_REJECTED_COPY,
   malformed_stream_frame: PROVIDER_TROUBLE,
   incomplete_stream:
     'The connection dropped before BotMason finished its reply. Tap retry to send the same message again.',

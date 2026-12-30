@@ -16,13 +16,16 @@
  * A vault-bound writer's ask can be answered by the vault's care guard instead
  * of a letter (#3380). The server then sends its own reviewed care surface, and
  * the card shows exactly that -- the same ``CareSupportNote`` a resonance pass
- * shows -- rather than a blank-letter error and a nudge to ask again.
+ * shows -- rather than a blank-letter error and a nudge to ask again. The quoted
+ * passage steps aside for it: on a phone at 200% text the quote alone pushed the
+ * crisis line below the fold (#3480), and it still stands on the page beneath.
  *
  * The ask carries the payer route its price was disclosed for (#3385). When
  * another device has connected or disconnected a vault since, the server
  * refuses it with ``409 essay_price_unacknowledged`` before anything is
  * charged, and the card returns to the offer with the price that applies now.
  */
+import { X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,10 +39,12 @@ import {
 import { aiAccessRevoked } from './aiAccessRevoked';
 import CareSupportNote from './CareSupportNote';
 import { ExplainerActionPair, PayerChangedNotice, explainerStyles } from './ExplainerDialogParts';
+import FromYourCreekPanel from './FromYourCreekPanel';
 import { fundingOutcome, type FundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import JournalModalShell from './JournalModalShell';
 import LetterPassage from './LetterPassage';
+import PastNoteQuote from './PastNoteQuote';
 import { loadCostState, unknownCostState, type ResonanceCostState } from './resonanceCost';
 import {
   ESSAY_ASK_CANCEL,
@@ -64,6 +69,7 @@ import {
 import { resonance } from '@/api';
 import type { CareResponse, EssayResponse, Marginalia, ResonanceRoute } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { Glyph } from '@/components/Glyph';
 import { useAuth } from '@/context/AuthContext';
 import { colors, editorialType, spacing, touchTarget } from '@/design/tokens';
 
@@ -79,7 +85,16 @@ export interface ResonanceEssayModalProps {
   ownKeyVendor?: VaultKeyVendor | null;
   /** A 402 on the ask: the wallet is empty, or a key is required. */
   onFundingRequired?: (_outcome: FundingOutcome) => void;
+  /** Open the page a past note's words are from. */
+  onOpenPage?: (_entryId: number) => void;
 }
+
+/**
+ * The quiet line under a letter the writer's vault wrote in their own voice
+ * (#3778): an attribution, not a badge, and said aloud in full.
+ */
+const OWN_VOICE_LINE = 'In your own voice';
+const OWN_VOICE_A11Y = 'This letter is written in your own voice, drawn from your own writing.';
 
 /** Shown when a fetch resolves an empty essay, so the user isn't stranded on a blank card. */
 const BLANK_ESSAY_MESSAGE = "This note's essay isn't ready yet.";
@@ -97,6 +112,10 @@ interface EssayState {
   offer: boolean;
   /** Which side wrote the letter, as the server recorded it (#3062). */
   essaySource?: unknown;
+  /** Which voice the writer's vault says wrote the letter (#3778). */
+  essayVoice?: Marginalia['essay_voice'];
+  /** The writer's own vault pages beside the letter (#3778). */
+  essayRelated?: Marginalia['essay_related'];
   /** The offer is back because the ask's payer route changed (#3385). */
   payerChanged?: boolean;
   /** The vault's care guard answered instead of a letter: the server's care surface (#3380). */
@@ -147,6 +166,8 @@ function initialState(note: Marginalia, unanswered: UnansweredNotes): EssayState
       error: null,
       offer: false,
       essaySource: note.essay_source,
+      essayVoice: note.essay_voice,
+      essayRelated: note.essay_related,
     };
   }
   const remembered = unanswered.get(note.id);
@@ -260,6 +281,8 @@ function letterState(updated: Marginalia): EssayState {
     essay: updated.essay,
     loading: false,
     essaySource: updated.essay_source,
+    essayVoice: updated.essay_voice,
+    essayRelated: updated.essay_related,
   };
 }
 
@@ -487,6 +510,8 @@ function EssayBody({
   retryable = true,
   retry,
   essaySource,
+  essayVoice,
+  essayRelated,
   care,
 }: Omit<EssayState, 'offer'> & { noteId: number | undefined; retry: () => void }) {
   if (loading) {
@@ -518,50 +543,73 @@ function EssayBody({
       </View>
     );
   }
-  return <EssayLetter noteId={noteId} essay={essay} essaySource={essaySource} />;
+  return (
+    <LetterText
+      noteId={noteId}
+      essay={essay}
+      essaySource={essaySource}
+      essayVoice={essayVoice}
+      essayRelated={essayRelated}
+    />
+  );
 }
 
 /**
- * The letter and the line naming who wrote it. A real letter on a known note
- * offers "Promote a quote" beneath them (#3660), keyed by the note so a
- * different letter in the same card starts afresh.
+ * The letter, then -- only when its vault said so -- the quiet own-voice line
+ * under it, its source, and the writer's own pages beside it (#3778). A real
+ * letter on a known note offers "Promote a quote" between the two (#3660),
+ * keyed by the note so a different letter in the same card starts afresh.
  */
-function EssayLetter({
+function LetterText({
   noteId,
   essay,
   essaySource,
-}: {
+  essayVoice,
+  essayRelated,
+}: Pick<EssayState, 'essay' | 'essaySource' | 'essayVoice' | 'essayRelated'> & {
   noteId: number | undefined;
-  essay: string | null;
-  essaySource: unknown;
-}): React.JSX.Element {
-  const source = (
-    <Text style={styles.source} testID="essay-source">
-      {sourceLabel(essaySource)}
-    </Text>
-  );
-  if (noteId === undefined || essay == null || essay === '') {
-    return (
-      <View>
-        <Text style={styles.essay} testID="essay-text">
-          {essay}
-        </Text>
-        {source}
-      </View>
-    );
-  }
+}) {
   return (
     <View>
-      <LetterPassage
-        key={noteId}
-        marginaliaId={noteId}
-        essay={essay}
-        textStyle={styles.essay}
-        textTestID="essay-text"
-      >
-        {source}
-      </LetterPassage>
+      {noteId === undefined || essay == null || essay === '' ? null : (
+        <LetterPassage
+          key={noteId}
+          marginaliaId={noteId}
+          essay={essay}
+          textStyle={styles.essay}
+          textTestID="essay-text"
+        >
+          <LetterAttribution essaySource={essaySource} essayVoice={essayVoice} />
+        </LetterPassage>
+      )}
+      {essayRelated == null ? null : (
+        <FromYourCreekPanel
+          praxis={essayRelated.praxis}
+          eddies={essayRelated.eddies}
+          threads={essayRelated.threads}
+          placement="letter"
+        />
+      )}
     </View>
+  );
+}
+
+/** Whose voice the letter is in, when its vault said so, and which side wrote it. */
+function LetterAttribution({
+  essaySource,
+  essayVoice,
+}: Pick<EssayState, 'essaySource' | 'essayVoice'>): React.JSX.Element {
+  return (
+    <>
+      {essayVoice === 'owner' ? (
+        <Text style={styles.voice} accessibilityLabel={OWN_VOICE_A11Y} testID="essay-voice">
+          {OWN_VOICE_LINE}
+        </Text>
+      ) : null}
+      <Text style={styles.source} testID="essay-source">
+        {sourceLabel(essaySource)}
+      </Text>
+    </>
   );
 }
 
@@ -628,7 +676,7 @@ function EssayHeader({ note, onClose }: { note: Marginalia | null; onClose: () =
         accessibilityLabel="Close"
         testID="essay-close"
       >
-        <Text style={styles.close}>×</Text>
+        <Glyph icon={X} textStyle={styles.close} />
       </TouchableOpacity>
     </View>
   );
@@ -642,6 +690,7 @@ function ResonanceEssayModal({
   hasOwnKey = false,
   ownKeyVendor = null,
   onFundingRequired,
+  onOpenPage,
 }: ResonanceEssayModalProps): React.JSX.Element {
   const scopeIsCurrent = usePaymentScope();
   const shown = useEssay(note, { onEssayLoaded, onFundingRequired }, scopeIsCurrent);
@@ -658,10 +707,13 @@ function ResonanceEssayModal({
       cardStyle={styles.essayCard}
     >
       <EssayHeader note={note} onClose={onClose} />
-      <Text style={styles.quote} testID="essay-quote">
-        “{note?.anchor_text}”
-      </Text>
+      {shown.care === undefined ? (
+        <Text style={styles.quote} testID="essay-quote">
+          “{note?.anchor_text}”
+        </Text>
+      ) : null}
       <ScrollView contentContainerStyle={styles.bodyScroll}>
+        <PastNoteQuote note={shown.care === undefined ? note : null} onOpenPage={onOpenPage} />
         {shown.offer ? (
           <EssayOffer
             cost={cost}
@@ -714,6 +766,12 @@ const styles = StyleSheet.create({
   essay: {
     ...editorialType.body,
     color: colors.paper.ink,
+  },
+  voice: {
+    ...editorialType.caption,
+    color: colors.paper.inkSoft,
+    fontStyle: 'italic',
+    paddingTop: spacing(1.5),
   },
   source: {
     ...editorialType.caption,

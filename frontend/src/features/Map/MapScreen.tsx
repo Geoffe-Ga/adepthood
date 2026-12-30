@@ -1,3 +1,4 @@
+import { Check, ChevronDown, ChevronUp, Flower2, Lock, X } from 'lucide-react-native';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +23,7 @@ import type { HabitHistoryItem, PracticeHistoryItem, StageHistoryResponse } from
 import { stages as stagesApi } from '../../api';
 import { MAP_BACKGROUND_URI } from '../../constants/images';
 import { useAppNavigation } from '../../navigation/hooks';
+import { useScreenEnabled } from '../../navigation/useScreenFlags';
 import { useDaysUntilStage, useDerivedCurrentStage } from '../../store/useProgramProgression';
 import {
   selectCurrentStage,
@@ -48,7 +50,7 @@ import {
 import { focusScrollOffset, lensCaption, lensFrame } from './magnifierGeometry';
 import type { LensCaption } from './magnifierGeometry';
 import { MagnifierLens } from './MagnifierLens';
-import styles from './Map.styles';
+import styles, { MAP_ICON } from './Map.styles';
 import MapDrawer from './MapDrawer';
 import {
   ARROW_LABEL_LADDER,
@@ -65,6 +67,7 @@ import {
   STAGE_PERSONA_LADDER,
 } from './mapLayout';
 import type { MapRow, StageDisplay } from './mapLayout';
+import MapReturnEntry from './MapReturnEntry';
 import { ProgressDoor } from './progress/ProgressDoor';
 import {
   stageService,
@@ -75,12 +78,14 @@ import {
 import { STAGE_COUNT, type StageData } from './stageData';
 import { StageExpressionsSection } from './StageExpressionsSection';
 import { stageCenterCellLabel, stageNodeLabel, THIN_FULLNESS } from './stageLegend';
+import { StageModeSection } from './StageModeSection';
 import { deriveStageVocabulary, mapWatermarkLines, rowCategory } from './stageVocabulary';
 import type { StageVocabulary } from './stageVocabulary';
 import { nominalAnchorY } from './waveGeometry';
 import type { StageAnchors } from './waveGeometry';
 import { WaveOverlay } from './WaveOverlay';
 
+import { decorativeHidden } from '@/components/a11yHidden';
 import { Button } from '@/components/Button';
 import {
   DrawerNavSection,
@@ -89,6 +94,7 @@ import {
   type ScreenDrawerState,
 } from '@/components/drawer';
 import { Celebration } from '@/components/feedback/Celebration';
+import { Glyph } from '@/components/Glyph';
 import { ContentContainer } from '@/components/layout/ContentContainer';
 import { hyphenate } from '@/design/hyphenation';
 import { colors } from '@/design/tokens';
@@ -176,7 +182,10 @@ const LockedNote = ({
   stageNumber: number;
   corner: LabelCorner;
 }): React.JSX.Element => {
-  const padlock = <Text style={styles.lockText}>🔒</Text>;
+  // Named, so the browser lane can measure where it sits (an icon is not text).
+  const padlock = (
+    <Lock {...decorativeHidden()} {...MAP_ICON.lock} testID={`stage-lock-${stageNumber}-1`} />
+  );
   return (
     <View style={[styles.lockedNote, LOCKED_NOTE_STYLE[corner]]}>
       {corner === 'left' ? padlock : null}
@@ -289,7 +298,15 @@ const StageTextBlock = ({
       accessibilityRole="button"
       accessibilityLabel={stageNodeLabel(display, fullness, { locked, current })}
     >
-      {locked ? <Text style={styles.lockLeft}>🔒</Text> : null}
+      {locked ? (
+        <View style={styles.lockLeft}>
+          <Lock
+            {...decorativeHidden()}
+            {...MAP_ICON.lock}
+            testID={`stage-lock-${display.stageNumber}-0`}
+          />
+        </View>
+      ) : null}
       <View
         style={styles.stageLines}
         testID={`stage-text-fit-${display.stageNumber}`}
@@ -455,7 +472,7 @@ const StageCenterCell = ({
         style={[styles.completedBadge, BADGE_CORNER_STYLE[labelCorner(display.stageNumber)]]}
         testID={`stage-complete-${stage.stageNumber}`}
       >
-        <Text style={styles.completedBadgeText}>✓</Text>
+        <Check {...decorativeHidden()} {...MAP_ICON.badge} />
       </View>
     ) : null}
     {/* Connector down to the stage below; stage 1 is the foot of the spiral. */}
@@ -653,38 +670,64 @@ interface ActionLinksProps {
 
 // Ranked actions: the stage's Course is the primary continuation, above the
 // two distinct secondary destinations. Test ids name destinations, not rank.
-const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
-  <View style={styles.actions}>
-    <TouchableOpacity
-      testID="course-link"
-      style={styles.primaryAction}
-      onPress={() => onNavigate('Course', stage)}
-      accessibilityRole="button"
-      accessibilityLabel="Continue this stage"
-    >
-      <Text style={styles.primaryActionText}>Continue</Text>
-    </TouchableOpacity>
-    <View style={styles.secondaryActionsRow} testID="stage-secondary-actions">
-      <TouchableOpacity
-        testID="practice-link"
-        style={styles.secondaryAction}
-        onPress={() => onNavigate('Practice', stage)}
-        accessibilityRole="button"
-        accessibilityLabel="Practice this stage"
-      >
-        <Text style={styles.secondaryActionText}>Practice</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        testID="journal-link"
-        style={styles.secondaryAction}
-        onPress={() => onNavigate('Journal', stage)}
-        accessibilityRole="button"
-        accessibilityLabel="Journal about this stage"
-      >
-        <Text style={styles.secondaryActionText}>Journal</Text>
-      </TouchableOpacity>
+// Each link is offered only while the screen it opens is shown (#4017): a door
+// into a screen that was set aside would land on nothing.
+const ActionLinks = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element | null => {
+  const courseShown = useScreenEnabled('enable_course');
+  const practiceShown = useScreenEnabled('enable_practices');
+  const journalShown = useScreenEnabled('enable_journal');
+  const secondaryShown = practiceShown || journalShown;
+  if (!courseShown && !secondaryShown) return null;
+  return (
+    <View style={styles.actions} testID="stage-actions">
+      {courseShown ? <PrimaryActionLink stage={stage} onNavigate={onNavigate} /> : null}
+      {secondaryShown ? (
+        <View style={styles.secondaryActionsRow} testID="stage-secondary-actions">
+          {practiceShown ? <PracticeActionLink stage={stage} onNavigate={onNavigate} /> : null}
+          {journalShown ? <JournalActionLink stage={stage} onNavigate={onNavigate} /> : null}
+        </View>
+      ) : null}
     </View>
-  </View>
+  );
+};
+
+/** The stage's Course: the primary continuation. */
+const PrimaryActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="course-link"
+    style={styles.primaryAction}
+    onPress={() => onNavigate('Course', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Continue this stage"
+  >
+    <Text style={styles.primaryActionText}>Continue</Text>
+  </TouchableOpacity>
+);
+
+/** Practice this stage. */
+const PracticeActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="practice-link"
+    style={styles.secondaryAction}
+    onPress={() => onNavigate('Practice', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Practice this stage"
+  >
+    <Text style={styles.secondaryActionText}>Practice</Text>
+  </TouchableOpacity>
+);
+
+/** Journal about this stage. */
+const JournalActionLink = ({ stage, onNavigate }: ActionLinksProps): React.JSX.Element => (
+  <TouchableOpacity
+    testID="journal-link"
+    style={styles.secondaryAction}
+    onPress={() => onNavigate('Journal', stage)}
+    accessibilityRole="button"
+    accessibilityLabel="Journal about this stage"
+  >
+    <Text style={styles.secondaryActionText}>Journal</Text>
+  </TouchableOpacity>
 );
 
 const GOAL_TIER_COLORS: Record<string, string> = {
@@ -701,7 +744,9 @@ const GOAL_TIER_LABELS: Record<string, string> = {
 
 const PracticeHistoryRow = ({ item }: { item: PracticeHistoryItem }): React.JSX.Element => (
   <View style={styles.historyItem} testID="practice-history-item">
-    <Text style={styles.historyItemIcon}>🧘</Text>
+    <View style={styles.historyItemIcon}>
+      <Flower2 {...decorativeHidden()} {...MAP_ICON.historyItem} />
+    </View>
     <Text style={styles.historyItemName}>{item.name}</Text>
     <Text style={styles.historyItemDetail}>
       {item.sessions_completed} sessions, {formatMinutes(item.total_minutes)}
@@ -875,6 +920,7 @@ const StageHistorySection = ({
   }, [expanded, isUnlocked, history, error, loading, loadHistory]);
 
   if (!isUnlocked) return null;
+  const HistoryChevron = expanded ? ChevronUp : ChevronDown;
 
   return (
     <View style={styles.historySection} testID="history-section">
@@ -884,7 +930,7 @@ const StageHistorySection = ({
         testID="history-toggle"
       >
         <Text style={styles.historyTitle}>Your Journey</Text>
-        <Text style={styles.historyToggle}>{expanded ? '▲' : '▼'}</Text>
+        <HistoryChevron {...decorativeHidden()} {...MAP_ICON.historyToggle} />
       </TouchableOpacity>
       {expanded && (
         <HistoryBody loading={loading} error={error} history={history} onRetry={loadHistory} />
@@ -908,7 +954,7 @@ const ModalBody = ({ stage, onClose, onNavigate }: ModalBodyProps): React.JSX.El
       accessibilityRole="button"
       accessibilityLabel="Close stage details"
     >
-      <Text style={styles.closeText}>×</Text>
+      <Glyph icon={X} textStyle={styles.closeText} />
     </TouchableOpacity>
     <View style={styles.titleRow}>
       <View style={[styles.colorDot, { backgroundColor: stage.color }]} />
@@ -917,6 +963,7 @@ const ModalBody = ({ stage, onClose, onNavigate }: ModalBodyProps): React.JSX.El
     <Text style={styles.modalSubtitle}>{stage.subtitle}</Text>
     <StageProgressSection stage={stage} />
     <StageMetadataSection stage={stage} />
+    <StageModeSection mode={stage.mode} chord={stage.chord} />
     <StageExpressionsSection manifestations={stage.manifestations} />
     {stage.isUnlocked && (
       <StageHistorySection stageNumber={stage.stageNumber} isUnlocked={stage.isUnlocked} />
@@ -1142,16 +1189,18 @@ const BeginAgainBlock = ({
   <View style={styles.beginAgain} testID="begin-again">
     <Text style={styles.beginAgainHeading}>{BEGIN_AGAIN_COPY.heading}</Text>
     <Text style={styles.beginAgainBody}>{BEGIN_AGAIN_COPY.body}</Text>
-    <Button
-      label={BEGIN_AGAIN_COPY.action}
-      variant="tertiary"
-      onPress={onBeginAgain}
-      // Disable while the first POST is in flight so a double-press can't
-      // advance the cycle twice before ``loadStages`` hides this button.
-      disabled={beginning}
-      testID="begin-again-button"
-      accessibilityLabel="Begin again — start a new cycle through the arc"
-    />
+    <View style={styles.beginAgainActions}>
+      <Button
+        label={BEGIN_AGAIN_COPY.action}
+        variant="tertiary"
+        onPress={onBeginAgain}
+        // Disable while the first POST is in flight so a double-press can't
+        // advance the cycle twice before ``loadStages`` hides this button.
+        disabled={beginning}
+        testID="begin-again-button"
+        accessibilityLabel="Begin again — start a new cycle through the arc"
+      />
+    </View>
   </View>
 );
 
@@ -1200,6 +1249,8 @@ const SCROLL_EVENT_THROTTLE_MS = 16;
 interface MapScroll {
   scrollRef: React.RefObject<ScrollView | null>;
   scrollEnabled: boolean;
+  /** The scroller's own measured height; zero until its first layout. */
+  viewportHeight: number;
   onLayout: (_event: LayoutChangeEvent) => void;
   onContentSizeChange: (_width: number, _height: number) => void;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -1218,8 +1269,12 @@ const useMapScroll = (): MapScroll => {
   const contentHeight = useRef(0);
   const scrollY = useRef(0);
   const [lensHeld, setLensHeld] = useState(false);
+  // The viewport is kept twice on purpose: the ref feeds the focus scroll
+  // without a re-render, and the state re-renders the grid's floor (#3950).
+  const [measuredViewport, setMeasuredViewport] = useState(0);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     viewportHeight.current = event.nativeEvent.layout.height;
+    setMeasuredViewport(event.nativeEvent.layout.height);
   }, []);
   const onContentSizeChange = useCallback((_width: number, height: number) => {
     contentHeight.current = height;
@@ -1240,6 +1295,7 @@ const useMapScroll = (): MapScroll => {
   return {
     scrollRef,
     scrollEnabled: !lensHeld,
+    viewportHeight: measuredViewport,
     onLayout,
     onContentSizeChange,
     onScroll,
@@ -1488,7 +1544,10 @@ const MapScreenDrawer = ({
 }: MapScreenDrawerProps): React.JSX.Element => (
   <ScreenDrawer visible={drawer.isOpen} onClose={drawer.close} screenName="Map" title="Map">
     <DrawerNavSection currentScreen="Map" onNavigate={drawer.close} />
-    <ProgressDoor onOpen={drawer.close} />
+    <ProgressDoor onOpen={drawer.close}>
+      {/* The Return, chosen on purpose, under Stats and progress (#3950). */}
+      <MapReturnEntry />
+    </ProgressDoor>
     <MapDrawer
       lookup={lookup}
       currentStage={currentStage}
@@ -1521,7 +1580,7 @@ interface MapContentProps {
 }
 
 /**
- * The grid and Begin again, in the Map's one scroller: they scroll together
+ * The grid, the Return entry and Begin again, in the Map's one scroller: they scroll together
  * once the bands reach their content; while they fit, the content fills the
  * viewport and nothing moves.
  */
@@ -1544,20 +1603,30 @@ const MapScrollBody = ({
     onScroll={scroll.onScroll}
     scrollEventThrottle={SCROLL_EVENT_THROTTLE_MS}
   >
-    <MapGrid
-      lookup={props.lookup}
-      fullnessByStage={props.fullnessByStage}
-      currentStage={props.currentStage}
-      focusedStage={props.focusedStage}
-      onSelectStage={props.onSelectStage}
-      onSettleStage={props.onSettleStage}
-      onOpenStage={props.onOpenStage}
-      onLensDragActiveChange={scroll.onLensDragActiveChange}
-      onFocusAnchor={scroll.onFocusAnchor}
-    />
-    {props.showBeginAgain && (
+    {/* Held to the viewport, the grid lays out at full height whatever follows
+        it. Begin again is the exception: the finished Map keeps it in view. */}
+    <View
+      style={[
+        styles.gridFrame,
+        props.showBeginAgain ? undefined : { minHeight: scroll.viewportHeight },
+      ]}
+      testID="map-grid-frame"
+    >
+      <MapGrid
+        lookup={props.lookup}
+        fullnessByStage={props.fullnessByStage}
+        currentStage={props.currentStage}
+        focusedStage={props.focusedStage}
+        onSelectStage={props.onSelectStage}
+        onSettleStage={props.onSettleStage}
+        onOpenStage={props.onOpenStage}
+        onLensDragActiveChange={scroll.onLensDragActiveChange}
+        onFocusAnchor={scroll.onFocusAnchor}
+      />
+    </View>
+    {props.showBeginAgain ? (
       <BeginAgainBlock onBeginAgain={props.onBeginAgain} beginning={props.beginning} />
-    )}
+    ) : null}
   </ScrollView>
 );
 

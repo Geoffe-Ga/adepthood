@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, DoorOpen } from 'lucide-react-native';
+import { Check, ChevronLeft, ChevronRight, DoorOpen } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Text, TouchableOpacity, View } from 'react-native';
 
@@ -12,7 +12,9 @@ import type { ChapterHighlightSpan } from './chapterHighlight';
 import type { ChapterNav } from './chapterNav';
 import ChapterReader, { type WriteNotePassage } from './ChapterReader';
 import styles from './Course.styles';
+import { MARK_READ_LABEL, READ_LABEL, ReadStateLabel } from './ReadStateLabel';
 
+import { IconLabel } from '@/components/IconLabel';
 import { useMountedRef } from '@/hooks/useMountedRef';
 import { reportDiagnostic } from '@/observability/diagnostics';
 
@@ -121,7 +123,9 @@ const MarkReadToast = ({ opacity, translateY }: MarkReadToastProps): React.JSX.E
     accessibilityLabel="Marked as read"
     style={[styles.readToast, { opacity, transform: [{ translateY }] }]}
   >
-    <Text style={styles.readToastText}>✓ Read</Text>
+    <IconLabel icon={Check} textStyle={styles.readToastText}>
+      {READ_LABEL}
+    </IconLabel>
   </Animated.View>
 );
 
@@ -201,14 +205,12 @@ const FooterCenter = ({
       disabled={isRead || marking}
       style={[styles.markReadButton, isRead && styles.markReadButtonDone]}
       accessibilityRole="button"
-      accessibilityLabel={isRead ? 'Already read' : 'Mark as Read'}
+      accessibilityLabel={isRead ? 'Already read' : MARK_READ_LABEL}
     >
       {marking ? (
         <ActivityIndicator testID="mark-read-loading" size="small" color={colors.text.light} />
       ) : (
-        <Text style={[styles.buttonLabelOnAccent, isRead && styles.markReadTextDone]}>
-          {isRead ? '✓ Read' : 'Mark as Read'}
-        </Text>
+        <ReadStateLabel isRead={isRead} />
       )}
     </TouchableOpacity>
   );

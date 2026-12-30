@@ -105,11 +105,21 @@ jest.mock('@/api', () => {
   return {
     ...actual,
     vault: {
+      operatorGrants: jest.fn(() => Promise.resolve([])),
       connection: jest.fn(),
       connect: jest.fn(),
       disconnect: jest.fn(),
       agents: jest.fn(() => Promise.resolve([])),
-      agentActivity: jest.fn(() => Promise.resolve({ status: 'ok', rows: [] })),
+      accessLog: jest.fn(() =>
+        Promise.resolve({
+          status: 'ok',
+          vault: 'v'.repeat(64),
+          rows: [],
+          next_before: null,
+          chain_broken_at: null,
+          check: null,
+        }),
+      ),
       revokeAgent: jest.fn(),
       checkReachability: jest.fn(),
     },
@@ -465,7 +475,7 @@ describe('VaultSettingsScreen — managed private vault', () => {
 
     const view = await renderWithFormOpen(NOT_CONNECTED);
 
-    expect(view.getByText('Continue managed vault setup')).toBeTruthy();
+    expect(view.getByText('Continue managed storage setup')).toBeTruthy();
     expect(view.getByText('Continue setup')).toBeTruthy();
   });
 
@@ -475,7 +485,7 @@ describe('VaultSettingsScreen — managed private vault', () => {
     const view = await renderWithFormOpen(NOT_CONNECTED);
 
     expect(
-      view.getByText('Adepthood could not check whether a managed vault is on offer'),
+      view.getByText('Adepthood could not check whether managed storage is on offer'),
     ).toBeTruthy();
     expect(view.getByTestId('vault-address-input')).toBeTruthy();
   });
@@ -499,7 +509,7 @@ describe('VaultSettingsScreen — accessibility', () => {
   test('states its own optionality, so the floor stands alone when focused', async () => {
     const { getByTestId } = await renderVault();
 
-    expect(getByTestId('vault-floor')).toHaveTextContent(/complete without a vault/iu);
+    expect(getByTestId('vault-floor')).toHaveTextContent(/complete without it/iu);
   });
 });
 
@@ -593,7 +603,7 @@ describe('VaultSettingsScreen — reading the connection', () => {
   test('recognizes a managed connection and offers a check it never runs on its own', async () => {
     const view = await renderVault(CONNECTED_WITHOUT_ADDRESS);
 
-    expect(view.getByText('A managed vault is connected to your account.')).toBeTruthy();
+    expect(view.getByText('Managed storage is connected to your account.')).toBeTruthy();
     expect(view.getByTestId('vault-check-now')).toBeTruthy();
     expect(vault.checkReachability).not.toHaveBeenCalled();
     expect(view.queryByTestId('vault-connection-unknown', HIDDEN_TOO)).toBeNull();
@@ -645,7 +655,7 @@ describe('VaultSettingsScreen — the deployment-wide vault (#3608)', () => {
   test('never calls it a managed vault, which it is not', async () => {
     const view = await renderVault(DEPLOYMENT_VAULT);
 
-    expect(view.queryByText(/A managed vault is connected/u, HIDDEN_TOO)).toBeNull();
+    expect(view.queryByText(/Managed storage is connected/u, HIDDEN_TOO)).toBeNull();
   });
 
   test('offers no disconnect, even with the Advanced fold open', async () => {
@@ -1032,7 +1042,7 @@ describe('VaultSettingsScreen — the gain leads the promise deck', () => {
 
     expect(
       within(view.getByTestId('managed-vault-offer')).getByText(
-        /Fly and the people who run Adepthood and Creek can read what is stored there; anything you mark Intimate never goes there\./u,
+        /Fly, the people who run Adepthood, and the people at Creek \(the software behind it\) can read what is stored there; anything you mark Intimate never goes there\./u,
       ),
     ).toBeTruthy();
   });
@@ -1294,6 +1304,21 @@ describe('VaultSettingsScreen — the fold is remembered for this visit only', (
 // Agents that may read your vault (#3534)
 // ---------------------------------------------------------------------------
 
+describe('VaultSettingsScreen — who has read your Corpus (#3886)', () => {
+  test('shows the list for an account whose writing goes to a vault', async () => {
+    const view = await renderVault(DEPLOYMENT_VAULT);
+
+    expect(await view.findByTestId('corpus-readers')).toBeTruthy();
+    await view.findByTestId('corpus-readers-empty');
+  });
+
+  test('shows no list for an account with no vault', async () => {
+    const view = await renderVault(NOT_CONNECTED);
+
+    expect(view.queryByTestId('corpus-readers', HIDDEN_TOO)).toBeNull();
+  });
+});
+
 describe('VaultSettingsScreen — agents that may read your vault', () => {
   const mockAgents = vault.agents as jest.MockedFunction<typeof vault.agents>;
   const AGENT_ADDRESS = `${VAULT_URL}/mcp`;
@@ -1325,5 +1350,35 @@ describe('VaultSettingsScreen — agents that may read your vault', () => {
 
     expect(tree.indexOf(VAULT_PROMISE)).toBeLessThan(tree.indexOf(AGENTS_HEADING));
     expect(tree.indexOf('vault-advanced-toggle')).toBeLessThan(tree.indexOf(AGENTS_HEADING));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The door to "Your vault" (#3776)
+// ---------------------------------------------------------------------------
+
+describe('VaultSettingsScreen — the way to see what is in the vault (#3776)', () => {
+  test.each([
+    ['storage of their own', CONNECTED],
+    ['managed storage', CONNECTED_WITHOUT_ADDRESS],
+    ['the deployment-wide storage', DEPLOYMENT_VAULT],
+  ])('offers "Your Corpus" to an account with %s', async (_label, connection) => {
+    const navigate = jest.fn();
+    mockConnection.mockResolvedValue(connection);
+    const view = render(<VaultSettingsScreen navigation={{ navigate }} />);
+    await settle();
+
+    fireEvent.press(view.getByTestId('vault-open-dashboard'));
+
+    expect(navigate).toHaveBeenCalledWith('VaultDashboard');
+  });
+
+  test('offers nothing to see to an account with no vault, or one it could not read', async () => {
+    const none = await renderVault(NOT_CONNECTED);
+    expect(none.queryByTestId('vault-open-dashboard', HIDDEN_TOO)).toBeNull();
+    none.unmount();
+
+    const unknown = await renderUnreachable();
+    expect(unknown.queryByTestId('vault-open-dashboard', HIDDEN_TOO)).toBeNull();
   });
 });

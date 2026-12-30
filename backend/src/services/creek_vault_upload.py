@@ -22,11 +22,31 @@ vault that cannot accept files, and a call that failed mid-flight are three
 different things to tell a user, and flattening them would leave them with
 "something went wrong" and no next step.
 
-**An upload is never queued or retried.** There is no spool of pending
+**An upload is never queued or retried here.** There is no spool of pending
 documents, for the same reason the write path keeps no backlog: durably storing
 user document bytes outside the vault is a privacy decision nobody has made. A
 failed upload is reported honestly to the person who made it, and they can try
-again.
+again. Every wait below is the *client's* to take, with the bytes still on the
+device.
+
+**A busy vault is a wait, not a failure (#3770).** Creek refuses an upload with
+``503 temporarily_unavailable`` while a classify or link pass holds its
+content-mutation lock, and something in front of it may shed with a ``429``.
+Neither kept the document and neither says anything about it, so both answer
+:attr:`VaultUploadStatus.VAULT_BUSY` with the wait Creek named in
+``Retry-After`` (or :data:`DEFAULT_VAULT_BUSY_RETRY_AFTER_SECONDS`). The bytes
+still stay with the caller: it is the client that holds the document and sends
+it again once the wait is over. Every other failure degrades exactly as before.
+
+**A vault that never answered is a wait too (#3852).** An upload that timed out
+or whose connection dropped, or a capability probe that timed out, says nothing
+about the document. It may even have been kept with only its reply lost. The
+upload is idempotent by its ``external_id`` (Creek's ``UploadRequest`` names it
+"the idempotency key. The same id updates in place"), so resending is safe
+either way. Both answer :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` with
+:data:`DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS`, and the client backs
+off and sends the same document again. A vault that *answered*, even with a
+5xx, is not silence and keeps degrading.
 
 **Intimate documents do not leave this process.** They are withheld here, before
 the vault is contacted at all, and the reason is the wire rather than a policy
@@ -66,8 +86,10 @@ import enum
 import hashlib
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import Final, Protocol, runtime_checkable
+from uuid import UUID
 
 from domain.creek_vault import (
     CreekCapability,
@@ -77,7 +99,13 @@ from domain.creek_vault import (
     CreekVaultClient,
     CreekVaultContractError,
     CreekVaultError,
+    CreekVaultRateLimitedError,
+    CreekVaultUnavailableError,
+    HandshakeResult,
+    UploadIfExists,
     VaultErrorCode,
+    VaultSendSuspendedError,
+    VaultStagedUpload,
     VaultTierCeiling,
     VaultUploadRequest,
     VaultUploadResult,
@@ -86,6 +114,15 @@ from domain.creek_vault import (
     wire_ceiling_for,
 )
 from domain.upload_source import normalize_source_text
+from domain.vault_upload_conflict import (
+    CreekVaultDocumentExistsError,
+    UploadOnConflict,
+    keep_both_names,
+    refuses_existing_documents,
+)
+from services.creek_vault_client import HandshakeDegradeReason
+from services.creek_vault_telemetry import VaultCallDroppedError, VaultCallTimedOutError
+from services.upload_handshake_memo import UPLOAD_HANDSHAKE_MEMO
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +152,23 @@ _FOLDER_IDENTITY_DOMAIN = b"adepthood-upload-folder-v1\x00"
 # path could contain can move a boundary between them.
 _FRAME_LENGTH_BYTES = 8
 
+#: The wait a busy answer names when the vault named none (#3770). From
+#: Creek-Vault#2121 Creek names ``Retry-After: 30`` on a busy refusal, but only to
+#: a caller declaring contract minor 0.31 or later; adepthood declares less, so
+#: today the header is absent and this default is the wait. Thirty seconds matches
+#: Creek's own figure.
+DEFAULT_VAULT_BUSY_RETRY_AFTER_SECONDS: Final[int] = 30
+
+#: The wait an unanswered upload names (#3852). Shorter than a busy vault's
+#: thirty seconds because nothing told us how long the vault needs. It is the
+#: first step of the client's own capped exponential backoff, which lengthens
+#: every further wait for the same document.
+DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS: Final[int] = 15
+
+#: The shortest wait a busy answer names. ``Retry-After: 0`` reads as "send it
+#: again now", which against a vault that is still busy is a tight loop.
+MIN_VAULT_BUSY_RETRY_AFTER_SECONDS: Final[int] = 1
+
 
 class UploadDegradeReason(enum.StrEnum):
     """Why one upload failed mid-flight, in terms an operator can act on.
@@ -125,7 +179,8 @@ class UploadDegradeReason(enum.StrEnum):
     an upload refused as unsupported *after* the handshake advertised it,
     ``CEILING_UNREPRESENTABLE`` is a document whose tier Creek's wire cannot
     express, and ``NOT_STORED`` is a vault that answered successfully yet did not
-    durably keep the document.
+    durably keep the document. ``VAULT_BUSY`` is a vault that refused for now
+    -- a pass holding its lock, or a shed -- and is answered as a wait (#3770).
 
     Three of them reach the user as a single
     :attr:`VaultUploadStatus.DEGRADED` -- that is the point of degrading. The
@@ -142,6 +197,8 @@ class UploadDegradeReason(enum.StrEnum):
     UNSUPPORTED_CAPABILITY = "unsupported_capability"
     CEILING_UNREPRESENTABLE = "ceiling_unrepresentable"
     NOT_STORED = "not_stored"
+    VAULT_BUSY = "vault_busy"
+    VAULT_UNRESPONSIVE = "vault_unresponsive"
 
 
 # Vault error codes that describe a *negotiation* rather than a mishap: the
@@ -167,6 +224,10 @@ _UNNEGOTIABLE_CODES: frozenset[VaultErrorCode] = frozenset(
 # content, not metadata.
 _DEGRADED_EVENT = "creek vault upload degraded"
 _UPLOADED_EVENT = "creek vault upload stored"
+# A question for the writer rather than a failure (#3869), so its own INFO event.
+_NAME_CONFLICT_EVENT = "creek vault upload name conflict"
+# Pending rather than stored (#4006): the busy vault kept it to file later.
+_STAGED_EVENT = "creek vault upload staged"
 
 
 @dataclass(frozen=True)
@@ -200,6 +261,10 @@ class UploadedDocument:
     the call site readable -- five loose keyword arguments in a row is where a
     filename and a classification get transposed silently.
 
+    ``run_id`` names the Seed run the document was sent in, when it was. It
+    decides nothing about the document: it only lets the run's documents share
+    one capability handshake (:mod:`services.upload_handshake_memo`, #3770).
+
     ``source`` is set only for a document imported from a folder, and is what
     keeps two same-named notes in different subfolders apart -- see
     :func:`upload_external_id`. ``None`` is a single-file upload, addressed
@@ -208,6 +273,11 @@ class UploadedDocument:
     ``content_base64`` is excluded from ``repr()`` for the same reason it is on
     :class:`~domain.creek_vault.VaultUploadRequest`: this object is the document,
     and a generated ``repr`` is what a traceback would otherwise render in full.
+
+    ``on_conflict`` is what the writer chose for a loose file whose name holds a
+    different document (#3869); ``REPLACE``, today's behaviour, unless they chose
+    otherwise. A folder document cannot carry another choice: its identity is
+    its path, and re-importing a folder updates in place by design.
     """
 
     owner_user_id: int
@@ -216,6 +286,18 @@ class UploadedDocument:
     classification: str
     created_at: datetime
     source: FolderSource | None = field(default=None, repr=False)
+    run_id: str | None = None
+    on_conflict: UploadOnConflict = UploadOnConflict.REPLACE
+
+    def __post_init__(self) -> None:
+        """Refuse a folder document that carries a conflict choice.
+
+        Raises:
+            ValueError: ``source`` is set and ``on_conflict`` is not ``REPLACE``.
+        """
+        if self.source is not None and self.on_conflict is not UploadOnConflict.REPLACE:
+            message = "on_conflict applies to a loose file only"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True)
@@ -227,14 +309,28 @@ class VaultUploadOutcome:
     document as, which is an empty tuple until the vault returns them -- and
     empty is the correct, expected answer rather than a failure. Frozen so a
     recorded outcome cannot mutate between the service and the router.
+
+    ``retry_after_seconds`` is set only on the two waits,
+    :attr:`VaultUploadStatus.VAULT_BUSY` and
+    :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE`: how long to wait before
+    sending the same document again.
+
+    ``stored_as`` is set only on an accepted (or staged) ``keep_both`` upload
+    that went under a sibling name (#3869): the filename it was sent under.
+
+    ``job_id`` is set only on :attr:`VaultUploadStatus.STAGED` (#4006): the job
+    whose end decides how the document settles.
     """
 
     status: VaultUploadStatus
     vault_ref: str | None
     tags: tuple[str, ...]
+    retry_after_seconds: int | None = None
+    stored_as: str | None = None
+    job_id: UUID | None = None
 
 
-# The three non-accepted outcomes are value-identical every time, so they are
+# The four interned non-accepted outcomes are value-identical every time, so they are
 # interned as module constants rather than rebuilt on each path.
 _UNAVAILABLE_OUTCOME = VaultUploadOutcome(
     status=VaultUploadStatus.VAULT_UNAVAILABLE, vault_ref=None, tags=()
@@ -243,6 +339,36 @@ _UNSUPPORTED_OUTCOME = VaultUploadOutcome(
     status=VaultUploadStatus.CAPABILITY_UNSUPPORTED, vault_ref=None, tags=()
 )
 _DEGRADED_OUTCOME = VaultUploadOutcome(status=VaultUploadStatus.DEGRADED, vault_ref=None, tags=())
+_UNSUPPORTED_SOURCE_OUTCOME = VaultUploadOutcome(
+    status=VaultUploadStatus.UNSUPPORTED_SOURCE, vault_ref=None, tags=()
+)
+_NAME_CONFLICT_OUTCOME = VaultUploadOutcome(
+    status=VaultUploadStatus.NAME_CONFLICT, vault_ref=None, tags=()
+)
+_UNRESPONSIVE_OUTCOME = VaultUploadOutcome(
+    status=VaultUploadStatus.VAULT_UNRESPONSIVE,
+    vault_ref=None,
+    tags=(),
+    retry_after_seconds=DEFAULT_VAULT_UNRESPONSIVE_RETRY_AFTER_SECONDS,
+)
+
+#: The statuses that keep a Seed run's probe: the vault was reachable, only
+#: occupied or slow, so the resend need not ask it again -- or it answered a
+#: name conflict, which is the vault working as asked (#3869).
+_PROBE_KEEPING_STATUSES: Final = frozenset(
+    {
+        VaultUploadStatus.VAULT_BUSY,
+        VaultUploadStatus.VAULT_UNRESPONSIVE,
+        VaultUploadStatus.NAME_CONFLICT,
+        VaultUploadStatus.STAGED,
+    }
+)
+
+#: The statuses a ``keep_both`` sibling name is reported for: the document went
+#: under it, landed or staged to land (#4006).
+_SENT_UNDER_SIBLING_STATUSES: Final = frozenset(
+    {VaultUploadStatus.ACCEPTED, VaultUploadStatus.STAGED}
+)
 
 
 def _framed(text: str) -> bytes:
@@ -310,6 +436,15 @@ def upload_external_id(
     return f"{_EXTERNAL_ID_PREFIX}{digest}"
 
 
+#: The error types whose class alone names the reason, most specific first.
+#: A table rather than a branch per type, so a new type costs a line.
+_REASON_BY_ERROR_TYPE: Final[tuple[tuple[type[CreekVaultError], UploadDegradeReason], ...]] = (
+    (CreekVaultContractError, UploadDegradeReason.CONTRACT),
+    (CreekVaultAuthError, UploadDegradeReason.AUTH),
+    (CreekCapabilityUnsupportedError, UploadDegradeReason.UNSUPPORTED_CAPABILITY),
+)
+
+
 def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     """Attribute one vault error to the reason an operator would act on.
 
@@ -318,13 +453,58 @@ def _degrade_reason_for(error: CreekVaultError) -> UploadDegradeReason:
     to be an availability fault than a contract one, and guessing "contract"
     would send someone hunting a bug in adepthood that is not there.
     """
-    if isinstance(error, CreekVaultContractError):
-        return UploadDegradeReason.CONTRACT
-    if isinstance(error, CreekVaultAuthError):
-        return UploadDegradeReason.AUTH
-    if isinstance(error, CreekCapabilityUnsupportedError):
-        return UploadDegradeReason.UNSUPPORTED_CAPABILITY
+    for error_type, reason in _REASON_BY_ERROR_TYPE:
+        if isinstance(error, error_type):
+            return reason
+    if _busy_wait(error) is not None:
+        return UploadDegradeReason.VAULT_BUSY
+    if _is_unanswered(error):
+        return UploadDegradeReason.VAULT_UNRESPONSIVE
     return UploadDegradeReason.UNAVAILABLE
+
+
+#: The two errors that are silence rather than an answer (#3852): the call ran
+#: out of time, or its connection failed before anything came back.
+_UNANSWERED_ERRORS: Final = (VaultCallTimedOutError, VaultCallDroppedError)
+
+
+def _is_unanswered(error: CreekVaultError) -> bool:
+    """Whether the vault never answered ``error``'s call, so a resend is the remedy."""
+    return isinstance(error, _UNANSWERED_ERRORS)
+
+
+def _busy_wait(error: CreekVaultError) -> int | None:
+    """Return the wait a retryable refusal earns, or ``None`` for any other failure.
+
+    Two shapes are a busy vault: a :class:`CreekVaultRateLimitedError` (any
+    ``429``, or Creek's ``rate_limited`` code), and an availability error whose
+    code is Creek's own ``temporarily_unavailable`` -- the answer its
+    content-mutation lock and its concurrency limits both give. An uncoded 503,
+    Creek's ``unavailable``, a dropped connection, any other 5xx is a real
+    outage and is not a wait.
+    """
+    if not _is_retryable_refusal(error):
+        return None
+    named = error.retry_after_seconds if isinstance(error, CreekVaultUnavailableError) else None
+    if named is None:
+        return DEFAULT_VAULT_BUSY_RETRY_AFTER_SECONDS
+    return max(MIN_VAULT_BUSY_RETRY_AFTER_SECONDS, named)
+
+
+def _is_retryable_refusal(error: CreekVaultError) -> bool:
+    """Whether ``error`` is a vault refusing *for now*, which waiting clears.
+
+    The operator's send suspension is excluded first: it subclasses the
+    availability error, but no amount of waiting lifts it (#3618).
+    """
+    if isinstance(error, VaultSendSuspendedError):
+        return False
+    if isinstance(error, CreekVaultRateLimitedError):
+        return True
+    return (
+        isinstance(error, CreekVaultUnavailableError)
+        and error.code is VaultErrorCode.TEMPORARILY_UNAVAILABLE
+    )
 
 
 def _degrade_fields(error: CreekVaultError) -> dict[str, object]:
@@ -358,6 +538,14 @@ def _is_unnegotiable(error: CreekVaultError) -> bool:
     return isinstance(error, CreekVaultContractError) and error.code in _UNNEGOTIABLE_CODES
 
 
+def _is_refused_source(error: CreekVaultError) -> bool:
+    """Return whether ``error`` is the vault refusing this file's type (#3771)."""
+    return (
+        isinstance(error, CreekVaultContractError)
+        and error.code is VaultErrorCode.UNSUPPORTED_SOURCE
+    )
+
+
 def _failed_outcome_for(error: CreekVaultError) -> VaultUploadOutcome:
     """Choose the outcome one failed upload call is answered with.
 
@@ -376,9 +564,32 @@ def _failed_outcome_for(error: CreekVaultError) -> VaultUploadOutcome:
     withdrawn under us, and a route refused to this caller's version. Both leave
     the person in the same place as an unadvertised capability, so both answer
     the same status the pre-call gate does.
+
+    A third answer sits between them (#3770): a vault that refused *for now* --
+    ``temporarily_unavailable`` or a ``429`` -- is neither broken nor closed,
+    and is answered :attr:`VaultUploadStatus.VAULT_BUSY` with the wait it named.
+    See :func:`_busy_wait`.
+
+    A fourth is silence (#3852). A call that timed out or dropped got no answer
+    at all, and is answered :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` with a
+    wait, because the idempotent upload is safe to send again.
+
+    And one more that is the file rather than the moment (#3771): a ``415
+    unsupported_source`` is the vault saying it does not ingest this file as a
+    document, answered :attr:`VaultUploadStatus.UNSUPPORTED_SOURCE` -- nothing
+    stored, and no retry offered, because the same file is refused the same way.
     """
     if _is_unnegotiable(error):
         return _UNSUPPORTED_OUTCOME
+    if _is_refused_source(error):
+        return _UNSUPPORTED_SOURCE_OUTCOME
+    wait = _busy_wait(error)
+    if wait is not None:
+        return VaultUploadOutcome(
+            status=VaultUploadStatus.VAULT_BUSY, vault_ref=None, tags=(), retry_after_seconds=wait
+        )
+    if _is_unanswered(error):
+        return _UNRESPONSIVE_OUTCOME
     return _DEGRADED_OUTCOME
 
 
@@ -433,13 +644,23 @@ async def _try_upload(
     frame still holds the error that decides which.
 
     Each path logs its own reason on the way out, because this is where the
-    document is dropped and nothing downstream will hear of it again.
+    document is dropped and nothing downstream will hear of it again. A name
+    conflict (#3869) is no failure: the vault refused to replace a different
+    document, as asked, so it is logged at INFO and answered as a question.
     """
     try:
         result = await client.upload(request)
+    except CreekVaultDocumentExistsError:
+        _LOGGER.info(_NAME_CONFLICT_EVENT, extra=_log_extra(request, {}))
+        return _NAME_CONFLICT_OUTCOME
     except CreekVaultError as error:
         _log_degraded(request, _degrade_fields(error))
         return _failed_outcome_for(error)
+    if isinstance(result, VaultStagedUpload):
+        _LOGGER.info(_STAGED_EVENT, extra=_log_extra(request, {}))
+        return VaultUploadOutcome(
+            status=VaultUploadStatus.STAGED, vault_ref=None, tags=(), job_id=result.job_id
+        )
     if not result.stored:
         _log_degraded(request, {"reason": UploadDegradeReason.NOT_STORED.value})
         return _DEGRADED_OUTCOME
@@ -487,8 +708,25 @@ def _expressible_on_the_wire(tier_ceiling: VaultTierCeiling) -> bool:
     return True
 
 
-async def _vault_refusal(client: CreekVaultClient) -> VaultUploadOutcome | None:
-    """Probe the vault and name what stops the upload, or ``None`` if nothing does.
+@runtime_checkable
+class _ReportsDegradeReason(Protocol):
+    """A client that remembers why its last handshake degraded (the HTTP adapter)."""
+
+    @property
+    def last_degrade_reason(self) -> HandshakeDegradeReason | None:
+        """Why the last handshake degraded, or ``None``."""
+
+
+def _probe_timed_out(client: CreekVaultClient) -> bool:
+    """Whether ``client``'s last probe degraded because the vault was too slow."""
+    return (
+        isinstance(client, _ReportsDegradeReason)
+        and client.last_degrade_reason is HandshakeDegradeReason.TIMED_OUT
+    )
+
+
+def _vault_refusal(client: CreekVaultClient) -> VaultUploadOutcome | None:
+    """Name what the probe found stops the upload, or ``None`` if nothing does.
 
     An unreachable vault and a vault that cannot take files are separated because
     they are separate problems with separate fixes, and the person holding the
@@ -498,9 +736,18 @@ async def _vault_refusal(client: CreekVaultClient) -> VaultUploadOutcome | None:
     text has said nothing about whether it takes files, and treating one as the
     other would put a user's document on the wire toward a surface that never
     claimed it.
+
+    The probe itself is :func:`store_upload`'s, so the handshake it returns can
+    also say what the vault offers a conflicting name (#3869).
+
+    A probe that *timed out* is a vault that is there and too slow, not one that
+    is absent (#3852), so it answers the wait rather than "connect or fix your
+    vault". A refused connection, a 5xx, or a vault reporting itself down stays
+    unavailable.
     """
-    await client.handshake()
     if not client.is_available():
+        if _probe_timed_out(client):
+            return _UNRESPONSIVE_OUTCOME
         return _UNAVAILABLE_OUTCOME
     if not client.supports(CreekCapability.UPLOAD):
         return _UNSUPPORTED_OUTCOME
@@ -538,13 +785,23 @@ async def store_upload(
        caller may name, so this is a fact about the contract rather than about
        today's weather.
     3. A handshake probes the vault -- see :func:`_vault_refusal`.
-    4. The upload runs. A mishap during it degrades to
+    4. The upload runs. A vault busy for now answers
+       :attr:`VaultUploadStatus.VAULT_BUSY` with a wait (#3770), and one that never
+       answered :attr:`VaultUploadStatus.VAULT_UNRESPONSIVE` (#3852). A mishap during it degrades to
        :attr:`VaultUploadStatus.DEGRADED`; a capability withdrawn under us, or a
        route refused to our version, lands on
        :attr:`VaultUploadStatus.CAPABILITY_UNSUPPORTED` alongside step 3. See
        :func:`_failed_outcome_for` for why those two are not the same sentence.
+    4a. How the upload is sent follows the writer's ``on_conflict`` choice for a
+       name that may hold a different document (#3869) -- see
+       :func:`_store_as_chosen`. A refused replacement answers
+       :attr:`VaultUploadStatus.NAME_CONFLICT`, with nothing stored.
     5. On a durable upload the call returns :attr:`VaultUploadStatus.ACCEPTED`
        with the fragment ref and whatever tags the vault's own pipeline assigned.
+       A busy vault serving Creek 0.59 that kept the document to file later
+       answers :attr:`VaultUploadStatus.STAGED` with its ``job_id`` (#4006):
+       pending, never accepted, until :mod:`services.staged_uploads` reads the
+       job's end.
 
     Never raises :class:`~domain.creek_vault.CreekVaultError`: for every vault
     failure the router answers the user from the status alone.
@@ -554,12 +811,82 @@ async def store_upload(
     if not _expressible_on_the_wire(tier_ceiling):
         _log_degraded(request, {"reason": UploadDegradeReason.CEILING_UNREPRESENTABLE.value})
         return _UNSUPPORTED_OUTCOME
-    refusal = await _vault_refusal(client)
+    # A document sent as part of a Seed run reuses the run's handshake while it
+    # is fresh rather than probing again (#3770, services.upload_handshake_memo).
+    handshake = await UPLOAD_HANDSHAKE_MEMO.prepare(
+        client, owner_user_id=document.owner_user_id, run_id=document.run_id
+    )
+    refusal = _vault_refusal(client)
     if refusal is not None:
         return refusal
+    return await _store_as_chosen(client, request, document, handshake)
+
+
+async def _store(
+    client: CreekVaultClient, request: VaultUploadRequest, document: UploadedDocument
+) -> VaultUploadOutcome:
+    """Send ``request`` once and answer the outcome it earned."""
     attempt = await _try_upload(client, request)
     if isinstance(attempt, VaultUploadOutcome):
+        if attempt.status not in _PROBE_KEEPING_STATUSES:
+            UPLOAD_HANDSHAKE_MEMO.forget(
+                client, owner_user_id=document.owner_user_id, run_id=document.run_id
+            )
         return attempt
     return VaultUploadOutcome(
         status=VaultUploadStatus.ACCEPTED, vault_ref=attempt.vault_ref, tags=attempt.tags
     )
+
+
+async def _store_as_chosen(
+    client: CreekVaultClient,
+    request: VaultUploadRequest,
+    document: UploadedDocument,
+    handshake: HandshakeResult,
+) -> VaultUploadOutcome:
+    """Upload as the writer chose for a name that may hold a different document (#3869).
+
+    ``REPLACE`` -- and an absent choice -- is today's request, byte for byte.
+    ``ASK`` and ``KEEP_BOTH`` need Creek 0.57's refusal to replace. A vault that
+    does not list 0.57 cannot say whether a name is taken: ``ASK`` is then sent
+    today's request and answered as today, and ``KEEP_BOTH`` stores nothing,
+    because storing it would replace the very document the writer chose to keep.
+    """
+    choice = document.on_conflict
+    if choice is UploadOnConflict.REPLACE:
+        return await _store(client, request, document)
+    if not refuses_existing_documents(handshake):
+        if choice is UploadOnConflict.KEEP_BOTH:
+            return _UNSUPPORTED_OUTCOME
+        return await _store(client, request, document)
+    refusing = replace(request, if_exists=UploadIfExists.REFUSE)
+    if choice is UploadOnConflict.ASK:
+        return await _store(client, refusing, document)
+    return await _keep_both(client, refusing, document)
+
+
+async def _keep_both(
+    client: CreekVaultClient, refusing: VaultUploadRequest, document: UploadedDocument
+) -> VaultUploadOutcome:
+    """Store beside a different document under the first free sibling name.
+
+    Each name is tried under its own ordinary loose identity, refusing to
+    replace, so it settles on the first name that is free (``created``) or
+    already holds these bytes (``unchanged``) -- which is why keeping the same
+    file twice lands on the same sibling and never makes a third copy. A
+    conflict tries the next name; any other outcome ends the search as it is.
+    The names exhausted answer ``name_conflict``, with nothing stored.
+    """
+    for filename in keep_both_names(document.filename):
+        attempt = replace(
+            refusing,
+            filename=filename,
+            external_id=upload_external_id(document.owner_user_id, filename),
+        )
+        outcome = await _store(client, attempt, document)
+        if outcome.status is VaultUploadStatus.NAME_CONFLICT:
+            continue
+        if outcome.status in _SENT_UNDER_SIBLING_STATUSES and filename != document.filename:
+            return replace(outcome, stored_as=filename)
+        return outcome
+    return _NAME_CONFLICT_OUTCOME

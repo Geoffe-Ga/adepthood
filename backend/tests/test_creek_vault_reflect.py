@@ -176,7 +176,9 @@ class RecordingVaultClient(NoPipelineVaultDouble):
         """Unused on the reflect path; raises if a test calls it by mistake."""
         raise NotImplementedError((body, tier_ceiling))
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the call, then raise the scripted error or return the scripted reflection."""
         self.reflect_calls.append((body, tier_ceiling))
         if self._reflect_error is not None:

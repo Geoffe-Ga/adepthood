@@ -2,7 +2,7 @@
 id: yellow-11
 stage: 7
 chapter: 11
-order: 11
+order: 12
 slug: common-meditation-pitfalls-and-how-to-avoid-them
 title: "Common Meditation Pitfalls and How to Avoid Them"
 content_type: chapter
@@ -42,7 +42,7 @@ But meditation is not therapy. If you're dealing with significant trauma, you ne
 
 You sit every day. You're proud of it. You start to see yourself as more evolved than people who don't meditate. You subtly judge them. You use meditation as a status marker.
 
-This is Green's shadow: spiritual ego. You've made the practice about being special.
+This is Ultraviolet's shadow, spiritual superiority, turning up early. You've made the practice about being special.
 
 **The Fix:** Hold your practice lightly. Meditate because it's useful, not because it makes you superior. And recognize: the best meditators are often the most humble. They know how little they know.
 

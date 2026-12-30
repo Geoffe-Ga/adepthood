@@ -409,9 +409,9 @@ describe('HabitUtils', () => {
     const zone = 'America/Los_Angeles';
     // Both instants are January 1 in UTC, but they fall on consecutive days
     // in Los Angeles. The optimistic streak follows the user's calendar.
-    habit = logHabitUnits(habit, 3, new Date('2023-01-01T06:30:00Z'), zone);
+    habit = logHabitUnits(habit, 5, new Date('2023-01-01T06:30:00Z'), zone);
     expect(habit.streak).toBe(1);
-    habit = logHabitUnits(habit, 4, new Date('2023-01-01T18:00:00Z'), zone);
+    habit = logHabitUnits(habit, 5, new Date('2023-01-01T18:00:00Z'), zone);
     expect(habit.streak).toBe(2);
     // This instant has crossed UTC midnight but is still January 1 locally,
     // so it must not add a third day.
@@ -1659,19 +1659,21 @@ describe('buildPagedHabits', () => {
     expect(result.colorIndices).toEqual([0, 1, 2]);
   });
 
-  test('page -1 returns carryover habits with negative slots and true flat indices', () => {
+  test('page -1 returns carryover habits deepest first, with negative slots and true flat indices', () => {
+    // Time reads forward down the page: the label says "-10 to -1", so the
+    // deepest slot the page holds comes first and -1 comes last.
     const result = buildPagedHabits(mixed, -1, 10);
-    expect(result.habits.map((h: Habit) => h.id)).toEqual([2, 4]);
-    expect(result.flatIndices).toEqual([1, 3]);
-    expect(result.colorIndices).toEqual([-1, -2]);
+    expect(result.habits.map((h: Habit) => h.id)).toEqual([4, 2]);
+    expect(result.flatIndices).toEqual([3, 1]);
+    expect(result.colorIndices).toEqual([-2, -1]);
   });
 
   test('page -2 slices the second carryover lap with deeper negative slots', () => {
     const many = Array.from({ length: 24 }, (_, i) => makePagedHabit(i + 1, i % 2 === 0));
     const result = buildPagedHabits(many, -2, 10);
-    expect(result.habits.map((h: Habit) => h.id)).toEqual([21, 23]);
-    expect(result.flatIndices).toEqual([20, 22]);
-    expect(result.colorIndices).toEqual([-11, -12]);
+    expect(result.habits.map((h: Habit) => h.id)).toEqual([23, 21]);
+    expect(result.flatIndices).toEqual([22, 20]);
+    expect(result.colorIndices).toEqual([-12, -11]);
   });
 });
 
@@ -2052,14 +2054,14 @@ describe('cadence-period scoring', () => {
       completions: [],
     };
 
-    // 2 of a 7-per-week clear limit: the open week is met (#2819), where the
-    // old day walk scored the same log against a 1/day limit and broke it.
+    // 2 of a 14-per-week Low Grit limit: the open week is met (#2819), where
+    // the old day walk scored the same log against a 1/day limit and broke it.
     // The tile's optimistic check-in recomputes the period streak.
     const logged = logHabitUnits(habit, 2, new Date('2026-03-13T12:00:00Z'), 'UTC');
     expect(logged.streak).toBe(1);
     const cadence = {
       kind: 'week' as const,
-      periodTarget: 7,
+      periodTarget: 14,
       startDay: '2026-03-13',
       subtractive: true,
     };

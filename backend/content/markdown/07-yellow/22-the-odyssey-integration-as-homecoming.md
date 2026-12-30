@@ -2,7 +2,7 @@
 id: yellow-22
 stage: 7
 chapter: 22
-order: 22
+order: 23
 slug: the-odyssey-integration-as-homecoming
 title: "The Odyssey: Integration as Homecoming"
 content_type: chapter

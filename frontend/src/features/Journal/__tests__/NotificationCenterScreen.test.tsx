@@ -26,6 +26,9 @@ const mockBand = jest.fn<() => { stage: StagePromptsResponse | null }>();
 /** What each stubbed section reports, set per test before render. */
 const mockSlots: Record<string, { visible: boolean; count: number }> = {};
 
+// Support access reads its own list (#3887); its suite is SupportAccessNotice.test.tsx.
+jest.mock('../SupportAccessNotice', () => ({ __esModule: true, default: () => null }));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate, setOptions: jest.fn() }),
   useFocusEffect: () => undefined,
@@ -56,7 +59,9 @@ jest.mock('../JournalPrimaryInvitation', () => {
   };
 });
 jest.mock('../PromptHistoryList', () => ({ __esModule: true, default: () => null }));
-jest.mock('../useNotificationCount', () => ({ useFocusRefreshKey: () => 0 }));
+/** The visit the screen is on; a test moves it and rerenders to come back. */
+let mockRefreshKey = 0;
+jest.mock('@/hooks/useFocusRefreshKey', () => ({ useFocusRefreshKey: () => mockRefreshKey }));
 
 jest.mock('../StatTileRow', () => ({
   __esModule: true,
@@ -69,6 +74,10 @@ jest.mock('@/features/Return/ReturnStack', () => ({
 jest.mock('@/features/Invitations/InvitationStack', () => ({
   __esModule: true,
   default: mockStubSection('invitations', 'stub-invitations'),
+}));
+jest.mock('../ImportNoticeStack', () => ({
+  __esModule: true,
+  default: mockStubSection('corpus', 'stub-import-notices'),
 }));
 jest.mock('../VoiceReadinessBand', () => ({
   __esModule: true,
@@ -128,6 +137,7 @@ function setSlots(next: Record<string, { visible: boolean; count: number }>): vo
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRefreshKey = 0;
   setSlots({});
   mockBand.mockReturnValue({ stage: null });
   useDepthPreferencesStore.setState({ enable_habits: true, enable_practices: true });
@@ -144,6 +154,7 @@ describe('NotificationCenterScreen', () => {
   it('renders the five sections inside one scroll, in order', () => {
     setSlots({
       today: { visible: true, count: 0 },
+      corpus: { visible: true, count: 1 },
       return: { visible: true, count: 1 },
       invitations: { visible: true, count: 2 },
       voice: { visible: true, count: 1 },
@@ -154,6 +165,7 @@ describe('NotificationCenterScreen', () => {
     const scroll = getByTestId('journal-notification-center');
     const ids = [
       'stub-stat-tiles',
+      'stub-import-notices',
       'stub-return',
       'stub-invitations',
       'journal-stage-prompts',
@@ -179,11 +191,23 @@ describe('NotificationCenterScreen', () => {
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.return)).toBeNull();
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.prompts)).toBeNull();
     expect(queryByText(NOTIFICATION_CENTER_HEADINGS.voice)).toBeNull();
+    expect(queryByText(NOTIFICATION_CENTER_HEADINGS.corpus)).toBeNull();
+  });
+
+  it('heads a finished import notice under "Your Corpus" and counts it as waiting (#3878)', () => {
+    setSlots({ corpus: { visible: true, count: 1 } });
+
+    const { getByText, queryByTestId } = renderSettled();
+
+    expect(getByText(NOTIFICATION_CENTER_HEADINGS.corpus)).toBeTruthy();
+    expect(queryByTestId('journal-notification-center-empty')).toBeNull();
   });
 
   it('uses the plain editorial headings the design names', () => {
     expect(NOTIFICATION_CENTER_HEADINGS).toEqual({
+      supportAccess: 'Support access',
       today: 'Today',
+      corpus: 'Your Corpus',
       writing: 'Writing invitations',
       return: 'Return',
       invitations: 'Invitations',
@@ -235,6 +259,39 @@ describe('NotificationCenterScreen', () => {
     const { queryByTestId } = renderSettled();
     expect(queryByTestId('journal-notification-center-empty')).toBeNull();
   });
+
+  it.each(['return', 'invitations', 'voice'])(
+    'gives a return its own settle window while %s, the only waiting section, reloads (#3488)',
+    (slot) => {
+      jest.useFakeTimers();
+      try {
+        setSlots({ [slot]: { visible: true, count: 1 } });
+        const view = render(<NotificationCenterScreen />);
+        act(() => {
+          jest.advanceTimersByTime(EMPTY_SETTLE_MS * 2);
+        });
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+
+        // Back on the screen: the remounted section reports nothing while it reads.
+        setSlots({});
+        mockRefreshKey = 1;
+        view.rerender(<NotificationCenterScreen />);
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+        act(() => {
+          jest.advanceTimersByTime(EMPTY_SETTLE_MS - 1);
+        });
+        expect(view.queryByTestId('journal-notification-center-empty')).toBeNull();
+
+        // Genuinely empty after its window: the note is honest again.
+        act(() => {
+          jest.advanceTimersByTime(1);
+        });
+        assertEmptyNote(view.getByTestId('journal-notification-center-empty'));
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('keeps the empty note away while a stage prompt is still offered', () => {
     mockBand.mockReturnValue({ stage: RED_PROMPTS });

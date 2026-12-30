@@ -2,7 +2,7 @@
 id: ultraviolet-13
 stage: 9
 chapter: 13
-order: 13
+order: 14
 slug: practicing-hierarchy-off-the-cushion
 title: "Practicing the Chord Off the Cushion"
 content_type: chapter

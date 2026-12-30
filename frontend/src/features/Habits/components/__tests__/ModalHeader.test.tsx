@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { render, fireEvent } from '@testing-library/react-native';
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 
@@ -24,7 +25,7 @@ describe('ModalHeader', () => {
 
   it('exposes the close control as a named button with a 44dp target and a hidden glyph', () => {
     const onClose = jest.fn();
-    const { getByRole, queryByRole, getByText } = render(
+    const { getByRole, queryByRole, UNSAFE_getByType } = render(
       <ModalHeader title="Add Habit" onClose={onClose} closeLabel="Close add habit" />,
     );
     const button = getByRole('button', { name: 'Close add habit' });
@@ -38,7 +39,7 @@ describe('ModalHeader', () => {
     expect(style.minHeight).toBeGreaterThanOrEqual(touchTarget.minimum);
 
     // The glyph is decoration: the button's name is what a reader announces.
-    expect(getByText('×', { includeHiddenElements: true }).props).toMatchObject(decorativeHidden());
+    expect(UNSAFE_getByType(X).props).toMatchObject(decorativeHidden());
   });
 
   it('carries a testID on the close button when provided, and omits it otherwise', () => {

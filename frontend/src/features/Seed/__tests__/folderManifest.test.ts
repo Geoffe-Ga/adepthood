@@ -65,6 +65,7 @@ describe('buildFolderManifest', () => {
       unsafe_path: 0,
       too_large: 0,
       collision: 0,
+      subscriber_data: 0,
     });
   });
 
@@ -158,6 +159,90 @@ describe('buildFolderManifest', () => {
   });
 });
 
+describe('the files a folder holds that will not be sent (#3771)', () => {
+  test('are kept by path and reason, in path order', () => {
+    const manifest = manifestOf([
+      ...VAULT,
+      file('My Vault/.hidden.md'),
+      file('My Vault/big.md', MAX_SEED_DOCUMENT_BYTES + 1),
+      file('My Vault/export.jsonl'),
+    ]);
+    expect(manifest.skippedFiles).toEqual([
+      { path: '.hidden.md', reason: 'hidden' },
+      { path: '.obsidian/app.json', reason: 'configuration' },
+      { path: 'big.md', reason: 'too_large' },
+      { path: 'cache/example.bin', reason: 'unsupported' },
+      { path: 'export.jsonl', reason: 'unsupported' },
+    ]);
+  });
+
+  test('keep both spellings of a collided path, and a file from outside the folder', () => {
+    const nfc = 'My Vault/Caf\u00e9.md';
+    const nfd = 'My Vault/Cafe\u0301.md';
+    const manifest = manifestOf([file(nfc), file(nfd), file('My Vault/a.md'), file('Other/b.md')]);
+    expect(manifest.skippedFiles).toEqual([
+      { path: 'Caf\u00e9.md', reason: 'collision' },
+      { path: 'Caf\u00e9.md', reason: 'collision' },
+      { path: 'Other/b.md', reason: 'unsafe_path' },
+    ]);
+  });
+
+  test('every extension Creek refuses whatever the file holds is skipped as unsupported', () => {
+    const refused = [
+      '.jsonl',
+      '.ndjson',
+      '.tar',
+      '.tgz',
+      '.gz',
+      '.bz2',
+      '.xz',
+      '.7z',
+      '.rar',
+      '.doc',
+      '.xls',
+      '.ppt',
+    ];
+    const manifest = manifestOf(refused.map((extension) => file(`My Vault/export${extension}`)));
+    expect(manifest.notes).toEqual([]);
+    expect(manifest.attachments).toEqual([]);
+    expect(manifest.skipped.unsupported).toBe(refused.length);
+  });
+
+  test('a .json is an attachment, for the vault to decide what it is (#3797)', () => {
+    const manifest = manifestOf([file('My Vault/a.md'), file('My Vault/chat/conversations.json')]);
+    expect(manifest.skipped.unsupported).toBe(0);
+    expect(manifest.attachments.map((entry) => entry.relativePath)).toEqual([
+      'chat/conversations.json',
+    ]);
+    expect(selectFolderEntries(manifest, false).leftOut).toEqual([
+      { path: 'chat/conversations.json', reason: 'attachments_off' },
+    ]);
+    expect(selectFolderEntries(manifest, true).entries.map((entry) => entry.name)).toEqual([
+      'a.md',
+      'conversations.json',
+    ]);
+  });
+
+  test('a .json past the one-document cap is held back as too large, unread (#3797)', () => {
+    const manifest = manifestOf([file('My Vault/conversations.json', MAX_SEED_DOCUMENT_BYTES + 1)]);
+    expect(manifest.attachments).toEqual([]);
+    expect(manifest.skippedFiles).toEqual([{ path: 'conversations.json', reason: 'too_large' }]);
+  });
+
+  test('a selection with attachments off leaves them out by name, as attachments_off', () => {
+    const manifest = manifestOf(VAULT);
+    expect(selectFolderEntries(manifest, false).leftOut).toEqual([
+      { path: '.obsidian/app.json', reason: 'configuration' },
+      { path: 'assets/diagram.png', reason: 'attachments_off' },
+      { path: 'cache/example.bin', reason: 'unsupported' },
+    ]);
+    expect(selectFolderEntries(manifest, true).leftOut).toEqual([
+      { path: '.obsidian/app.json', reason: 'configuration' },
+      { path: 'cache/example.bin', reason: 'unsupported' },
+    ]);
+  });
+});
+
 describe('selectFolderEntries', () => {
   test('selects only the notes until attachments are asked for', () => {
     const manifest = manifestOf(VAULT);
@@ -196,5 +281,59 @@ describe('selectFolderEntries', () => {
     const selection = selectFolderEntries(manifest, false);
     expect(selection.entries).toEqual([]);
     expect(selection.withinBounds).toBe(true);
+  });
+});
+
+describe("a Substack export's stat and subscriber CSVs (#3798)", () => {
+  const EXPORT = [
+    file('export/posts.csv', 40),
+    file('export/email_list.my-publication.csv', 900),
+    file('export/posts/141234.my-post.html', 500),
+    file('export/posts/141234.my-post.delivers.csv', 700),
+    file('export/posts/141234.my-post.OPENS.CSV', 800),
+    file('export/notes/budget.csv', 30),
+    file('export/notes/essay.md', 20),
+  ];
+  const SUBSCRIBER_FILES = [
+    { path: 'email_list.my-publication.csv', reason: 'subscriber_data' },
+    { path: 'posts/141234.my-post.OPENS.CSV', reason: 'subscriber_data' },
+    { path: 'posts/141234.my-post.delivers.csv', reason: 'subscriber_data' },
+  ];
+
+  test('are held back under their own reason, counted and kept by path', () => {
+    const manifest = manifestOf(EXPORT);
+    expect(manifest.skipped.subscriber_data).toBe(3);
+    expect(manifest.skipped.unsupported).toBe(0);
+    expect(manifest.skippedFiles).toEqual(SUBSCRIBER_FILES);
+  });
+
+  test('are never offered as attachments; posts.csv and an ordinary .csv still are', () => {
+    const manifest = manifestOf(EXPORT);
+    expect(manifest.attachments.map((entry) => entry.relativePath)).toEqual([
+      'notes/budget.csv',
+      'posts.csv',
+      'posts/141234.my-post.html',
+    ]);
+  });
+
+  test.each([true, false])('stay behind with attachments on: %s', (includeAttachments) => {
+    const selection = selectFolderEntries(manifestOf(EXPORT), includeAttachments);
+    const sent = selection.entries.map((entry) => entry.relativePath);
+    for (const { path } of SUBSCRIBER_FILES) expect(sent).not.toContain(path);
+    expect(selection.leftOut.filter((left) => left.reason === 'subscriber_data')).toEqual(
+      SUBSCRIBER_FILES,
+    );
+    // Their bytes are no part of what the selection would send.
+    expect(selection.bytes).toBe(includeAttachments ? 590 : 20);
+  });
+
+  test('an oversize stat file is still named for what it is, not for its size', () => {
+    const manifest = manifestOf([
+      file('export/posts/1.a.opens.csv', MAX_SEED_DOCUMENT_BYTES + 1),
+      file('export/a.md'),
+    ]);
+    expect(manifest.skippedFiles).toEqual([
+      { path: 'posts/1.a.opens.csv', reason: 'subscriber_data' },
+    ]);
   });
 });

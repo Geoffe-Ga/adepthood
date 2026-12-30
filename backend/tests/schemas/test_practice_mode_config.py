@@ -76,7 +76,7 @@ def test_interval_bell_round_trip_with_even_intervals() -> None:
             "mode": "interval_bell",
             "duration_minutes": 20,
             "interval_minutes": 5,
-            "bell_tone": "bowl",
+            "bell_tone": "tibetan_bell",
         }
     )
     assert isinstance(cfg, IntervalBellConfig)
@@ -90,7 +90,7 @@ def test_interval_bell_round_trip_with_custom_offsets() -> None:
             "mode": "interval_bell",
             "duration_minutes": 30,
             "cue_offsets_minutes": [5, 12, 20],
-            "bell_tone": "chime",
+            "bell_tone": "tingsha",
         }
     )
     assert isinstance(cfg, IntervalBellConfig)
@@ -226,7 +226,7 @@ def test_interval_bell_rejects_both_fields() -> None:
             duration_minutes=20,
             interval_minutes=5,
             cue_offsets_minutes=[5, 10],
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
 
 
@@ -237,7 +237,7 @@ def test_interval_bell_rejects_neither_field() -> None:
             duration_minutes=20,
             interval_minutes=None,
             cue_offsets_minutes=None,
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
 
 
@@ -248,14 +248,14 @@ def test_interval_bell_rejects_interval_at_or_past_duration() -> None:
             mode="interval_bell",
             duration_minutes=10,
             interval_minutes=10,
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
     with pytest.raises(ValidationError):
         IntervalBellConfig(
             mode="interval_bell",
             duration_minutes=10,
             interval_minutes=15,
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
 
 
@@ -266,7 +266,7 @@ def test_interval_bell_rejects_empty_offsets_list() -> None:
             mode="interval_bell",
             duration_minutes=20,
             cue_offsets_minutes=[],
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
 
 
@@ -277,7 +277,7 @@ def test_interval_bell_rejects_offsets_beyond_duration() -> None:
             mode="interval_bell",
             duration_minutes=10,
             cue_offsets_minutes=[5, 15],
-            bell_tone="bowl",
+            bell_tone="tibetan_bell",
         )
 
 
@@ -670,7 +670,7 @@ def test_random_interval_bell_round_trip() -> None:
     """The full payload round-trips and dispatches to the right subclass."""
     cfg = _ADAPTER.validate_python(
         _random_interval_bell_payload(
-            bell_tone="chime",
+            bell_tone="tingsha",
             max_bells=12,
             start_bell=False,
             end_bell=False,
@@ -679,17 +679,17 @@ def test_random_interval_bell_round_trip() -> None:
     assert isinstance(cfg, RandomIntervalBellConfig)
     assert cfg.min_interval_seconds == 30
     assert cfg.max_interval_seconds == 120
-    assert cfg.bell_tone == "chime"
+    assert cfg.bell_tone == "tingsha"
     assert cfg.max_bells == 12
     assert cfg.start_bell is False
     assert cfg.end_bell is False
 
 
 def test_random_interval_bell_defaults() -> None:
-    """The minimal payload defaults to a bowl tone, both bells on, no cap."""
+    """The minimal payload defaults to the Tibetan bell, both bells on, no cap."""
     cfg = _ADAPTER.validate_python(_random_interval_bell_payload())
     assert isinstance(cfg, RandomIntervalBellConfig)
-    assert cfg.bell_tone == "bowl"
+    assert cfg.bell_tone == "tibetan_bell"
     assert cfg.max_bells is None
     assert cfg.start_bell is True
     assert cfg.end_bell is True
@@ -762,7 +762,7 @@ def test_random_interval_bell_does_not_disturb_interval_bell() -> None:
             "mode": "interval_bell",
             "duration_minutes": 20,
             "interval_minutes": 5,
-            "bell_tone": "bowl",
+            "bell_tone": "tibetan_bell",
         }
     )
     assert type(cfg) is IntervalBellConfig

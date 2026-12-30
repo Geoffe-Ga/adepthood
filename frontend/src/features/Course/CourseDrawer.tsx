@@ -10,6 +10,7 @@
  * inline retry row while its siblings keep their chapters; a failed fetch for a
  * locked stage degrades to a header-only row (audit-ux-04 pattern).
  */
+import { Check, ChevronRight } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +22,7 @@ import {
 } from 'react-native';
 
 import { course as courseApi, type ContentItem, type SiteResource, type Stage } from '../../api';
+import { decorativeHidden } from '../../components/a11yHidden';
 import {
   DrawerSearchField,
   SearchSweepStatus,
@@ -44,14 +46,23 @@ import {
   getStageColor,
   isCompleted,
   isUnlocked,
-  STAGE_LOCKED_GLYPH,
+  STAGE_LOCKED_ICON,
   START_HERE,
-  stageStatusGlyph,
+  stageStatusIcon,
 } from './stageDisplay';
 import type { StartHereStatus } from './startHereStore';
 
 import { useMountedRef } from '@/hooks/useMountedRef';
 import { reportDiagnostic } from '@/observability/diagnostics';
+
+/** Side of a row's trailing status icon (tick, padlock, chevron), in dp. */
+const ROW_ICON_SIZE = 16;
+
+/** A resource row's trailing marker: read, or a way in. */
+const ResourceStatusIcon = ({ read }: { read: boolean }): React.JSX.Element => {
+  const Icon = read ? Check : ChevronRight;
+  return <Icon {...decorativeHidden()} color={ink.muted} size={ROW_ICON_SIZE} />;
+};
 
 /** Copy for the inline per-section retry row after a failed fetch. */
 const RETRY_LABEL = 'Content failed to load. Tap to retry.';
@@ -264,7 +275,7 @@ const StageHeader = ({
   isSelected,
 }: StageHeaderProps): React.JSX.Element => {
   const { width } = useWindowDimensions();
-  const glyph = stageStatusGlyph(unlocked, completed);
+  const StatusIcon = stageStatusIcon(unlocked, completed);
   return (
     <View
       testID={`course-drawer-stage-${stageNumber}`}
@@ -278,8 +289,8 @@ const StageHeader = ({
       <Text style={[type(width).label, styles.stageHeaderTitle]} numberOfLines={1}>
         {title}
       </Text>
-      {glyph === null ? null : (
-        <Text style={[type(width).body, styles.stageHeaderGlyph]}>{glyph}</Text>
+      {StatusIcon === null ? null : (
+        <StatusIcon {...decorativeHidden()} color={ink.muted} size={ROW_ICON_SIZE} />
       )}
     </View>
   );
@@ -308,7 +319,9 @@ const ChapterRow = ({ stageNumber, item, onChapterPress }: ChapterRowProps): Rea
       <Text style={[type(width).body, styles.chapterRowLabel]} numberOfLines={1}>
         {item.title}
       </Text>
-      {locked ? <Text style={styles.chapterRowGlyph}>{STAGE_LOCKED_GLYPH}</Text> : null}
+      {locked ? (
+        <STAGE_LOCKED_ICON {...decorativeHidden()} color={ink.muted} size={ROW_ICON_SIZE} />
+      ) : null}
     </TouchableOpacity>
   );
 };
@@ -647,9 +660,7 @@ function StartHereDrawer({
           onPress={() => onResourcePress?.(resource)}
         >
           <Text style={[uiType.button, styles.chapterRowLabel]}>{resource.title}</Text>
-          <Text style={[uiType.button, styles.chapterRowGlyph]}>
-            {resource.is_read ? '✓' : '›'}
-          </Text>
+          <ResourceStatusIcon read={resource.is_read} />
         </TouchableOpacity>
       ))}
     </View>
@@ -740,9 +751,6 @@ const styles = StyleSheet.create({
     color: ink.primary,
     fontWeight: '700',
   },
-  stageHeaderGlyph: {
-    color: ink.muted,
-  },
   sectionLoading: {
     alignSelf: 'flex-start',
     paddingVertical: SPACING.sm,
@@ -763,9 +771,6 @@ const styles = StyleSheet.create({
   chapterRowLabel: {
     flex: 1,
     color: ink.primary,
-  },
-  chapterRowGlyph: {
-    color: ink.muted,
   },
   retryRow: {
     minHeight: touchTarget.minimum,

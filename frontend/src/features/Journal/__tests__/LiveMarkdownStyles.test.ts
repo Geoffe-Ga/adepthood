@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 
 import entryStyles from '../JournalEntry.styles';
+import { INLINE_STYLES } from '../journalMarkdown';
 import liveStyles from '../LiveMarkdownStyles';
 
 import { colors } from '@/design/tokens';
@@ -23,11 +24,15 @@ function contrast(a: string, b: string): number {
 /** WCAG 1.4.3: the characters the writer typed and is editing are text. */
 const TEXT_CONTRAST = 4.5;
 
-const GROUNDS = { paper: colors.paper.background, quote: colors.paper.backgroundAlt };
+const GROUNDS = {
+  paper: colors.paper.background,
+  quote: colors.paper.backgroundAlt,
+  highlight: colors.paper.textHighlight,
+};
 
 describe('live mirror text contrast', () => {
-  it.each(['mirrorText', 'dimmed', 'revealed', 'italic'] as const)(
-    'draws %s at 4.5:1 or better on the page and on a quote line, fully opaque',
+  it.each(['mirrorText', 'dimmed', 'revealed', 'italic', 'link', 'tag'] as const)(
+    'draws %s at 4.5:1 or better on the page, a quote line and a highlight, fully opaque',
     (name) => {
       const style: TextStyle = StyleSheet.flatten<TextStyle>(liveStyles[name]);
       expect(style.opacity ?? 1).toBe(1);
@@ -83,13 +88,20 @@ describe('live mirror metrics match the field by construction', () => {
     expect(mirrorText[property]).toBe(field[property]);
   });
 
-  it.each(['dimmed', 'revealed', 'bold', 'italic', 'underline', 'quoteLine', 'heading'] as const)(
+  it.each([...INLINE_STYLES, 'dimmed', 'revealed', 'quoteLine', 'heading'] as const)(
     'styles %s runs only with advance-neutral properties',
     (name) => {
       const keys = Object.keys(StyleSheet.flatten<TextStyle>(liveStyles[name]));
+      expect(keys).not.toEqual([]);
       expect(keys.filter((key) => !ADVANCE_NEUTRAL.has(key))).toEqual([]);
     },
   );
+
+  it('washes code without the monospace face read mode gives it, which has other advances', () => {
+    const code = StyleSheet.flatten<TextStyle>(liveStyles.code);
+    expect(code.fontFamily).toBeUndefined();
+    expect(code.backgroundColor).toBe(colors.paper.backgroundAlt);
+  });
 
   it('draws a heading at body size: faux bold only, never a size, weight or face', () => {
     const heading = StyleSheet.flatten<TextStyle>(liveStyles.heading);

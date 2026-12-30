@@ -29,6 +29,9 @@ const collectText = (node: TestNode): string =>
     .filter((child) => typeof child === 'string' || typeof child === 'number')
     .join('');
 
+// The Return entry owns its state through ``useReturnMode`` and is pinned in
+// ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../../navigation/hooks', () =>
   jest.requireActual('./mapTestHarness').mockNavigationModule(),
 );
@@ -37,6 +40,9 @@ jest.mock('@react-navigation/bottom-tabs', () =>
 );
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('./mapTestHarness').mockSafeAreaModule(),
+);
+jest.mock('@/context/AuthContext', () =>
+  jest.requireActual('./mapTestHarness').mockAuthContextModule(),
 );
 jest.mock('../services/stageService', () =>
   jest.requireActual('./mapTestHarness').mockStageServiceModule(),

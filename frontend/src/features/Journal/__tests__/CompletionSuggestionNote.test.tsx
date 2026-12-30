@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { Check } from 'lucide-react-native';
 import React from 'react';
 
 import CompletionSuggestionNote from '../CompletionSuggestionNote';
@@ -103,7 +104,7 @@ describe('CompletionSuggestionNote', () => {
       />,
     );
     expect(flattenText(getByTestId('suggestion-7-checked'))).toBe(
-      '✓ Checked off · 64 oz · yesterday  3-day streak',
+      'Checked off · 64 oz · yesterday  3-day streak',
     );
   });
 
@@ -116,14 +117,14 @@ describe('CompletionSuggestionNote', () => {
         onDismiss={noop}
       />,
     );
-    expect(flattenText(getByTestId('suggestion-7-checked'))).toBe('✓ Checked off  3-day streak');
+    expect(flattenText(getByTestId('suggestion-7-checked'))).toBe('Checked off  3-day streak');
   });
 
   it('accepted practice: renders no facts even when one is passed', () => {
     // The backend CHECK ck_completion_suggestion_facts_habit_only keeps a
     // practice's facts null; the card does not re-derive that rule, it simply
     // never receives one. This pins the settled practice copy either way.
-    const { getByTestId } = render(
+    const { getByTestId, UNSAFE_getByType } = render(
       <CompletionSuggestionNote
         suggestion={suggestion({ status: 'accepted', target_type: 'practice' })}
         checkIn={null}
@@ -131,7 +132,9 @@ describe('CompletionSuggestionNote', () => {
         onDismiss={noop}
       />,
     );
-    expect(flattenText(getByTestId('suggestion-7-checked'))).toBe('✓ Logged');
+    expect(flattenText(getByTestId('suggestion-7-checked'))).toBe('Logged');
+    // The tick that leads the settled line is drawn, not typed.
+    expect(UNSAFE_getByType(Check).props['aria-hidden']).toBe(true);
   });
 
   it('accept button names the facts, comma-joined, and is unchanged without them', () => {

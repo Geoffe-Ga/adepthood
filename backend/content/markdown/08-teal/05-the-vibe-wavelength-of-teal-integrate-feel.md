@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Teal: Integrate (Feel)
 
+![Integrate (Feel). A six-phase wave drawn as teal arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Delusion, Rx Epiphany. Peaking: OD Psychosis, Rx Gnosis. Withdrawal: OD Paranoia, Rx Receptivity. Diminishing: OD Horror, Rx Absorption. Bottoming Out: OD Despair, Rx Metabolism. Restoration: OD Belief Salience, Rx Pattern-Seeking.](assets/teal-mode-integrate-feel.png)
+
+Put this next to Yellow's drawing and watch the verbs disappear. Nobody *does* an Epiphany. It shows up.
+
+The OD side here is the most serious one in the course, so read it slowly: Delusion, Psychosis, Paranoia, Horror, Despair. That's what this same openness can turn into when nothing is holding you to the ground. If you recognize yourself in those words right now, skip the practice today and call somebody you trust, and a doctor or therapist too.
+
 Teal continues the **Integrate** Mode but shifts from **Do** (Yellow) to **Feel**. Where Yellow integrated through analysis and discipline, Teal integrates through *receptivity*. You're not building synthesis—you're *allowing* it to emerge.
 
 This is the Wavelength of the mystic. The artist in flow. The shaman in ceremony. You're working with forces larger than your conscious mind. You're trusting the intelligence of the body, the unconscious, the field.

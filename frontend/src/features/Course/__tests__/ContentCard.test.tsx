@@ -2,13 +2,23 @@
 /* eslint-env jest */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { render, fireEvent } from '@testing-library/react-native';
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  FileText,
+  Library,
+  Lock,
+  MessageCircle,
+  Play,
+} from 'lucide-react-native';
 import { StyleSheet } from 'react-native';
 
 import type { ContentItem } from '../../../api';
 import { colors, surface } from '../../../design/tokens';
 import ContentCard from '../ContentCard';
 
-const DEFAULT_ICON = '📄';
+const DEFAULT_ICON = FileText;
 
 const iconBackground = (style: unknown): unknown =>
   (StyleSheet.flatten(style as never) as { backgroundColor?: unknown }).backgroundColor;
@@ -39,27 +49,29 @@ describe('ContentCard', () => {
 
   it('shows essay icon for essay content type', () => {
     const item = makeItem({ content_type: 'essay' });
-    const { getByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('📖')).toBeTruthy();
+    const { UNSAFE_getByType } = render(<ContentCard item={item} onPress={onPress} />);
+    expect(UNSAFE_getByType(BookOpen)).toBeTruthy();
   });
 
   it('shows prompt icon for prompt content type', () => {
     const item = makeItem({ content_type: 'prompt' });
-    const { getByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('💬')).toBeTruthy();
+    const { UNSAFE_getByType } = render(<ContentCard item={item} onPress={onPress} />);
+    expect(UNSAFE_getByType(MessageCircle)).toBeTruthy();
   });
 
   it('shows video icon for video content type', () => {
     const item = makeItem({ content_type: 'video' });
-    const { getByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('▶')).toBeTruthy();
+    const { UNSAFE_getByType } = render(<ContentCard item={item} onPress={onPress} />);
+    expect(UNSAFE_getByType(Play)).toBeTruthy();
   });
 
   it('shows a non-default icon for the production chapter content type', () => {
     const item = makeItem({ content_type: 'chapter' });
-    const { getByText, queryByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('📚')).toBeTruthy();
-    expect(queryByText(DEFAULT_ICON)).toBeNull();
+    const { UNSAFE_getByType, UNSAFE_queryByType } = render(
+      <ContentCard item={item} onPress={onPress} />,
+    );
+    expect(UNSAFE_getByType(Library)).toBeTruthy();
+    expect(UNSAFE_queryByType(DEFAULT_ICON)).toBeNull();
   });
 
   it('gives the chapter icon badge a non-default themed background', () => {
@@ -72,8 +84,8 @@ describe('ContentCard', () => {
 
   it('falls back to the default icon and background for an unknown content type', () => {
     const item = makeItem({ id: 7, content_type: 'mystery' });
-    const { getByText, getByTestId } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText(DEFAULT_ICON)).toBeTruthy();
+    const { UNSAFE_getByType, getByTestId } = render(<ContentCard item={item} onPress={onPress} />);
+    expect(UNSAFE_getByType(DEFAULT_ICON)).toBeTruthy();
     expect(iconBackground(getByTestId('content-card-icon-7').props.style)).toBe(surface.sunken);
   });
 
@@ -111,13 +123,22 @@ describe('ContentCard', () => {
 
   it('shows lock icon for locked items', () => {
     const item = makeItem({ is_locked: true });
-    const { getByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('🔒')).toBeTruthy();
+    const { UNSAFE_getByType, UNSAFE_queryByType } = render(
+      <ContentCard item={item} onPress={onPress} />,
+    );
+    expect(UNSAFE_getByType(Lock)).toBeTruthy();
+    expect(UNSAFE_queryByType(ChevronRight)).toBeNull();
   });
 
   it('shows checkmark for read items', () => {
     const item = makeItem({ is_read: true });
-    const { getByText } = render(<ContentCard item={item} onPress={onPress} />);
-    expect(getByText('✓')).toBeTruthy();
+    const { UNSAFE_getByType } = render(<ContentCard item={item} onPress={onPress} />);
+    expect(UNSAFE_getByType(Check)).toBeTruthy();
+  });
+
+  it('shows a way in for an open, unread item, and hides every icon from assistive tech', () => {
+    const { UNSAFE_getByType } = render(<ContentCard item={makeItem()} onPress={onPress} />);
+    expect(UNSAFE_getByType(ChevronRight).props['aria-hidden']).toBe(true);
+    expect(UNSAFE_getByType(BookOpen).props['aria-hidden']).toBe(true);
   });
 });

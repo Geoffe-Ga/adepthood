@@ -39,10 +39,10 @@ import { freshLicenseKey } from './licenseKey';
  *
  * What the browser presses is deliberately only the recovery. Beginning a
  * Return from the entry is its own journey with its own spec
- * (`journal-return-offer.browser.e2e.test.ts`), and the let-go card that
- * releases habits renders only in the session that started the arc, so
- * arranging release-then-leave through the UI would mean re-driving that
- * journey to reach this one. The arrange goes over the same live wire instead,
+ * (`journal-return-offer.browser.e2e.test.ts`), and so is the habit triage
+ * that rests habits (`return-habit-triage.browser.e2e.test.ts`), so arranging
+ * release-then-leave through the UI would mean re-driving those journeys to
+ * reach this one. The arrange goes over the same live wire instead,
  * and every step of it is asserted: an arrange that silently did nothing fails
  * where it happened rather than leaving the press below to test an empty shelf.
  */

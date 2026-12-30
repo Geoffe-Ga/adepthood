@@ -5,6 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -178,6 +181,7 @@ test('bound Creek source and unrecorded model survive a real backend reload', as
       (r) => r.request().method() === 'PATCH' && new URL(r.url()).pathname === '/ui-flags',
     );
     await skip.click();
+    await page.getByRole('button', { name: 'Begin the journey' }).click();
     expect((await savedFlags).status()).toBe(200);
   }
   await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
@@ -193,7 +197,7 @@ test('bound Creek source and unrecorded model survive a real backend reload', as
     model: null,
     receipt_version: 1,
   });
-  await expect(page.getByTestId('resonance-notes-source')).toHaveText('From your Creek vault');
+  await expect(page.getByTestId('resonance-notes-source')).toHaveText('From your Corpus');
   await expect(
     page.getByTestId('resonance-pass-receipt').getByText('Model not recorded'),
   ).toBeVisible();
@@ -201,7 +205,7 @@ test('bound Creek source and unrecorded model survive a real backend reload', as
   await page.reload();
   await openEntry(page, entryId);
   await expect(page.locator('[data-testid^="margin-note-source-"]').first()).toHaveText(
-    'From your Creek vault',
+    'From your Corpus',
   );
   await expect(page.getByTestId('resonance-pass-receipt')).toHaveCount(0);
   // With the pass receipt gone, the notes are all that is left: one caption per vault
@@ -302,8 +306,8 @@ const CASES: ControlledCase[] = [
       notes: { source: 'creek_vault', provider: 'creek', model: null, receipt_version: 1 },
       paid_by: 'free',
     },
-    noteSource: 'From your Creek vault',
-    passSource: 'From your Creek vault',
+    noteSource: 'From your Corpus',
+    passSource: 'From your Corpus',
     payer: 'No Adepthood wallet charge',
     completion: 'No AI completion check was sent.',
   },

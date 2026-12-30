@@ -15,8 +15,9 @@ the journal save's own path, :func:`services.journal_vault_write.record_vault_ou
 so binding, masking, ref reconciliation and the pipeline nudge that has the
 vault classify what it received are the save's, not a second copy of them.
 
-**What is pending.** A live, human-written, non-intimate entry with no vault
-copy, that is not owed to a *different* vault than the one connected now --
+**What is pending.** A live, human-written, non-intimate entry whose vault
+copy is missing or holds older text (:func:`vault_copy_owed`, #3881), that is
+not owed to a *different* vault than the one connected now --
 the save path withholds those (#3095), so counting them would quote a
 remainder no pass could move. Intimate writing never leaves the deployment, so
 it is never pending either.
@@ -46,19 +47,52 @@ from dependencies.creek_vault import resolved_vault_destination
 from domain.creek_vault import CreekVaultClient
 from models.corpus_fragment import RETRIEVABLE_TIERS
 from models.journal_entry import JournalEntry
+from services import journal_vault_write
 from services.account_egress_barrier import ensure_account_live, hold_account
 from services.corpus_consent import load_consent
 from services.corpus_ingest import INGEST_SOURCE
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
-from services.creek_vault_write import VaultWriteStatus
+from services.creek_vault_pipeline import VaultPipelineTrigger
+from services.creek_vault_write import VaultWriteOutcome
 from services.journal_vault_write import record_vault_outcome
 from services.journal_withdrawal_obligation import deletion_in_progress_clause
+from services.vault_pass_start import drive_vault_pipeline
 from services.voice_draft_privacy import journal_vault_mutations
 
 logger = logging.getLogger(__name__)
 
 _HUMAN_SENDER: Final[str] = "user"
 _SENDABLE_TIER_VALUES: Final = tuple(tier.value for tier in RETRIEVABLE_TIERS)
+
+
+def vault_copy_owed() -> ColumnElement[bool]:
+    """SQL: the entry's vault copy is missing, or holds older text than the entry (#3881).
+
+    No ``vault_ref``: never landed. An ingested version that is unrecorded --
+    a copy made before versions were kept -- or behind ``content_version``: an
+    edit's re-send that never landed. The one predicate the sort and the
+    recovery loop's re-send (:mod:`services.journal_vault_resend`) both walk.
+    """
+    ingested = col(JournalEntry.vault_ingested_version)
+    return or_(
+        col(JournalEntry.vault_ref).is_(None),
+        ingested.is_(None),
+        ingested < col(JournalEntry.content_version),
+    )
+
+
+def owed_anywhere_conditions() -> list[ColumnElement[bool]]:
+    """An entry that some vault still lacks, whoever it belongs to and wherever it is bound.
+
+    Every account-free half of :func:`_pending_conditions`: what the recovery
+    loop asks to find the accounts it has work for.
+    """
+    return [
+        col(JournalEntry.deleted_at).is_(None),
+        ~deletion_in_progress_clause(col(JournalEntry.id)),
+        col(JournalEntry.sender) == _HUMAN_SENDER,
+        col(JournalEntry.classification).in_(_SENDABLE_TIER_VALUES),
+        vault_copy_owed(),
+    ]
 
 
 def _pending_conditions(user_id: int, destination: str | None) -> list[ColumnElement[bool]]:
@@ -74,11 +108,7 @@ def _pending_conditions(user_id: int, destination: str | None) -> list[ColumnEle
         )
     return [
         col(JournalEntry.user_id) == user_id,
-        col(JournalEntry.deleted_at).is_(None),
-        ~deletion_in_progress_clause(col(JournalEntry.id)),
-        col(JournalEntry.sender) == _HUMAN_SENDER,
-        col(JournalEntry.classification).in_(_SENDABLE_TIER_VALUES),
-        col(JournalEntry.vault_ref).is_(None),
+        *owed_anywhere_conditions(),
         sendable_destination,
     ]
 
@@ -144,15 +174,15 @@ async def offer_to_vault(
     session: AsyncSession,
     target: VaultTarget,
     entry_id: int,
-    *,
-    drive_pipeline: bool = True,
-) -> VaultWriteStatus | None:
+) -> VaultWriteOutcome | None:
     """Offer one entry under the save path's own locks; ``None`` when nothing was offered.
 
-    ``drive_pipeline`` is passed to
-    :func:`services.journal_vault_write.record_vault_outcome`: a caller sending
-    many entries in a row passes ``False`` and calls :func:`nudge_vault_pipeline`
-    once afterwards.
+    The whole outcome rather than its status, so a caller can tell a send the
+    vault shed for a moment (:attr:`VaultWriteOutcome.retryable`) from one it
+    refused outright.
+
+    No send starts a pipeline stage (#3859): a caller sending many entries in a
+    row calls :func:`nudge_vault_pipeline` once afterwards.
 
     The account barrier outermost and the entry's vault-mutation lock inside
     it -- the nesting every journal write uses -- so a concurrent edit, delete,
@@ -172,17 +202,25 @@ async def offer_to_vault(
         )
         if entry is None:
             return None
-        outcome = await record_vault_outcome(
-            session, entry, target.client, drive_pipeline=drive_pipeline
+        # The save's own foreground budget (2026-12-22): this send holds the
+        # account barrier, and every save on the account waits on it. A dial
+        # that outruns the budget is carried on off-request exactly as a save's
+        # is -- re-read under both locks, reconciled to the text then current,
+        # withdrawn if the entry went Intimate or was deleted -- and answers
+        # DEGRADED, which makes the caller stop sending for now.
+        return await record_vault_outcome(
+            session,
+            entry,
+            target.client,
+            foreground_budget=journal_vault_write.JOURNAL_FOREGROUND_REPLICATION_SECONDS,
         )
-        return None if outcome is None else outcome.status
 
 
 async def nudge_vault_pipeline(session: AsyncSession, target: VaultTarget) -> None:
     """Ask the vault to classify what it was sent, once, after a batch of sends.
 
     The nudge a journal save makes after each write, made once for many:
-    :func:`services.creek_vault_pipeline.drive_vault_pipeline` with the save's
+    :func:`services.vault_pass_start.drive_vault_pipeline` with the save's
     own trigger, so it joins a classification already running or starts the
     one this batch made due, and never raises. Inside the account barrier, as
     every dial to this account's vault is.

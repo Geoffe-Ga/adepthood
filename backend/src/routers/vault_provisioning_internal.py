@@ -37,12 +37,13 @@ from services.email import (
     get_email_sender,
 )
 from services.managed_vault_rollout import managed_vault_alert_destination
-from services.oauth_tokens import AgentTokenClaims, agent_token_active
+from services.oauth_tokens import AgentTokenClaims
 from services.user_vault_config import (
     load_vault_config,
     lock_vault_connection_owner,
     store_vault_config,
 )
+from services.vault_operator_grants import vault_token_active
 
 router = build_router(
     prefix="/internal/vault-provisioning",
@@ -107,6 +108,16 @@ class _FleetAlertKind(StrEnum):
     PROVIDER_CREDENTIAL_EXPIRING = "provider_credential_expiring"
     # Creek #1866: the Fly Machines API refused the org token (401/403).
     PROVIDER_CREDENTIAL_REJECTED = "provider_credential_rejected"
+    # Creek #2195: the Fly Machines API could not be reached (timeout or
+    # transport failure), once per outage episode rather than once per pass.
+    PROVIDER_UNAVAILABLE = "provider_unavailable"
+    # Creek #2207: a scheduled fleet report or reconcile pass ran past its
+    # fleet-scaled time window, once per run of overruns rather than once per
+    # pass; two in a row fail Creek's health while the vaults keep serving.
+    # Creek names the member FLEET_PASS_OVERRAN; "pass" in a name holding a
+    # string literal reads as a hardcoded password to ruff S105 and bandit B105,
+    # so this side drops it. Only the value crosses the wire.
+    FLEET_OVERRAN = "fleet_pass_overran"
     # Creek #2039 (#1896): the attesting Privatemode pool, seen from one vault.
     # Registered in Creek's AlertKind ahead of any delivery path.
     POOL_ATTESTATION_FAILED = "pool_attestation_failed"
@@ -114,6 +125,14 @@ class _FleetAlertKind(StrEnum):
     POOL_ADMISSION_REFUSED = "pool_admission_refused"
     POOL_VENDOR_RATE_LIMITED = "pool_vendor_rate_limited"
     POOL_QUOTA_EXHAUSTED = "pool_quota_exhausted"
+    # Creek #1931: a pool's minimum residency reads below one. Admitted here
+    # first; Creek registers and sends it only once this list is deployed.
+    POOL_MIN_BELOW_ONE = "pool_min_below_one"
+    # Creek #1919: a vault's encrypted secret bundle cannot be decrypted or
+    # parsed, so its credentials cannot be revoked and its deletion never ends.
+    # The member drops "secret" as FLEET_OVERRAN drops "pass": a name holding it
+    # beside a string literal reads as a hardcoded password to S105 and B105.
+    RUNTIME_BUNDLE_UNREADABLE = "runtime_secret_unreadable"
 
 
 #: What the operator should do about each kind: fixed copy, one line per kind,
@@ -126,6 +145,12 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
     _FleetAlertKind.DUPLICATE_RESOURCE: (
         "A vault owns more than one Machine, volume or live pool key. Find it in"
         " the fleet report and remove the leftover on the provider's console."
+    ),
+    _FleetAlertKind.FLEET_OVERRAN: (
+        "A fleet report or reconcile pass ran past its time window, which grows"
+        " with the fleet. Vaults keep serving and the next pass runs on schedule;"
+        " if health fails, two passes overran in a row, so check fleet size and"
+        " Fly API latency."
     ),
     _FleetAlertKind.INCOMPLETE_CREATE: (
         "A vault create failed and stayed failed after its one repair attempt."
@@ -172,6 +197,11 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
         "The pool vendor refused a vault's pool key, so that vault's pool calls"
         " are refused. Replace the key."
     ),
+    _FleetAlertKind.POOL_MIN_BELOW_ONE: (
+        "A pool's minimum residency reads below one, so the first call after an"
+        " idle spell can be a cold start. Set it back to at least one; a reading"
+        " of one or more does not prove the vendor kept the pool warm."
+    ),
     _FleetAlertKind.POOL_QUOTA_EXHAUSTED: (
         "A vault's pool key reached its monthly cost cap, so its pool calls are"
         " refused. Raise the cap or wait for the monthly reset."
@@ -186,6 +216,16 @@ _FLEET_ALERT_GUIDANCE: Final[dict[_FleetAlertKind, str]] = {
     ),
     _FleetAlertKind.PROVIDER_CREDENTIAL_REJECTED: (
         "Fly refused the org token, so the pilot is degraded now. Replace the token."
+    ),
+    _FleetAlertKind.PROVIDER_UNAVAILABLE: (
+        "The Fly API could not be reached for a fleet pass. Vaults keep serving"
+        " and the pass retries; check Fly's status if health stays failed."
+    ),
+    _FleetAlertKind.RUNTIME_BUNDLE_UNREADABLE: (
+        "A vault's encrypted secret bundle cannot be decrypted or parsed, so its"
+        " credentials cannot be revoked and its deletion cannot finish. Restore"
+        " the bundle or its key, or revoke the credentials on each provider's"
+        " console."
     ),
     _FleetAlertKind.STUCK_DELETION: (
         "A vault deletion has gone unconfirmed past its bound. Reconcile retries"
@@ -391,7 +431,7 @@ async def agent_token_status(
 ) -> JSONResponse:
     """Say whether a verified agent token's grant still stands; every no is the same no."""
     payload = await _validated_status_request(request, authorization)
-    active = await agent_token_active(
+    active = await vault_token_active(
         session,
         AgentTokenClaims(
             subject=payload.sub,

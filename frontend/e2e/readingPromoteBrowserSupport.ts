@@ -95,15 +95,15 @@ export async function answerPromoteNote(
 /** The notice every promote ends on, wherever it was made. */
 export async function expectPromotedNotice(page: Page): Promise<void> {
   await expect(page.getByTestId('quote-promotion-success')).toHaveText(
-    'Promoted — find it any time under Promoted quotes',
+    'Promoted — find it any time under Write a review',
   );
 }
 
-/** Open the Journal menu's Promoted quotes door, from the Journal tab. */
+/** Open Promoted quotes from the Journal tab, by the menu's Write a review door. */
 export async function openPromotedQuotes(page: Page): Promise<void> {
   await page.goto(`${frontendUrl()}/journal`);
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Promoted quotes' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Write a review' }).click();
   await expect(page.getByTestId('promoted-quotes-screen')).toBeVisible();
 }
 

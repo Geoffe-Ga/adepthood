@@ -2,7 +2,7 @@
 id: ultraviolet-15
 stage: 9
 chapter: 15
-order: 15
+order: 16
 slug: becoming-nobody-the-dissolution-of-spiritual-identity
 title: "Becoming Nobody: The Dissolution of Spiritual Identity"
 content_type: chapter
@@ -11,6 +11,12 @@ media: []
 ---
 
 ## Becoming Nobody: The Dissolution of Spiritual Identity
+
+> I'll make believe you are who you think you are if you make believe I am who I think I am.
+>
+> ~ Ram Dass, from a 1992 talk published as "The Spacesuit" (Love Serve Remember Foundation)
+
+Ram Dass called this a conspiracy: we each hold up the other's costume. The spiritual costume is the hardest one to hand back, because people keep complimenting it.
 
 Here's Ultraviolet's greatest test: Can you let go of being "spiritual"?
 

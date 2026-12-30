@@ -36,9 +36,15 @@ from errors import bad_request
 from models.user import User
 from routers.auth import get_current_user
 from services.data_export import (
+    AuthoritativeHabitExport,
     ExportSubject,
     stream_journal_markdown,
     stream_json_export,
+)
+from services.habit_goblin_client import (
+    HabitGoblinUnavailableError,
+    HttpHabitGoblinClient,
+    get_habit_goblin_client,
 )
 from services.vault_export import (
     VaultExportRefusal,
@@ -159,6 +165,10 @@ def _streamed(
 async def export_my_data(
     current_user: Annotated[User, Depends(get_current_user_model)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    habit_goblin: Annotated[
+        HttpHabitGoblinClient | None,
+        Depends(get_habit_goblin_client),
+    ],
 ) -> StreamingResponse:
     """Stream everything the caller has written, as a JSON archive.
 
@@ -166,8 +176,20 @@ async def export_my_data(
     feature exists for — the one with years of journal in it — is exactly the
     one a buffered response would fail.
     """
+    subject = _subject(current_user)
+    # Authentication opened a read transaction. Release its connection before
+    # waiting on an independently deployed service.
+    await session.commit()
+    authoritative_habits = AuthoritativeHabitExport.unavailable()
+    if habit_goblin is not None:
+        try:
+            document = await habit_goblin.export_account(user_id=subject.user_id)
+        except HabitGoblinUnavailableError:
+            pass
+        else:
+            authoritative_habits = AuthoritativeHabitExport.available(document)
     return _streamed(
-        stream_json_export(session, _subject(current_user)),
+        stream_json_export(session, subject, authoritative_habits),
         _JSON_MEDIA_TYPE,
         _JSON_FILENAME,
     )

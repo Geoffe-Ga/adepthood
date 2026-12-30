@@ -51,12 +51,26 @@ async function expectVisibleGlyphs(target: Locator): Promise<void> {
   expect(clipped).toEqual([]);
 }
 
+const READING_CAP = 900;
+
+/** A phone uses its whole width; a laptop keeps an even margin either side of the cap. */
+async function expectReadingMargin(page: Page, target: Locator): Promise<void> {
+  const viewport = page.viewportSize()!.width;
+  const box = await target.boundingBox();
+  if (!box) throw new Error('Reading column has no rendered bounds');
+  const width = Math.min(viewport, READING_CAP);
+  expect(Math.abs(box.width - width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.x - (viewport - width) / 2)).toBeLessThanOrEqual(1);
+}
+
 async function markResource(page: Page): Promise<void> {
   await expect(page.getByTestId('reader-markdown')).toBeVisible();
+  await expectReadingMargin(page, page.getByTestId('reader-column'));
   await page.mouse.move(page.viewportSize()!.width / 2, page.viewportSize()!.height / 2);
   await page.mouse.wheel(0, 100_000);
   const mark = page.getByTestId('resource-mark-read-button');
   await expect(mark).toBeEnabled();
+  await expectReadingMargin(page, page.getByTestId('resource-footer'));
   const persisted = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -64,7 +78,9 @@ async function markResource(page: Page): Promise<void> {
   );
   await mark.click();
   expect((await persisted).status()).toBe(200);
-  await expect(page.getByText('✓ Read', { exact: true })).toBeVisible();
+  // The settled button reads "Read" behind a drawn tick.
+  await expect(mark.getByText('Read', { exact: true })).toBeVisible();
+  await expect(mark.locator('svg')).toHaveCount(1);
 }
 
 async function openNextResource(page: Page, resource: Resource, index: number, textScale: number) {

@@ -27,6 +27,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import ReflectionDismiss from './ReflectionDismiss';
 
 import { corpusConsent } from '@/api';
+import { ContentContainer } from '@/components/layout/ContentContainer';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -136,6 +137,30 @@ function useCorpusSweepOffer(completedPasses: number) {
   return { offer, decline };
 }
 
+/** The two ways to decline: for now, and for good. */
+const SweepOfferDeclines = ({
+  onNotNow,
+  onNever,
+}: {
+  onNotNow: () => void;
+  onNever: () => void;
+}): React.JSX.Element => (
+  <View style={styles.declines}>
+    <ReflectionDismiss
+      label={CORPUS_SWEEP_OFFER_NOT_NOW_LABEL}
+      accessibilityLabel={CORPUS_SWEEP_OFFER_NOT_NOW_A11Y}
+      testID={`${TEST_ID}-dismiss`}
+      onPress={onNotNow}
+    />
+    <ReflectionDismiss
+      label={CORPUS_SWEEP_OFFER_NEVER_LABEL}
+      accessibilityLabel={CORPUS_SWEEP_OFFER_NEVER_A11Y}
+      testID={`${TEST_ID}-never`}
+      onPress={onNever}
+    />
+  </View>
+);
+
 function CorpusSweepOfferNote({
   completedPasses,
   onOpen,
@@ -159,37 +184,26 @@ function CorpusSweepOfferNote({
   // A plain container, not a pressable, so the open and the two decline
   // controls stay independently reachable by assistive tech.
   return (
-    <View style={styles.note} testID={TEST_ID}>
-      <Text style={styles.label}>{CORPUS_SWEEP_OFFER_LABEL}</Text>
-      <Text style={styles.body}>{CORPUS_CONSENT_GAIN}</Text>
-      <Text style={styles.body} testID={`${TEST_ID}-pending`}>
-        {corpusSweepPendingLine(pending)}
-      </Text>
-      <Text style={styles.body}>{CORPUS_SWEEP_OFFER_NEXT_STEP}</Text>
-      <TouchableOpacity
-        style={styles.openArea}
-        onPress={open}
-        accessibilityRole="button"
-        accessibilityLabel={CORPUS_SWEEP_OFFER_OPEN_A11Y}
-        testID={`${TEST_ID}-open`}
-      >
-        <Text style={styles.cta}>{CORPUS_SWEEP_OFFER_OPEN_LABEL}</Text>
-      </TouchableOpacity>
-      <View style={styles.declines}>
-        <ReflectionDismiss
-          label={CORPUS_SWEEP_OFFER_NOT_NOW_LABEL}
-          accessibilityLabel={CORPUS_SWEEP_OFFER_NOT_NOW_A11Y}
-          testID={`${TEST_ID}-dismiss`}
-          onPress={notNow}
-        />
-        <ReflectionDismiss
-          label={CORPUS_SWEEP_OFFER_NEVER_LABEL}
-          accessibilityLabel={CORPUS_SWEEP_OFFER_NEVER_A11Y}
-          testID={`${TEST_ID}-never`}
-          onPress={never}
-        />
+    <ContentContainer testID={`${TEST_ID}-column`}>
+      <View style={styles.note} testID={TEST_ID}>
+        <Text style={styles.label}>{CORPUS_SWEEP_OFFER_LABEL}</Text>
+        <Text style={styles.body}>{CORPUS_CONSENT_GAIN}</Text>
+        <Text style={styles.body} testID={`${TEST_ID}-pending`}>
+          {corpusSweepPendingLine(pending)}
+        </Text>
+        <Text style={styles.body}>{CORPUS_SWEEP_OFFER_NEXT_STEP}</Text>
+        <TouchableOpacity
+          style={styles.openArea}
+          onPress={open}
+          accessibilityRole="button"
+          accessibilityLabel={CORPUS_SWEEP_OFFER_OPEN_A11Y}
+          testID={`${TEST_ID}-open`}
+        >
+          <Text style={styles.cta}>{CORPUS_SWEEP_OFFER_OPEN_LABEL}</Text>
+        </TouchableOpacity>
+        <SweepOfferDeclines onNotNow={notNow} onNever={never} />
       </View>
-    </View>
+    </ContentContainer>
   );
 }
 

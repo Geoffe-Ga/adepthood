@@ -18,9 +18,9 @@ On one hand, Green is the first stage that begins to see *conditioning*. You sta
 
 This is powerful. This is the beginning of awakening.
 
-But Green has a shadow: it can get *stuck* there. It can mistake recognizing conditioning for *healing* it. It can glorify the wound instead of integrating it. It can become so identified with victimhood that it never claims its agency.
+But Green has a shadow: it can get *stuck* there. It can mistake recognizing conditioning for *healing* it. It can glorify the wound instead of integrating it. It can value the dark so much that reaching for the light starts to look like the problem, and then it never claims its agency.
 
-The archetype that shows up here is the **Shadow Glorifier**: what Green looks like when it runs the show unexamined. You've done enough inner work to *name* the shadow, but not enough to *integrate* it. Trauma becomes a badge. Sensitivity becomes a weapon. The world gets asked to accommodate your triggers while the work of expanding your capacity stays undone.
+The archetype that shows up here is the **Shadow Glorifier**: what Green looks like when it runs the show unexamined. You've done enough inner work to *name* the shadow, but not enough to *integrate* it. The dark becomes the only place worth being, and the exiled voice the only one worth hearing. Trauma becomes a badge. Sensitivity becomes a weapon. The world gets asked to accommodate your triggers while the work of expanding your capacity stays undone.
 
 The Shadow Glorifier knows all the language: boundaries, consent, trauma-informed, emotional labor, nervous system dysregulation. And it spends every word avoiding responsibility. Keeping you small. Making sure you never have to risk being powerful.
 
@@ -31,6 +31,8 @@ Here's the truth: recognizing that you've been conditioned is not the same as fr
 Free Will at Green is still largely illusory. You're just aware of *more* of the constraints. But you're not yet free from them. You're still being moved by invisible forces—you've just given them names.
 
 The way through is not to reject shadow work. It's to *complete* it. To descend into the dark, meet what's there, and then *bring it back*. To integrate the disowned parts so fully that they stop controlling you from the unconscious.
+
+And bringing it back means bringing it back to *everyone*: the parts of you that plan, protect, and strive get a seat, too. Green's Shadow, later in this Stage, is about what happens when they don't.
 
 This is the difference between shadow *awareness* and shadow *integration*. Awareness says, "I see my wound." Integration says, "I've metabolized my wound, and now it's wisdom."
 

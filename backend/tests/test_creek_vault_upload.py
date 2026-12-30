@@ -202,7 +202,9 @@ class RecordingUploadClient(NoPipelineVaultDouble):
         """Return no tags -- the upload path never calls classify."""
         return VaultClassification(tags=())
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection -- the upload path never calls reflect."""
         return _empty_reflection()
 
@@ -869,6 +871,8 @@ class TestHttpClientUpload:
         sent_ids = [_decoded_body(upload)["external_id"] for upload in handler.uploads]
         assert len(sent_ids) == 2
         assert sent_ids[0] == sent_ids[1]
+        assert isinstance(first, VaultUploadResult)
+        assert isinstance(second, VaultUploadResult)
         assert first.action is VaultIngestAction.CREATED
         assert second.action is VaultIngestAction.UNCHANGED
         assert second.vault_ref == first.vault_ref
@@ -1118,7 +1122,7 @@ class TestStoreUploadAgainstAnAdvertisingVault:
         assert routes.uploads != []
 
     @pytest.mark.asyncio
-    async def test_a_transport_failure_mid_call_now_genuinely_degrades(
+    async def test_a_transport_failure_mid_call_is_a_wait_for_a_resend(
         self, vault_http_clients: _VaultClientFactory
     ) -> None:
         """A working upload that broke is the one failure a retry *can* clear.
@@ -1126,13 +1130,15 @@ class TestStoreUploadAgainstAnAdvertisingVault:
         This branch was unreachable while the adapter refused before sending:
         every failure a real deployment saw arrived as a refused capability. Now
         that the call is made, "the vault dropped it" and "the vault will not take
-        files" are two different sentences again, and only the first ends at
-        ``DEGRADED``.
+        files" are two different sentences again. Since #3852 the first is a wait
+        (``VAULT_UNRESPONSIVE``) rather than a settled ``DEGRADED``: the vault
+        never answered, and the idempotent upload is the client's to resend.
         """
         routes = self._routes(upload_error=httpx.ConnectError(_SENTINEL_ERROR_TEXT))
         outcome = await _store(self._client(vault_http_clients, routes))
 
-        assert outcome.status is VaultUploadStatus.DEGRADED
+        assert outcome.status is VaultUploadStatus.VAULT_UNRESPONSIVE
+        assert outcome.retry_after_seconds is not None
         assert routes.uploads != []
 
     @pytest.mark.asyncio
@@ -1237,7 +1243,9 @@ class TestManagedUploadBodyLimit:
                 await client.upload(request)
             assert routes.uploads == []
         else:
-            assert (await client.upload(request)).stored
+            stored = await client.upload(request)
+            assert isinstance(stored, VaultUploadResult)
+            assert stored.stored
             assert len(routes.uploads[0].content) == limit + offset
 
     @pytest.mark.parametrize("managed", [True, False])
@@ -1263,7 +1271,9 @@ class TestManagedUploadBodyLimit:
                 await client.upload(request)
             assert routes.uploads == []
         else:
-            assert (await client.upload(request)).stored
+            stored = await client.upload(request)
+            assert isinstance(stored, VaultUploadResult)
+            assert stored.stored
             assert len(routes.uploads[0].content) > 1024 * 1024
 
 

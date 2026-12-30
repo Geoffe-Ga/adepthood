@@ -5,9 +5,19 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { SEED_DOCUMENT_READ_TIMEOUT_MS } from '../readSeedDocument';
+import {
+  MANAGED_SEED_DOCUMENT_MAX_BYTES,
+  MAX_SEED_DOCUMENT_BYTES,
+  SEED_DOCUMENT_READ_TIMEOUT_MS,
+} from '../readSeedDocument';
 import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from '../seedCopy';
+import { EMPTY_SEED_RUN, seedRunReducer } from '../seedRun';
+import { EXPORT_PART_MAX_BYTES } from '../splitSeedExport';
 import { useSeedRun } from '../useSeedRun';
+
+import { bytesOf, fileOf, noise, storedZip } from './exportTestSupport';
+
+import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
 jest.mock('@/config', () => ({ API_BASE_URL: 'http://test' }));
 
@@ -102,6 +112,7 @@ function statuses(items: readonly { status: string }[]): string[] {
 }
 
 beforeEach(() => {
+  useUploadQueueStore.getState().reset();
   setPlatform(originalOS);
   mockFetch.mockReset();
   getDocumentAsync.mockReset();
@@ -114,6 +125,81 @@ beforeEach(() => {
 afterEach(() => {
   setPlatform(originalOS);
   jest.useRealTimers();
+});
+
+describe('choosing a privacy level file by file', () => {
+  const sentLevels = (): Array<[string, string]> =>
+    mockFetch.mock.calls.map(([, init]) => {
+      const body = JSON.parse(String(init.body)) as { filename: string; classification: string };
+      return [body.filename, body.classification];
+    });
+
+  test('holds the chosen files until they are started, then sends each at its level', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('one.md'), asset('two.md'), asset('three.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(result.current.fileReview.waiting).toHaveLength(3);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    act(() => result.current.fileReview.setLevel(1, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(sentLevels()).toEqual([
+      ['one.md', 'personal'],
+      ['two.md', 'public'],
+      ['three.md', 'personal'],
+    ]);
+    expect(result.current.fileReview.waiting).toBeNull();
+  });
+
+  test('a file sent again goes at the level it was marked with', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValueOnce(serverError()).mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(0, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+    await act(async () => {
+      await result.current.retryFailed();
+    });
+
+    expect(sentLevels()).toEqual([
+      ['one.md', 'public'],
+      ['one.md', 'public'],
+    ]);
+  });
+
+  test('sends nothing when the files are put aside, and ignores a late mark or start', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    const { result } = renderHook(() => useSeedRun());
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.dismiss());
+    act(() => result.current.fileReview.setLevel(0, 'public'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(result.current.fileReview.waiting).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('choosing a privacy tier', () => {
@@ -178,6 +264,49 @@ describe('a multi-document run', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockFetch.mock.calls[0][1].body).content_base64).toBe('c2VlZA==');
     expect(mocked.__fileBase64).not.toHaveBeenCalled();
+  });
+
+  test('a large export picked in the browser goes over as parts, each small enough to fit', async () => {
+    setPlatform('web');
+    const conversations = Array.from({ length: 24 }, (_unused, index) => ({
+      id: `conv-${index}`,
+      mapping: { root: { text: noise(90_000, index + 1) } },
+    }));
+    const zip = storedZip([
+      { path: 'file-1.png', bytes: bytesOf(noise(400_000, 99)) },
+      { path: 'conversations.json', bytes: bytesOf(JSON.stringify(conversations)) },
+    ]);
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          ...asset('chatgpt-history.zip'),
+          size: zip.length,
+          file: fileOf(zip, 'chatgpt-history.zip'),
+        },
+      ],
+    });
+    mockFetch.mockImplementation(() => vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    const bodies = mockFetch.mock.calls.map(
+      (call) => JSON.parse(call[1].body) as { filename: string; content_base64: string },
+    );
+    expect(bodies.length).toBeGreaterThan(1);
+    expect(bodies.map((body) => body.filename)).toEqual(
+      result.current.items.map((item) => item.name),
+    );
+    for (const [index, body] of bodies.entries()) {
+      expect(body.filename).toBe(`chatgpt-history.part-${String(index + 1).padStart(4, '0')}.zip`);
+      expect((body.content_base64.length * 3) / 4).toBeLessThanOrEqual(EXPORT_PART_MAX_BYTES + 2);
+    }
+    expect(statuses(result.current.items)).toEqual(bodies.map(() => 'ingested'));
+    expect(result.current.notice).toContain(`going over in ${bodies.length} parts`);
+    expect(result.current.tally.skipped).toBe(0);
   });
 
   test('becomes idle again after a browser read times out', async () => {
@@ -275,6 +404,30 @@ describe('a multi-document run', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  test("a Substack export's stat CSV is skipped: never read, never sent (#3798)", async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('141234.my-post.opens.csv'), asset('email_list.csv'), asset('posts.csv')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual([
+      'subscriber_data',
+      'subscriber_data',
+      'ingested',
+    ]);
+    expect(result.current.tally).toMatchObject({ total: 3, landed: 1, skipped: 2, failed: 0 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).filename).toBe('posts.csv');
+    // One read, for the one document that went.
+    expect(mocked.__fileBase64).toHaveBeenCalledTimes(1);
+  });
+
   test('a second pick appends to the run rather than replacing it', async () => {
     getDocumentAsync.mockResolvedValueOnce({ canceled: false, assets: [asset('one.md')] });
     getDocumentAsync.mockResolvedValueOnce({ canceled: false, assets: [asset('two.md')] });
@@ -292,8 +445,12 @@ describe('a multi-document run', () => {
     expect(result.current.tally).toEqual({
       total: 2,
       landed: 2,
-      waiting: 0,
-      refused: 0,
+      failed: 0,
+      remaining: 0,
+      skipped: 0,
+      stopped: 0,
+      awaitingAnswer: 0,
+      staged: 0,
       unconfirmed: 0,
     });
   });
@@ -314,8 +471,12 @@ describe('a multi-document run', () => {
     expect(result.current.tally).toEqual({
       total: 1,
       landed: 1,
-      waiting: 0,
-      refused: 0,
+      failed: 0,
+      remaining: 0,
+      skipped: 0,
+      stopped: 0,
+      awaitingAnswer: 0,
+      staged: 0,
       unconfirmed: 0,
     });
     expect(mockFetch.mock.calls[0][0]).toBe('http://test/corpus/import');
@@ -370,10 +531,9 @@ describe('leaving a run part-way through', () => {
     expect(statuses(result.current.items)).toEqual(['ingested', 'cancelled', 'cancelled']);
   });
 
-  test('unmounting stops the loop, so the screen and the server agree', async () => {
-    // The defect this run exists to close: the loop is held by the callback's
-    // stack, not by React, so an unmount used to leave it uploading on in the
-    // background while the person saw an empty screen.
+  test('unmounting leaves the run going over, and a remount shows the same rows (#3772)', async () => {
+    // Since #3772 the run lives in the app-level queue, not in the screen:
+    // leaving Seed carries on, and the indicator shows it from anywhere.
     getDocumentAsync.mockResolvedValue({
       canceled: false,
       assets: [asset('one.md'), asset('two.md'), asset('three.md')],
@@ -395,7 +555,9 @@ describe('leaving a run part-way through', () => {
       await run;
     });
 
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    const again = renderHook(() => useSeedRun());
+    expect(statuses(again.result.current.items)).toEqual(['ingested', 'ingested', 'ingested']);
   });
 
   test('cancelling before anything was ever picked is a no-op', () => {
@@ -469,5 +631,329 @@ describe('the tier a cancelled run had already committed to', () => {
 
     const tiers = mockFetch.mock.calls.map((call) => JSON.parse(call[1].body).classification);
     expect(tiers).toEqual(['personal', 'personal']);
+  });
+});
+
+describe('queueing another pick while one is going over (#3772)', () => {
+  test('appends it as its own batch, sent after the first', async () => {
+    getDocumentAsync
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('one.md'), asset('two.md')] })
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('three.md')] });
+    const held = heldVaultReply();
+    mockFetch.mockReturnValueOnce(held.reply).mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    let first: Promise<void> = Promise.resolve();
+    act(() => {
+      first = result.current.choose();
+    });
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    let second: Promise<void> = Promise.resolve();
+    await act(async () => {
+      second = result.current.choose();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.batches).toHaveLength(2);
+    });
+    expect(result.current.batches[1]?.state).toBe('queued');
+    expect(result.current.batches[0]?.state).toBe('sending');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      held.release();
+      await Promise.all([first, second]);
+    });
+
+    const names = mockFetch.mock.calls.map((call) => JSON.parse(call[1].body).filename);
+    expect(names).toEqual(['one.md', 'two.md', 'three.md']);
+    expect(result.current.batches.map((batch) => batch.state)).toEqual(['settled', 'settled']);
+  });
+
+  test('one batch can be stopped while the other goes on', async () => {
+    getDocumentAsync
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('one.md')] })
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('two.md'), asset('three.md')] });
+    const held = heldVaultReply();
+    mockFetch.mockReturnValueOnce(held.reply).mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    act(() => {
+      first = result.current.choose();
+    });
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      second = result.current.choose();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.batches).toHaveLength(2);
+    });
+
+    act(() => {
+      result.current.cancelBatch(result.current.batches[1]?.id ?? '');
+    });
+    await act(async () => {
+      held.release();
+      await Promise.all([first, second]);
+    });
+
+    expect(statuses(result.current.items)).toEqual(['ingested', 'cancelled', 'cancelled']);
+    expect(result.current.batches[1]?.remaining).toBe(0);
+  });
+});
+
+describe("asking about the owner's key (#3815)", () => {
+  test('asks before a pick starts a run, and the run carries the answer', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(true);
+  });
+
+  test('never asks for Intimate writing, which is never sent to a model', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    act(() => {
+      result.current.chooseClassification('intimate');
+    });
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).not.toHaveBeenCalled();
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+
+  test('asks when any file is not Intimate, whatever the choice for everything is', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [asset('one.md'), asset('two.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+    act(() => {
+      result.current.chooseClassification('intimate');
+      result.current.fileReview.setPerFile(true);
+    });
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(1, 'personal'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not ask when every file is marked Intimate on its own', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+    act(() => result.current.fileReview.setPerFile(true));
+    await act(async () => {
+      await result.current.choose();
+    });
+    act(() => result.current.fileReview.setLevel(0, 'intimate'));
+    await act(async () => {
+      await result.current.fileReview.start();
+    });
+
+    expect(askKeyConsent).not.toHaveBeenCalled();
+  });
+
+  test('a pick that joins the run going is not asked again', async () => {
+    const first = heldVaultReply();
+    mockFetch.mockReturnValueOnce(first.reply).mockReturnValue(vaultReply('accepted'));
+    getDocumentAsync
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('one.md')] })
+      .mockResolvedValueOnce({ canceled: false, assets: [asset('two.md')] });
+    const askKeyConsent = jest.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    let one: Promise<void> = Promise.resolve();
+    await act(async () => {
+      one = result.current.choose();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(useUploadQueueStore.getState().isSending).toBe(true));
+    let two: Promise<void> = Promise.resolve();
+    await act(async () => {
+      two = result.current.choose();
+      await Promise.resolve();
+    });
+    first.release();
+    await act(async () => {
+      await Promise.all([one, two]);
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(true);
+  });
+
+  test('a "Not now" starts the run without the key', async () => {
+    getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('one.md')] });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const askKeyConsent = jest.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useSeedRun({ askKeyConsent }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(askKeyConsent).toHaveBeenCalledTimes(1);
+    expect(useUploadQueueStore.getState().lastDrain?.useKey).toBe(false);
+  });
+});
+
+describe('a managed Corpus, which takes smaller files (#3872)', () => {
+  const TWO_MB = 2 * 1024 * 1024;
+
+  function managedRefusal() {
+    return Promise.resolve({
+      ok: false,
+      status: 413,
+      json: () => Promise.resolve({ detail: 'managed_document_too_large' }),
+    });
+  }
+
+  test('a file past what it takes settles at once: never read, never sent', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('book.pdf'), size: TWO_MB }, asset('one.md')],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['managed_too_large', 'ingested']);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).filename).toBe('one.md');
+    expect(mocked.__fileBase64).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file past the app cap is named for the managed limit, the one that binds', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('export.zip'), size: MAX_SEED_DOCUMENT_BYTES + 1 }],
+    });
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['managed_too_large']);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  test('a vault kept elsewhere still takes the same file whole, up to the app cap', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('book.pdf'), size: TWO_MB }],
+    });
+    mockFetch.mockReturnValue(vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun());
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(statuses(result.current.items)).toEqual(['ingested']);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file at the device limit is sent, and a refusal from the server keeps its own row', async () => {
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ ...asset('essay.md'), size: MANAGED_SEED_DOCUMENT_MAX_BYTES }],
+    });
+    mockFetch.mockReturnValue(managedRefusal());
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(statuses(result.current.items)).toEqual(['managed_too_large']);
+  });
+
+  test('a large export picked in the browser is still offered to the splitter first', async () => {
+    setPlatform('web');
+    const conversations = Array.from({ length: 24 }, (_unused, index) => ({
+      id: `conv-${index}`,
+      mapping: { root: { text: noise(90_000, index + 1) } },
+    }));
+    const zip = storedZip([
+      { path: 'conversations.json', bytes: bytesOf(JSON.stringify(conversations)) },
+    ]);
+    expect(zip.length).toBeGreaterThan(MANAGED_SEED_DOCUMENT_MAX_BYTES);
+    getDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          ...asset('chatgpt-history.zip'),
+          size: zip.length,
+          file: fileOf(zip, 'chatgpt-history.zip'),
+        },
+      ],
+    });
+    mockFetch.mockImplementation(() => vaultReply('accepted'));
+    const { result } = renderHook(() => useSeedRun({ managedVault: true }));
+
+    await act(async () => {
+      await result.current.choose();
+    });
+
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
+    expect(statuses(result.current.items)).toEqual(mockFetch.mock.calls.map(() => 'ingested'));
+  });
+});
+
+describe('the names a finished run reads receipts for (#3992)', () => {
+  test('names a document kept beside a same-named one by the name it landed under', () => {
+    let run = seedRunReducer(EMPTY_SEED_RUN, {
+      type: 'add',
+      entries: [
+        { id: 'seed-0', name: 'notes.md', status: 'queued' },
+        { id: 'seed-1', name: 'plain.md', status: 'queued' },
+      ],
+    });
+    run = seedRunReducer(run, {
+      type: 'settle',
+      id: 'seed-0',
+      status: 'ingested',
+      storedAs: 'notes (2).md',
+    });
+    run = seedRunReducer(run, { type: 'settle', id: 'seed-1', status: 'ingested' });
+    act(() => {
+      useUploadQueueStore.setState({ run });
+    });
+
+    const { result } = renderHook(() => useSeedRun());
+
+    expect(result.current.landedInVaultNames()).toEqual(['notes (2).md', 'plain.md']);
   });
 });

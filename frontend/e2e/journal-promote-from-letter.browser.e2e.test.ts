@@ -54,7 +54,7 @@ test('a reader promotes a passage of a letter and the card stays open', async ({
   const stored = await onlyQuote(page, token, `/journal/marginalia/${noteId}/letter/promotions`);
   expect(stored).toMatchObject({ source_kind: 'letter', anchor_text: words });
 
-  // The same letter on the Voice drafts shelf offers the same gesture.
+  // The same letter on the Reflections shelf offers the same gesture.
   await card.getByTestId('essay-close').click();
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
   await page.getByTestId('journal-drawer-voice-drafts').click();

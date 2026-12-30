@@ -47,6 +47,7 @@ from models.journal_entry import JournalEntry
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_pipeline import VaultPipelineTrigger
+from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from tests.integration import privacy_order_workers as workers
 from tests.integration.privacy_order_workers import (
     CREATE_EVIDENCE_TABLE,
@@ -75,6 +76,12 @@ _SIGNUP_PASSWORD = "secret12345"  # pragma: allowlist secret
 _JOIN_TIMEOUT_SECONDS: Final = 120.0
 _SIGNAL_TIMEOUT_SECONDS: Final = 90.0
 _LOCK_POLL_SECONDS: Final = 0.05
+#: How long race (b) keeps the mirror's send held before the reclassify process
+#: is spawned: past a save's foreground budget (#3856), so the in-flight copy is
+#: proved to stay in flight -- under its locks -- for as long as the test holds
+#: it, not merely for as long as the rival happens to take to queue (#3903).
+_BUDGET_MARGIN_SECONDS: Final = 1.0
+_OUTLAST_THE_BUDGET_SECONDS: Final = JOURNAL_FOREGROUND_REPLICATION_SECONDS + _BUDGET_MARGIN_SECONDS
 
 #: How long each egress worker stays inside the barrier. Long enough that two
 #: unordered workers released by one barrier certainly overlap.
@@ -278,6 +285,11 @@ async def test_no_mirror_lands_after_an_intimate_reclassification_in_another_pro
     )
     try:
         await _signalled(started)
+        # Outlast the save's foreground budget before the rival even spawns, so a
+        # held send that the budget could still cut short fails here every run.
+        await asyncio.sleep(_OUTLAST_THE_BUDGET_SECONDS)
+        held = _by_worker(await read_evidence(evidence_engine), "mirror")
+        assert held == [workers.UPSERT_STARTED], f"the held send did not stay in flight: {held}"
         reclassify = _start(
             spawn, workers.run_reclassify, Worker(pg_database_url, "reclassify"), token, entry_id
         )
@@ -382,7 +394,7 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     evidence_engine: AsyncEngine,
     spawn: SpawnContext,
 ) -> None:
-    """Race (d): of several booting workers, one claims the run and the rest find it taken."""
+    """Race (d): of several ticking workers, one claims the run and the rest find it taken."""
     _token, user_id = await _signup(pair, "mp_resume@example.com")
     async with pair.factory() as session:
         run_id = await _seed_resumable_run(session, user_id)
@@ -406,18 +418,25 @@ async def test_exactly_one_process_resumes_a_durable_pipeline_run(
     claimers = [row.worker for row in evidence if row.event == workers.CLAIMED]
     assert len(claimers) == 1, evidence
     (winner,) = claimers
+    # The winner's resolver fails after holding the claim. Since #3897 a run
+    # whose vault client cannot be resolved is set aside for that run alone:
+    # the tick returns normally, lets the claim go, and makes the run due again
+    # a stale horizon later, so a broken account is not retried every tick.
     assert _by_worker(evidence, winner) == [
         workers.RESUME_STARTED,
         workers.CLAIMED,
-        workers.STOOD_DOWN,
+        workers.RETURNED,
     ]
-    stood_down = _seq(evidence, winner, workers.STOOD_DOWN)
+    winner_returned = _seq(evidence, winner, workers.RETURNED)
     for loser in (label for label in labels if label != winner):
         assert _by_worker(evidence, loser) == [workers.RESUME_STARTED, workers.RETURNED]
-        assert _seq(evidence, loser, workers.RETURNED) < stood_down, (
+        assert _seq(evidence, loser, workers.RETURNED) < winner_returned, (
             f"{loser} only looked after {winner} let the claim go, so nothing raced"
         )
     async with pair.factory() as session:
         run = await session.get(VaultPipelineRun, run_id)
     assert run is not None
-    assert run.resume_claim_id is None, "the winner's failed resume did not release its claim"
+    assert run.resume_claim_id is None
+    assert run.next_check_at is not None, (
+        "a run whose client could not be resolved is set aside, not dropped"
+    )

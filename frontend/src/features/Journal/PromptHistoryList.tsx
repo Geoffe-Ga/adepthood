@@ -21,6 +21,8 @@ export interface PromptHistoryListProps {
   visible?: boolean;
   onWrite: (_item: PromptDetail) => void;
   fetchHistory?: typeof prompts.history;
+  /** Moves when the writer comes back to the screen: re-read in place, keeping loaded pages. */
+  refreshKey?: number;
 }
 
 /** Inline history: the screen owns scrolling so older cards remain in the same feed. */
@@ -28,8 +30,9 @@ function PromptHistoryList({
   visible = true,
   onWrite,
   fetchHistory,
+  refreshKey = 0,
 }: PromptHistoryListProps): React.JSX.Element {
-  const history = usePromptHistory(visible, fetchHistory ?? prompts.history);
+  const history = usePromptHistory(visible, fetchHistory ?? prompts.history, refreshKey);
   return <HistoryBody history={history} onWrite={onWrite} />;
 }
 

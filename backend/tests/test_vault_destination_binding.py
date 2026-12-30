@@ -242,9 +242,9 @@ def _spy_on_withdrawal_dials(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     dialled: list[int] = []
     real = withdraw_module.withdraw_journal_from_vault
 
-    async def _recording(client: CreekVaultClient, *, entry_id: int) -> bool:
+    async def _recording(client: CreekVaultClient, *, entry_id: int, revision: int) -> bool:
         dialled.append(entry_id)
-        return await real(client, entry_id=entry_id)
+        return await real(client, entry_id=entry_id, revision=revision)
 
     monkeypatch.setattr(withdraw_module, "withdraw_journal_from_vault", _recording)
     return dialled
@@ -609,18 +609,18 @@ async def test_intimate_create_never_stages_a_destination_even_transiently(
     vault = SequencedVaultClient()
     app.dependency_overrides[get_creek_vault_client] = lambda: vault
     staged: list[str | None] = []
-    real_store = journal_vault_write.store_and_classify
+    real_prepare = journal_vault_write.prepare_ingest
 
-    async def _observing_store(
+    async def _observing_prepare(
         client: CreekVaultClient,
         *,
         entry_id: int,
         body: str,
         classification: str,
         created_at: datetime,
-    ) -> VaultWriteOutcome:
+    ) -> VaultIngestRequest | VaultWriteOutcome:
         staged.append((await _entry(db_session, entry_id)).vault_destination)
-        return await real_store(
+        return await real_prepare(
             client,
             entry_id=entry_id,
             body=body,
@@ -628,7 +628,7 @@ async def test_intimate_create_never_stages_a_destination_even_transiently(
             created_at=created_at,
         )
 
-    monkeypatch.setattr(journal_vault_write, "store_and_classify", _observing_store)
+    monkeypatch.setattr(journal_vault_write, "prepare_ingest", _observing_prepare)
     await _create_intimate_entry(async_client, headers)
 
     assert staged == [None]

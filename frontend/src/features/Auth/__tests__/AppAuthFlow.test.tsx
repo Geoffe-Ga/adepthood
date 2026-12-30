@@ -89,6 +89,22 @@ jest.mock('@/features/Auth/ReauthSheet', () => {
   const { Text } = require('react-native');
   return { ReauthSheet: () => <Text>ReauthSheet</Text> };
 });
+// #3776: RootStack mounts "Your vault", which reads on focus through
+// navigation hooks this navigator stub does not provide -- stub it out so this
+// suite stays focused on auth gating.
+// Every stack screen renders here under a bare navigation mock; the Return's
+// switch needs a focus-aware navigator and is pinned in ReturnModeRow.test.tsx.
+jest.mock('@/features/Settings/ReturnModeRow', () => ({ __esModule: true, default: () => null }));
+jest.mock('@/features/Settings/VaultDashboardScreen', () => {
+  const { Text } = require('react-native');
+  return () => <Text>VaultDashboardScreen</Text>;
+});
+// One Praxis page (#3908) reads its id from ``route.params``, which this
+// pass-through navigator does not supply.
+jest.mock('@/features/Settings/VaultPraxisPageScreen', () => {
+  const { Text } = require('react-native');
+  return () => <Text>VaultPraxisPageScreen</Text>;
+});
 jest.mock('@/navigation/BottomTabs', () => {
   const { Text } = require('react-native');
   return () => <Text>BottomTabs</Text>;
@@ -109,6 +125,18 @@ jest.mock('@/features/Practice/screens/PracticeDetailScreen', () => {
   const { Text } = require('react-native');
   const Stub = () => <Text>PracticeDetailScreen</Text>;
   return { PracticeDetailScreen: Stub, default: Stub };
+});
+// #3570: the route around it checks the id in ``route.params`` first; stub it too.
+jest.mock('@/navigation/PracticeDetailRoute', () => {
+  const { Text } = require('react-native');
+  return { PracticeDetailRoute: () => <Text>PracticeDetailRoute</Text> };
+});
+// #3973: the Return's week of Practice details reads ``route.params.week``;
+// stub it like the practice detail screen above.
+jest.mock('@/features/Return/ReturnPracticeDetailScreen', () => {
+  const { Text } = require('react-native');
+  const Stub = () => <Text>ReturnPracticeDetailScreen</Text>;
+  return { __esModule: true, default: Stub };
 });
 // #2898: RootStack mounts the feedback composer as a sibling of ``Tabs``; it
 // reads its route and the navigation state, which the navigator stub above
@@ -164,6 +192,7 @@ jest.mock('@/features/Map/progress/ProgressScreen', () => {
 
 import App, { linking } from '@/App';
 import { linking as navigationLinking } from '@/navigation/linking';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 import { useWelcomeStore } from '@/store/useWelcomeStore';
 
 beforeEach(() => {
@@ -172,6 +201,9 @@ beforeEach(() => {
   // welcome gate is exercised separately. Seed the flag as seen so an authed
   // render reaches the shell rather than the WelcomeScreen.
   useWelcomeStore.setState({ hasSeenWelcome: true });
+  // Likewise the device copy of the screen choices counts as read; its own
+  // gate is pinned in welcomeGate.test.tsx.
+  useDepthPreferencesStore.setState({ cacheReady: true });
 });
 
 describe('App auth flow', () => {

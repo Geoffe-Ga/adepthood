@@ -3,6 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   INLINE_DELIMITERS,
+  NO_INLINE_STYLES,
   UNDERLINE_DELIMITER,
   markdownRuns,
   parseJournalMarkdown,
@@ -105,18 +106,11 @@ describe('underline', () => {
       false,
       false,
     ]);
+    const plain = { ...NO_INLINE_STYLES, href: null, visible: true };
     expect(markdownRuns(document, 0, document.chars.length)).toEqual([
-      { start: 0, end: 2, text: 'a ', visible: true, bold: false, italic: false, underline: false },
-      { start: 5, end: 8, text: 'und', visible: true, bold: false, italic: false, underline: true },
-      {
-        start: 12,
-        end: 14,
-        text: ' b',
-        visible: true,
-        bold: false,
-        italic: false,
-        underline: false,
-      },
+      { ...plain, start: 0, end: 2, text: 'a ' },
+      { ...plain, start: 5, end: 8, text: 'und', underline: true },
+      { ...plain, start: 12, end: 14, text: ' b' },
     ]);
   });
 
@@ -128,15 +122,17 @@ describe('underline', () => {
     expect(document.formats[open.length]).toMatchObject({ visible: true, underline: true });
   });
 
-  it.each(['a ==und== b', '==und==', '*==und==*'])(
-    'reads the retired %j spelling as plain prose, never underline',
-    (body) => {
-      const document = parseJournalMarkdown(body);
-      expect(document.formats.some((format) => format.underline)).toBe(false);
-      const equalsSigns = Array.from(body).flatMap((char, index) => (char === '=' ? [index] : []));
-      expect(equalsSigns.every((index) => document.formats[index]!.visible)).toBe(true);
-    },
-  );
+  it.each([
+    ['a ==und== b', 4],
+    ['==und==', 2],
+    ['*==und==*', 3],
+  ])('reads %j, once a spelling of underline, as a highlight (#3253)', (body, index) => {
+    const document = parseJournalMarkdown(body);
+    expect(document.formats.some((format) => format.underline)).toBe(false);
+    expect(document.formats[index]).toMatchObject({ visible: true, highlight: true });
+    const equalsSigns = Array.from(body).flatMap((char, at) => (char === '=' ? [at] : []));
+    expect(equalsSigns.every((at) => !document.formats[at]!.visible)).toBe(true);
+  });
 
   it.each([
     ['an escaped opener', 'a \\<u>x</u> b'],

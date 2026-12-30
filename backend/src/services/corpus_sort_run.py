@@ -56,7 +56,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Final
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -70,8 +70,9 @@ from services import corpus_backfill, corpus_vault_sort
 from services.corpus_backfill import BackfillOutcome
 from services.corpus_consent import load_consent, standing_consent_change
 from services.corpus_ingest import INGEST_SOURCE
+from services.creek_vault_pipeline_unresolved import resolve_or_set_aside
 from services.creek_vault_relay import keyless_context
-from services.creek_vault_write import VaultWriteStatus
+from services.creek_vault_write import VaultWriteOutcome, VaultWriteStatus
 from services.privacy_suspension import external_ai_suspended
 from services.reflection_boundary import ReflectionBoundary
 
@@ -94,17 +95,25 @@ STALE_AFTER: Final[timedelta] = timedelta(minutes=3)
 
 #: How long to wait before each retry of a vault send that found the vault
 #: unavailable, in seconds. A managed vault sheds with ``503
-#: temporarily_unavailable`` whenever its concurrency limit is reached
+#: temporarily_unavailable`` whenever it cannot take a request just then
 #: (``domain.creek_vault``), and a shed clears in a second or two -- so a single
-#: unavailable handshake is not a vault that is down, and stopping on it ended
-#: whole sorts on a blip. Doubling, five retries, about half a minute in all:
-#: long enough to ride out a shed, short enough that a vault that really is
-#: down is reported as such while somebody may still be looking.
+#: shed is not a vault that is down. It can land on the handshake or on the
+#: ingest after it, and both are retried: stopping on the first ended whole
+#: sorts on a blip, and moving past the second left every shed entry unsorted.
+#: Doubling, five retries, about half a minute in all: long enough to ride out a
+#: shed, short enough that a vault that really is down is reported as such while
+#: somebody may still be looking.
 VAULT_RETRY_DELAYS_SECONDS: Final[tuple[float, ...]] = (1.0, 2.0, 4.0, 8.0, 16.0)
 
 #: The log lines a run writes: ids, counts and the closed vocabulary only.
 FINISHED_EVENT: Final[str] = "corpus_sort_run_finished"
 FAULT_EVENT: Final[str] = "corpus_sort_run_fault"
+#: Written when the account barrier refused to order a run's egress (its lock
+#: connection would not open), naming the run it ended (#3675).
+ORDERING_REFUSED_EVENT: Final[str] = "corpus_sort_run_ordering_refused"
+#: Written when recovery set a run aside because its account's vault client
+#: could not be resolved, naming the run and the error class only (#3904).
+UNRESOLVED_EVENT: Final[str] = "corpus_sort_run_set_aside_unresolved"
 
 #: Builds a vault client for an account, for a run resumed off any request.
 VaultClientResolver = Callable[[AsyncSession, int], Awaitable[CreekVaultClient]]
@@ -145,14 +154,22 @@ _NOT_OFFERED: Final = _Step()
 #: The vault lane's answer for each write outcome. A dropped write and an
 #: Intimate skip were offered without being sorted; an operator's suspension is
 #: a fact about every entry, so the run stops. ``UNAVAILABLE`` stops it too, but
-#: only once :data:`VAULT_RETRY_DELAYS_SECONDS` has been spent on that entry.
+#: only once :data:`VAULT_RETRY_DELAYS_SECONDS` has been spent on that entry,
+#: and so does a shed ingest (:data:`_SHED_THROUGHOUT`).
 _VAULT_STEPS: Final = {
     VaultWriteStatus.INGESTED: _Step(offered=True, sorted=True),
     VaultWriteStatus.DEGRADED: _Step(offered=True),
     VaultWriteStatus.SKIPPED_INTIMATE: _Step(offered=True),
     VaultWriteStatus.UNAVAILABLE: _Step(stop=SortStopReason.VAULT_UNAVAILABLE),
     VaultWriteStatus.SUSPENDED: _Step(stop=SortStopReason.SUSPENDED),
+    # Settled: a later write or a withdrawal already superseded this one (#3917).
+    VaultWriteStatus.SUPERSEDED: _Step(offered=True),
 }
+
+#: A ``DEGRADED`` write the vault was still shedding when the ladder ran out.
+#: Moving on would spend the same half minute on every entry after it, so the
+#: run stops as it would on a vault that never answered the handshake.
+_SHED_THROUGHOUT: Final = _Step(stop=SortStopReason.VAULT_UNAVAILABLE)
 
 
 @dataclass(slots=True)
@@ -207,35 +224,52 @@ async def _offer_to_corpus(session: AsyncSession, drive: _Drive, entry_id: int) 
 
 async def _send_once(
     session: AsyncSession, drive: _Drive, entry_id: int
-) -> VaultWriteStatus | None:
-    """One send down the journal save's own path, without the per-write pipeline nudge.
+) -> VaultWriteOutcome | None:
+    """One send down the journal save's own path, which starts no pipeline stage.
 
     The nudge is left to :func:`_nudge_the_vault` at the end: a nudge per entry
     spawned classification polling on this same client beside the next send,
-    which is what pushed a managed vault into shedding mid-sort.
+    which is what pushed a managed vault into shedding mid-sort. Since #3859 no
+    send nudges at all, so the sort no longer has to opt out.
     """
-    return await corpus_vault_sort.offer_to_vault(
-        session, drive.vault, entry_id, drive_pipeline=False
+    return await corpus_vault_sort.offer_to_vault(session, drive.vault, entry_id)
+
+
+def _waits(outcome: VaultWriteOutcome | None) -> bool:
+    """Whether a send found the vault unable to take it just now, at handshake or ingest."""
+    return outcome is not None and (
+        outcome.status is VaultWriteStatus.UNAVAILABLE or outcome.retryable
     )
+
+
+def _step_for(outcome: VaultWriteOutcome | None) -> _Step:
+    """Read a send's last answer as the run's next step."""
+    if outcome is None:
+        return _NOT_OFFERED
+    if outcome.retryable:
+        return _SHED_THROUGHOUT
+    return _VAULT_STEPS[outcome.status]
 
 
 async def _offer_to_vault(session: AsyncSession, drive: _Drive, entry_id: int) -> _Step:
     """Send one entry, waiting out a vault that is unavailable for a moment.
 
-    An unavailable answer is retried after each of :data:`VAULT_RETRY_DELAYS_SECONDS`.
-    Before every wait the heartbeat is refreshed -- which also commits, so no
-    pooled connection is held while asleep -- and a lost lease ends the driver
-    there rather than after the wait. Read through :data:`_VAULT_STEPS` once the
-    answer is anything else, or once the ladder is spent.
+    An unavailable handshake or a shed ingest (:func:`_waits`) is retried after
+    each of :data:`VAULT_RETRY_DELAYS_SECONDS`; the ingest is an upsert keyed by
+    the entry id, so a send that did land is not duplicated. Before every wait
+    the heartbeat is refreshed -- which also commits, so no pooled connection is
+    held while asleep -- and a lost lease ends the driver there rather than
+    after the wait. Read through :func:`_step_for` once the answer is anything
+    else, or once the ladder is spent.
     """
-    status = await _send_once(session, drive, entry_id)
+    outcome = await _send_once(session, drive, entry_id)
     for delay in VAULT_RETRY_DELAYS_SECONDS:
-        if status is not VaultWriteStatus.UNAVAILABLE:
+        if not _waits(outcome):
             break
         await _record(session, drive, _NOT_OFFERED)
         await asyncio.sleep(delay)
-        status = await _send_once(session, drive, entry_id)
-    return _NOT_OFFERED if status is None else _VAULT_STEPS[status]
+        outcome = await _send_once(session, drive, entry_id)
+    return _step_for(outcome)
 
 
 async def _offer(session: AsyncSession, drive: _Drive, entry_id: int) -> _Step:
@@ -317,15 +351,16 @@ def _is_live(run: CorpusSortRun, now: datetime) -> bool:
     return run.heartbeat_at is not None and ensure_aware(run.heartbeat_at) > now - STALE_AFTER
 
 
-async def _claim(session: AsyncSession, run_id: int) -> str | None:
+async def _claim(session: AsyncSession, run_id: int, now: datetime | None = None) -> str | None:
     """Take over a running row whose lease is free or stale; the new token, or ``None``.
 
     A compare-and-swap, so two claimants racing for one orphan cannot both win.
     The staleness test runs in SQL only: the ORM's default "evaluate" sync would
     re-run it in Python against loaded rows, and SQLite reads them back naive.
+    ``now`` is the claimant's clock, the wall clock unless one is injected.
     """
     owner = _new_owner()
-    now = datetime.now(UTC)
+    now = datetime.now(UTC) if now is None else now
     result = await session.execute(
         update(CorpusSortRun)
         .where(
@@ -582,15 +617,40 @@ async def _finish(
     )
 
 
+async def _settle(session: AsyncSession, drive: _Drive, stop: SortStopReason | None) -> None:
+    """Close a run whose walk ended: completed if nothing stopped it, stopped if something did."""
+    state = SortRunState.COMPLETED if stop is None else SortRunState.STOPPED
+    await _finish(session, drive, state, stop)
+
+
+async def _on_refusal(session: AsyncSession, drive: _Drive, refusal: HTTPException) -> None:
+    """Answer the account barrier refusing this driver's egress.
+
+    The barrier refuses for one of two reasons, and they leave different things
+    behind. A 401 is the account erased mid-run: its run row went with it, so
+    there is nothing to close and nothing to say. Anything else is the barrier
+    unable to order egress at all (a 503 when its lock connection will not open,
+    ``voice_draft_privacy.EGRESS_ORDERING_UNAVAILABLE``). Left running, that row
+    went stale, was reclaimed by :func:`resume_corpus_sort_runs` and refused
+    again, every few minutes and without a trace naming it (#3675). So the run
+    fails -- the screen stops waiting and offers a fresh press, and recovery has
+    nothing to retry -- after one line naming it.
+    """
+    if refusal.status_code == status.HTTP_401_UNAUTHORIZED:
+        return
+    await session.rollback()
+    logger.warning(ORDERING_REFUSED_EVENT, extra={"user_id": drive.user_id, "run_id": drive.run_id})
+    await _finish(session, drive, SortRunState.FAILED, None)
+
+
 async def _drive(
     factory: async_sessionmaker[AsyncSession], *, run_id: int, owner: str, client: CreekVaultClient
 ) -> None:
     """Carry one run to its end, in a session of its own.
 
     Cancellation (a shutdown) is not caught, so the row stays running and is
-    resumed. A lost lease, or the account barrier refusing because the account
-    is gone or the barrier is unavailable, ends this driver quietly: the row
-    went with its account, or stays for :func:`resume_corpus_sort_runs`. Any
+    resumed. A lost lease ends this driver quietly: another one holds the run.
+    A refusal from the account barrier is answered by :func:`_on_refusal`. Any
     other fault marks the run failed, so the screen stops waiting, and is
     re-raised for :func:`_forget` to note in ids only.
     """
@@ -601,54 +661,69 @@ async def _drive(
         try:
             stop = await _walk(session, drive)
             await _nudge_the_vault(session, drive)
-        except (_LeaseLostError, HTTPException):
+        except _LeaseLostError:
+            return
+        except HTTPException as refusal:
+            await _on_refusal(session, drive, refusal)
             return
         except Exception:
             await session.rollback()
             await _finish(session, drive, SortRunState.FAILED, None)
             raise
-        state = SortRunState.COMPLETED if stop is None else SortRunState.STOPPED
-        await _finish(session, drive, state, stop)
+        await _settle(session, drive, stop)
 
 
 async def resume_corpus_sort_runs(
-    factory: async_sessionmaker[AsyncSession], resolve_client: VaultClientResolver
+    factory: async_sessionmaker[AsyncSession],
+    resolve_client: VaultClientResolver,
+    *,
+    now: datetime | None = None,
 ) -> None:
     """Claim and restart every running row whose driver has gone stale.
 
     Called on the recovery loop, so a run a deploy interrupted finishes without
     anybody pressing Sort again. A row another worker is still driving has a
     fresh heartbeat and is left alone; two workers racing for one orphan meet in
-    :func:`_claim`'s compare-and-swap, and only one starts a driver.
+    :func:`_claim`'s compare-and-swap, and only one starts a driver. ``now`` is
+    the tick's clock, the wall clock unless one is injected.
+
+    A run whose account's vault client cannot be resolved is set aside alone
+    (#3904): the rest of the batch still starts this tick, and the lease just
+    stamped on it, which no driver beats, keeps it out of recovery until it goes
+    stale again.
     """
+    tick = datetime.now(UTC) if now is None else now
     async with factory() as session:
         result = await session.execute(
-            select(CorpusSortRun).where(
+            select(col(CorpusSortRun.id), col(CorpusSortRun.user_id)).where(
                 col(CorpusSortRun.state) == SortRunState.RUNNING.value,
                 or_(
                     col(CorpusSortRun.heartbeat_at).is_(None),
-                    col(CorpusSortRun.heartbeat_at) <= datetime.now(UTC) - STALE_AFTER,
+                    col(CorpusSortRun.heartbeat_at) <= tick - STALE_AFTER,
                 ),
             )
         )
-        for run in result.scalars().all():
-            await _resume_one(session, factory, run, resolve_client)
+        for run_id, user_id in result.all():
+            await _resume_one(session, factory, resolve_client, (run_id, user_id), tick)
 
 
 async def _resume_one(
     session: AsyncSession,
     factory: async_sessionmaker[AsyncSession],
-    run: CorpusSortRun,
     resolve_client: VaultClientResolver,
+    run: tuple[int, int],
+    now: datetime,
 ) -> None:
-    """Claim one stale run and start its driver, if this worker wins the claim."""
-    if run.id is None:
-        return
-    owner = await _claim(session, run.id)
+    """Claim one stale run, by id and account, and start its driver if this worker wins."""
+    run_id, user_id = run
+    owner = await _claim(session, run_id, now)
     if owner is None:
         return
-    client = await resolve_client(session, run.user_id)
-    _spawn(factory, run.id, owner, client)
+    client = await resolve_or_set_aside(
+        resolve_client, session, run_id=run_id, user_id=user_id, event=UNRESOLVED_EVENT
+    )
+    if client is not None:
+        _spawn(factory, run_id, owner, client)
 
 
 async def wait_for_corpus_sort_tasks() -> None:

@@ -56,6 +56,9 @@ jest.mock('@/api', () => ({
   },
 }));
 
+// Support access reads its own list (#3887); its suite is SupportAccessNotice.test.tsx.
+jest.mock('../SupportAccessNotice', () => ({ __esModule: true, default: () => null }));
+
 jest.mock('@react-navigation/native', () => {
   const react = jest.requireActual('react') as {
     useEffect: (_cb: () => undefined | (() => void), _deps: unknown[]) => void;
@@ -74,6 +77,8 @@ jest.mock('@react-navigation/native', () => {
 // The Notification Center's count reads five sources of its own; it has its
 // own suite, so the shelf's suites pin only the number it shows.
 let mockNotificationCount = 0;
+// The import notices read their own route; this screen's tests are not about them (#3878).
+jest.mock('../ImportNoticeStack', () => ({ __esModule: true, default: () => null }));
 jest.mock('../useNotificationCount', () => ({
   useNotificationCount: () => mockNotificationCount,
   useFocusRefreshKey: () => 0,
@@ -640,7 +645,7 @@ describe('JournalShelfScreen', () => {
     expect(await findByText('Your journal is empty')).toBeTruthy();
     expect(
       await findByText(
-        'Start your first page. With corpus sorting enabled, every eligible page not marked Intimate joins your private corpus, whether new or already written. Higher Self may draw a few passages from it for a reflection.',
+        'Start your first page. With Corpus sorting enabled, every eligible page not marked Intimate joins your private Corpus, whether new or already written. Your Simulated Higher Self Voice may draw a few passages from it for a reflection.',
       ),
     ).toBeTruthy();
     expect(await findByTestId('journal-empty-cta')).toBeTruthy();
@@ -712,6 +717,18 @@ describe('JournalShelfScreen — the Prompts door (#3142)', () => {
     const door = await findByTestId('journal-notifications-open');
     expect(within(door).getByText('Prompts (3)')).toBeTruthy();
     expect(door.props.accessibilityLabel).toBe('Open prompts, 3 waiting');
+  });
+
+  it('is absent while the Prompts screen is turned off (#4017)', async () => {
+    useDepthPreferencesStore.setState({ enable_prompts: false });
+    try {
+      mockList.mockResolvedValue(page([]));
+      const { findByTestId, queryByTestId } = render(<JournalShelfScreen />);
+      expect(await findByTestId('journal-new-entry')).toBeTruthy();
+      expect(queryByTestId('journal-notifications-open')).toBeNull();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_prompts: true });
+    }
   });
 
   it('opens the Notification Center', async () => {

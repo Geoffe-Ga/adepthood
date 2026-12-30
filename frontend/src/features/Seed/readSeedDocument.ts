@@ -38,6 +38,26 @@ export const MAX_SEED_DOCUMENT_LABEL = '10 MB';
  */
 export const MANAGED_SEED_DOCUMENT_LABEL = '750 KB';
 
+/**
+ * The whole-request ceiling a managed vault's transport enforces, in bytes:
+ * the backend's `MANAGED_UPLOAD_BODY_BYTES`, kept honest by the drift test
+ * beside the export splitter rather than by a comment.
+ */
+export const MANAGED_REQUEST_CEILING_BYTES = 1024 * 1024;
+
+/** Base64 spends four characters on every three bytes. */
+const BASE64_CHARS_PER_GROUP = 4;
+const BASE64_BYTES_PER_GROUP = 3;
+
+/**
+ * The largest document this device sends a managed vault (#3872): past it the
+ * base64 alone overflows {@link MANAGED_REQUEST_CEILING_BYTES}, so the request
+ * cannot succeed and is refused before a byte is read. Anything at or below it
+ * is sent, and the server, which measures the whole request, stays the judge.
+ */
+export const MANAGED_SEED_DOCUMENT_MAX_BYTES =
+  (MANAGED_REQUEST_CEILING_BYTES / BASE64_CHARS_PER_GROUP) * BASE64_BYTES_PER_GROUP;
+
 /** A browser read must settle while the screen is still actionable. */
 export const SEED_DOCUMENT_READ_TIMEOUT_MS = 10_000;
 
@@ -60,8 +80,7 @@ function knownByteLength(document: PickedDocument, file: { size: number }): numb
 }
 
 /** Encode bytes without relying on Node's Buffer, which does not exist on web. */
-function encodeBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+export function encodeSeedBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_BYTES) {
     const chunk = bytes.subarray(offset, offset + BASE64_CHUNK_BYTES);
@@ -89,19 +108,42 @@ function withReadTimeout<T>(read: Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * A browser File's raw bytes, held to the same cap and the same empty-file rule
+ * as the encoded read: what a bundle packs (#3993). Never throws.
+ */
+export type SeedBytesResult =
+  { kind: 'read'; bytes: Uint8Array } | { kind: 'too_large' } | { kind: 'unreadable' };
+
 /** Read the real browser File retained from the picker, not its opaque blob URI. */
-async function readBrowserDocument(document: PickedDocument, file: File): Promise<SeedReadResult> {
-  if (knownByteLength(document, file) > MAX_SEED_DOCUMENT_BYTES) {
-    return { kind: 'too_large' };
-  }
-  const buffer = await withReadTimeout(file.arrayBuffer());
-  if (buffer.byteLength === 0) {
+export async function readBrowserDocumentBytes(
+  document: PickedDocument,
+  file: File,
+): Promise<SeedBytesResult> {
+  try {
+    if (knownByteLength(document, file) > MAX_SEED_DOCUMENT_BYTES) {
+      return { kind: 'too_large' };
+    }
+    const buffer = await withReadTimeout(file.arrayBuffer());
+    if (buffer.byteLength === 0) {
+      return { kind: 'unreadable' };
+    }
+    if (buffer.byteLength > MAX_SEED_DOCUMENT_BYTES) {
+      return { kind: 'too_large' };
+    }
+    return { kind: 'read', bytes: new Uint8Array(buffer) };
+  } catch {
+    // Swallowed deliberately, as below: the error can name the file.
     return { kind: 'unreadable' };
   }
-  if (buffer.byteLength > MAX_SEED_DOCUMENT_BYTES) {
-    return { kind: 'too_large' };
-  }
-  return { kind: 'read', contentBase64: encodeBase64(buffer) };
+}
+
+/** Read and encode the browser File retained from the picker. */
+async function readBrowserDocument(document: PickedDocument, file: File): Promise<SeedReadResult> {
+  const read = await readBrowserDocumentBytes(document, file);
+  return read.kind === 'read'
+    ? { kind: 'read', contentBase64: encodeSeedBase64(read.bytes) }
+    : read;
 }
 
 /**

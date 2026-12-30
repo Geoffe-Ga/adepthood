@@ -12,7 +12,7 @@ media: []
 
 ## Archetypal Gender: Masculine, Feminine, and Baphomet
 
-![](../images/images/image1.png)
+![The APTITUDE spiral. Ten stages wind upward as coloured arrows, crossing between a We side on the left (Divine Feminine, Feel, Collective, Self-Sacrificing) and an I side on the right (Divine Masculine, Do, Individual, Self-Expressing). From the bottom: Beige, Agency, on the I side; Purple, Receptivity, on the We side; Red, Self-Love, on the I side; Blue, Community Love, on the We side; Orange, Intellectual, on the I side; Green, Embodied, on the We side; Yellow, Systems, on the I side; Teal, Nondual, on the We side. Above them, Ultraviolet, Unity, and Clear Light, Emptiness, cross both sides.](assets/aptitude-spiral.png)
 
 Take a look at the spiral above and notice the pattern: warm colors alternate with cool ones as you move through the ten stages of APTITUDE in course order. This isn’t just aesthetic—it maps an energetic rhythm. The warm tones represent the Divine Masculine:
 assertive, agentic, outward-moving. The cool tones embody the Divine Feminine: receptive, intuitive, inward-facing. Each stage expresses one of these poles as part of a larger dialectic—doing and being, self-expressing and self-sacrificing, the “I” and the “We.”

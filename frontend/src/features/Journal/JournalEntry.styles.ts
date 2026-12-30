@@ -8,6 +8,7 @@
 import { StyleSheet } from 'react-native';
 
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -138,9 +139,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.paper.desk,
   },
   /**
-   * The writing desk and, when a wide side pane is open, the sources beside it
-   * (#2883). With the pane closed, or on the sheet path, the row holds the desk
-   * alone, so the page lays out exactly as before.
+   * The care notes above the page: as tall as they need, up to a share of the
+   * screen that leaves the page in sight, and scrolling past that (#3480).
+   */
+  careSurfaces: {
+    flexGrow: 0,
+    flexShrink: 0,
+    maxHeight: '60%',
+  },
+  /** The care cards share the sheet's margins; the scroller itself stays full width. */
+  careSurfacesContent: contentColumn,
+  /**
+   * The writing desk, and the dock for the sources panel (#2883). The panel
+   * draws in its own Modal at every width (#3133), so the row holds the desk
+   * alone and the page lays out exactly as before.
    */
   composeRow: {
     flex: 1,

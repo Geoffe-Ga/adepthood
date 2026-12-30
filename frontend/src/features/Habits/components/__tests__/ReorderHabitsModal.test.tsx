@@ -2,13 +2,21 @@
 // Regression tests for the three reorder-modal bugs: drag freeze, picker dismissal, and the iOS sibling-mount.
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import { fireEvent, render, act, within } from '@testing-library/react-native';
+import { GripVertical } from 'lucide-react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Modal, StyleSheet } from 'react-native';
 
+import { messageForCode } from '../../../../api/errorMessages';
+import { parseISODate } from '../../../../components/DatePicker';
+import { TOTAL_PROGRAM_DAYS } from '../../../../constants/program';
 import { accent, STAGE_COLORS } from '../../../../design/tokens';
+import { useHabitStore } from '../../../../store/useHabitStore';
 import { useProgramStore } from '../../../../store/useProgramStore';
-import { dayKeyInTZ } from '../../../../utils/dateUtils';
+import { addDaysInTZ, dayKeyInTZ, todayInUserTZ } from '../../../../utils/dateUtils';
+import type { ProgramStartOutcome } from '../../../Program/programAnchor';
 import type { Habit } from '../../Habits.types';
+import { HABIT_ROWS_NOT_MOVED_COPY, PASS_HABITS_NOT_MOVED_COPY } from '../../services/habitManager';
+import { layProgramRows } from '../../services/habitOrdering';
 import { REORDER_HABITS_CLOSE_LABEL } from '../modalCloseLabels';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -36,6 +44,40 @@ jest.mock('react-native-draggable-flatlist', () => {
 });
 
 jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
+
+// The start date's own commit (#3097). By default the server accepts the day and
+// its echo is adopted, exactly as the real seam does on success.
+const mockCommitProgramStart = jest.fn(
+  (day: string, _options: { tz: string }): Promise<ProgramStartOutcome> => {
+    useProgramStore.getState().adoptServerProgramStart({ day, window: null, locked: false });
+    return Promise.resolve({ kind: 'saved' });
+  },
+);
+// The pending pass's own commit (#3747): ``POST /stages/passes``. Its echo holds a
+// future day as pending and opens the pass now on a day that has come.
+const mockCommitPassStart = jest.fn(
+  (day: string, _options: { tz: string }): Promise<ProgramStartOutcome> => {
+    const later = day > todayInUserTZ(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const running = useProgramStore.getState().programStartDay;
+    const latest = useProgramStore.getState().passStartWindow?.latest ?? day;
+    useProgramStore.getState().adoptServerProgramStart({
+      day: later ? running : day,
+      window: null,
+      locked: false,
+      pass: {
+        daysUntilStart: 0,
+        pendingPassStartsOn: later ? day : null,
+        passStartWindow: { earliest: later ? (running ?? day) : day, latest },
+      },
+    });
+    return Promise.resolve({ kind: 'saved' });
+  },
+);
+jest.mock('../../../Program/programAnchor', () => ({
+  commitProgramStart: (day: string, options: { tz: string }) =>
+    mockCommitProgramStart(day, options),
+  commitPassStart: (day: string, options: { tz: string }) => mockCommitPassStart(day, options),
+}));
 
 // Captured picker props so structural / prop tests can introspect them.
 const lastModalDatePickerProps: { current: Record<string, unknown> | null } = { current: null };
@@ -79,6 +121,10 @@ jest.mock('react-native-modal-datetime-picker', () => {
 
 const ReorderHabitsModal = require('../ReorderHabitsModal').default;
 
+const DEVICE_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** The served ceiling: one whole program past today (#3725). */
+const SERVED_LATEST = addDaysInTZ(todayInUserTZ(DEVICE_ZONE), TOTAL_PROGRAM_DAYS, DEVICE_ZONE);
+
 const makeHabit = (id: number, stage: string, name: string): Habit => ({
   id,
   stage,
@@ -121,9 +167,25 @@ const getOrderedHabits = (list: ReturnType<typeof render>): Habit[] =>
 const getOrderedIds = (list: ReturnType<typeof render>): number[] =>
   getOrderedHabits(list).map((habit) => habit.id);
 
+const resetProgramStore = () =>
+  useProgramStore.setState({
+    programStartDay: null,
+    programStartDate: null,
+    anchorSource: null,
+    programStartWindow: null,
+    pendingPassStartsOn: null,
+    passStartWindow: null,
+    daysUntilStart: 0,
+    programStartLocked: false,
+  });
+
 beforeEach(() => {
   lastModalDatePickerProps.current = null;
-  act(() => useProgramStore.getState().hydrateProgramStartDate(null));
+  mockCommitProgramStart.mockClear();
+  mockCommitPassStart.mockClear();
+  act(() => resetProgramStore());
+  // The pass sentence reads the store's rows (#3762); no earlier test's may leak in.
+  act(() => useHabitStore.setState({ habits: [] }));
 });
 
 describe('ReorderHabitsModal — the drag handle glyph (#3009)', () => {
@@ -131,12 +193,12 @@ describe('ReorderHabitsModal — the drag handle glyph (#3009)', () => {
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
-    const handles = result.getAllByText('⠿', { includeHiddenElements: true });
+    const handles = result.UNSAFE_getAllByType(GripVertical);
     expect(handles).toHaveLength(HABITS.length);
     for (const handle of handles) {
       expect(handle.props['aria-hidden']).toBe(true);
       expect(handle.props.accessibilityElementsHidden).toBe(true);
-      // Android TalkBack used to read the braille glyph: this prop was missing.
+      // Android TalkBack used to read the handle's glyph: this prop was missing.
       expect(handle.props.importantForAccessibility).toBe('no-hide-descendants');
     }
     expect(result.queryAllByText('⠿')).toHaveLength(0);
@@ -223,6 +285,70 @@ describe('ReorderHabitsModal — signed range drop targets', () => {
     expect(result.getByText(/11–20/)).toBeTruthy();
   });
 
+  describe('carryover rows read in time order, deepest past first', () => {
+    // Store order is nearest-first: index 0 is -1. Thirteen rows fill -1..-13.
+    const THIRTEEN_CARRYOVER: Habit[] = Array.from({ length: 13 }, (_, index) => ({
+      ...makeHabit(100 + index, 'Beige', `Carried ${index + 1}`),
+      is_carryover: true,
+    }));
+    const mixed = [...THIRTEEN_CARRYOVER, ...HABITS];
+    const onSaveOrder = jest.fn();
+    const renderMixed = () => {
+      onSaveOrder.mockClear();
+      return render(
+        <ReorderHabitsModal visible habits={mixed} onClose={jest.fn()} onSaveOrder={onSaveOrder} />,
+      );
+    };
+    // What the modal hands the store, which is nearest-first -- unlike the
+    // rendered entries, which are in display (time) order.
+    const savedOrder = (result: ReturnType<typeof render>): Habit[] => {
+      fireEvent.press(result.getByText('Save Order'));
+      return onSaveOrder.mock.calls[0]![0] as Habit[];
+    };
+    const describeEntry = (entry: unknown): string => {
+      const typed = entry as { kind: string; page?: number; slot?: number };
+      return typed.kind === 'page' ? `page:${typed.page}` : `slot:${typed.slot}`;
+    };
+
+    it('lists -13..-11 above -10..-1, and -1 directly above the program', () => {
+      const result = renderMixed();
+
+      const carryoverSide = getReorderEntries(result).map(describeEntry);
+      const programStart = carryoverSide.indexOf('page:0');
+      expect(carryoverSide.slice(0, programStart)).toEqual([
+        'page:-2',
+        'slot:-13',
+        'slot:-12',
+        'slot:-11',
+        'page:-1',
+        ...[-10, -9, -8, -7, -6, -5, -4, -3, -2, -1].map((slot) => `slot:${slot}`),
+      ]);
+    });
+
+    it('keeps the stored nearest-first order when a drag changes nothing', () => {
+      const result = renderMixed();
+
+      const entries = [...getReorderEntries(result)];
+      act(() => result.getByTestId('reorder-list').props.onDragEnd({ data: entries }));
+
+      expect(savedOrder(result).map((habit) => habit.id)).toEqual(mixed.map((habit) => habit.id));
+    });
+
+    it('makes a habit dropped at the very top the deepest carryover row', () => {
+      const result = renderMixed();
+
+      const entries = [...getReorderEntries(result)];
+      const movingIndex = entries.findIndex((entry) => isHabitEntry(entry, 100));
+      const [moving] = entries.splice(movingIndex, 1);
+      entries.splice(1, 0, moving!);
+      act(() => result.getByTestId('reorder-list').props.onDragEnd({ data: entries }));
+
+      const carryover = savedOrder(result).filter((habit) => habit.is_carryover === true);
+      expect(carryover.at(-1)?.id).toBe(100);
+      expect(carryover[0]?.id).toBe(101);
+    });
+  });
+
   it('turns a program habit into carryover when it crosses the program boundary', () => {
     const onSaveOrder = jest.fn();
     const result = render(
@@ -294,7 +420,12 @@ describe('ReorderHabitsModal — date picker visibility (BUG: picker invisible i
     expect(result.getByTestId('modal-datetime-picker-root')).toBeTruthy();
   });
 
-  it('does not pass a minimumDate so past dates are selectable', () => {
+  it('clamps the native picker to what the server accepts (#3097, #3728)', () => {
+    act(() =>
+      useProgramStore.setState({
+        programStartWindow: { earliest: '2026-01-02', latest: SERVED_LATEST },
+      }),
+    );
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
@@ -302,19 +433,32 @@ describe('ReorderHabitsModal — date picker visibility (BUG: picker invisible i
     fireEvent.press(result.getByTestId('reorder-start-date'));
 
     const props = lastModalDatePickerProps.current!;
-    expect(props).not.toBeNull();
-    expect(props.minimumDate).toBeUndefined();
+    const asDay = (d: unknown) => {
+      const date = d as Date;
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-');
+    };
+    // The ceiling is the served window's end, a whole program ahead -- no longer today.
+    expect(asDay(props.maximumDate)).toBe(SERVED_LATEST);
+    expect(asDay(props.minimumDate)).toBe('2026-01-02');
   });
 
-  it('accepts a confirmed past date and updates the master program start date on save', () => {
+  it('accepts a confirmed past date and sends it to the server on save', async () => {
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
 
     fireEvent.press(result.getByTestId('reorder-start-date'));
     fireEvent.press(result.getByTestId('modal-datetime-confirm-past'));
-    fireEvent.press(result.getByText('Save Order'));
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
 
+    expect(mockCommitProgramStart).toHaveBeenCalledTimes(1);
+    expect(mockCommitProgramStart.mock.calls[0]![0]).toBe('2020-01-01');
     const stored = useProgramStore.getState().programStartDate!;
     expect(stored.getFullYear()).toBe(2020);
     expect(stored.getMonth()).toBe(0);
@@ -323,7 +467,7 @@ describe('ReorderHabitsModal — date picker visibility (BUG: picker invisible i
 
   it('restamps reorder writes on the selected day in the account timezone', async () => {
     const accountZone = 'Pacific/Honolulu';
-    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve());
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
     const result = render(
       <ReorderHabitsModal
         visible
@@ -363,7 +507,7 @@ describe('ReorderHabitsModal — date picker visibility (BUG: picker invisible i
     expect(getOrderedIds(result)).toEqual([1, 2, 3]);
   });
 
-  it('persists the chosen date, recomputes start_date offsets, and writes the master anchor', () => {
+  it('persists the chosen date, recomputes start_date offsets, and writes the master anchor', async () => {
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
@@ -375,7 +519,9 @@ describe('ReorderHabitsModal — date picker visibility (BUG: picker invisible i
     expect(new Date(data[0]!.start_date).toISOString().slice(0, 10)).toBe('2026-06-01');
     expect(new Date(data[1]!.start_date).toISOString().slice(0, 10)).toBe('2026-06-22');
 
-    fireEvent.press(result.getByText('Save Order'));
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
 
     const stored = useProgramStore.getState().programStartDate!;
     expect(stored.getFullYear()).toBe(2026);
@@ -465,21 +611,21 @@ describe('ReorderHabitsModal — empty habit list', () => {
 describe('ReorderHabitsModal — save flow', () => {
   /** A save whose completion the test controls, standing in for writes on the wire. */
   const heldSave = (): {
-    onSave: jest.Mock<(_habits: Habit[]) => Promise<void>>;
+    onSave: jest.Mock<(_habits: Habit[]) => Promise<boolean>>;
     release: () => void;
   } => {
     let release = (): void => {};
     const onSave = jest.fn(
       (_habits: Habit[]) =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<boolean>((resolve) => {
+          release = () => resolve(true);
         }),
     );
     return { onSave, release: () => release() };
   };
 
   it('calls onSaveOrder with the current order and closes once it has landed', async () => {
-    const onSave = jest.fn((_habits: Habit[]) => Promise.resolve());
+    const onSave = jest.fn((_habits: Habit[]) => Promise.resolve(true));
     const onClose = jest.fn();
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSave} />,
@@ -554,6 +700,24 @@ describe('ReorderHabitsModal — save flow', () => {
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes on a refused order with no date saved, leaving the alert to the caller (#3707)', async () => {
+    // Order-only: nothing moved the start date in this sitting, so the caller's
+    // own "order not saved" alert is the one honest message and the modal goes.
+    const onSave = jest.fn((_habits: Habit[]) => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSave} />,
+    );
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(onSave).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: false });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(result.queryByTestId('reorder-start-date-notice')).toBeNull();
   });
 
   it('settles the control and closes even when the save is refused', async () => {
@@ -874,7 +1038,7 @@ describe('ReorderHabitsModal — date picker on web', () => {
     expect(currentTarget.scrollTop).toBeGreaterThan(100);
   });
 
-  it('renders an HTML date input on web that updates the master program anchor on save', () => {
+  it('renders an HTML date input on web that updates the master program anchor on save', async () => {
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
     );
@@ -886,12 +1050,31 @@ describe('ReorderHabitsModal — date picker on web', () => {
     act(() => {
       input.props.onChange({ target: { value: '2026-09-01' } });
     });
-    fireEvent.press(result.getByText('Save Order'));
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
 
     const stored = useProgramStore.getState().programStartDate!;
     expect(stored.getFullYear()).toBe(2026);
     expect(stored.getMonth()).toBe(8);
     expect(stored.getDate()).toBe(1);
+  });
+
+  it('bounds the web date input to the server window (#3097, #3728)', () => {
+    act(() =>
+      useProgramStore.setState({
+        programStartWindow: { earliest: '2026-01-02', latest: SERVED_LATEST },
+      }),
+    );
+    act(() => useProgramStore.getState().hydrateProgramStartDate(new Date(2026, 2, 10)));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
+    );
+
+    const input = result.UNSAFE_root.findByProps({ type: 'date' });
+
+    expect(input.props.min).toBe('2026-01-02');
+    expect(input.props.max).toBe(SERVED_LATEST);
   });
 
   it('ignores an empty web date-input change and leaves the anchor where it was', () => {
@@ -1057,7 +1240,7 @@ describe('ReorderHabitsModal — the anchor commits when the order commits', () 
     expect(storedDay()).toBe('2026-03-10');
   });
 
-  it('writes the anchor once the user commits the order', () => {
+  it('writes the anchor once the user commits the order', async () => {
     act(() => useProgramStore.getState().hydrateProgramStartDate(STORED_PICK));
     const result = render(
       <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
@@ -1065,7 +1248,9 @@ describe('ReorderHabitsModal — the anchor commits when the order commits', () 
 
     fireEvent.press(result.getByTestId('reorder-start-date'));
     fireEvent.press(result.getByTestId('modal-datetime-confirm'));
-    fireEvent.press(result.getByText('Save Order'));
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
 
     expect(storedDay()).toBe('2026-06-01');
   });
@@ -1103,5 +1288,744 @@ describe('ReorderHabitsModal — the anchor commits when the order commits', () 
     expect(
       StyleSheet.flatten(result.getByTestId('reorder-habit-1').props.style).borderLeftColor,
     ).toBe(STAGE_COLORS.Beige);
+  });
+});
+
+describe('ReorderHabitsModal — the server decides the start date (#3097)', () => {
+  const STORED_PICK = new Date(2026, 2, 10);
+
+  const openAndPick = (
+    onSaveOrder: (_habits: Habit[]) => Promise<boolean>,
+    onClose: () => void = jest.fn(),
+  ) => {
+    act(() =>
+      useProgramStore.getState().adoptServerProgramStart({
+        day: '2026-03-10',
+        window: null,
+        locked: false,
+      }),
+    );
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSaveOrder} />,
+    );
+    fireEvent.press(result.getByTestId('reorder-start-date'));
+    fireEvent.press(result.getByTestId('modal-datetime-confirm'));
+    return result;
+  };
+
+  it('sends the picked day in the account zone, then the re-laid rows', async () => {
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = openAndPick(onSaveOrder);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).toHaveBeenCalledWith('2026-06-01', expect.anything());
+    expect(mockCommitProgramStart.mock.invocationCallOrder[0]).toBeLessThan(
+      onSaveOrder.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('sends no PUT when the date was not changed', async () => {
+    act(() => useProgramStore.getState().hydrateProgramStartDate(STORED_PICK));
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={onSaveOrder} />,
+    );
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('a reorder alone never answers the start date, even when the picker opened on another day', async () => {
+    // No anchor held (before the session reconcile lands, or after a log-out
+    // wipe): the picker opens on today, which is not the held day. Only a pick
+    // made in this sitting may be sent.
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={onSaveOrder} />,
+    );
+    expect(useProgramStore.getState().programStartDay).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('nor when the held anchor changes under an open modal', async () => {
+    act(() => useProgramStore.getState().hydrateProgramStartDate(STORED_PICK));
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={onSaveOrder} />,
+    );
+    act(() =>
+      useProgramStore.getState().adoptServerProgramStart({
+        day: '2026-02-01',
+        window: null,
+        locked: false,
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [422, 'program_start_too_early'],
+    [409, 'program_start_fixed_after_first_cycle'],
+  ])(
+    'on a %i %s it stays open on the date that still stands and says why',
+    async (_status, code) => {
+      const message = messageForCode(code)!;
+      mockCommitProgramStart.mockImplementationOnce(() =>
+        Promise.resolve({ kind: 'refused', message }),
+      );
+      const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+      const onClose = jest.fn();
+      const result = openAndPick(onSaveOrder, onClose);
+
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(onSaveOrder).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(result.getByTestId('reorder-start-date')).toHaveTextContent('Mar 10, 2026');
+      expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(message);
+      const rows = getOrderedHabits(result);
+      expect(new Date(rows[0]!.start_date).toISOString().slice(0, 10)).toBe('2026-03-10');
+      expect(useProgramStore.getState().programStartDay).toBe('2026-03-10');
+    },
+  );
+
+  it('keeps the modal open on a dropped connection too, and clears the notice on a new pick', async () => {
+    mockCommitProgramStart.mockImplementationOnce(() =>
+      Promise.resolve({ kind: 'unsaved', message: "Your start date didn't save." }),
+    );
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = openAndPick(onSaveOrder);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    expect(result.getByTestId('reorder-start-date-notice')).toBeTruthy();
+
+    fireEvent.press(result.getByTestId('reorder-start-date'));
+    fireEvent.press(result.getByTestId('modal-datetime-confirm'));
+
+    expect(result.queryByTestId('reorder-start-date-notice')).toBeNull();
+  });
+
+  it('shows a fixed date, not a picker, once begin-again has run', async () => {
+    act(() =>
+      useProgramStore.getState().adoptServerProgramStart({
+        day: '2026-03-10',
+        window: null,
+        locked: true,
+      }),
+    );
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={onSaveOrder} />,
+    );
+
+    expect(result.queryByTestId('reorder-start-date')).toBeNull();
+    expect(result.getByTestId('program-start-fixed')).toBeTruthy();
+    expect(result.getByText(/begin again/i)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+  });
+
+  /** The first program row's start day, as the modal or a save handed it. */
+  const firstRowDay = (rows: Habit[]): string =>
+    new Date(rows[0]!.start_date).toISOString().slice(0, 10);
+
+  it('when the date saves but the habits do not move, it stays open on the saved date and says so (#3707)', async () => {
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(
+      HABIT_ROWS_NOT_MOVED_COPY,
+    );
+    expect(onSaveOrder).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: true });
+    expect(result.getByTestId('reorder-start-date')).toHaveTextContent('Jun 1, 2026');
+    expect(firstRowDay(onSaveOrder.mock.calls[0]![0])).toBe('2026-06-01');
+    expect(firstRowDay(getOrderedHabits(result))).toBe('2026-06-01');
+    expect(useProgramStore.getState().programStartDay).toBe('2026-06-01');
+
+    // Saving again re-lays the rows from the date that already saved: no second
+    // date PUT, and a second failure says the same thing rather than closing.
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).toHaveBeenCalledTimes(1);
+    expect(onSaveOrder).toHaveBeenCalledTimes(2);
+    expect(onSaveOrder).toHaveBeenLastCalledWith(expect.any(Array), { anchorSaved: true });
+    expect(firstRowDay(onSaveOrder.mock.calls[1]![0])).toBe('2026-06-01');
+    expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(
+      HABIT_ROWS_NOT_MOVED_COPY,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes once the retried habits land on the saved date (#3707)', async () => {
+    const onSaveOrder = jest
+      .fn((_habits: Habit[]) => Promise.resolve(true))
+      .mockImplementationOnce(() => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot be dismissed while the habits are saving after a saved date (#3707)', async () => {
+    // The rows-unsaved notice is the only report once the date has saved
+    // (``habitManager`` drops its own alert for that case), so a dismissal
+    // mid-save would leave the person with no message at all while the Map
+    // counted from the new day and the rows stayed on the old one.
+    let settle: (landed: boolean) => void = () => undefined;
+    const onSaveOrder = jest.fn(
+      (_habits: Habit[]) =>
+        new Promise<boolean>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    expect(onSaveOrder).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: true });
+
+    fireEvent.press(result.getByRole('button', { name: REORDER_HABITS_CLOSE_LABEL }));
+    act(() => {
+      result.UNSAFE_getByType(Modal).props.onRequestClose();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      settle(false);
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(
+      HABIT_ROWS_NOT_MOVED_COPY,
+    );
+  });
+
+  it('can be dismissed again once the save has settled (#3707)', async () => {
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    fireEvent.press(result.getByRole('button', { name: REORDER_HABITS_CLOSE_LABEL }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a rejecting save after a saved date also stays open with the rows-unsaved notice (#3707)', async () => {
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.reject(new Error('offline')));
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(
+      HABIT_ROWS_NOT_MOVED_COPY,
+    );
+    expect(result.getByText('Save Order')).toBeTruthy();
+  });
+
+  it('a date equal to the held anchor, then a failed re-lay, closes as an order-only failure (#3707)', async () => {
+    // Nothing was saved in this sitting, so "your new start date saved" would
+    // be false: the caller's own alert is the message, and the modal closes.
+    act(() =>
+      useProgramStore.getState().adoptServerProgramStart({
+        day: '2026-06-01',
+        window: null,
+        locked: false,
+      }),
+    );
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSaveOrder} />,
+    );
+    fireEvent.press(result.getByTestId('reorder-start-date'));
+    fireEvent.press(result.getByTestId('modal-datetime-confirm'));
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(result.queryByTestId('reorder-start-date-notice')).toBeNull();
+    expect(onSaveOrder).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: false });
+  });
+
+  it('forgets a saved date once the modal is closed and opened again (#3707)', async () => {
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(false));
+    const onClose = jest.fn();
+    const result = openAndPick(onSaveOrder, onClose);
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+    expect(result.getByTestId('reorder-start-date-notice')).toBeTruthy();
+
+    result.rerender(
+      <ReorderHabitsModal
+        visible={false}
+        habits={HABITS}
+        onClose={onClose}
+        onSaveOrder={onSaveOrder}
+      />,
+    );
+    result.rerender(
+      <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSaveOrder} />,
+    );
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    // A new sitting owes nothing to the last one: an order-only failure closes.
+    expect(onSaveOrder).toHaveBeenLastCalledWith(expect.any(Array), { anchorSaved: false });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ReorderHabitsModal — a pending pass is rescheduled, not locked (#3747)', () => {
+  const RUNNING_DAY = '2026-03-10';
+  /** A next pass held a fortnight ahead of the device's today. */
+  const PENDING_DAYS_AHEAD = 14;
+  const MOVED_DAYS_AHEAD = 30;
+  const today = todayInUserTZ(DEVICE_ZONE);
+  const pendingDay = addDaysInTZ(today, PENDING_DAYS_AHEAD, DEVICE_ZONE);
+  const movedDay = addDaysInTZ(today, MOVED_DAYS_AHEAD, DEVICE_ZONE);
+  /** The mock picker's confirm: June 1, 2026, a day that has already come. */
+  const EARLIER_DAY = '2026-06-01';
+
+  const holdPending = (locked = false) =>
+    act(() =>
+      useProgramStore.getState().adoptServerProgramStart({
+        day: RUNNING_DAY,
+        window: locked ? null : { earliest: '2026-01-02', latest: SERVED_LATEST },
+        locked,
+        pass: {
+          daysUntilStart: 0,
+          pendingPassStartsOn: pendingDay,
+          passStartWindow: { earliest: RUNNING_DAY, latest: SERVED_LATEST },
+        },
+      }),
+    );
+
+  const startDays = (rows: Habit[]): string[] =>
+    rows.map((row) => dayKeyInTZ(new Date(row.start_date), DEVICE_ZONE));
+
+  /** The scaffolding save that held the pass laid its rows from the pending day. */
+  /**
+   * The scaffolding save that held the pass laid its rows from the pending day,
+   * locked: they wait for the pass and are recalculated with it (#3762).
+   */
+  const PENDING_ROWS = layProgramRows(
+    HABITS.map((habit) => ({ ...habit, revealed: false })),
+    pendingDay,
+    DEVICE_ZONE,
+  );
+  const PENDING_ROW_DAYS = startDays(PENDING_ROWS);
+  /** The pass's row days re-cascaded from ``day``, each at its own slot (#3762). */
+  const cascade = (day: string): string[] =>
+    startDays(layProgramRows(PENDING_ROWS, day, DEVICE_ZONE));
+
+  const openPending = (onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true))) => {
+    holdPending();
+    const result = render(
+      <ReorderHabitsModal
+        visible
+        habits={PENDING_ROWS}
+        onClose={jest.fn()}
+        onSaveOrder={onSaveOrder}
+      />,
+    );
+    return { result, onSaveOrder };
+  };
+
+  const pickPassDay = (result: ReturnType<typeof render>, day: string) => {
+    fireEvent.press(result.getByTestId('reorder-pass-date'));
+    act(() => {
+      (lastModalDatePickerProps.current!.onConfirm as (_d: Date) => void)(
+        new Date(`${day}T00:00:00`),
+      );
+    });
+  };
+
+  it("keeps the rows' own dates and offers the pending day in the pass window", () => {
+    const { result } = openPending();
+
+    expect(result.queryByTestId('reorder-start-date')).toBeNull();
+    // No "First Habit Start Date" while a pass is pending (#3762): kept habits
+    // hold their own dates, so the rows share no first day.
+    expect(result.queryByTestId('program-start-fixed')).toBeNull();
+    // Opening the modal moves no row (#3747).
+    expect(startDays(getOrderedHabits(result))).toEqual(PENDING_ROW_DAYS);
+    expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+      /^Your next pass begins /,
+    );
+
+    fireEvent.press(result.getByTestId('reorder-pass-date'));
+    const props = lastModalDatePickerProps.current!;
+    expect(dayKeyInTZ(props.date as Date, DEVICE_ZONE)).toBe(pendingDay);
+    // The scaffold picker's floor rule: never the running pass's own start.
+    expect(dayKeyInTZ(props.minimumDate as Date, DEVICE_ZONE)).toBe('2026-03-11');
+    expect(dayKeyInTZ(props.maximumDate as Date, DEVICE_ZONE)).toBe(SERVED_LATEST);
+  });
+
+  it('reschedules a later day with one POST before the order: no PUT, rows moved with it', async () => {
+    const { result, onSaveOrder } = openPending();
+
+    pickPassDay(result, movedDay);
+    expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+      /^Saving moves your next pass to /,
+    );
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitPassStart).toHaveBeenCalledTimes(1);
+    expect(mockCommitPassStart).toHaveBeenCalledWith(movedDay, { tz: DEVICE_ZONE });
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(mockCommitPassStart.mock.invocationCallOrder[0]).toBeLessThan(
+      onSaveOrder.mock.invocationCallOrder[0]!,
+    );
+    // The rows laid for the pass move with it, once, with the order (#3762).
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+    expect(onSaveOrder).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: true });
+    expect(startDays(onSaveOrder.mock.calls[0]![0])).toEqual(cascade(movedDay));
+    expect(useProgramStore.getState().pendingPassStartsOn).toBe(movedDay);
+  });
+
+  it('says an earlier day starts the pass now, and starts it with the POST', async () => {
+    const { result, onSaveOrder } = openPending();
+
+    fireEvent.press(result.getByTestId('reorder-pass-date'));
+    fireEvent.press(result.getByTestId('modal-datetime-confirm'));
+    expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+      /^Saving starts your next pass now, counted from June 1, 2026; your current pass stays on Stats and progress\.$/,
+    );
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitPassStart).toHaveBeenCalledWith(EARLIER_DAY, { tz: DEVICE_ZONE });
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledWith(expect.any(Array), { anchorSaved: true });
+    expect(startDays(onSaveOrder.mock.calls[0]![0])[0]).toBe(EARLIER_DAY);
+    expect(startDays(onSaveOrder.mock.calls[0]![0])).toEqual(cascade(EARLIER_DAY));
+    expect(useProgramStore.getState().pendingPassStartsOn).toBeNull();
+    expect(useProgramStore.getState().programStartDay).toBe(EARLIER_DAY);
+  });
+
+  it('sends no POST when the pending day was left alone', async () => {
+    const { result, onSaveOrder } = openPending();
+
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(mockCommitPassStart).not.toHaveBeenCalled();
+    expect(mockCommitProgramStart).not.toHaveBeenCalled();
+    expect(onSaveOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the modal open on a refusal, says why, sends no rows and puts the day back', async () => {
+    mockCommitPassStart.mockImplementationOnce(() =>
+      Promise.resolve({ kind: 'refused', message: 'Too far ahead.' }),
+    );
+    const onClose = jest.fn();
+    holdPending();
+    const onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true));
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={onClose} onSaveOrder={onSaveOrder} />,
+    );
+
+    pickPassDay(result, movedDay);
+    await act(async () => {
+      fireEvent.press(result.getByText('Save Order'));
+    });
+
+    expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent('Too far ahead.');
+    expect(onSaveOrder).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+      /^Your next pass begins /,
+    );
+  });
+
+  describe('the habits waiting for the pass move with it (#3762)', () => {
+    const fmt = (day: string) =>
+      parseISODate(day).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    /** An unlocked habit of the running pass, met every day: it keeps its date. */
+    const RUNNING_ROW: Habit = {
+      ...makeHabit(9, 'Beige', 'Running'),
+      start_date: parseISODate('2026-03-10'),
+      revealed: true,
+    };
+    /** An unlocked habit dated after the pending day: it keeps its date too. */
+    const LATER_KEPT_DAY = addDaysInTZ(pendingDay, 60, DEVICE_ZONE);
+    const LATER_KEPT: Habit = {
+      ...makeHabit(10, 'Red', 'Later kept'),
+      start_date: parseISODate(LATER_KEPT_DAY),
+      revealed: true,
+    };
+    /** Whether the row for habit ``id`` shows ``day``. */
+    const rowShows = (result: ReturnType<typeof render>, id: number, day: string) =>
+      expect(result.getByTestId(`reorder-habit-${id}`)).toHaveTextContent(
+        new RegExp(`${fmt(day)}$`),
+      );
+
+    const openWith = (
+      rows: Habit[],
+      onSaveOrder = jest.fn((_habits: Habit[]) => Promise.resolve(true)),
+    ) => {
+      holdPending();
+      act(() => useHabitStore.setState({ habits: rows }));
+      const onClose = jest.fn();
+      const result = render(
+        <ReorderHabitsModal visible habits={rows} onClose={onClose} onSaveOrder={onSaveOrder} />,
+      );
+      return { result, onSaveOrder, onClose };
+    };
+
+    it('previews the waiting habits cascading from the picked day, with no first-habit banner', () => {
+      const { result } = openWith(PENDING_ROWS);
+
+      pickPassDay(result, movedDay);
+
+      expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+        `Saving moves your next pass, and the habits waiting for it, to ${parseISODate(movedDay).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.`,
+      );
+      expect(startDays(getOrderedHabits(result))).toEqual(cascade(movedDay));
+      // The first waiting habit starts on the day the pass begins.
+      expect(cascade(movedDay)[0]).toBe(movedDay);
+      expect(result.queryByTestId('program-start-fixed')).toBeNull();
+      expect(result.queryByText(/First Habit Start Date/)).toBeNull();
+      expect(result.getByTestId('reorder-pass-date')).toHaveTextContent(fmt(movedDay));
+      // Nothing is kept, so there is nothing to explain.
+      expect(result.queryByTestId('reorder-pass-kept-hint')).toBeNull();
+    });
+
+    it('cascades them from a day 7 earlier', async () => {
+      const { result, onSaveOrder } = openWith(PENDING_ROWS);
+      const earlier = addDaysInTZ(pendingDay, -7, DEVICE_ZONE);
+
+      pickPassDay(result, earlier);
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(mockCommitPassStart).toHaveBeenCalledWith(earlier, { tz: DEVICE_ZONE });
+      expect(startDays(onSaveOrder.mock.calls[0]![0])).toEqual(cascade(earlier));
+    });
+
+    it('keeps every unlocked habit on its own date, shown on its row, and re-cascades the locked ones at their slots', async () => {
+      const waiting = { ...PENDING_ROWS[1]!, id: 21 };
+      const { result, onSaveOrder } = openWith([RUNNING_ROW, waiting, LATER_KEPT]);
+
+      pickPassDay(result, movedDay);
+
+      rowShows(result, 9, '2026-03-10');
+      rowShows(result, 10, LATER_KEPT_DAY);
+      // Slot 1 lands 21 days after the day the pass begins.
+      const slotOne = addDaysInTZ(movedDay, 21, DEVICE_ZONE);
+      rowShows(result, 21, slotOne);
+      expect(result.getByTestId('reorder-pass-kept-hint')).toHaveTextContent(
+        "Habits you've already begun keep their own start dates.",
+      );
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(startDays(onSaveOrder.mock.calls[0]![0])).toEqual([
+        '2026-03-10',
+        slotOne,
+        LATER_KEPT_DAY,
+      ]);
+    });
+
+    /**
+     * #3766: a drag used to re-lay the whole list 21 days apart from its first
+     * row, rewriting days already lived. It only reorders now: the waiting rows
+     * cascade by their new slots and a begun habit never moves.
+     */
+    describe.each([
+      ['the held day', pendingDay, false],
+      ['a newly picked day', movedDay, true],
+    ])('a drag while the pass is pending on %s (#3766)', (_name, passDay, picks) => {
+      const STAGE_DAYS = 21;
+
+      it('leaves a begun habit on its own date and re-lays only the waiting rows', async () => {
+        const [first, second] = [
+          { ...PENDING_ROWS[0]!, id: 21 },
+          { ...PENDING_ROWS[1]!, id: 22 },
+        ];
+        const { result, onSaveOrder } = openWith([RUNNING_ROW, first, second]);
+        if (picks) pickPassDay(result, passDay);
+
+        const shown = getOrderedHabits(result);
+        const rowOf = (id: number) => shown.find((row) => row.id === id)!;
+        act(() => {
+          result
+            .getByTestId('reorder-list')
+            .props.onDragEnd({ data: [rowOf(22), rowOf(RUNNING_ROW.id), rowOf(21)] });
+        });
+        await act(async () => {
+          fireEvent.press(result.getByText('Save Order'));
+        });
+
+        const saved = onSaveOrder.mock.calls[0]![0];
+        expect(saved.map((row) => row.id)).toEqual([22, RUNNING_ROW.id, 21]);
+        expect(startDays(saved)).toEqual([
+          // Dragged to slot 0, it begins on the day the pass does.
+          passDay,
+          '2026-03-10',
+          // Slot 2 is two 21-day stages after it.
+          addDaysInTZ(passDay, 2 * STAGE_DAYS, DEVICE_ZONE),
+        ]);
+      });
+    });
+
+    it('moves no row on a refusal', async () => {
+      mockCommitPassStart.mockImplementationOnce(() =>
+        Promise.resolve({ kind: 'refused', message: 'Too far ahead.' }),
+      );
+      const { result, onSaveOrder } = openWith(PENDING_ROWS);
+
+      pickPassDay(result, movedDay);
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(onSaveOrder).not.toHaveBeenCalled();
+      expect(startDays(getOrderedHabits(result))).toEqual(PENDING_ROW_DAYS);
+    });
+
+    it('moves no row when the move never reaches the server', async () => {
+      mockCommitPassStart.mockImplementationOnce(() =>
+        Promise.resolve({ kind: 'unsaved', message: 'ignored' }),
+      );
+      const { result, onSaveOrder } = openWith(PENDING_ROWS);
+
+      pickPassDay(result, movedDay);
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(onSaveOrder).not.toHaveBeenCalled();
+      expect(startDays(getOrderedHabits(result))).toEqual(PENDING_ROW_DAYS);
+    });
+
+    it('stays open when the rows do not follow, and sends them again without a second POST', async () => {
+      const onSaveOrder = jest
+        .fn((_habits: Habit[], _options?: { anchorSaved: boolean }) => Promise.resolve(true))
+        .mockImplementationOnce(() => Promise.resolve(false));
+      const { result, onClose } = openWith(PENDING_ROWS, onSaveOrder);
+
+      pickPassDay(result, movedDay);
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(result.getByTestId('reorder-start-date-notice')).toHaveTextContent(
+        PASS_HABITS_NOT_MOVED_COPY,
+      );
+      expect(onClose).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.press(result.getByText('Save Order'));
+      });
+
+      expect(mockCommitPassStart).toHaveBeenCalledTimes(1);
+      expect(onSaveOrder).toHaveBeenCalledTimes(2);
+      expect(startDays(onSaveOrder.mock.calls[1]![0])).toEqual(cascade(movedDay));
+      expect(onSaveOrder.mock.calls[1]![1]).toEqual({ anchorSaved: true });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('still offers the pending day in a later cycle, and says why the start is fixed', () => {
+    holdPending(true);
+    const result = render(
+      <ReorderHabitsModal visible habits={HABITS} onClose={jest.fn()} onSaveOrder={jest.fn()} />,
+    );
+
+    expect(result.getByTestId('reorder-pass-date')).toBeTruthy();
+    expect(result.getByText(/begin again/i)).toBeTruthy();
+  });
+
+  it('offers the pending day through a date input on web', () => {
+    const Platform = require('react-native').Platform as { OS: string };
+    const originalOS = Platform.OS;
+    Platform.OS = 'web';
+    try {
+      const { result } = openPending();
+      const input = result.UNSAFE_root.findByProps({ 'data-testid': 'reorder-pass-date-input' });
+
+      expect(input.props).toMatchObject({
+        value: pendingDay,
+        min: '2026-03-11',
+        max: SERVED_LATEST,
+        'aria-label': 'Next pass start date',
+      });
+      act(() => input.props.onChange({ target: { value: movedDay } }));
+      expect(result.getByTestId('reorder-pass-sentence')).toHaveTextContent(
+        /^Saving moves your next pass to /,
+      );
+    } finally {
+      Platform.OS = originalOS;
+    }
   });
 });

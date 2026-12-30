@@ -14,7 +14,7 @@
 import React, { useMemo } from 'react';
 import { Text, View, type TextStyle } from 'react-native';
 
-import { parseJournalMarkdown, type SourceSelection } from './journalMarkdown';
+import { parseJournalMarkdown, type InlineStyle, type SourceSelection } from './journalMarkdown';
 import liveStyles from './LiveMarkdownStyles';
 import { buildMirrorModel, type MirrorLine, type MirrorRun } from './markdownMirror';
 
@@ -26,8 +26,13 @@ import { decorativeHidden } from '@/components/a11yHidden';
  */
 function ContentRun({ run, heading }: { run: MirrorRun; heading: boolean }): React.ReactNode {
   let node: React.ReactNode = run.text;
-  const layers: [boolean, 'italic' | 'underline' | 'bold' | 'heading-content', TextStyle][] = [
+  const layers: [boolean, InlineStyle | 'heading-content', TextStyle][] = [
+    [run.code, 'code', liveStyles.code],
+    [run.strike, 'strike', liveStyles.strike],
     [run.italic, 'italic', liveStyles.italic],
+    [run.tag, 'tag', liveStyles.tag],
+    [run.link, 'link', liveStyles.link],
+    [run.highlight, 'highlight', liveStyles.highlight],
     [run.underline, 'underline', liveStyles.underline],
     [run.bold, 'bold', liveStyles.bold],
     [heading, 'heading-content', liveStyles.heading],

@@ -27,11 +27,13 @@ row back. ``set-field`` writes one whitelisted copy field -- the subtitle, or
 since #2666 the persona (``relationship_to_free_will``), which the Map now reads
 from ``GET /stages`` -- and reports the value it stored beside the one it
 replaced, so a spec can bind what the screen showed to the row and put the row
-back. Neither touches any other column, and neither goes near the request
-path: nothing is stubbed, mocked, patched or rebound, so the seam under test is
-exactly the production one. The rows are addressed through the ``CourseStage``
-model the router itself selects, so a column rename breaks this helper loudly
-rather than silently arranging nothing.
+back. The Spiral colour name (``spiral_dynamics_color``) is on the same list, for
+the spec that proves the Map's colour follows the row (#3697). Neither touches
+any other column, and neither goes near the request path: nothing is stubbed,
+mocked, patched or rebound, so the seam under test is exactly the production
+one. The rows are addressed through the ``CourseStage`` model the router itself
+selects, so a column rename breaks this helper loudly rather than silently
+arranging nothing.
 
 Failure is loud everywhere. A missing ``DATABASE_URL``, a stage number no row
 holds, or a blank subtitle each raise and exit non-zero, because an arrange step
@@ -68,7 +70,11 @@ SET_SUBTITLE_COMMAND = "set-subtitle"
 SET_FIELD_COMMAND = "set-field"
 
 #: The copy fields ``set-field`` may write; every other column is refused.
-SETTABLE_FIELDS: tuple[str, ...] = ("subtitle", "relationship_to_free_will")
+SETTABLE_FIELDS: tuple[str, ...] = (
+    "subtitle",
+    "relationship_to_free_will",
+    "spiral_dynamics_color",
+)
 
 #: The JSON object each subcommand emits; values are ints, strings and lists.
 JsonObject = dict[str, object]

@@ -146,6 +146,26 @@ export const colors = {
     // golden ``anchorHighlight`` so a promoted span reads as a distinct gesture
     // from a margin-note anchor. Ink (#2b2620) on it clears WCAG AA (~11.5:1).
     quoteHighlight: '#f7ddcb',
+    // The writer's own ``==highlight==`` mark -- candle yellow, so it is not
+    // mistaken for either anchor wash above, nor lost on a quote block's
+    // ``backgroundAlt``. Ink 12.2:1, inkSoft 6.4:1, accent.strong 5.4:1 on it.
+    textHighlight: '#f6e9a8',
+  },
+
+  /**
+   * The Course's Blissy Meditation table, in the author's own colors: one tint
+   * for each strand of the wave drawn beside it. ``ink.primary`` clears WCAG AA
+   * on every tint and ``onHeader`` on ``header``. The tint repeats what each
+   * row already says in words, so nothing is told by color alone.
+   */
+  blissyTable: {
+    header: '#666666',
+    onHeader: '#ffffff',
+    steadyState: '#e2d5b8',
+    breathCycle: '#cfe2f3',
+    intervention: '#a2c4c9',
+    interventionAlternate: '#819ca0',
+    restoration: '#d0e0e3',
   },
 
   /**
@@ -176,7 +196,20 @@ export const STAGE_COLORS: Record<string, string> = {
   'Clear Light': '#ffffff',
 };
 
-export const STAGE_ORDER: readonly string[] = [
+/**
+ * The ten Spiral colour names in stage order: the frontend's single offline
+ * stage -> colour-name fallback (#2666).
+ *
+ * The served stage is the source -- ``GET /stages`` returns each row's
+ * ``spiral_dynamics_color`` from the ``coursestage`` table -- so read a stage's
+ * colour name through ``store/stageColorName.ts``, which takes the served value
+ * first and comes here only when no served row is in hand (offline, before the
+ * stages load, or on a surface that never loads them). Pinned to the generated
+ * ``backend/src/curriculum/stage_correspondence.json`` by
+ * ``constants/__tests__/stageOntologyDrift.test.ts``, and kept the only list of
+ * its kind by ``features/Map/__tests__/stageCanonDrift.test.ts``.
+ */
+export const STAGE_ORDER = [
   'Beige',
   'Purple',
   'Red',
@@ -187,14 +220,22 @@ export const STAGE_ORDER: readonly string[] = [
   'Teal',
   'Ultraviolet',
   'Clear Light',
-];
+] as const;
+
+/** One of the ten Spiral colour names. */
+export type StageColorName = (typeof STAGE_ORDER)[number];
 
 // Pre-rename Spiral-Dynamics name for stage 8, mapped to its canonical name so
-// a server still on the old dataset resolves to the Teal hex rather than the
-// neutral-gray fallback.
-const LEGACY_STAGE_ALIASES: Record<string, string> = {
+// a server still on the old dataset resolves to the Teal hex and swatch rather
+// than a neutral fallback. The one alias table: every colour-name reader goes
+// through ``canonicalStageColorName``.
+const LEGACY_STAGE_ALIASES: Readonly<Record<string, StageColorName>> = Object.freeze({
   Turquoise: 'Teal',
-};
+});
+
+/** A served colour name in its canonical spelling: a legacy alias becomes its current name. */
+export const canonicalStageColorName = (spiralColor: string): string =>
+  LEGACY_STAGE_ALIASES[spiralColor] ?? spiralColor;
 
 /**
  * Resolve a Spiral-Dynamics color name to its hex value, falling back to the
@@ -206,8 +247,7 @@ export const resolveStageColor = (spiralColor: string | undefined): string => {
   if (!spiralColor) {
     return colors.neutral;
   }
-  const canonical = LEGACY_STAGE_ALIASES[spiralColor] ?? spiralColor;
-  return STAGE_COLORS[canonical] ?? colors.neutral;
+  return STAGE_COLORS[canonicalStageColorName(spiralColor)] ?? colors.neutral;
 };
 
 /** How far each channel is pushed from the gray point when brightening. */
@@ -506,6 +546,25 @@ export const contentLayout = {
 } as const;
 
 /**
+ * The reading margin as a style: full width on a phone, held to the shared cap
+ * and centred on anything wider, so text, fields and buttons never run the
+ * width of a laptop. Screens and bottom sheets spread this (or wrap in
+ * ``ContentContainer``, which is built on it). It sets ``width``, so inset it
+ * with padding: a horizontal margin beside it would overflow a phone.
+ */
+export const contentColumn = {
+  width: '100%',
+  maxWidth: contentLayout.maxWidth,
+  alignSelf: 'center',
+} as const;
+
+/** The same margin for a centred dialog card, at the journal page's own width. */
+export const dialogColumn = {
+  ...contentColumn,
+  maxWidth: journalLayout.pageMaxWidth,
+} as const;
+
+/**
  * Warm, long-form serif typography for the journal surface. Uses the platform
  * serif stack (no bundled font asset): Georgia on iOS, the system ``serif``
  * family on Android, and a CSS-style stack on web. Line-heights are generous
@@ -533,6 +592,15 @@ const sansByPlatform: Record<string, string> = {
 const sansStack =
   sansByPlatform[Platform.OS] ?? '-apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 
+// The platform's fixed-width face, for text a writer marked as code. Resolved
+// the same way as the two stacks above.
+const monoByPlatform: Record<string, string> = {
+  ios: 'Menlo',
+  android: 'monospace',
+};
+const monoStack =
+  monoByPlatform[Platform.OS] ?? 'ui-monospace, Menlo, Consolas, "Liberation Mono", monospace';
+
 /**
  * Shared font stacks — the single source of truth for the app's faces. Only
  * platform-system fonts are used; no proprietary/commercial font files are
@@ -542,6 +610,7 @@ const sansStack =
 export const fonts = {
   serif: serifStack,
   sans: sansStack,
+  mono: monoStack,
 } as const;
 
 /**
@@ -711,6 +780,8 @@ export const chart = {
   tier: ['#c98b68', '#a5572f', '#6e3417'],
   dim: '#c9bfae',
   heat: [surface.sunken, '#dfb99e', '#c98b68', '#a5572f', '#6e3417'],
+  /** A Metta Return segment (#3746): the Return card's own terracotta. */
+  returnArc: colors.tier.clear,
 } as const;
 
 /** Shared SVG geometry, in logical pixels; widths come from the containing view. */
@@ -723,6 +794,17 @@ export const chartLayout = {
   columnMaxWidth: 24,
   columnRadius: 4,
   dotRadius: 4,
+  /** A numbered habit marker on a pass ribbon (#3727): room for two digits. */
+  markerRadius: 9,
+  markerLabelSize: 11,
+  /** Clear space between a pass ribbon and its first lane of badges. */
+  markerOffset: 4,
+  /** Markers crowding one stretch of weeks stack this deep, then are counted. */
+  markerLanes: 3,
+  /** Dash and gap of the unfilled track, so it never reads as a pale stage block. */
+  trackDash: 4,
+  /** A canvas outline under a you-are-here line, so it reads on any stage colour. */
+  haloWidth: 4,
   plotInset: 8,
   ribbonHeight: 20,
   secondaryRibbonHeight: 6,

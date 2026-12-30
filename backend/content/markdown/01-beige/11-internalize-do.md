@@ -257,9 +257,9 @@ The Beige Stage of APTITUDE—the Divine Masculine root of the spiral—is about
 
 It turns out the key to getting your shit together is not doing more, not overextending yourself with a total instant overhaul. It’s doing consciously: honoring the natural ebb and flow of energy that we all experience without being tipped over by it and wiping out.
 
-> Think of discipline like a battery. Useful, but short-lived.
-
-~ Julia Cameron, The Artist’s Way
+> Think of discipline as a battery, useful but short-lived.
+>
+> ~ Julia Cameron, *The Artist’s Way* (1992)
 
 Unless you can generate enthusiasm, this project will stall. The discipline to keep to the Rx expression of the Wavelength when you are in a challenging moment will be vital, but if you try to live exclusively from a place of “mastering” yourself, you will burn out. Develop a sense of play. Reward yourself for success. Remember to backslap yourself with praise for embodying your Aspirational Identities!
 

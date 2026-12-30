@@ -35,7 +35,9 @@ That is the one piece of calendar state a client may assert, and it is the
 *input* to the calendar, not either of its answers: the stage offered is still
 derived from it, and the stage entered is still derived from the offer. A
 request carries a date and nothing else, so there is still no payload that names
-a stage.
+a stage. Both program-calendar responses offer that range as
+``program_start_window`` (null after begin-again), so a client picker is clamped
+to exactly the dates the PUT accepts.
 
 **Nothing gates on the gap, and that is the load-bearing constraint.**
 ``NORTH-STAR.md`` line 18 -- nothing is gated behind anything else. A record that
@@ -72,7 +74,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from domain.program_calendar import calendar_stage, resolve_program_anchor
+from domain.dates import ensure_aware, to_user_date
+from domain.program_calendar import calendar_stage, effective_anchor
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,7 +83,9 @@ if TYPE_CHECKING:
     from models.stage_progress import StageProgress
 
 __all__ = [
+    "FIRST_STAGE",
     "StageStanding",
+    "course_mark",
     "open_through",
     "reanchor_program",
     "record_stage_entry",
@@ -90,6 +95,9 @@ __all__ = [
 #: Where a person with no progress row at all stands. Not "nowhere": the
 #: program's first stage is open to everyone from the first screen.
 FIRST_STAGE = 1
+
+#: ``highest_drip_day`` for a mark the record just rose to: nothing held, the live drip paces it.
+_NOTHING_HELD = 0
 
 
 @dataclass(frozen=True)
@@ -126,10 +134,14 @@ def stage_standing(
 
     The offer is computed in ``tz`` (UTC when None) so the server counts the
     same local midnights the client does and never reports a window shut that
-    the user can see is open.
+    the user can see is open. The calendar counts from
+    :func:`domain.program_calendar.effective_anchor`, so while a pass is pending
+    the one still running keeps making the offer (issue #3725).
     """
+    moment = now if now is not None else datetime.now(UTC)
+    anchor = effective_anchor(progress, to_user_date(tz, ensure_aware(moment)), tz=tz)
     return StageStanding(
-        offered=calendar_stage(resolve_program_anchor(progress), now, tz=tz),
+        offered=calendar_stage(anchor, moment, tz=tz),
         entered=progress.current_stage,
     )
 
@@ -153,6 +165,19 @@ def open_through(
     return max(standing.offered, standing.entered)
 
 
+def course_mark(progress: StageProgress) -> int:
+    """The highest stage the Course keeps open for this person, whatever the live pass says.
+
+    The further of two marks (issue #3753): ``highest_stage_reached``, the
+    highest stage they ever ENTERED, and ``course_held_through``, the highest
+    the Course had OPEN when a reset last held it -- further when the calendar
+    had moved on while they were away. ``highest_drip_day`` describes this
+    stage. Only Course access reads it; what a person has lived -- Return
+    eligibility, the contraction invitation -- stays with the entered mark.
+    """
+    return max(progress.highest_stage_reached, progress.course_held_through)
+
+
 def _enter(progress: StageProgress, stage_number: int, entered_at: datetime) -> None:
     """Move the record into ``stage_number`` as of ``entered_at``.
 
@@ -162,7 +187,15 @@ def _enter(progress: StageProgress, stage_number: int, entered_at: datetime) -> 
     being credited with having engaged those stages. What they actually did
     inside a stage is measured by ``compute_stage_progress``, which reads
     habits, practice and course rows and knows nothing of this column.
+
+    Entering past :func:`course_mark` clears ``highest_drip_day``, which only
+    ever describes that mark's own stage. Entering a stage the Course already
+    held open raises the entered mark and keeps the day held.
     """
+    if stage_number > course_mark(progress):
+        # The mark moves onto a stage the record now stands on, so the live
+        # drip paces it and nothing is held there yet (issue #3744).
+        progress.highest_drip_day = _NOTHING_HELD
     progress.current_stage = stage_number
     progress.completed_stages = list(range(FIRST_STAGE, stage_number))
     progress.highest_stage_reached = max(progress.highest_stage_reached, stage_number)
@@ -229,8 +262,17 @@ def reanchor_program(
     A re-pick that lands in the stage the record already holds rewrites only the
     anchor: ``stage_started_at`` is the moment that threshold was crossed, and
     nudging the date within a window crosses none.
+
+    An anchor still ahead (issue #3725) is the exception: the program has not
+    begun, so stage 1 is entered AT the anchor. Leaving the old entry moment
+    would let the drip's "how long has the person sat on this stage" count days
+    before the program began, opening chapters on the very first day.
     """
+    moment = now if now is not None else datetime.now(UTC)
     progress.program_started_at = anchor
-    offered = calendar_stage(anchor, now, tz=tz)
+    if ensure_aware(anchor) > moment:
+        _enter(progress, FIRST_STAGE, ensure_aware(anchor))
+        return
+    offered = calendar_stage(anchor, moment, tz=tz)
     if offered != progress.current_stage:
-        _enter(progress, offered, now if now is not None else datetime.now(UTC))
+        _enter(progress, offered, moment)

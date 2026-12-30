@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { withCurrentBells } from '../engine/bellConfig';
 import type { ModeConfig } from '../engine/types';
 import { CUSTOM_NAME_MAX, validateCustomName, validateModeConfig } from '../engine/validation';
 import RecipePickerModal from '../recipes/RecipePickerModal';
@@ -19,7 +21,9 @@ import { ErrorList } from './forms/shared';
 
 import { type UserPractice, type UserPracticeCustomize, userPractices } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { IconLabel } from '@/components/IconLabel';
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -144,7 +148,9 @@ const RecipeLibraryButton = ({ onPress }: RecipeLibraryButtonProps): React.JSX.E
     style={styles.recipeLibraryButton}
     testID="ritual-configurator-recipe-library"
   >
-    <Text style={styles.recipeLibraryText}>Browse recipe library →</Text>
+    <IconLabel icon={ArrowRight} side="trailing" textStyle={styles.recipeLibraryText}>
+      Browse recipe library
+    </IconLabel>
   </TouchableOpacity>
 );
 
@@ -157,7 +163,10 @@ interface EditState {
   dirty: boolean;
 }
 
-function useEditState(initialName: string, initialConfig: ModeConfig): EditState {
+function useEditState(initialName: string, storedConfig: ModeConfig): EditState {
+  // A config saved before the recorded bells may name a retired tone; open it
+  // on the bell that tone now means, and measure "dirty" from there too.
+  const initialConfig = useMemo(() => withCurrentBells(storedConfig), [storedConfig]);
   const [name, setName] = useState(initialName);
   const [config, setConfig] = useState<ModeConfig>(initialConfig);
   const dirty = useMemo(
@@ -341,6 +350,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     backgroundColor: surface.canvas,
     borderTopLeftRadius: BORDER_RADIUS.xl,
     borderTopRightRadius: BORDER_RADIUS.xl,

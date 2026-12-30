@@ -2,7 +2,7 @@
 id: clearlight-19
 stage: 10
 chapter: 19
-order: 19
+order: 22
 slug: three-decades-of-practice-the-long-view
 title: "Three Decades of Practice: The Long View"
 content_type: chapter

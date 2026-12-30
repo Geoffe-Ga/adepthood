@@ -26,6 +26,7 @@ import {
 
 import type { PracticeSessionResponse } from '@/api';
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -410,6 +411,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     backgroundColor: surface.canvas,
     borderTopLeftRadius: BORDER_RADIUS.xl,
     borderTopRightRadius: BORDER_RADIUS.xl,

@@ -187,29 +187,33 @@ function PreviewList({
  * ``settle`` is called from BOTH endings. Declining is the obvious one. Keeping
  * the habit is the other, and it matters just as much: the habit exists now, so
  * asking again would nag and, if taken up, file a second one beside it.
+ *
+ * The gate lives inside one account's offer (see ``WritingSessionOffer``), so
+ * its answer is never another account's. ``isCurrent`` is still asked before
+ * anything lands: a read, or a press from a stale render, can outlive the
+ * account by the moment it takes React to replace the offer.
  */
-function useOfferGate(): { answered: boolean | null; settle: () => void } {
-  const { owner, epoch, isCurrent } = useAccountScope();
-  const [answer, setAnswer] = useState<{
-    owner: number | null;
-    epoch: number;
-    value: boolean;
-  } | null>(null);
-  const answered = answer?.epoch === epoch ? answer.value : null;
+function useOfferGate(): {
+  answered: boolean | null;
+  settle: () => void;
+  isCurrent: () => boolean;
+} {
+  const { isCurrent } = useAccountScope();
+  const [answered, setAnswered] = useState<boolean | null>(null);
   useEffect(() => {
     let mounted = true;
     void loadWritingOfferAnswered().then((stored) => {
-      if (mounted && isCurrent()) setAnswer({ owner, epoch, value: stored });
+      if (mounted && isCurrent()) setAnswered(stored);
     });
     return () => {
       mounted = false;
     };
-  }, [owner, epoch, isCurrent]);
+  }, [isCurrent]);
   const settle = useCallback(() => {
     if (!isCurrent()) return;
     void saveWritingOfferAnswered(true);
   }, [isCurrent]);
-  return { answered, settle };
+  return { answered, settle, isCurrent };
 }
 
 /** The chosen position, and the two moves that change it, both bounded. */
@@ -432,6 +436,7 @@ function useHabitChoiceMoves(
 function useConfirmNewHabit({
   goals,
   settle,
+  isCurrent,
   setPhase,
   linkNew,
   position,
@@ -439,6 +444,7 @@ function useConfirmNewHabit({
 }: {
   goals: HabitGoalSetup;
   settle: () => void;
+  isCurrent: () => boolean;
   setPhase: (_phase: Phase) => void;
   linkNew: (_habitId: number) => Promise<void>;
   position: number;
@@ -453,6 +459,9 @@ function useConfirmNewHabit({
         tz,
       )
       .then(async ({ kept, habitId }) => {
+        // The account that asked has gone: linking its habit now would write
+        // that habit into the next account's link (#3319).
+        if (!isCurrent()) return;
         // Only a write that landed settles the offer. A rolled-back one leaves
         // it open, because the writer asked for a habit they have not got.
         if (!kept) {
@@ -463,7 +472,7 @@ function useConfirmNewHabit({
         if (habitId !== null) await linkNew(habitId);
         setPhase('saved');
       });
-  }, [goals, linkNew, position, setPhase, settle, tz]);
+  }, [goals, isCurrent, linkNew, position, setPhase, settle, tz]);
 }
 
 /** Keep the chosen goal ladder while the writer places the new habit. */
@@ -493,7 +502,7 @@ function useNewHabitGoals(
  * answered.
  */
 function useOfferMoves(
-  settle: () => void,
+  { settle, isCurrent }: Pick<ReturnType<typeof useOfferGate>, 'settle' | 'isCurrent'>,
   placement: ReturnType<typeof usePlacement>,
   tz: string,
   token: string | undefined,
@@ -522,6 +531,7 @@ function useOfferMoves(
   const confirmHabit = useConfirmNewHabit({
     goals,
     settle,
+    isCurrent,
     setPhase,
     linkNew,
     position: placement.position,
@@ -548,17 +558,22 @@ function useKnownLink(): boolean {
   return useWritingHabitLinkStore((state) => state.hydrated && state.habitId !== null);
 }
 
+/**
+ * The offer, one per account epoch.
+ *
+ * A session can end in place and another account sign in over the still-mounted
+ * note (#3319). Everything the first writer did here -- a decline, a half-made
+ * placement, a link in flight -- is theirs, so the workflow is keyed to the
+ * account's epoch: the next account starts at its own fresh offer, a late
+ * answer has no state left to advance, and signing back in as the first account
+ * starts again from its stored answer. Only the session itself, a fact about
+ * the page rather than about who is signed in, is held above the key.
+ */
 function WritingSessionOffer({
   result,
   now = systemClock,
-}: WritingSessionOfferProps): React.JSX.Element | null {
-  const habits = useHabitStore((state) => state.habits);
-  const { userTimezone, token } = useAuth();
-  const { answered, settle } = useOfferGate();
-  const placement = usePlacement(habits.length);
-  const moves = useOfferMoves(settle, placement, userTimezone, token ?? undefined);
-  const knownLink = useKnownLink();
-  const offers = useOfferedDepths();
+}: WritingSessionOfferProps): React.JSX.Element {
+  const { epoch } = useAccountScope();
   // Stamped ONCE, at mount, and never re-read. The note appears when the session
   // ends and is keyed to it, so mount time is the session's own end instant;
   // reading the clock again at the tap would post-date the writing to whenever
@@ -569,9 +584,21 @@ function WritingSessionOffer({
     endedAt: now(),
     elapsedMs: result.elapsedMs,
   }));
+  return <AccountOffer key={epoch} writing={writing} />;
+}
+
+/** One account's walk through the offer, from its stored answer to its ending. */
+function AccountOffer({ writing }: { writing: FinishedWriting }): React.JSX.Element | null {
+  const habits = useHabitStore((state) => state.habits);
+  const { userTimezone, token } = useAuth();
+  const gate = useOfferGate();
+  const placement = usePlacement(habits.length);
+  const moves = useOfferMoves(gate, placement, userTimezone, token ?? undefined);
+  const knownLink = useKnownLink();
+  const offers = useOfferedDepths();
 
   const { phase } = moves;
-  if (answered !== false || phase === 'declined') return null;
+  if (gate.answered !== false || phase === 'declined') return null;
   if (phase === 'offered') {
     const withheld = withheldInvitation(knownLink, offers);
     if (withheld !== undefined) return withheld;

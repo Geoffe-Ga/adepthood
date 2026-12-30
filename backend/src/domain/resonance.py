@@ -14,9 +14,10 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Protocol
+from typing import Final, Protocol
 
 from domain.care import MEDICATION_GUARDRAIL
+from domain.letter_prompt import LetterContext, earlier_pages_block, letter_instructions
 from security import TextTooLongError, sanitize_user_text
 
 # Kept as literals (not imported from models.marginalia) so the domain stays
@@ -69,7 +70,9 @@ NO_STYLE_TRANSFER_INSTRUCTION = (
 # the same reason MARGINALIA_JSON_SHAPE is: it is also the marker the stub
 # provider recognises the essay ask by (``services.stub_completions``), so a
 # reworded prompt cannot quietly stop being recognised.
-ESSAY_TASK_INSTRUCTION = "Write a few warm paragraphs. Plain prose only, no headings or JSON."
+ESSAY_TASK_INSTRUCTION = (
+    "Write the letter now, as a few paragraphs. Plain prose only, no headings or JSON."
+)
 
 # Text that can only have come from the prompt. A letter is prose written *to*
 # the writer; none of these belongs in one, and each of them lands in a
@@ -100,26 +103,11 @@ PROMPT_ECHO_MARKERS: tuple[str, ...] = (
     "</passage>",
     "<prior_letters>",
     "</prior_letters>",
+    "<earlier_pages>",
+    "</earlier_pages>",
+    "<course_map>",
+    "</course_map>",
 )
-
-
-class _AnchoredSpan(Protocol):
-    """Structural type for anything carrying integer ``anchor_start`` / ``anchor_end``.
-
-    Lets :func:`_overlaps` serve both :class:`MarginaliaAnchored` and the
-    detection module's ``CompletionDetected`` without either importing the
-    other's concrete type -- the half-open span check is identical for both.
-    Both concrete types are frozen dataclasses, so the members are declared
-    read-only to stay structurally compatible under strict typing.
-    """
-
-    @property
-    def anchor_start(self) -> int:
-        """Inclusive start offset of the span in the source text."""
-
-    @property
-    def anchor_end(self) -> int:
-        """Exclusive end offset of the span in the source text."""
 
 
 @dataclass(frozen=True)
@@ -311,6 +299,52 @@ def _prior_letters_parts(prior_drafts: Sequence[str] | None) -> tuple[str, str]:
     )
 
 
+# How a reflection reads an entry the local distress screen flagged
+# (``domain.safety``). The care surface -- human and professional support --
+# already rides beside the reflection, so this does not repeat its resources or
+# its crisis copy: it keeps the notes themselves safe and still worth reading.
+# A flagged entry is still read, never refused: a person writing through the
+# worst of it deserves their own words handed back more, not less (NORTH-STAR
+# §10: care accompanies a reflection, it never replaces one). Every sentence is
+# a reviewable rule; tests pin its substance, so edit it deliberately.
+CARE_READING_INSTRUCTION = (
+    "This entry may carry acute distress, and the writer is already being shown "
+    "ways to reach people who can help right now. Read it with extra care, and "
+    "still give a real reflection: notes that stay with what they actually wrote. "
+    "Name the pain plainly and without alarm; do not minimize it, argue with it, "
+    "diagnose it, or hurry them past it. Never repeat or add any specifics of "
+    "method, means, or plans, and never frame harm as a solution, a release, or a "
+    "transformation. Hand back what in their own words is reaching, holding on, "
+    "or still caring -- a stage or season may be named as a capacity they are "
+    "living through, never as something they must push through alone. One note "
+    "may gently say that the people and support shown beside these notes are "
+    "there for exactly this moment; say it once, warmly, as an invitation, and "
+    "never as a condition of being heard."
+)
+
+
+class CarefulReading:
+    """A :class:`ResonanceLLM` that reads a care-flagged entry with extra care.
+
+    A decorator over any source: it appends :data:`CARE_READING_INSTRUCTION` to
+    the system half of every prompt it forwards -- the first ask and the re-ask
+    alike -- and otherwise passes the call through untouched. Wrapping the model
+    rather than threading a flag through :func:`generate_marginalia` keeps the
+    prompt builders ignorant of care, and means a source that builds its own
+    prompt (a vault ignores the one it is handed) is unaffected by construction.
+    """
+
+    def __init__(self, inner: ResonanceLLM) -> None:
+        """Wrap ``inner``, the source that will actually answer."""
+        self._inner = inner
+
+    async def complete(self, prompt: str) -> str:
+        """Forward ``prompt`` with the careful-reading rule in its system half."""
+        instructions, material = split_resonance_prompt(prompt)
+        careful = f"{instructions}\n\n{CARE_READING_INSTRUCTION}".lstrip()
+        return await self._inner.complete(resonance_prompt(careful, material))
+
+
 def build_prompt(
     body: str,
     prior_entries: Sequence[str] | None = None,
@@ -464,7 +498,7 @@ def _anchor(body: str, draft: MarginaliaDraft) -> MarginaliaAnchored | DropReaso
     )
 
 
-def _overlaps(a: _AnchoredSpan, b: _AnchoredSpan) -> bool:
+def _overlaps(a: MarginaliaAnchored, b: MarginaliaAnchored) -> bool:
     """True when two anchored spans intersect."""
     return a.anchor_start < b.anchor_end and b.anchor_start < a.anchor_end
 
@@ -607,10 +641,10 @@ class NoNotesReason(Enum):
 # be has failed at the only thing this one is for.
 NO_NOTES_MESSAGES: Mapping[NoNotesReason, str] = {
     NoNotesReason.NOTHING_TO_ADD: (
-        "No margin notes came back this time. Your Higher Self read the page through "
-        "and didn't find a passage it could answer yet — most often that means the "
-        "thought is still arriving. Keep writing and ask again whenever you like; this "
-        "pass wasn't charged."
+        "No margin notes came back this time. Your Simulated Higher Self Voice read the "
+        "page through and didn't find a passage it could answer yet — most often that "
+        "means the thought is still arriving. Keep writing and ask again whenever you "
+        "like; this pass wasn't charged."
     ),
     NoNotesReason.NOTHING_ANCHORED: (
         "No margin notes came back this time. Notes were written, but none of them "
@@ -653,40 +687,29 @@ def explain_no_notes(outcome: MarginaliaOutcome) -> str | None:
     return NO_NOTES_MESSAGES[_no_notes_reason(outcome)]
 
 
-def _build_essay_prompt(
-    body: str,
-    anchor_text: str,
-    kind: str,
-    note: str,
-    prior_drafts: Sequence[str] | None = None,
-) -> str:
-    """Build the prompt expanding one margin note into a short letter-like essay.
+def _build_essay_prompt(body: str, note: MarginaliaAnchored, context: LetterContext) -> str:
+    """Build the prompt expanding one margin note into a letter (#4178).
+
+    What the letter is asked to be, and beside what, is
+    :mod:`domain.letter_prompt`'s; this puts it together with the page.
 
     Leads with :data:`~domain.care.MEDICATION_GUARDRAIL`; the botmason adapter also
     injects it at the system role, so it is intentionally present twice on this
     path (defense-in-depth) — do not remove either copy.
     """
-    prior_instruction, prior_letters_material = _prior_letters_parts(prior_drafts)
+    prior_instruction, prior_letters_material = _prior_letters_parts(context.prior_letters)
     instructions = (
         f"{MEDICATION_GUARDRAIL}\n\n"
-        "You are writing a short, warm letter to the person whose journal this is, "
-        "in their own Higher Self's voice, expanding on the margin note below: "
-        "their words and wisdom handed back, never advice or a plan. Stay "
-        "grounded in the passage the note anchors to and in the body and the day it "
-        "describes; speak in second person, plainly, like a smart friend. If a "
-        "stage or phase of the wavelength fits, name it as a capacity or a "
-        "season, never as who they are and never as above or below another. Be "
-        "honest about what is hard; promise no arrival and no permanence. Leave "
-        "them free to take or leave what you notice. Never refer to yourself as "
-        "an AI.\n\n"
+        f"{letter_instructions(context)}\n\n"
         f"{ESSAY_TASK_INSTRUCTION}"
         f"{prior_instruction}"
     )
     material = (
-        f"Margin note kind: {kind}\n"
-        f"The margin note: {note}\n"
-        f"The passage it anchors to:\n<passage>\n{anchor_text}\n</passage>\n\n"
+        f"Margin note kind: {note.kind}\n"
+        f"The margin note: {note.note}\n"
+        f"The passage it anchors to:\n<passage>\n{note.anchor_text}\n</passage>\n\n"
         f"The full entry for context:\n<entry>\n{body}\n</entry>"
+        f"{earlier_pages_block(context)}"
         f"{prior_letters_material}"
     )
     return resonance_prompt(instructions, material)
@@ -733,12 +756,16 @@ def accept_vault_letter(letter: str) -> str | None:
     return _sanitize_essay(letter) or None
 
 
+#: A letter read beside nothing but its own page.
+_NOTHING_BESIDE: Final = LetterContext()
+
+
 async def generate_essay(
     *,
     llm: ResonanceLLM,
     body: str,
     note: MarginaliaAnchored,
-    prior_drafts: Sequence[str] | None = None,
+    context: LetterContext = _NOTHING_BESIDE,
 ) -> str | None:
     """Ask ``llm`` to expand one margin note into a sanitized, length-capped essay.
 
@@ -749,22 +776,14 @@ async def generate_essay(
     again later. Caching a refused completion is what #2435 / #1504 were about,
     and returning the text would republish the very thing this refuses.
 
-    ``note`` arrives as the whole :class:`MarginaliaAnchored` rather than as its
-    ``kind`` / ``anchor_text`` / ``note`` fields spread across three keywords.
-    That is not tidying: adding ``prior_drafts`` to the old five-keyword shape
-    would be a sixth argument, which ruff's ``PLR0913`` refuses, and the
-    alternative -- a ``noqa`` or a raised ``max-args`` -- is barred. The
-    dataclass already exists and already carries exactly those fields, so the
-    signature narrows to four with no new type.
-
-    ``prior_drafts`` are the app's own earlier letters, passed for content only;
-    see :data:`NO_STYLE_TRANSFER_INSTRUCTION`. Unlike the resonance half, this
-    path is app-provider-only (``routers.journal._cache_essay`` takes its LLM
-    from the boundary chokepoint, and a vault-bound writer is refused before it
-    -- #3156), so what is threaded here reaches every app-provider-bound account.
+    ``context`` is what the letter is read beside. Its ``prior_letters`` are the
+    app's own earlier letters, passed for content only; see
+    :data:`NO_STYLE_TRANSFER_INSTRUCTION`. Unlike the resonance half, this path
+    is app-provider-only (``routers.journal._cache_essay`` takes its LLM from the
+    boundary chokepoint, and a vault-bound writer is refused before it -- #3156),
+    so what is threaded here reaches every app-provider-bound account.
     """
-    prompt = _build_essay_prompt(body, note.anchor_text, note.kind, note.note, prior_drafts)
-    completion = await llm.complete(prompt)
+    completion = await llm.complete(_build_essay_prompt(body, note, context))
     if _echoes_prompt(completion):
         return None
     # ``sanitize_user_text`` already strips, so an empty result means the

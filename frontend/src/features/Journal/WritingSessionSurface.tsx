@@ -51,6 +51,7 @@ import {
   WRITING_BAND_LOWERED_CLEARANCE,
   WRITING_TIMER_CLEARANCE,
 } from './JournalEntry.styles';
+import { webBoxOf, webContainerBoxOf, type Box } from './webBox';
 import type { LoggedWritingSession, WritingSessionResult } from './writingSession';
 import WritingSessionBanner from './WritingSessionBanner';
 import WritingTimer, { type WritingTimerStow } from './WritingTimer';
@@ -77,8 +78,6 @@ export interface WritingSessionSurfaceProps {
   loggedSession?: LoggedWritingSession;
   /** The length the timer opens at; the writer can change it before starting. */
   initialMinutes?: number;
-  /** Keep floating controls inside the writing desk when Sources occupy a side pane. */
-  rightInset?: number;
   /**
    * Begin the session on mount, because the page was opened in order to run it.
    *
@@ -321,22 +320,18 @@ function StandingSessionNote({
   );
 }
 
-function writingBandStyle(
-  layout: {
-    idleDocked: boolean;
-    idleDockMaxHeight: number;
-    lift: number;
-    unreserved: boolean;
-    scrollWholeSurface: boolean;
-  },
-  rightInset: number,
-) {
+function writingBandStyle(layout: {
+  idleDocked: boolean;
+  idleDockMaxHeight: number;
+  lift: number;
+  unreserved: boolean;
+  scrollWholeSurface: boolean;
+}) {
   return [
     styles.band,
     layout.idleDocked ? styles.idleDock : null,
     !layout.scrollWholeSurface && styles.unclipped,
     {
-      right: rightInset,
       bottom: layout.idleDocked ? 0 : layout.lift,
       maxHeight: layout.idleDocked ? layout.idleDockMaxHeight : undefined,
       opacity: layout.unreserved ? 0 : 1,
@@ -357,6 +352,7 @@ function writingScrollStyles(layout: ReturnType<typeof useWritingBandLayout>) {
       layout.idleDocked ? { maxHeight: layout.idleDockMaxHeight } : null,
     ],
     contentContainerStyle: [
+      styles.passThrough,
       styles.shadowClearance,
       (!layout.scrollWholeSurface || !roomForShadow) && styles.unclippedContent,
     ],
@@ -397,9 +393,25 @@ function useWritingBandLayout(
   };
 }
 
+/**
+ * Where a running timer may be dragged. The band is laid out against the
+ * screen, so that is the area. A band that scrolls clips anything outside
+ * itself, so there the pill stays within the band.
+ */
+function useTimerDragBounds(scrollWholeSurface: boolean): {
+  bandRef: React.RefObject<View | null>;
+  dragBounds: () => Box | null;
+} {
+  const bandRef = useRef<View>(null);
+  const dragBounds = useCallback(
+    () => (scrollWholeSurface ? webBoxOf(bandRef.current) : webContainerBoxOf(bandRef.current)),
+    [scrollWholeSurface],
+  );
+  return { bandRef, dragBounds };
+}
+
 function WritingSessionSurface({
   loggedSession,
-  rightInset = 0,
   renderOffer,
   onSession,
   onClearanceChange,
@@ -412,9 +424,11 @@ function WritingSessionSurface({
   const layout = useWritingBandLayout(onClearanceChange, onIdleDockHeightChange, {
     empty: stow?.stowed === true && note === null,
   });
+  const { bandRef, dragBounds } = useTimerDragBounds(layout.scrollWholeSurface);
   return (
     <View
-      style={writingBandStyle(layout, rightInset)}
+      ref={bandRef}
+      style={writingBandStyle(layout)}
       pointerEvents={layout.unreserved ? 'none' : 'box-none'}
       {...decorativeHidden(layout.unreserved)}
       onLayout={layout.reportBandLayout}
@@ -443,6 +457,7 @@ function WritingSessionSurface({
           onStart={layout.beginFloatingSession}
           withinBand
           stow={stow}
+          dragBounds={dragBounds}
         />
       </ScrollView>
     </View>
@@ -450,6 +465,16 @@ function WritingSessionSurface({
 }
 
 const styles = StyleSheet.create({
+  /**
+   * The scroll content spans the band edge to edge, but only the timer and the
+   * note inside it should catch a pointer. The ScrollView's own ``box-none``
+   * does not reach it: on RN Web that turns off only the scroller's own box and
+   * sets its direct children — this container — back to ``auto``, which left an
+   * invisible, unclickable strip across the writing beside the timer (#3694).
+   */
+  passThrough: {
+    pointerEvents: 'box-none',
+  },
   /**
    * A ScrollView clips even when scrolling is disabled. Keep the warm shadow
    * inside its viewport on every edge, and inset both notes and options from

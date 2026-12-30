@@ -7,6 +7,7 @@
  * reorder idiom. The proceed affordance reads every collected page: it enables for
  * any non-empty session and hands the whole ordered set to the transcription run.
  */
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { Image, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native';
 import DraggableFlatList from 'react-native-draggable-flatlist';
@@ -17,10 +18,10 @@ import type { CapturePage } from './captureSession';
 import styles from './JournalPhotograph.styles';
 
 import { Button } from '@/components/Button';
+import { Glyph } from '@/components/Glyph';
 
 const ADD_PAGES_LABEL = 'Add pages';
 const TAKE_PHOTO_LABEL = 'Take photo';
-const REMOVE_GLYPH = '×';
 
 /** The proceed button's label: one page reads as itself, several are counted. */
 function transcribeLabel(count: number): string {
@@ -64,7 +65,7 @@ function CapturePageCard({
         onPress={() => onRemove(page.id)}
         style={styles.pageRemove}
       >
-        <Text style={styles.pageRemoveGlyph}>{REMOVE_GLYPH}</Text>
+        <Glyph icon={X} textStyle={styles.pageRemoveGlyph} />
       </Pressable>
     </TouchableOpacity>
   );

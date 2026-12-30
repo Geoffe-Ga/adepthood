@@ -12,6 +12,12 @@ media: []
 
 ## Tarot in the Foxhole: Inviting in Source via Divination
 
+> I’ve heard it said that you don’t reach for the tarot in the foxhole – meaning it won’t give you potent enough information in crucial moments. But if the tarot works, it *must* give information in the foxhole.
+>
+> ~ Conner Habib, “The Tarot as Your Map: On the Uses and Failures of Divination in Turbulent Times” (2024)
+
+Habib is arguing with the people he quotes, and this chapter takes his side. A foxhole is where you find out what a practice can do.
+
 There’s a moment, in the low fog of depression, when your body has finally been tended to—enough water has touched your cells, your blood sugar has stabilized, you’re no longer physically clenched or freezing. The most basic Beige needs have been met, and yet, the light hasn’t returned. You’re functional, but barely animate. The world still feels a few layers removed.
 
 This is the moment I’ve found it most potent to ask the Tarot:

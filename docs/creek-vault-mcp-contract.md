@@ -213,10 +213,10 @@ Creek's canonical Frequency names are `Agency`, `Receptivity`,
 `Self-Love / Power`, `Community Love / Conformity`, `Achievism`,
 `Pluralism`, `Integration`, `True Self / Transcendence`, `Unity`, and
 `Emptiness`. Adepthood's seeded `CourseStage.aspect` labels for stages
-1–10 (`backend/src/curriculum/archetypal_wavelength.json`) are `Agency`,
-`Receptivity`, `Self-Love`, `Community Love`, `Intellectual
+1–10 (reconciled from `backend/src/curriculum/stage_correspondence.json`)
+are `Agency`, `Receptivity`, `Self-Love`, `Community Love`, `Intellectual
 Understanding`, `Embodied Understanding`, `Systems Wisdom`, `True Self
-Connection`, `Unity`, and `Emptiness`. Same APTITUDE ontology, different
+Wisdom`, `Unity`, and `Emptiness`. Same APTITUDE ontology, different
 wording for stages 5 through 8 — Creek's "Achievism" and "Pluralism"
 where adepthood says "Intellectual Understanding" and "Embodied
 Understanding", for instance.
@@ -473,6 +473,122 @@ capability is still used for the others it supports:
   resonance handler answers it with adepthood's own reviewed care
   resources and no reflection, never with a cloud fallback and never
   with Creek's own copy.
+- **A refused writer key on REFLECT and LETTERS (0.28 extension; content
+  pin stays 0.22).** When a vault relays the writer's own provider key and
+  the vendor refuses it, Creek 0.28 answers `POST /v1/reflections` and
+  `POST /v1/letters/{external_id}` with `424 request_key_rejected`, retry
+  disposition terminal; a caller declaring an older minor gets
+  `503 temporarily_unavailable` for the same refusal. Those two calls
+  declare `X-Creek-Contract-Version: 0.28` only to a vault whose handshake
+  lists `0.28` in `supported_contract_minors`
+  (`REQUEST_KEY_REJECTED_SINCE_MINOR`); every other call, and both calls
+  against an older vault, keep declaring `0.22`. Creek gates nothing else
+  on those two routes above 0.21, so the higher declaration changes no other
+  answer they rely on. The code is matched exactly on those two routes,
+  raised as `CreekVaultRequestKeyRejectedError` (a sibling of the
+  unavailable type, never retried), and answered to the writer as
+  `424 reflection_key_rejected` instead of `503 reflection_source_unavailable`.
+  The refund and the no-fallback rule are unchanged: nothing is charged and
+  the app provider is never asked. Creek's 0.28 bundle is not vendored
+  yet, so the code is read outside `VaultErrorCode`, which mirrors the
+  vendored 0.22 envelope; `backend/tests/test_creek_contract_0_28.py` pins
+  the negotiation.
+- **A busy durable job (0.29 extension; content pin stays 0.22).** Creek
+  0.29 (Creek-Vault#2090) adds `busy` to the closed `JobFailureCode` of
+  `GET /v1/jobs/{job_id}`: a durable `llm` classification or `embeddings`
+  link pass that could not take the vault content-mutation lock within its
+  bounded wait ends `failed` with `failure_code: "busy"`. Nothing was
+  written and the condition is transient. The job-status poll alone declares
+  `X-Creek-Contract-Version: 0.29` to a vault whose handshake lists `0.29`
+  (`BUSY_FAILURE_CODE_SINCE_MINOR`), else `0.26` when that is listed, else
+  `0.22`; both admissions and every other call keep `0.22`. Unlike
+  `request_key_rejected`, which is final, `busy` joins the same bounded
+  retry an unnamed failure does (`failure_code_is_final`); a run whose
+  retries all end busy lands `failed` with `busy` recorded, or `ambiguous`
+  with no reason if an earlier admission went unanswered. A busy pass never
+  forgets the writer's stored key and never moves
+  `classification_key_rejected`. `failure_code` is `VARCHAR(32)` with a
+  CHECK, widened by migration `166523efc36e`.
+  `backend/tests/test_creek_contract_0_29_busy.py` pins the negotiation
+  against the vendored `creek_jobs_v029` snapshot.
+- **A classification pass that used two routes (0.61 extension; content pin
+  stays 0.22).** `inference_source` names one route for a whole pass, but when
+  that route may not see `intimate` content (the shared pool, a cloud key, a
+  writer's key) the vault sends `intimate` fragments to its own model. Creek
+  0.61 (Creek-Vault#1921) adds `split_route` to the classification result of
+  `GET /v1/jobs/{job_id}`: `true` when that happened, `false` when it did not.
+  The job-status poll alone declares `0.61`, and only to a vault whose
+  handshake lists it (`SPLIT_ROUTE_SINCE_MINOR`). Both values are carried on
+  `VaultClassificationPass`; a missing or unreadable `split_route` is `None`,
+  which means "not said" and never `False`. Neither is stored or shown yet.
+  Anything that later tells a person where their entries were classified has to
+  read both, or it would say intimate entries went to the pool when they did
+  not. `backend/tests/test_creek_contract_0_61_split_route.py` pins this
+  against the vendored `creek_jobs_v061` snapshot.
+- **The owner's voice and related threads on REFLECT and LETTERS (0.35 and
+  0.36 extensions; content pin stays 0.22).** Creek 0.35 (Creek-Vault#2126)
+  writes a reflection or letter in the owner's own style — from their own
+  writing, never adepthood's earlier output — for a caller declaring 0.35 or
+  later, and reports `voice` (`owner` or `higher_self`); an earlier caller
+  keeps the unchanged Higher Self prompt. Creek 0.36 (Creek-Vault#2127) adds
+  `related_threads` (at most two) to reflections and `related_praxis`,
+  `related_eddies` and `related_threads` (three, two, two) to letters, each
+  omitted when nothing qualifies. The two calls declare `0.36` to a vault
+  whose handshake lists it (`RELATED_SURFACES_SINCE_MINOR`), else `0.28`,
+  else `0.22` (`keyed_generation_minor`); every other call is unchanged.
+  Threads reach `ResonanceResponse.related_threads`. A letter's voice and
+  pages are cached on the margin note (`essay_voice` under a CHECK, and
+  `essay_related` as encrypted JSON; migration `d94d894e18f8`) and served on
+  `MarginaliaResponse`, so a reopened letter still says "In your own voice"
+  and still shows its pages; an app-provider letter carries neither (#3778).
+  `backend/tests/test_creek_contract_0_36_related_voice.py` pins the
+  negotiation and projection against the vendored `creek_related_voice_v036`
+  snapshot.
+- **Past notes on REFLECT (0.63 extension; content pin stays 0.22).** Creek 0.63
+  (Creek-Vault#2288) reads a reflection beside at most three of the writer's own
+  past notes and names the one a margin note draws on (`past_note`: title, day,
+  relation, a checked quote, and the entry's own id when it is a page of this
+  journal). The call declares `0.63` only to a vault whose handshake lists it
+  (`reflection_minor`) and then sends `journal_external_id`, the id the journal
+  write used. The past note is kept on the margin note
+  (`marginalia.past_note`, encrypted JSON, and `past_note_entry_id`; migration
+  `c7e2a9f41b60`) and served on `MarginaliaResponse`. It is a copy of another
+  page, so `services/past_notes.py` keeps one only from a page that is neither
+  deleted nor Intimate, and removes it from every margin when that page is
+  deleted or made Intimate. `backend/tests/test_creek_contract_0_63_past_notes.py`
+  pins the negotiation and projection against the vendored
+  `creek_past_notes_v063` snapshot.
+- **Completed habits (0.66 extension; content pin stays 0.22).** Creek 0.66
+  (Creek-Vault#2392) adds `completion-checks`: `POST /v1/completion-checks`
+  reads one entry beside the habits and practices its writer tracks and answers
+  which of them the writer says they did, each resting on the writer's own words.
+  A model decides or the vault refuses; neither side has a rule that stands in
+  (#4159). It is called only when a vault-bound writer asks for a reflection or
+  a check, only for a vault that advertises it and lists `0.66`
+  (`COMPLETION_CHECKS_SINCE_MINOR`), and never for an Intimate entry. What
+  leaves is the entry, its tier, and each candidate's index, name, kind and
+  unit; no row id does. The writer's key rides it as it rides a reflection, and
+  hits a relayed key did not pay for are not kept. A vault's hit meets the same
+  anchoring an app provider's does. A vault that is older, away, refuses, runs
+  out of time or answers `not_checked` leaves the entry unchecked (`checked:
+  false`), costs the pass none of its notes, and is never answered elsewhere.
+  `backend/tests/test_creek_contract_0_66_completion_checks.py` pins the
+  negotiation and projection against the vendored
+  `creek_completion_checks_v066` snapshot.
+- **What a letter is read beside (0.67 extension; content pin stays 0.22).** Creek
+  0.67 (Creek-Vault#2531) takes three more things with a letter request: the
+  Course's map in pieces, each with the Frequency and Phase it is about
+  (`course_pieces`), the id the entry's journal write used, and whether this
+  app's distress screen flagged the entry (`care`, sent in the map's place). The
+  vault decides where the entry stands and uses only the pieces about that place.
+  They are sent only to a vault whose handshake lists `0.67` (`letter_minor`); any
+  other is sent the request it always was. The answer's `past_notes` names every
+  past note the letter was shown. The pages of this journal among them are
+  recorded with the letter (`lettersource`), in the transaction that keeps it, so
+  the letter goes when one of them is deleted or made Intimate. A letter shown a
+  page that has gone by the time it arrives is not kept, and its unit is handed
+  back (#4180). `backend/tests/test_creek_contract_0_67_letters_beside.py` pins the
+  request and the answer against the vendored `creek_letters_beside_v067` snapshot.
 - **WHEEL** — if absent, or if the vault does not advertise it,
   `fetch_vault_wheel` returns `None` before any call is made
   (`backend/src/services/creek_vault_wheel.py:128-147`). A malformed or
@@ -516,17 +632,58 @@ capability is still used for the others it supports:
   the connected corpus through semantic classification and linking. Contract
   0.14 serves `llm` classification and `embeddings` as durable jobs; their
   opaque ids are persisted and polled through `GET /v1/jobs/{job_id}`. A
-  journal trigger reaches classification and temporal links. A document trigger
-  additionally prepares embeddings and then materialises eddies and threads.
+  journal trigger reaches classification only. A document trigger additionally
+  prepares embeddings and then materialises eddies and threads. Every rung is a
+  model's judgment (#3817, Creek-Vault#2155): a classification answered with
+  `method: "rules"` is refused and recorded `failed` with the reason
+  `inference_unavailable`, never as progress, and Creek's `temporal` link
+  method — which wrote nothing — is never requested.
   Foreground clocks bound only the originating HTTP request: accepted work
   continues with capped polling/retry backoff, and startup resumes in-flight
   rows. A content-free `vaultpipelinefollowup` marker closes the PostgreSQL
   finish-vs-join race: a write arriving after the admitted snapshot produces
   one serial classification follow-up, even if terminalization already owns
   the active run row. Counts in `vaultpipelinerun` come from Creek's terminal
-  result. The
+  result. A classification row also keeps `praxis_marked` (#3814), the
+  dashboard's "Read for praxis" count, but only from a vault whose handshake
+  lists contract 0.43 (Creek-Vault#2158), from which that count is the model's
+  verdicts alone; through 0.42 it counted what a keyword table added after the
+  model, so from such a vault the column stays `NULL`. Creek serves the same
+  body to every declared minor, so the handshake's list, not the declared
+  minor, is what tells the two apart, and 0.43 is never declared. The
   classification request omits `retier`, so ontology enrichment never rewrites
   the `public` or `personal` tier submitted on the original write.
+  Linkers wait for what they depend on. Creek's LLM classification holds the
+  vault's content lock and the consumer's one job slot for its whole pass, so
+  before each linker the ladder first adopts a classification admitted
+  mid-climb (joining it with its own scope, polling it to its end, and
+  resuming from the successor that join queued), then reads Creek's 0.34
+  `GET /v1/pipeline/status` jobs: a detached climb waits out a job still
+  queued or running for up to the polling ceiling, and a request never waits.
+  Eddies and threads run only once an embeddings pass completed, because over a
+  cold cache they cannot finish inside their 45-second synchronous deadline. A
+  rung held back for either reason is recorded `deferred`: no socket opened, no
+  attempt counted, and its stage window left open. A linker Creek kept
+  refusing with `503 temporarily_unavailable` closes `failed` with
+  `failure_code = busy`, not `ambiguous`, because each refusal said nothing was
+  written. `POST /vault/pipeline/run` ("Try to fix now" on the Corpus
+  dashboard) queues one `on_demand` pass, the same window-free whole ladder a
+  drained bulk upload gets, for the caller's own vault: `202` once queued,
+  `409 pipeline_already_running` while any rung is queued or attempted, and
+  limited per account like `POST /corpus/import/complete`.
+  `POST /vault/pipeline/stages/{stage}/run` (one row's "Retry" or "Complete"
+  in the dashboard's stage table) queues that one rung alone under
+  `on_demand_stage`, window-free, with nothing climbed after it. A deeper pass
+  another write already left waiting (a document import's, say) is neither
+  folded into the press nor dropped: the pressed classification runs alone, and
+  once it ends that pass is queued under its own scope. It needs no
+  new Creek route: classification is the same `POST /v1/classifications`, a
+  linker the same `POST /v1/links` with its `method`. `202` with `started`,
+  or `already_running` when that rung was already going; `409
+  pipeline_already_running` while another rung is going or the vault itself
+  reports a pass; and `409 stage_waiting_on_earlier` for what the ladder
+  already holds a rung back for: a linker before any classification landed,
+  or eddies and threads before a finished embeddings pass.
 
 ## Intimate-tier content: pointer only
 
@@ -670,7 +827,7 @@ name:
 | `vault:read` | Read and search your Open and Personal writing |
 | `vault:desk` | Draft and reflect from your Open and Personal writing |
 | `vault:journal` | Add journal entries |
-| `vault:pipeline` | Re-sort your vault |
+| `vault:pipeline` | Re-sort your Corpus |
 | `offline_access` | Stay connected without asking you again |
 
 The mapping is owned by `backend/src/services/oauth_consent_copy.py`
@@ -801,7 +958,7 @@ Creek's `consumer` stamp and `tool` name are keys and are never echoed.
 
 **What a tool reads as.** One past-tense phrase per audited tool name --
 `creek.draft` "Drafted an essay", `creek.reflect` "Asked for a reflection",
-`creek.link` "Tried to re-sort the vault", `creek.mine` "Looked for seeds in
+`creek.link` "Tried to re-sort your Corpus", `creek.mine` "Looked for seeds in
 your writing", `creek.journal` "Saved a journal entry", and so on -- and
 "Other" for a tool with no phrase. `outcome: admitted` means only that the
 call passed the vault's pre-dispatch gates; the audit chain never records what
@@ -819,7 +976,7 @@ account owns, most specific first:
 | `adepthood` (the app's own calls on a self-connected vault) | Adepthood |
 | the account's managed-vault consumer identity | "Adepthood or one of your agents" -- the app's own `/v1` calls and every agent's `sub` share it -- or "Adepthood" while no agent was ever approved |
 | the account's derived agent subject (a self-connected vault's `sub`) | One of your agents |
-| anything else | Something else with access to your vault |
+| anything else | Something else with access to your Corpus |
 
 Today the first rule matches only a static consumer an operator named after an
 agent's client id; once #1976 lands it names every agent, with no change here.

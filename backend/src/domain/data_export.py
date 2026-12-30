@@ -53,20 +53,26 @@ from models.goal_completion import GoalCompletion
 from models.goal_group import GoalGroup
 from models.goal_log_event import GoalLogEvent
 from models.habit import Habit
+from models.habit_unlock_event import HabitUnlockEvent
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.metta_return_offer_dismissal import MettaReturnOfferDismissal
+from models.metta_return_sit import MettaReturnSit
 from models.practice import Practice
 from models.practice_recipe import PracticeRecipe, PracticeRecipeStep
 from models.practice_session import PracticeSession
 from models.practice_tag import PracticeTag
+from models.program_pass import ProgramPass
 from models.promoted_quote import PromotedQuote
 from models.prompt_dismissal import PromptDismissal
 from models.prompt_response import PromptResponse
 from models.resource_completion import ResourceCompletion
 from models.stage_progress import StageProgress
+from models.staged_upload import StagedUpload
+from models.upload_receipt import UploadReceipt
 from models.user import User
 from models.user_depth_preferences import UserDepthPreferences
 from models.user_practice import UserPractice
@@ -184,8 +190,9 @@ MANIFEST: Mapping[str, ExportRule] = {
         drop_columns=("resource",),
     ),
     "authidentity": Omitted(
-        "Opaque Google / Apple subject identifiers. They are credentials for "
-        "somebody else's system and mean nothing outside this one.",
+        "Opaque Google / Apple / Workshop account identifiers. They are "
+        "credentials for somebody else's system and mean nothing outside this "
+        "one.",
     ),
     "completionsuggestion": _include(
         "completion_suggestions",
@@ -329,6 +336,12 @@ MANIFEST: Mapping[str, ExportRule] = {
         Habit,
         "Every habit the account built, and its goals with it.",
     ),
+    "habitunlockevent": _include(
+        "habit_unlock_events",
+        HabitUnlockEvent,
+        "Each time a program habit was unlocked or locked again: when, which "
+        "writer did it, the pass it happened in, and the habit's number then.",
+    ),
     "invitationsignal": Omitted(
         "Which invitations the interface showed and how they were dismissed. "
         "Bookkeeping about what the app showed, not anything you wrote.",
@@ -341,17 +354,30 @@ MANIFEST: Mapping[str, ExportRule] = {
         "anything. This is the row the whole feature exists for.",
         # ``idem_key`` is the digest of the retry token a create was sent under:
         # transport bookkeeping, withheld exactly as ``feedbackreport``'s is.
-        drop_columns=("vault_ref", "vault_tags", "idem_key"),
+        drop_columns=(
+            "vault_ref",
+            "vault_tags",
+            "idem_key",
+            "vault_landing_at",
+            "vault_landing_destination",
+            "vault_revision",
+        ),
     ),
     "journalwithdrawalnote": Omitted(
-        "A detached note left after an account is deleted: an opaque vault "
-        "fingerprint and an entry id with no account reference. It belongs to "
-        "no live account, so no export can reach it.",
+        "A detached note left after an account is deleted: an opaque "
+        "fingerprint of where a copy was kept and an entry id with no account "
+        "reference. It belongs to no live account, so no export can reach it.",
     ),
     "journalwithdrawalobligation": Omitted(
-        "Content-free bookkeeping of which deleted pages still owe their vault "
-        "copy a withdrawal, and whether that vault confirmed it. The pages "
-        "themselves are deleted; this is housekeeping, as voicedraftretraction is.",
+        "Content-free bookkeeping of which deleted pages still owe a withdrawal "
+        "of the copy kept outside Adepthood, and whether the storage holding it "
+        "confirmed. The pages themselves are deleted; this is housekeeping, as "
+        "voicedraftretraction is.",
+    ),
+    "lettersource": Omitted(
+        "Content-free bookkeeping of which pages each letter was read beside, so "
+        "that deleting a page removes the letters that saw it. The pages and the "
+        "letters themselves are exported.",
     ),
     "licensebinding": Omitted(
         "The processor's sale identifier for the licence this account "
@@ -382,27 +408,38 @@ MANIFEST: Mapping[str, ExportRule] = {
         MettaReturnHabitRelease,
         "Habits the account chose to let go of during a return.",
     ),
+    "mettareturnhabitrescore": _include(
+        "habits_marked_for_rescore",
+        MettaReturnHabitRescore,
+        "Habits the account chose to re-weigh when a return ends.",
+    ),
     "mettareturnofferdismissal": _include(
         "declined_return_offers",
         MettaReturnOfferDismissal,
         "Returns the account was offered and declined — a choice it made, "
         "not a measurement taken of it.",
     ),
+    "mettareturnsit": _include(
+        "return_sits",
+        MettaReturnSit,
+        "The days the account finished its Return's daily Metta sit, and for how long.",
+    ),
     "oauth_authorization_code": Omitted(
         "Unspent one-time codes waiting for an agent to exchange them, gone "
         "within a minute. A code's digest is a credential's shadow, not "
         "anything the account wrote or chose beyond the approval itself, "
-        "which the vault agents collection already carries.",
+        "which the vault_agents collection already carries.",
     ),
     "oauth_client": Omitted(
-        "The anonymous registry of vault agents: what each agent said about "
-        "itself when it registered. No row names an account.",
+        "The anonymous registry of agents that asked to work with somebody's Corpus: "
+        "what each agent said about itself when it registered. No row names an "
+        "account.",
     ),
     "oauth_refresh_token": Omitted(
         "Digests of the refresh tokens the account's agents hold, and when each "
         "was rotated or revoked. A credential's shadow, not a decision: the "
         "decisions \u2014 which agents, which grants, when each was last used \u2014 are "
-        "in the vault agents collection (#3533).",
+        "in the vault_agents collection (#3533).",
     ),
     "passwordresettoken": Omitted(
         "Live recovery credentials. Anything that can be redeemed for a "
@@ -450,6 +487,12 @@ MANIFEST: Mapping[str, ExportRule] = {
         "Tags the account defined. System tags carry no owner.",
         column="owner_user_id",
     ),
+    "programpass": _include(
+        "program_passes",
+        ProgramPass,
+        "Each pass the account made through the stages: the day it began and "
+        "ended, how it began, and the stage and week it reached.",
+    ),
     "promotedquote": _include(
         "promoted_passages",
         PromotedQuote,
@@ -485,10 +528,27 @@ MANIFEST: Mapping[str, ExportRule] = {
         "names an account, and the rows age out on their own.",
     ),
     "stagecontent": Omitted("Shared curriculum chapters, identical for every account."),
+    "stagedupload": _include(
+        "staged_uploads",
+        StagedUpload,
+        "Each document the account sent while its vault was busy that the vault "
+        "kept to file later and has not finished yet: the name it gave the file "
+        "and the batch it came in. Once the vault answers it becomes an upload "
+        "receipt.",
+    ),
     "stageprogress": _include(
         "stage_progress",
         StageProgress,
-        "Where the account had reached in the 36 weeks, and how many times round it had been.",
+        "Where the account had reached in the 36 weeks, how many times round it had "
+        "been, and how far its Course reading is held open (its lifetime high-water mark).",
+    ),
+    "uploadreceipt": _include(
+        "upload_receipts",
+        UploadReceipt,
+        "A receipt for each document the account sent to its vault: the name "
+        "it gave the file, the batch it came in, and how the vault answered. "
+        "The account's own record of what it handed over; the documents "
+        "themselves come back through GET /users/me/export/vault.",
     ),
     "user": Included(
         key="account",
@@ -531,46 +591,84 @@ MANIFEST: Mapping[str, ExportRule] = {
         "The one-time interface flags on the same row (which tips have been "
         "seen) are the app's memory of a session, not the account, and stay "
         "behind.",
-        drop_columns=("has_seen_welcome", "energy_scaffolding_archived"),
+        drop_columns=(
+            "has_seen_welcome",
+            "energy_scaffolding_archived",
+            "screen_chooser_pending",
+        ),
     ),
     "uservaultconfig": Omitted(
-        "The Creek Vault the account connected, and the key that opens it. "
-        "The key is a live secret for a system this export has no business "
-        "copying into a plaintext file. What the vault holds of the account's "
+        "What the account connected to keep its Corpus, and the key that opens "
+        "it. The key is a live secret for a system this export has no business "
+        "copying into a plaintext file. What the account's Corpus holds "
         "— imported documents, attachments and their fragments, every tier "
         "— is exported separately, by GET /users/me/export/vault, so this "
-        "archive still downloads when the vault is asleep.",
+        "archive still downloads when that storage is asleep.",
     ),
     "vaultactivation": Omitted(
-        "Private-vault provisioning state and opaque control-plane handles. "
+        "Provisioning state for managed storage, and opaque control-plane handles. "
         "They describe application housekeeping, not anything the account wrote.",
     ),
     "vaultclassificationkey": Omitted(
-        "The account's own AI provider key, kept encrypted only so its vault "
+        "The account's own AI provider key, kept encrypted only so its Corpus "
         "can sort new writing in the background (R1-1). It is a live secret "
         "for the account's own provider account, which this export has no "
         "business copying into a plaintext file; the account already holds "
         "the key on its own device.",
     ),
+    "vaultbulkimportrun": Omitted(
+        "Scheduling state for the pass over the account's Corpus that follows "
+        "one bulk upload: whether the background run is going, how it ended and "
+        "why it stopped. It describes this app's housekeeping rather than "
+        "anything the account wrote; the documents and the ontology the pass "
+        "produced are in the account's Corpus, whose contents "
+        "GET /users/me/export/vault exports.",
+    ),
+    "vaultaccesschainbreak": Omitted(
+        "Content-free notes that your Corpus's own access record stopped "
+        "continuing the app's copy of it. You see them in Settings; they hold no "
+        "writing.",
+    ),
+    "vaultaccesscopy": Omitted(
+        "Scheduling state: when the record of who reached the account's Corpus "
+        "was last copied, and whether it is due again. It describes this app's "
+        "housekeeping and holds no writing.",
+    ),
+    "vaultaccessrow": Omitted(
+        "The app's copy of who reached the account's Corpus and when: audit "
+        "stamps, tool names and digests, never writing. The owner reads it in "
+        "Settings under Who has read your Corpus.",
+    ),
+    "vaultoperatorgrantevent": Omitted(
+        "When support access to your Corpus was asked for, opened and ended, "
+        "and why. You see it in Settings under Support access; it holds no writing.",
+    ),
+    "vaultoperatorgrantnote": Omitted(
+        "A note support wrote to you when asking to look at your Corpus. You read "
+        "it in Settings under Support access.",
+    ),
+    "vaultoperatorgrantnotice": Omitted(
+        "Bookkeeping that you were told when support access was asked for or opened.",
+    ),
     "vaultpipelinefollowup": Omitted(
-        "Content-free scheduling state saying a newer vault write needs one "
+        "Content-free scheduling state saying newer writing in the Corpus needs one "
         "post-snapshot classification pass. It is application housekeeping, "
         "not part of the account's writing.",
     ),
     "vaultpipelinerun": Omitted(
-        "Scheduling state: when adepthood last asked the account's vault to "
+        "Scheduling state: when adepthood last asked the account's Corpus to "
         "classify and link itself. It describes this app's housekeeping "
         "rather than anything the account wrote, and the ontology the passes "
-        "produced lives in the vault, whose contents GET /users/me/export/vault "
-        "exports.",
+        "produced is in the account's Corpus, whose contents "
+        "GET /users/me/export/vault exports.",
     ),
     "vaultteardownreceipt": Omitted(
         "Content-free post-deletion reconciliation state. It has no account "
         "reference and belongs to operations, not to an export.",
     ),
     "voicedraftretraction": Omitted(
-        "Content-free bookkeeping of which essays were mirrored to the "
-        "account's vault and whether their withdrawal was confirmed. The essays "
+        "Content-free bookkeeping of which essays were mirrored to where the "
+        "account's Corpus is kept and whether their withdrawal was confirmed. The essays "
         "themselves are exported with their notes; this is housekeeping.",
     ),
     "walletaudit": Omitted(

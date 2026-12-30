@@ -21,7 +21,9 @@ closed-vocabulary reason, which the router settles as a refunded, retryable
   any handshake, so a tier is never widened and the vault is untouched (#3059);
 * a vault that does not handshake as available, or never advertises REFLECT;
 * a :class:`~domain.creek_vault.CreekVaultError` from the call itself, which is
-  also recorded through :mod:`services.creek_vault_read` so it stays countable.
+  also recorded through :mod:`services.creek_vault_read` so it stays countable --
+  a refused writer key (contract 0.28) under its own reason, which the router
+  answers as a ``424`` naming the key rather than a retryable "unavailable".
 
 A distress-flagged entry never gets here either: the router answers it with
 adepthood's own care surface and asks no model at all.
@@ -70,8 +72,9 @@ rather than on its caller's discipline.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from domain.creek_vault import (
     CreekCapability,
@@ -84,11 +87,14 @@ from domain.creek_vault import (
     VaultRelatedEddy,
     VaultRelatedPraxis,
     VaultTierCeiling,
-    spent_request_key,
     tier_ceiling_for,
 )
 from domain.privacy_tier import admits_egress
 from domain.resonance import ResonanceLLM
+from domain.vault_inference_route import spent_request_key
+from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_past_notes import VaultPastNote
+from domain.vault_related import VaultRelatedThread
 from services.botmason import LLMResponse
 from services.creek_vault_read import log_read_degraded
 from services.creek_vault_relay import forwarded_key_vendor
@@ -97,7 +103,6 @@ from services.reflection_boundary import (
     VaultSourceUnavailableError,
     VaultSourceUnavailableReason,
 )
-from services.resonance_care import care_for
 
 
 @dataclass(frozen=True)
@@ -119,6 +124,23 @@ class VaultRelatedSurfaces:
 
     praxis: tuple[VaultRelatedPraxis, ...] = ()
     eddies: tuple[VaultRelatedEddy, ...] = ()
+    threads: tuple[VaultRelatedThread, ...] = ()
+
+
+_NO_PAST_NOTES: Mapping[str, VaultPastNote] = MappingProxyType({})
+
+
+def _past_notes_by_quote(notes: tuple[VaultReflectionNote, ...]) -> Mapping[str, VaultPastNote]:
+    """The past note behind each quoted passage, the first note to quote it winning.
+
+    Keyed by the quote because that is what survives anchoring: a kept note's
+    ``anchor_text`` is its quote character for character, and of two notes on
+    one passage :func:`~domain.resonance.generate_marginalia` keeps the first.
+    """
+    first: dict[str, VaultReflectionNote] = {}
+    for note in notes:
+        first.setdefault(note.quote, note)
+    return {quote: note.past_note for quote, note in first.items() if note.past_note is not None}
 
 
 def _marginalia_contract(notes: tuple[VaultReflectionNote, ...]) -> str:
@@ -128,7 +150,8 @@ def _marginalia_contract(notes: tuple[VaultReflectionNote, ...]) -> str:
     which is why it lives here rather than in the wire adapter: the app provider
     answers in this exact shape, so a vault-backed completion has to be
     indistinguishable from one. Only the three note fields are written -- the
-    vault's ``essay`` has no place in a contract about the user's own words.
+    vault's ``essay`` has no place in a contract about the user's own words, and a
+    past note travels beside it (:func:`past_notes_of`).
     """
     return json.dumps(
         {"notes": [{"kind": note.kind, "quote": note.quote, "note": note.note} for note in notes]}
@@ -144,6 +167,13 @@ def _carries_notes(reflection: VaultReflection) -> bool:
     answer an empty notes list and the pass settles as one that kept no notes.
     """
     return reflection.status is VaultReflectionStatus.OK and bool(reflection.notes)
+
+
+def _refusal_reason(error: CreekVaultError) -> VaultSourceUnavailableReason:
+    """The closed-vocabulary reason a failed vault reflection is refused under."""
+    if isinstance(error, CreekVaultRequestKeyRejectedError):
+        return VaultSourceUnavailableReason.KEY_REJECTED
+    return VaultSourceUnavailableReason.VAULT_ERROR
 
 
 class VaultResonanceLLM:
@@ -168,11 +198,14 @@ class VaultResonanceLLM:
         *,
         body: str,
         tier_ceiling: VaultTierCeiling,
+        entry_id: int | None = None,
     ) -> None:
-        """Bind the vault client, the body to reflect on, and its tier."""
+        """Bind the vault client, the body to reflect on, its tier, and which entry it is."""
         self._client = client
         self._body = body
         self._tier_ceiling = tier_ceiling
+        self._entry_id = entry_id
+        self._past_notes = _NO_PAST_NOTES
         self._related = VaultRelatedSurfaces()
         self._spent_key: VaultKeyProvider | None = None
 
@@ -186,6 +219,11 @@ class VaultResonanceLLM:
         nothing their vault said.
         """
         return self._related
+
+    @property
+    def past_notes(self) -> Mapping[str, VaultPastNote]:
+        """The writer's past notes the kept answer draws on, by the passage each note quotes."""
+        return self._past_notes
 
     @property
     def spent_key(self) -> VaultKeyProvider | None:
@@ -215,13 +253,17 @@ class VaultResonanceLLM:
         the record. The raise carries only this seam's own reason word.
 
         :class:`~domain.creek_vault.CreekVaultCareEscalationError` is deliberately
-        outside that hierarchy and so propagates untouched.
+        outside that hierarchy and so propagates untouched. A refused writer key
+        is raised as ``KEY_REJECTED`` rather than ``VAULT_ERROR``, so the writer
+        is told to replace it instead of to wait.
         """
         try:
-            return await self._client.reflect(self._body, self._tier_ceiling)
+            return await self._client.reflect(
+                self._body, self._tier_ceiling, entry_id=self._entry_id
+            )
         except CreekVaultError as error:
             log_read_degraded(CreekCapability.REFLECT, error)
-            raise VaultSourceUnavailableError(VaultSourceUnavailableReason.VAULT_ERROR) from None
+            raise VaultSourceUnavailableError(_refusal_reason(error)) from None
 
     async def complete(self, prompt: str) -> str:
         """Return the vault's reflection on the bound body as the marginalia contract.
@@ -244,9 +286,21 @@ class VaultResonanceLLM:
             return _marginalia_contract(())
         self._require_spent_key(reflection)
         self._related = VaultRelatedSurfaces(
-            praxis=reflection.related_praxis, eddies=reflection.related_eddies
+            praxis=reflection.related_praxis,
+            eddies=reflection.related_eddies,
+            threads=reflection.related_threads,
         )
+        self._past_notes = _past_notes_by_quote(reflection.notes)
         return _marginalia_contract(reflection.notes)
+
+
+def past_notes_of(llm: ResonanceLLM) -> Mapping[str, VaultPastNote]:
+    """Return the past notes the reflection source drew on, if it was a vault at all.
+
+    The twin of :func:`related_surfaces`. They travel beside the completion and
+    not in it, so an app-provider model can never claim one.
+    """
+    return llm.past_notes if isinstance(llm, VaultResonanceLLM) else _NO_PAST_NOTES
 
 
 def related_surfaces(llm: ResonanceLLM) -> VaultRelatedSurfaces:
@@ -294,14 +348,15 @@ def maps_to_vault_tier(classification: str) -> bool:
     return True
 
 
-def pass_reaches_vault(body: str, classification: str) -> bool:
+def pass_reaches_vault(classification: str) -> bool:
     """Whether an admitted vault-bound pass would dial its vault at all (#3501).
 
-    A locally care-flagged entry is answered with care alone, and a
-    classification with no vault tier fails closed before any handshake, so
-    the router's pre-charge keyless probe must reach the vault for neither.
+    A classification with no vault tier fails closed before any handshake, so
+    the router's pre-charge keyless probe must not reach the vault for it. A
+    locally care-flagged entry *is* read by its vault -- care rides beside that
+    reflection rather than replacing it -- so it is probed like any other.
     """
-    return care_for(body) is None and maps_to_vault_tier(classification)
+    return maps_to_vault_tier(classification)
 
 
 async def select_reflection_llm(
@@ -309,13 +364,15 @@ async def select_reflection_llm(
     *,
     body: str,
     classification: str,
+    entry_id: int | None = None,
     probed: bool = False,
 ) -> VaultResonanceLLM:
     """Bind a vault-bound entry's reflection to its vault, or raise that the vault cannot answer.
 
     Only called for a caller whose boundary is
     :attr:`~services.reflection_boundary.ReflectionBoundary.VAULT_BOUND`, with a
-    non-intimate entry the router's local care screen did not flag. The order of
+    non-intimate entry, whether or not the router's local care screen flagged
+    it (a flagged entry's care rides beside this reflection). The order of
     the gates is load-bearing:
 
     1. :func:`~domain.privacy_tier.admits_egress` decides the tier: anything
@@ -345,4 +402,4 @@ async def select_reflection_llm(
         raise VaultSourceUnavailableError(VaultSourceUnavailableReason.UNAVAILABLE)
     if not client.supports(CreekCapability.REFLECT):
         raise VaultSourceUnavailableError(VaultSourceUnavailableReason.CAPABILITY_MISSING)
-    return VaultResonanceLLM(client, body=body, tier_ceiling=tier_ceiling)
+    return VaultResonanceLLM(client, body=body, tier_ceiling=tier_ceiling, entry_id=entry_id)

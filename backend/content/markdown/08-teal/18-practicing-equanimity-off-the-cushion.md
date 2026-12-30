@@ -12,6 +12,17 @@ media: []
 
 ## Practicing Equanimity Off the Cushion
 
+> The Perfect Way knows no difficulties\
+> Except that it refuses to make preference:\
+> Only when freed from hate and love,\
+> It reveals itself fully and without disguise.\
+> A tenth of an inch's difference,\
+> And heaven and earth are set apart …
+>
+> ~ *Hsin-hsin-ming*, a poem attributed to Seng-ts'an, Third Patriarch of Zen; translated by D. T. Suzuki in *Essays in Zen Buddhism, First Series* (1927)
+
+You'll go on liking some days better than others. What the poem asks you to put down is the argument with the day you got, and that's the whole of this practice.
+
 Teal is not about having profound experiences on a walk. It's about keeping the line to your True Self open on an ordinary Tuesday. Here's how.
 
 **In Conflict: Feeling the Weather, Asking the Elder**

@@ -10,7 +10,7 @@ const evenBase: IntervalBellConfig = {
   duration_minutes: 20,
   interval_minutes: 5,
   cue_offsets_minutes: null,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 const customBase: IntervalBellConfig = {
@@ -80,7 +80,8 @@ describe('IntervalBellForm', () => {
   it('changes the bell tone', () => {
     const onChange = jest.fn();
     const { getByTestId } = render(<IntervalBellForm value={evenBase} onChange={onChange} />);
-    fireEvent.press(getByTestId('interval-bell-tone-gong'));
+    fireEvent.press(getByTestId('interval-bell-tone-trigger'));
+    fireEvent.press(getByTestId('interval-bell-tone-option-gong'));
     expect(onChange).toHaveBeenCalledWith({ ...evenBase, bell_tone: 'gong' });
   });
 });

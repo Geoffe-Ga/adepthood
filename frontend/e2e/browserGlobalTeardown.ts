@@ -1,4 +1,7 @@
-import { clearBrowserLaneState, readBrowserLaneState } from './browserState';
+import { rmSync } from 'node:fs';
+import type { Server } from 'node:http';
+
+import { clearBrowserLaneState } from './browserState';
 import apiGlobalTeardown from './globalTeardown';
 
 export async function stopProcessGroup(pid: number): Promise<void> {
@@ -24,10 +27,12 @@ export async function stopProcessGroup(pid: number): Promise<void> {
   }
 }
 
-export default async function browserGlobalTeardown(): Promise<void> {
-  const state = readBrowserLaneState();
+/** Stop serving the lane's web build from `dist`, then stop the API lane. */
+export default async function browserGlobalTeardown(server: Server, dist: string): Promise<void> {
   try {
-    if (state !== null) await stopProcessGroup(state.frontendPid);
+    server.closeAllConnections();
+    server.close();
+    rmSync(dist, { recursive: true, force: true });
     await apiGlobalTeardown();
   } finally {
     clearBrowserLaneState();

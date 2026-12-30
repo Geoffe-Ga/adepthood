@@ -10,7 +10,7 @@ from httpx import AsyncClient
 _FLAGS_URL = "/ui-flags"
 
 # Both flag keys the response must carry.
-_FLAG_KEYS = ("has_seen_welcome", "energy_scaffolding_archived")
+_FLAG_KEYS = ("has_seen_welcome", "energy_scaffolding_archived", "screen_chooser_pending")
 
 
 @pytest.mark.asyncio
@@ -383,3 +383,23 @@ async def test_deleting_an_unlinked_habit_keeps_the_link(async_client: AsyncClie
     assert deleted.status_code == HTTPStatus.NO_CONTENT
     get = await async_client.get(_FLAGS_URL, headers=headers)
     assert get.json()[_LINK_KEY] == linked
+
+
+@pytest.mark.asyncio
+async def test_patch_clears_a_pending_screen_chooser_on_its_own(async_client: AsyncClient) -> None:
+    """Choosing or skipping the chooser clears it without touching the welcome flag."""
+    headers = await _signup(async_client)
+    owed = await async_client.patch(
+        _FLAGS_URL, json={"screen_chooser_pending": True}, headers=headers
+    )
+    assert owed.json()["screen_chooser_pending"] is True
+
+    resp = await async_client.patch(
+        _FLAGS_URL, json={"screen_chooser_pending": False}, headers=headers
+    )
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["screen_chooser_pending"] is False
+    assert resp.json()["has_seen_welcome"] is False
+    reread = await async_client.get(_FLAGS_URL, headers=headers)
+    assert reread.json()["screen_chooser_pending"] is False

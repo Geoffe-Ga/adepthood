@@ -15,9 +15,9 @@ import React from 'react';
 import type { JournalMessage, ResonanceResponse } from '@/api';
 
 const NO_NOTES =
-  'No margin notes came back this time. Your Higher Self read the page through and ' +
-  "didn't find a passage it could answer yet. Keep writing and ask again whenever " +
-  "you like; this pass wasn't charged.";
+  'No margin notes came back this time. Your Simulated Higher Self Voice read the page ' +
+  "through and didn't find a passage it could answer yet. Keep writing and ask again " +
+  "whenever you like; this pass wasn't charged.";
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockList = jest.fn() as jest.MockedFunction<(_id: number) => Promise<{ items: unknown[] }>>;
@@ -206,9 +206,7 @@ describe('JournalEntryScreen — the pass names its source (#3062)', () => {
       payload({ no_notes_message: NO_NOTES, provenance: provenance('creek_vault') }),
     );
 
-    expect((await findByTestId('resonance-pass-source')).props.children).toBe(
-      'From your Creek vault',
-    );
+    expect((await findByTestId('resonance-pass-source')).props.children).toBe('From your Corpus');
     expect((await findByTestId('journal-resonance-no-notes')).props.children).toBe(NO_NOTES);
   });
 

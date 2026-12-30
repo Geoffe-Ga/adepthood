@@ -1,8 +1,10 @@
 """What actually occasions a vault ontologization pass, driven through the routes.
 
 The seam itself is covered in ``test_creek_vault_pipeline.py``. This module
-answers the two questions that a test of the seam cannot: whether the two write
+answers the two questions that a test of the seam cannot: whether the write
 paths reach it at all, and whether a person's writing survives it not working.
+Since #3859 a journal save reaches none of it: only its Finish classifies, and
+only that entry, through Creek's scoped pass.
 
 Both matter more than they look. The user story is "journal *and* documents",
 and a trigger hung off the journal path alone leaves exactly the corpus somebody
@@ -14,7 +16,7 @@ the writer their entry or the uploader their document.
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from http import HTTPStatus
 
 import pytest
@@ -27,6 +29,7 @@ from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import (
     CONTRACT_VERSION,
     CreekCapability,
+    CreekCapabilityUnsupportedError,
     CreekVaultUnavailableError,
     HandshakeResult,
     VaultClassification,
@@ -44,11 +47,15 @@ from domain.creek_vault import (
     VaultUploadResult,
     VaultWheelBalance,
 )
+from domain.vault_access_log import VaultAccessPage
+from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
 from main import app
 from models.journal_entry import JournalEntry
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services.creek_vault_pipeline import close_vault_pipeline_tasks
 from services.creek_vault_telemetry import VaultCallTimedOutError
+from services.journal_vault_write import wait_for_deferred_journal_writes
+from tests.support.tick_vault import settle_served_vault
 
 _SIGNUP_PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
 _IMPORT_PATH = "/corpus/import"
@@ -73,6 +80,7 @@ class _PipelineVaultDouble:
     def __init__(self, *, pipeline_error: Exception | None = None) -> None:
         """Bind the failure, if any, that both pipeline calls should raise."""
         self.classification_calls = 0
+        self.scoped_calls: list[tuple[int, ...]] = []
         self.link_stages: list[VaultLinkStage] = []
         self._pipeline_error = pipeline_error
 
@@ -111,7 +119,9 @@ class _PipelineVaultDouble:
         """Return no per-entry tags; this path does not exercise them."""
         return VaultClassification(tags=())
 
-    async def reflect(self, _body: str, _tier: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Return an empty reflection; this path does not exercise it."""
         return VaultReflection(
             status=VaultReflectionStatus.EMPTY,
@@ -142,6 +152,41 @@ class _PipelineVaultDouble:
             complete=True,
         )
 
+    async def classify_journal_entries(
+        self, entry_ids: Sequence[int], /
+    ) -> VaultClassificationPass:
+        """Record a Finish's scoped pass (#3859), then fail or report one fragment."""
+        self.scoped_calls.append(tuple(entry_ids))
+        if self._pipeline_error is not None:
+            raise self._pipeline_error
+        return VaultClassificationPass(
+            total=1,
+            classified=1,
+            preserved_manual=0,
+            preserved_llm=0,
+            privacy_tiers_assigned=0,
+            retiered=0,
+            praxis_marked=0,
+            tags_extracted=0,
+            complete=True,
+        )
+
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Refuse, as a vault predating contract 0.34's status read does."""
+        raise CreekCapabilityUnsupportedError("pipeline status is not served by this double")
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def get_praxis(self, _praxis_id: str, /) -> VaultPraxisRead:
+        """Refuse, as a vault predating contract 0.49's praxis reads does."""
+        raise CreekCapabilityUnsupportedError("praxis pages are not served by this double")
+
+    async def access_log(self, _after: int, _limit: int, /) -> VaultAccessPage:
+        """Refuse, as a vault predating contract 0.53's access log does."""
+        raise CreekCapabilityUnsupportedError("the access log is not served by this double")
+
     async def link_corpus(self, stage: VaultLinkStage, /) -> VaultLinkPass:
         """Record the stage, then fail or report a clean pass."""
         self.link_stages.append(stage)
@@ -170,7 +215,6 @@ async def vault(request: pytest.FixtureRequest) -> AsyncGenerator[_PipelineVault
     app.dependency_overrides[get_creek_vault_client] = lambda: double
     yield double
     app.dependency_overrides.pop(get_creek_vault_client, None)
-    await close_vault_pipeline_tasks()
 
 
 async def _signup(client: AsyncClient, username: str) -> dict[str, str]:
@@ -208,8 +252,13 @@ async def test_an_imported_document_alone_schedules_a_run(
 
     assert response.status_code == HTTPStatus.ACCEPTED
     assert vault.classification_calls == 1
+    assert vault.link_stages == []
+    # The request took the pass's first step and left the rest due (#3994), so
+    # the reply says a pass is going.
+    assert response.json()["vault_pass_running"] is True
+    await settle_served_vault()
+    assert vault.classification_calls == 1
     assert vault.link_stages == [
-        VaultLinkStage.TEMPORAL,
         VaultLinkStage.EMBEDDINGS,
         VaultLinkStage.EDDIES,
         VaultLinkStage.THREADS,
@@ -218,19 +267,35 @@ async def test_an_imported_document_alone_schedules_a_run(
 
 
 @pytest.mark.asyncio
-async def test_a_journal_save_schedules_only_the_cheap_half(
-    async_client: AsyncClient, vault: _PipelineVaultDouble
+async def test_a_journal_save_schedules_no_stage_and_its_finish_only_its_own_entry(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _PipelineVaultDouble
 ) -> None:
-    """The write path reaches the pipeline, and reaches no embedding stage."""
+    """A save reaches no rung of the ladder; a Finish asks only for its entry (#3859)."""
     headers = await _signup(async_client, "pipeline-writer")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
 
     response = await async_client.post(
         _JOURNAL_PATH, json={"message": _ENTRY_BODY}, headers=headers
     )
 
     assert response.status_code == HTTPStatus.CREATED
-    assert vault.classification_calls == 1
-    assert vault.link_stages == [VaultLinkStage.TEMPORAL]
+    assert vault.classification_calls == 0
+    assert vault.link_stages == []
+    assert vault.scoped_calls == []
+    entry_id = int(response.json()["id"])
+    finished = await async_client.patch(
+        f"{_JOURNAL_PATH}{entry_id}", json={"status": "finished"}, headers=headers
+    )
+    assert finished.status_code == HTTPStatus.OK
+    await wait_for_deferred_journal_writes()
+    assert vault.scoped_calls == [(entry_id,)]
+    assert vault.classification_calls == 0
+    assert vault.link_stages == []
+    assert await _runs(db_session) == []
 
 
 @pytest.mark.parametrize(
@@ -247,20 +312,33 @@ async def test_the_entry_persists_across_every_pipeline_failure_mode(
     concurrent_session_factory: async_sessionmaker[AsyncSession],
     vault: _PipelineVaultDouble,
 ) -> None:
-    """A pipeline that refuses, or never answers, still costs nobody their writing."""
+    """A Finish whose pass the vault refuses, or never answers, still costs nobody their writing."""
     headers = await _signup(concurrent_async_client, "pipeline-degrader")
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await concurrent_async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
 
     response = await concurrent_async_client.post(
         _JOURNAL_PATH, json={"message": _ENTRY_BODY}, headers=headers
     )
+    entry_id = int(response.json()["id"])
+    finished = await concurrent_async_client.patch(
+        f"{_JOURNAL_PATH}{entry_id}", json={"status": "finished"}, headers=headers
+    )
+    await wait_for_deferred_journal_writes()
 
     assert response.status_code == HTTPStatus.CREATED
-    assert vault.classification_calls == 1
+    assert finished.status_code == HTTPStatus.OK
+    assert vault.scoped_calls == [(entry_id,)]
     async with concurrent_session_factory() as session:
         stored = await session.execute(
             select(JournalEntry).where(col(JournalEntry.message) == _ENTRY_BODY)
         )
-        assert stored.scalars().first() is not None
+        row = stored.scalars().first()
+        assert row is not None
+        assert row.status == "finished"
 
 
 @pytest.mark.parametrize(

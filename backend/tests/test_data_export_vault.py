@@ -48,12 +48,21 @@ _CONTRACT_HEADER: Final = "X-Creek-Contract-Version"
 # Synthetic content that exists only in the fake vault. Nothing in adepthood's
 # own database ever holds either string, so finding one in the export proves
 # the export reached into the vault for it.
-_CANARY_BYTES: Final = b"synthetic canary document 7f3c held only in the vault\n"
+#
+# The token is deliberately not hexadecimal. The log test captures DEBUG
+# records, and aiosqlite's include object reprs such as ``0x7a7a8af7f3c0``; a
+# hex token like the old ``7f3c`` matched one of those by chance and failed a
+# CI run that leaked nothing. ``q``, ``z``, ``v`` and ``k`` cannot occur in an
+# address, so a match now means the content itself was logged.
+_CANARY_TOKEN: Final = "qzvk"
+_CANARY_BYTES: Final = (
+    f"synthetic canary document {_CANARY_TOKEN} held only in the vault\n".encode()
+)
 _CANARY_DOCUMENT_ID: Final = "adepthood-upload-7f3c0d1e2b4a59687788990011aabbcc.txt"
-_CANARY_FRAGMENT_ID: Final = "frag-canary-7f3c"
+_CANARY_FRAGMENT_ID: Final = f"frag-canary-{_CANARY_TOKEN}"
 _CANARY_MARKDOWN: Final = (
-    "---\ntype: fragment\nid: frag-canary-7f3c\nprivacy_tier: intimate\n---\n"
-    "synthetic intimate canary 7f3c\n"
+    f"---\ntype: fragment\nid: {_CANARY_FRAGMENT_ID}\nprivacy_tier: intimate\n---\n"
+    f"synthetic intimate canary {_CANARY_TOKEN}\n"
 )
 _SECOND_PAGE: Final = "f-" + "b" * 64
 
@@ -253,7 +262,8 @@ async def test_the_canary_is_not_in_adepthoods_own_archive(
     archive = await async_client.get("/users/me/export", headers=headers)
 
     assert archive.status_code == HTTPStatus.OK
-    assert "7f3c" not in archive.text
+    assert _CANARY_TOKEN not in archive.text
+    assert _CANARY_DOCUMENT_ID not in archive.text
     assert vault.requests == []
     reason = archive.json()["not_included"]["uservaultconfig"]
     assert "exported from the vault" not in reason
@@ -457,7 +467,7 @@ async def test_nothing_logged_carries_content_or_a_document_name(
         for record in caplog.records
         if record.name not in _QUIETED_CLIENT_LOGGERS
     )
-    for secret in ("7f3c", _CANARY_DOCUMENT_ID, _CANARY_FRAGMENT_ID, _SECOND_PAGE):
+    for secret in (_CANARY_TOKEN, _CANARY_DOCUMENT_ID, _CANARY_FRAGMENT_ID, _SECOND_PAGE):
         assert secret not in emitted
     (event,) = [record for record in caplog.records if record.getMessage() == _LOG_EVENT]
     assert event.__dict__["documents_exported"] == 1

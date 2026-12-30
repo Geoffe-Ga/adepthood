@@ -108,7 +108,7 @@ describe('ritualReducer — interval_bell', () => {
       mode: 'interval_bell',
       duration_minutes: 20,
       interval_minutes: 5,
-      bell_tone: 'bowl',
+      bell_tone: 'tibetan_bell',
     };
     const s = drive(config, [
       { type: 'START', now: 0 },
@@ -123,7 +123,7 @@ describe('ritualReducer — interval_bell', () => {
       mode: 'interval_bell',
       duration_minutes: 15,
       cue_offsets_minutes: [3, 7, 12],
-      bell_tone: 'chime',
+      bell_tone: 'tingsha',
     };
     let s = drive(config, [{ type: 'START', now: 0 }]);
     expect(s.cuesStruck).toBe(1);
@@ -312,7 +312,7 @@ const allConfigs: readonly [string, ModeConfig][] = [
   ],
   [
     'interval_bell',
-    { mode: 'interval_bell', duration_minutes: 10, interval_minutes: 5, bell_tone: 'bowl' },
+    { mode: 'interval_bell', duration_minutes: 10, interval_minutes: 5, bell_tone: 'tibetan_bell' },
   ],
   ['rep_counter', { mode: 'rep_counter', target_reps: 5, unit_label: 'reps' }],
   ['sense_grounding', { mode: 'sense_grounding', prompts: [{ sense: 'sight', label: 'a tree' }] }],

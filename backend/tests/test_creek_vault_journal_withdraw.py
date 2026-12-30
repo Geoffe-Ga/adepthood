@@ -83,7 +83,7 @@ async def test_withdraw_uses_stable_id_and_sends_no_body() -> None:
     handler = _Handler({"status": "ok", "tier_ceiling": "personal", "action": "withdrawn"})
     client = await _client(handler)
 
-    result = await client.withdraw_journal_entry(_ENTRY_ID)
+    result = await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert result == VaultJournalWithdrawResult(withdrawn=True)
     request = handler.requests[-1]
@@ -108,7 +108,7 @@ async def test_withdraw_refuses_locally_when_capability_was_not_negotiated() -> 
     requests_before = list(handler.requests)
 
     with pytest.raises(CreekCapabilityUnsupportedError):
-        await client.withdraw_journal_entry(_ENTRY_ID)
+        await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert handler.requests == requests_before
 
@@ -119,7 +119,7 @@ async def test_withdraw_rejects_an_unconfirmed_success_shape() -> None:
     handler = _Handler({"status": "ok", "tier_ceiling": "personal"})
     client = await _client(handler)
 
-    result = await client.withdraw_journal_entry(_ENTRY_ID)
+    result = await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert result == VaultJournalWithdrawResult(withdrawn=False)
 
@@ -134,6 +134,6 @@ async def test_withdraw_preserves_retryable_503_as_unavailable() -> None:
     client = await _client(handler)
 
     with pytest.raises(CreekVaultUnavailableError) as raised:
-        await client.withdraw_journal_entry(_ENTRY_ID)
+        await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert raised.value.code is VaultErrorCode.TEMPORARILY_UNAVAILABLE

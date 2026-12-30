@@ -53,11 +53,13 @@ from sqlmodel import select
 from domain.creek_vault import (
     CONTRACT_VERSION,
     CreekCapability,
+    CreekVaultContractError,
     CreekVaultUnavailableError,
     HandshakeResult,
     VaultAgentActivity,
     VaultClassification,
     VaultClassificationPass,
+    VaultErrorCode,
     VaultIngestAction,
     VaultIngestRequest,
     VaultIngestResult,
@@ -77,7 +79,16 @@ from domain.creek_vault import (
     VaultVoiceDraftResult,
     VaultWheelBalance,
 )
+from domain.vault_access_log import VaultAccessHead, VaultAccessPage
 from domain.vault_export import VaultExportPage
+from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import VaultPraxisList, VaultPraxisRead
+from domain.vault_upload_bundle import (
+    VaultBundleMemberOutcome,
+    VaultUploadBundleMemberResult,
+    VaultUploadBundleRequest,
+    VaultUploadBundleResult,
+)
 from models.corpus_fragment import CorpusFragment
 from services import botmason, frequency_classification
 
@@ -193,6 +204,7 @@ FULL_VAULT_CAPABILITIES: Final = frozenset(
         CreekCapability.JOURNAL,
         CreekCapability.JOURNAL_WITHDRAW,
         CreekCapability.UPLOAD,
+        CreekCapability.UPLOAD_BUNDLE,
         CreekCapability.CLASSIFY,
         CreekCapability.REFLECT,
         CreekCapability.WHEEL,
@@ -271,7 +283,9 @@ class RecordingVault:
             action=VaultIngestAction.CREATED,
         )
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Record the content-free withdrawal and forget the copy, unless failing."""
         await self._dial("withdraw_journal_entry", str(entry_id))
         if self.fail_withdrawals:
@@ -285,6 +299,22 @@ class RecordingVault:
         await self._dial("upload", f"{request.filename} {request.content_base64}")
         self.remote[f"upload:{request.external_id}"] = request.content_base64
         return VaultUploadResult(stored=True, vault_ref=f"upload-{request.external_id}")
+
+    async def upload_bundle(self, request: VaultUploadBundleRequest, /) -> VaultUploadBundleResult:
+        """Record the bundle and keep each member remotely, created."""
+        await self._dial("upload_bundle", f"{request.tier} {request.content_base64}")
+        for member in request.members:
+            self.remote[f"upload:{member.external_id}"] = request.content_base64
+        return VaultUploadBundleResult(
+            members=tuple(
+                VaultUploadBundleMemberResult(
+                    outcome=VaultBundleMemberOutcome.CREATED,
+                    fragment_id=f"upload-{member.external_id}",
+                    code=None,
+                )
+                for member in request.members
+            )
+        )
 
     async def classify(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultClassification:
         """Record the body sent for tagging."""
@@ -315,7 +345,9 @@ class RecordingVault:
         await self._dial("pipeline_job", str(job.stage))
         return _EMPTY_PASS
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the body sent for reflection and answer with nothing to say."""
         await self._dial("reflect", f"{tier_ceiling} {body}")
         return VaultReflection(
@@ -342,6 +374,28 @@ class RecordingVault:
         return VaultExportPage(
             documents=(), fragments=(), skipped=0, next_cursor=None, answer_bytes=0
         )
+
+    async def pipeline_status(self, _limit: int, /) -> VaultPipelineStatus:
+        """Record the content-free status read; an empty vault has nothing to show."""
+        await self._dial("pipeline_status", "")
+        return VaultPipelineStatus(folders=(), documents=(), documents_withheld=0, jobs=())
+
+    async def list_praxis(self) -> VaultPraxisList:
+        """Record the content-free listing; an empty vault has no Praxis pages."""
+        await self._dial("list_praxis", "")
+        return VaultPraxisList(pages=(), keyword_derived=0)
+
+    async def get_praxis(self, praxis_id: str, /) -> VaultPraxisRead:
+        """Record the page read; an empty vault holds no page by that id."""
+        await self._dial("get_praxis", praxis_id)
+        raise CreekVaultContractError(
+            "praxis page not admitted", code=VaultErrorCode.PRIVACY_REFUSED
+        )
+
+    async def access_log(self, after: int, limit: int, /) -> VaultAccessPage:
+        """Record the read; an empty vault's log has no rows and a genesis head."""
+        await self._dial("access_log", f"{after}:{limit}")
+        return VaultAccessPage(rows=(), head=VaultAccessHead.genesis())
 
     async def upsert_voice_draft(self, request: VaultVoiceDraftRequest, /) -> VaultVoiceDraftResult:
         """Record the AI-authored draft and keep it remotely."""

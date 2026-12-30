@@ -2,8 +2,18 @@
  * The body's formatting actions, for writers without a keyboard shortcut --
  * touch, and anyone who would rather press a button.
  *
- * Every action is always on show; Indent and Outdent are disabled while the
- * caret is off a list item, so the bar never shifts under the writer's thumb.
+ * Bold, Italic, Underline, Heading, List, Quote, Strikethrough, Highlight,
+ * Code, Link, Indent and Outdent. Every action is always on show; Indent and
+ * Outdent are disabled while the caret is off a list item, so the bar never
+ * shifts under the writer's thumb.
+ *
+ * List is one control for three kinds (issue 3826): each press steps the line
+ * from prose to a bullet, a number, a checkbox, and back to prose, and its icon
+ * and label say which the line is now. Heading is likewise one control for
+ * three levels. That keeps the first six styles within reach at phone width
+ * without a swipe, as that issue asked; the marks added since (issue 3255) follow
+ * them, so none of the six moved out of reach.
+ *
  * The actions sit on one line that never wraps: when they outgrow it, the
  * strip scrolls sideways -- a finger swipe on mobile, a click-and-drag (or
  * trackpad pan) on web.
@@ -15,15 +25,31 @@
  */
 import {
   Bold,
+  Code,
+  Heading,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
+  Highlighter,
   Italic,
+  Link,
+  List,
+  ListChecks,
   ListIndentDecrease,
   ListIndentIncrease,
+  ListOrdered,
+  Strikethrough,
+  TextQuote,
   Underline,
   type LucideIcon,
 } from 'lucide-react-native';
 import React, { useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type PressableProps } from 'react-native';
 
+import { HEADING_CYCLE_DEPTH, nextListKind, type ListKind } from './markdownBlockToggle';
 import type { MarkdownCommand, MarkdownCommandState } from './markdownCommands';
 import { useWebDragScroll } from './webDragScroll';
 
@@ -44,11 +70,80 @@ interface ToolbarAction {
   Icon: LucideIcon;
 }
 
-const STYLE_ACTIONS: readonly (ToolbarAction & { command: 'bold' | 'italic' | 'underline' })[] = [
+/** The commands whose on/off state the toolbar reads straight from the editor state. */
+type ToggleCommand =
+  'bold' | 'italic' | 'underline' | 'quote' | 'strike' | 'highlight' | 'code' | 'link';
+
+type ToggleAction = ToolbarAction & { command: ToggleCommand };
+
+/** The styles that open the strip, before the Heading and List controls. */
+const LEADING_ACTIONS: readonly ToggleAction[] = [
   { command: 'bold', label: 'Bold', Icon: Bold },
   { command: 'italic', label: 'Italic', Icon: Italic },
   { command: 'underline', label: 'Underline', Icon: Underline },
 ];
+
+/** The styles after them: Quote for whole lines, then the rest of the inline marks. */
+const TRAILING_ACTIONS: readonly ToggleAction[] = [
+  { command: 'quote', label: 'Quote', Icon: TextQuote },
+  { command: 'strike', label: 'Strikethrough', Icon: Strikethrough },
+  { command: 'highlight', label: 'Highlight', Icon: Highlighter },
+  { command: 'code', label: 'Code', Icon: Code },
+  { command: 'link', label: 'Link', Icon: Link },
+];
+
+/** The glyph the Heading control draws at each level the dialect reads. */
+const HEADING_ICONS: Readonly<Record<number, LucideIcon>> = Object.freeze({
+  1: Heading1,
+  2: Heading2,
+  3: Heading3,
+  4: Heading4,
+  5: Heading5,
+  6: Heading6,
+});
+
+/**
+ * The Heading control at a line of ``level``: on a heading, the glyph of its
+ * level and a label that names it and what the next press does.
+ */
+function headingAction(level: number | null): ToolbarAction {
+  if (level == null) return { command: 'heading', label: 'Heading', Icon: Heading };
+  const then = level < HEADING_CYCLE_DEPTH ? `level ${level + 1}` : 'plain text';
+  return {
+    command: 'heading',
+    label: `Heading: level ${level}. Press for ${then}.`,
+    Icon: HEADING_ICONS[level] ?? Heading,
+  };
+}
+
+/** The glyph the List control draws for each kind; prose shares the bullet list's. */
+const LIST_ICONS: Readonly<Record<ListKind, LucideIcon>> = Object.freeze({
+  bullet: List,
+  ordered: ListOrdered,
+  task: ListChecks,
+});
+
+/** How the List control's label names each kind. */
+const LIST_NAMES: Readonly<Record<ListKind, string>> = Object.freeze({
+  bullet: 'bulleted',
+  ordered: 'numbered',
+  task: 'checkbox',
+});
+
+/**
+ * The List control at a line of ``kind``: the glyph of what the line is now,
+ * and a label that names it and what the next press does.
+ */
+function listAction(kind: ListKind | null): ToolbarAction {
+  const next = nextListKind(kind);
+  const now = kind == null ? 'none' : LIST_NAMES[kind];
+  const then = next == null ? 'plain text' : LIST_NAMES[next];
+  return {
+    command: 'list',
+    label: `List: ${now}. Press for ${then}.`,
+    Icon: LIST_ICONS[kind ?? 'bullet'],
+  };
+}
 
 const INDENT_ACTION: ToolbarAction = {
   command: 'indent',
@@ -107,6 +202,50 @@ function ToolbarButton({
   );
 }
 
+/** Toggles read straight from the editor state, side by side. */
+function ToggleButtons({
+  actions,
+  state,
+  onCommand,
+}: MarkdownFormatToolbarProps & { actions: readonly ToggleAction[] }): React.JSX.Element {
+  return (
+    <>
+      {actions.map((action) => (
+        <ToolbarButton
+          key={action.command}
+          action={action}
+          selected={state[action.command]}
+          toggle
+          onCommand={onCommand}
+        />
+      ))}
+    </>
+  );
+}
+
+/** Every style, in strip order: the first toggles, Heading, List, the rest. */
+function StyleButtons({ state, onCommand }: MarkdownFormatToolbarProps): React.JSX.Element {
+  return (
+    <>
+      <ToggleButtons actions={LEADING_ACTIONS} state={state} onCommand={onCommand} />
+      {/* Pressed on any heading, and on any list kind: the glyph says which. */}
+      <ToolbarButton
+        action={headingAction(state.headingLevel)}
+        selected={state.heading}
+        toggle
+        onCommand={onCommand}
+      />
+      <ToolbarButton
+        action={listAction(state.list)}
+        selected={state.list != null}
+        toggle
+        onCommand={onCommand}
+      />
+      <ToggleButtons actions={TRAILING_ACTIONS} state={state} onCommand={onCommand} />
+    </>
+  );
+}
+
 export default function MarkdownFormatToolbar({
   state,
   onCommand,
@@ -124,15 +263,7 @@ export default function MarkdownFormatToolbar({
         contentContainerStyle={styles.row}
         testID="journal-format-toolbar-scroll"
       >
-        {STYLE_ACTIONS.map((action) => (
-          <ToolbarButton
-            key={action.command}
-            action={action}
-            selected={state[action.command]}
-            toggle
-            onCommand={onCommand}
-          />
-        ))}
+        <StyleButtons state={state} onCommand={onCommand} />
         <ToolbarButton
           action={INDENT_ACTION}
           selected={false}

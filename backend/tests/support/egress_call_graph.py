@@ -90,11 +90,11 @@ REFUSES_WHEN_UNAVAILABLE: Final = "refuse"
 #: Context managers that take the barrier on the caller's behalf, mapped to the
 #: function that actually takes it.
 #:
-#: One entry, and it is not a convenience. The detached ontologization ladder
-#: installs its ordering through a :class:`~contextvars.ContextVar` so that each
-#: dial is ordered separately -- a background ladder holding one account's
-#: barrier for a whole multi-stage climb would make that account's own next
-#: journal write, and its own deletion, wait out a ladder nobody asked for. The
+#: One entry, and it is not a convenience. The vault pass tick installs its
+#: ordering through a :class:`~contextvars.ContextVar` so that each dial is
+#: ordered separately -- a tick holding one account's barrier for a whole step
+#: would make that account's own next journal write, and its own deletion, wait
+#: out a step nobody in that request asked for. The
 #: indirection is therefore load-bearing, and it is also exactly the shape that
 #: lets a registry lie: ``_ordered_dial`` could stop taking the barrier and this
 #: mapping would go on claiming it does. So the mapping is *asserted* -- see
@@ -138,6 +138,7 @@ VAULT_EGRESS_METHODS: Final[frozenset[str]] = frozenset(
         "complete",
         "ingest",
         "upload",
+        "upload_bundle",
         "withdraw_journal_entry",
         "upsert_voice_draft",
         "delete_voice_draft",
@@ -414,8 +415,8 @@ def _holds_account(item: ast.withitem, *, detached: bool = False) -> bool:
     condition is the whole of :func:`unbarriered_egress_paths`'s honesty.
     ``_ordered_dial()`` returns a :func:`~contextlib.nullcontext` whenever the
     ``_DETACHED_DIAL`` context variable is unset -- which is every request path,
-    since :func:`services.creek_vault_pipeline._continue_ladder_body` is the only
-    thing that sets it. Crediting it on a request path let a handler reach the
+    since :func:`services.vault_pass_tick._advance_one` is the only thing that
+    sets it. Crediting it on a request path let a handler reach the
     vault pipeline with no ``hold_account`` anywhere and be certified as
     barriered by a context manager that does nothing.
 
@@ -606,12 +607,16 @@ def unbarriered_egress_paths(
     return _walked(entry, barriered_only=True, detached=detached, graph=graph)
 
 
+@cache
+def _egress_reaching_handlers() -> tuple[tuple[Route, Site], ...]:
+    """The walk behind :func:`egress_reaching_routes`, run once: its graph never changes."""
+    handlers = source_graph().route_handlers()
+    return tuple((route, handler) for route, handler in handlers.items() if egress_paths(handler))
+
+
 def egress_reaching_routes() -> dict[Route, Site]:
     """Every route whose handler can reach a dial, by either transport."""
-    graph = source_graph()
-    return {
-        route: handler for route, handler in graph.route_handlers().items() if egress_paths(handler)
-    }
+    return dict(_egress_reaching_handlers())
 
 
 def inverted_nesting_sites(*, graph: SourceGraph | None = None) -> tuple[str, ...]:

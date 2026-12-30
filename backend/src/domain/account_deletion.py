@@ -115,8 +115,9 @@ POLICY: Mapping[str, TablePolicy] = {
     ),
     "authidentity": _erase(
         "user_id",
-        "The links to Google / Apple sign-in. Removed, so the same social "
-        "identity can start a fresh account rather than resurrect this one.",
+        "The links to Google / Apple sign-in and to a Workshop account. "
+        "Removed, so the same identity can start a fresh account rather than "
+        "resurrect this one. The Workshop account itself is untouched.",
     ),
     "completionsuggestion": _erase(
         "user_id",
@@ -251,6 +252,9 @@ POLICY: Mapping[str, TablePolicy] = {
         clear_columns=("token_pack_credited_user_id",),
     ),
     "habit": _erase("user_id", "Every habit the account created, and its goals with it."),
+    "habitunlockevent": _erase(
+        "user_id", "Each time one of the account's habits was unlocked or locked again."
+    ),
     "invitationsignal": _erase("user_id", "Which invitations the account was shown or declined."),
     "journalentry": _erase(
         "user_id",
@@ -275,6 +279,11 @@ POLICY: Mapping[str, TablePolicy] = {
         "that a copy may remain outlives the account until the vault confirms, "
         "for at most 97 days (owner decision 2026-10-14, #3267). A confirmed one "
         "leaves nothing.",
+    ),
+    "lettersource": _erase(
+        "user_id",
+        "Which of the account's own pages each of its letters was read beside: ids "
+        "only, erased with the pages and the letters.",
     ),
     "licensebinding": _erase(
         "user_id",
@@ -304,7 +313,11 @@ POLICY: Mapping[str, TablePolicy] = {
     ),
     "mettareturnarc": _erase("user_id", "The account's return arcs."),
     "mettareturnhabitrelease": _erase("user_id", "Habits the account released during an arc."),
+    "mettareturnhabitrescore": _erase(
+        "user_id", "Habits the account marked to re-weigh after an arc."
+    ),
     "mettareturnofferdismissal": _erase("user_id", "Return offers the account waved away."),
+    "mettareturnsit": _erase("user_id", "Daily Metta sits finished during an arc."),
     "oauth_authorization_code": _erase(
         "user_id",
         "Unspent one-time codes an agent was sent back with. Each names the "
@@ -362,6 +375,9 @@ POLICY: Mapping[str, TablePolicy] = {
         "owner_user_id",
         "Tags the account defined. System tags carry no owner and are untouched.",
     ),
+    "programpass": _erase(
+        "user_id", "Each pass the account made through the stages, and how far it got."
+    ),
     "promotedquote": _erase(
         "user_id", "Passages the account promoted from its entries, its letters, or the Course."
     ),
@@ -382,7 +398,21 @@ POLICY: Mapping[str, TablePolicy] = {
         "exists to sweep on, and the rows age out on their own.",
     ),
     "stagecontent": _retain("Shared curriculum chapters."),
-    "stageprogress": _erase("user_id", "Where the account had reached in the 36 weeks."),
+    "stagedupload": _erase(
+        "user_id",
+        "Uploads a busy vault kept to file later, awaiting their job's end "
+        "(#4006): filenames the account chose and opaque ids. They go with it.",
+    ),
+    "stageprogress": _erase(
+        "user_id",
+        "Where the account had reached in the 36 weeks, and the Course high-water mark.",
+    ),
+    "uploadreceipt": _erase(
+        "user_id",
+        "The account's record of which documents it sent to its vault and how "
+        "each settled: filenames it chose and opaque refs. Filenames are the "
+        "account's own words, so they go with it.",
+    ),
     "user": TablePolicy(
         disposition=Disposition.ERASE,
         rationale=(
@@ -413,11 +443,54 @@ POLICY: Mapping[str, TablePolicy] = {
         "third-party secret: leaving it behind would keep a working key to "
         "somebody else's account after they asked to be forgotten.",
     ),
+    "vaultbulkimportrun": _erase(
+        "user_id",
+        "How each of the account's bulk uploads was settled into its vault and "
+        "why a pass stopped. The vault and the documents go with the account, "
+        "so a record of their settling is a record about nobody once the "
+        "account is gone -- and it names the account directly.",
+    ),
     "vaultpipelinefollowup": _erase(
         "user_id",
         "A content-free scheduling marker saying the account's vault needs one "
         "classification pass after an in-flight snapshot. It has no meaning "
         "once the account and vault connection are gone.",
+    ),
+    "vaultaccesschainbreak": _erase(
+        "user_id",
+        "Content-free notes that a batch of the account's vault access log did "
+        "not continue the stored chain: the vault's fingerprint, a sequence "
+        "number and an instant. A record about nobody once the account is gone.",
+    ),
+    "vaultaccesscopy": _erase(
+        "user_id",
+        "When the account's vault access log was last copied and whether a copy "
+        "is owed: instants and a count. Scheduling state about nobody once the "
+        "account is gone.",
+    ),
+    "vaultaccessrow": _erase(
+        "user_id",
+        "The app's append-only copy of the account's vault access log: who "
+        "reached the account's vault, when, and with what tool, never what was "
+        "read. It exists for the account's owner, so it goes with the account -- "
+        "the one sanctioned removal, made as the vault_access_eraser role.",
+    ),
+    "vaultoperatorgrantevent": _erase(
+        "user_id",
+        "The lifecycle of operator access to the account's vault: when it was "
+        "asked for, opened and ended, and why, from a closed set. It exists for "
+        "the account's owner, so it goes with the account -- made as the "
+        "vault_access_eraser role, the one sanctioned removal.",
+    ),
+    "vaultoperatorgrantnote": _erase(
+        "user_id",
+        "An operator's note to the account's owner on a request to read their "
+        "vault, stored encrypted. Written for that owner alone.",
+    ),
+    "vaultoperatorgrantnotice": _erase(
+        "user_id",
+        "The owner's in-app notices that operator access was asked for or "
+        "opened. A record about nobody once the account is gone.",
     ),
     "vaultpipelinerun": _erase(
         "user_id",

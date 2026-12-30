@@ -111,8 +111,9 @@ export interface OnboardingHabit {
  * - `new` is the only kind that mints ids on this device, and the only one that
  *   POSTs. It carries no `habitId` because there is no row to carry.
  * - `re-rated` adopts the pick's energy ratings, icon, stage and staggered
- *   start date onto the existing row, keeping its id, goals, completions,
- *   streak and unlock state.
+ *   start date onto the existing row, keeping its id, goals, completions and
+ *   streak. One that has begun keeps its stage, start date and unlock state
+ *   too; one that never began is locked again, to wait for its new day (#3768).
  * - `brought-along` is `re-rated` for a habit the user carries from before the
  *   program: it takes the new ratings and icon but keeps its own start date and
  *   stage, because that date is when the habit began in the user's life rather
@@ -202,15 +203,44 @@ export interface OnboardingModalProps {
    * review. The union is the whole point: a first-run pass has no row to name,
    * while a review pass knows exactly which row each pick means and which rows
    * the user chose to let go of, and only a stated plan can carry a release.
+   *
+   * ``programStartDay`` is the ``YYYY-MM-DD`` the start-date picker showed --
+   * the program's anchor, sent to the server exactly as picked (#3097).
    */
-  onSaveHabits: (_habits: readonly OnboardingHabit[] | HabitMergePlan) => void;
+  onSaveHabits: (
+    _habits: readonly OnboardingHabit[] | HabitMergePlan,
+    _programStartDay?: string,
+    _options?: ScaffoldSaveOptions,
+  ) => void;
   /**
    * The habits the user already has, so the modal can ask about them instead of
    * starting from nothing. Optional and empty by default: a first run has none,
    * and the whole five-step flow below is unchanged when the list is empty.
    */
   existingHabits?: readonly Habit[];
+  /** Account timezone: "today", the start-date picker's ceiling, is counted in it (#3097). */
+  userTimezone?: string;
 }
+
+/** How a reorder commit should report a refusal. */
+export interface SaveOrderOptions {
+  /**
+   * The start date was saved in this sitting, so the rows being committed are
+   * owed to it. A refused re-lay then restores the rows silently and leaves the
+   * caller to say the date saved but the habits did not move (#3707) -- the
+   * stock "your previous order was restored" alert would hide that the anchor
+   * already moved.
+   */
+  anchorSaved?: boolean;
+}
+
+/**
+ * Commit a reorder. Resolves whether the rows LANDED: ``true`` once every PUT
+ * did, ``false`` once a refusal has been rolled back. It resolves only when the
+ * act has settled and never rejects (#2755), so a caller can wait on it to
+ * close, and branch on it to stay open (#3707).
+ */
+export type SaveHabitOrder = (_habits: Habit[], _options?: SaveOrderOptions) => Promise<boolean>;
 
 export interface ReorderHabitsModalProps {
   visible: boolean;
@@ -221,9 +251,11 @@ export interface ReorderHabitsModalProps {
   /**
    * Commits the order. Resolves when the reorder has SETTLED -- persisted, or
    * refused and rolled back by the caller, which surfaces its own refusal --
-   * so the modal has something truthful to close on (#2755).
+   * so the modal has something truthful to close on (#2755), and says whether
+   * the rows landed, so the modal can stay open on a start date that saved
+   * when its rows did not (#3707).
    */
-  onSaveOrder: (_habits: Habit[]) => Promise<void>;
+  onSaveOrder: SaveHabitOrder;
 }
 
 /** Atomic goal ladder supplied when a timer link creates a habit. */
@@ -258,10 +290,14 @@ export interface HabitsActions {
   deleteHabit: (_habitId: number) => void;
   /** ``isCarryover`` slots the new habit onto the negative laps; defaults to a program add. */
   addHabit: (_input: AddHabitInput, _isCarryover?: boolean) => Promise<void>;
-  /** Resolves once the reorder is durably persisted, or rolled back (#2755). */
-  saveHabitOrder: (_orderedHabits: Habit[]) => Promise<void>;
+  /** Resolves whether the reorder landed, once persisted or rolled back (#2755, #3707). */
+  saveHabitOrder: SaveHabitOrder;
   /** Mirrors ``OnboardingModalProps.onSaveHabits``: the screen passes this straight through. */
-  onboardingSave: (_input: readonly OnboardingHabit[] | HabitMergePlan) => Promise<void>;
+  onboardingSave: (
+    _input: readonly OnboardingHabit[] | HabitMergePlan,
+    _programStartDay?: string,
+    _options?: ScaffoldSaveOptions,
+  ) => Promise<void>;
   iconPress: (_index: number) => void;
   emojiSelect: (_emoji: string) => void;
   revealAllHabits: () => void;
@@ -287,4 +323,22 @@ export interface UseHabitsReturn {
   ui: HabitsUIFlags;
   /** Exposed only for testing — do not use in production code. */
   setHabitsForTesting: (_habits: Habit[]) => void;
+}
+
+/**
+ * Where a scaffolding save says its start day did not take -- a refusal, or a
+ * pick that never reached the server (#3728). The modal renders it in a dialog:
+ * ``Alert.alert`` shows nothing on react-native-web.
+ */
+export type ScaffoldSaveNotify = (_message: string) => void;
+
+/** What the modal tells a scaffolding save beyond the picks and the day (#3728). */
+export interface ScaffoldSaveOptions {
+  /** Where to say the start day did not take; a native alert when absent. */
+  notify?: ScaffoldSaveNotify;
+  /**
+   * Whether the save opens a new pass -- the decision the modal showed the
+   * person, window and all. Read from the store at save time when absent.
+   */
+  opensPass?: boolean;
 }

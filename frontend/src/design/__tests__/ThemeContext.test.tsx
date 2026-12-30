@@ -1,8 +1,8 @@
 /* eslint-env jest */
-/* global describe, it, expect */
+/* global describe, it, expect, jest, afterEach */
 import { render } from '@testing-library/react-native';
 import React from 'react';
-import { Text } from 'react-native';
+import { Appearance, Text } from 'react-native';
 
 import { ThemeProvider, useTheme } from '../ThemeContext';
 import { surface, surfaceDark } from '../tokens';
@@ -12,7 +12,21 @@ const Probe = (): React.JSX.Element => {
   return <Text testID="probe">{`${mode}:${s.canvas}`}</Text>;
 };
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 describe('useTheme / ThemeProvider (#804)', () => {
+  it('stays in the shipped light mode when the system prefers dark (#3834)', () => {
+    jest.spyOn(Appearance, 'getColorScheme').mockReturnValue('dark');
+    const { getByTestId } = render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>,
+    );
+    expect(getByTestId('probe').props.children).toBe(`light:${surface.canvas}`);
+  });
+
   it('resolves the light token set when rendered without a provider', () => {
     const { getByTestId } = render(<Probe />);
     expect(getByTestId('probe').props.children).toBe(`light:${surface.canvas}`);

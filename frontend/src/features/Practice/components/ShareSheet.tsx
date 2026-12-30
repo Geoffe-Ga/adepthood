@@ -15,6 +15,7 @@
  * the link in another app routes through `App.tsx`'s linking config to
  * the `SharePreviewScreen`.
  */
+import { X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,7 +30,8 @@ import {
 } from 'react-native';
 
 import { practiceShare, type ShareLinkResponse } from '@/api/practiceShare';
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { Glyph } from '@/components/Glyph';
+import { contentColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 import { LoadErrorRetry, LoadingBlock } from '@/features/Practice/components/LoadErrorRetry';
 import { parsePositiveInt } from '@/features/Practice/utils/parsePositiveInt';
 import { useMountedRef } from '@/hooks/useMountedRef';
@@ -224,7 +226,7 @@ function SheetHeader({ onClose }: { onClose: () => void }) {
         style={styles.closeButton}
         testID="share-sheet-close"
       >
-        <Text style={styles.closeButtonText}>✕</Text>
+        <Glyph icon={X} textStyle={styles.closeButtonText} />
       </TouchableOpacity>
     </View>
   );
@@ -476,6 +478,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     maxHeight: '90%',
     backgroundColor: colors.background.card,
     borderTopLeftRadius: BORDER_RADIUS.xl,

@@ -284,6 +284,8 @@ const makeStage = (overrides: Partial<StageData> = {}): StageData => ({
   relationshipToFreeWill: 'Victim',
   freeWillDescription: 'Behaviour is determined by the relationships one is embedded in.',
   overviewUrl: '',
+  mode: null,
+  chord: [],
   manifestations: [],
   ...overrides,
 });
@@ -340,6 +342,12 @@ describe('lensStageIdentity', () => {
       relationshipToFreeWill: 'Sentinel Persona',
     });
     expect(lensStageIdentity(rewritten, 2)).toBe('Quiet, stage 2 · PURPLE, Sentinel Persona');
+  });
+
+  it("speaks the served stage's own colour, not the offline list's (#2666)", () => {
+    const served = mockMakeCanonicalStage(4, { spiralDynamicsColor: 'Teal' });
+    expect(STAGE_ORDER[3]).toBe('Blue');
+    expect(lensStageIdentity(served, 4)).toContain('stage 4 · TEAL');
   });
 
   it('still names a stage that has not loaded, by number and colour', () => {

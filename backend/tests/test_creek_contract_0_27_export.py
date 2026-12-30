@@ -50,10 +50,10 @@ from domain.vault_export import (
 )
 from services import creek_vault_export_wire as wire
 from services.creek_vault_client import (
-    _CAPABILITY_BY_WIRE_NAME,
     HttpCreekVaultClient,
     LocalFallbackCreekVaultClient,
 )
+from services.creek_vault_handshake_parse import _CAPABILITY_BY_WIRE_NAME
 from services.creek_vault_telemetry import VaultCallTimedOutError
 
 #: The reviewed Creek-Vault commit the snapshot was copied from (a git SHA, not a secret).
@@ -177,8 +177,14 @@ def test_the_snapshot_is_pinned_to_the_producer_manifest_and_the_pin_stays_0_22(
 
 
 def test_the_capability_table_names_exactly_what_0_27_advertises() -> None:
-    """``export`` is translated, and nothing 0.27 publishes is dropped at the parse."""
-    assert set(_CAPABILITY_BY_WIRE_NAME) == set(_capabilities()["capabilities"])
+    """``export`` is translated, and nothing 0.27 publishes is dropped at the parse.
+
+    ``voice-profiles`` (0.45, #3816), ``praxis`` (0.49, #3908), ``access-log``
+    (0.53, #3886), ``upload-bundle`` (0.58, #3884) and ``completion-checks`` (0.66,
+    #4159) are the names past 0.27 the table holds.
+    """
+    later = {"voice-profiles", "praxis", "access-log", "upload-bundle", "completion-checks"}
+    assert set(_CAPABILITY_BY_WIRE_NAME) == set(_capabilities()["capabilities"]) | later
     assert _CAPABILITY_BY_WIRE_NAME["export"] is CreekCapability.EXPORT
 
 

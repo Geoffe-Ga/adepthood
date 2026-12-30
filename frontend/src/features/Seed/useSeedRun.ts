@@ -1,108 +1,106 @@
 /**
- * Drives one seeding run: open the picker, queue what came back, and send the
- * documents one after another at the tier the person chose, recording each
- * outcome as it settles.
+ * The Seed screen's view of the app-level upload queue (#3772): what it reads
+ * and drives, with the picker and the privacy choice that belong to the screen.
  *
- * Strictly sequential, and deliberately so. A seed is often a folder at once;
- * sending them in parallel would multiply the memory a 10 MB encode costs and
- * bury the rate limit, and it would make the per-document status a guess. One
- * at a time means every line on screen is the literal truth about that file.
+ * The run itself lives in {@link useUploadQueueStore}, not here. Leaving the
+ * screen does not stop it, and a remount reads the same rows; a pick made while
+ * documents are still going over is queued behind them as its own batch. How a
+ * document is sent -- paced, patient with a 429 and a busy vault (#3556, #3770)
+ * -- is `seedSend.ts`; the queue, its one pacer and its drain are the store's.
  *
- * **Paced, and patient with a 429 (#3556).** Before each send the run asks
- * {@link createSeedUploadPacer} whether the upload limit has room, and holds the
- * next document (`waiting`) until it does, so a folder past the limit goes over
- * at a steady pace instead of turning into a wall of refusals. A 429 that comes
- * anyway is waited out for as long as its `Retry-After` says, at most
- * {@link MAX_SEED_RATE_LIMIT_WAITS} times per document; every wait stops the
- * moment the run does.
+ * Before a pick or a reviewed folder starts a new run, the owner is asked once
+ * whether that run may use their own AI key (#3815, `askKeyConsent`); a pick
+ * that joins the run going keeps that run's answer, and Intimate writing --
+ * never sent to a model -- is never asked about.
  *
- * **What did not go over can go again, once or twice.** The documents a retry
- * may send ({@link isRetryableSeedStatus}) keep their picked handle and the tier
- * they went at, so "Try again" sends exactly those, under the same identity,
- * and never anything that landed. Bounded by
- * {@link MAX_SEED_RETRIES_PER_DOCUMENT}.
- *
- * PRIVACY: a document's bytes live in the loop's local scope for the length of
- * its own request. Nothing about them enters the run state, a notice, or a log.
- * The picked handles a retry needs are held in this hook's own ref, never in
- * the reducer or app storage, and are dropped when the screen goes.
+ * PRIVACY: nothing about a document's bytes reaches this hook. The picked
+ * handles a send or a retry needs are held by the queue's runtime, never in
+ * state, a log, or storage.
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-  type Dispatch,
-} from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
-import { attemptSeedDocument, type SeedAttempt } from './importSeedDocument';
 import { pickSeedDocuments, type PickedDocument } from './pickSeedDocuments';
-import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE } from './seedCopy';
+import { SEED_CANCELLED_NOTICE, SEED_FAILED_PICK_NOTICE, type SeedRunHold } from './seedCopy';
 import {
-  EMPTY_SEED_RUN,
   isRetryableSeedStatus,
-  seedRunReducer,
+  seedGroupCounts,
   seedRunTally,
-  selectNextQueued,
-  type SeedEntry,
+  tallyOfCounts,
   type SeedItem,
-  type SeedRunAction,
+  type SeedItemStatus,
   type SeedRunState,
   type SeedRunTally,
-  type SettledSeedStatus,
+  type SeedStatusCounts,
 } from './seedRun';
-import {
-  createSeedUploadPacer,
-  MAX_SEED_RATE_LIMIT_WAITS,
-  rateLimitWaitMs,
-  waitOrStop,
-  type SeedUploadPacer,
-} from './seedUploadPacing';
+import { expandSeedExports } from './splitSeedExport';
+import { useSeedFileReview, type SeedFileReviewController } from './useSeedFileReview';
 
 import type { JournalClassification } from '@/api';
+import {
+  MAX_SEED_RETRIES_PER_DOCUMENT,
+  useUploadQueueStore,
+  type SeedBatch,
+} from '@/store/useUploadQueueStore';
+
+export { MAX_SEED_RETRIES_PER_DOCUMENT };
 
 /** The tier a seeded document takes when the person has not changed it. */
 export const DEFAULT_SEED_CLASSIFICATION: JournalClassification = 'personal';
 
 /**
- * How many times one document may be sent again by "Try again". Twice: enough
- * for a moment's trouble to pass, few enough that a document the server keeps
- * turning away stops being offered rather than invited back for ever.
+ * Where one batch stands: nothing of it sent yet, some of it going over, or
+ * every document settled.
  */
-export const MAX_SEED_RETRIES_PER_DOCUMENT = 2;
+export type SeedBatchState = 'queued' | 'sending' | 'settled';
 
 /**
- * One document the run is sending: its run entry, its picked handle, and the
- * tier it goes at. The tier travels with the document, so a retry sends it at
- * the level it was first sent at, whatever the control says now.
+ * One batch as the run list shows it, under its own header row. It carries its
+ * documents' ids, not the documents: each row reads its own document from the
+ * queue (#3882), so one settling re-renders that row and this header alone.
  */
-interface QueuedDocument {
-  entry: SeedEntry;
-  document: PickedDocument;
-  tier: JournalClassification;
-}
-
-/** A sent document's handle, kept only while a retry may still need it. */
-interface HeldDocument {
-  document: PickedDocument;
-  tier: JournalClassification;
-  retries: number;
+export interface SeedBatchView {
+  id: string;
+  /** The folder's import name; null for files picked one by one. */
+  name: string | null;
+  /** Its documents' ids, in pick order. */
+  ids: readonly string[];
+  /** Of those, the files left on the device on arrival, folded into a line by reason. */
+  skippedIds: readonly string[];
+  /** How many documents stand at each status, kept as the run goes (#3882). */
+  counts: SeedStatusCounts;
+  /** How many of its documents are still in flight or waiting to go. */
+  remaining: number;
+  state: SeedBatchState;
+  /** Its own landed, failed, remaining and skipped counts (#3771). */
+  tally: SeedRunTally;
 }
 
 /** What the seeding screen reads and drives. */
 export interface SeedRunController {
-  /** Every document in the run, in pick order. */
-  items: SeedItem[];
-  /** How much has landed, waits, or did not land. */
+  /**
+   * Every document in the queue this session, in the order it was queued. Put
+   * together only when read: the screen itself never reads it (#3882).
+   */
+  readonly items: SeedItem[];
+  /** The same documents by the batch they came in, oldest first (#3772). */
+  batches: SeedBatchView[];
+  /** How much has landed, failed, is still to go, or was skipped (#3771). */
   tally: SeedRunTally;
-  /** The tier every document in the next pick will be stored at. */
+  /** How many documents the vault itself took: the receipts a finished run reads (#3776). */
+  landedInVault: number;
+  /** Those documents' names, read when asked rather than on every update. */
+  landedInVaultNames: () => string[];
+  /** The tier a document goes at unless it was marked with one of its own. */
   classification: JournalClassification;
   /** Choose the tier — always before a pick, never after the fact. */
   chooseClassification: (_tier: JournalClassification) => void;
-  /** Open the picker and send whatever comes back. */
+  /**
+   * Open the picker and queue whatever comes back, or hold it in `fileReview`
+   * when the person sets levels file by file; open while a run is going (#3772).
+   */
   choose: () => Promise<void>;
+  /** Loose files waiting to be given a level each, and the switch that asks for it. */
+  fileReview: SeedFileReviewController;
   /**
    * Queue already-chosen documents and send them one at a time, at the tier
    * chosen now. How a reviewed folder import enters the same run as a pick.
@@ -117,17 +115,28 @@ export interface SeedRunController {
   /** How many documents {@link retryFailed} would send now. */
   retryableCount: number;
   /**
-   * Stop the run: nothing still queued or waiting is sent, and each such
+   * Stop the whole queue: nothing still queued or waiting is sent, and each such
    * document settles as `cancelled`. The document already in flight is left to
    * finish, because its request is with the server and no client can un-send it.
    */
   cancel: () => void;
-  /** A one-line word about a pick that yielded nothing; null otherwise. */
+  /** Stop one batch the same way, leaving the others to go over (#3772). */
+  cancelBatch: (_batchId: string) => void;
+  /**
+   * A word about the latest pick: that it yielded nothing, or that a large
+   * export is being opened or has gone over in parts. Null otherwise.
+   */
   notice: string | null;
-  /** Whether documents are still going over. */
+  /** Whether the queue is still sending, from this screen or before it was opened. */
   isSending: boolean;
   /** Whether the next document is being held for a moment: paced, or waiting out a 429. */
   isPaused: boolean;
+  /** Whether the next document is waiting out a busy vault (#3770). */
+  isWaitingOnVault: boolean;
+  /** Whether the run is giving a slow vault room: backing off, or paused (#3853). */
+  isCatchingUp: boolean;
+  /** What the whole run is held for: its connection, a session, or nothing (#3868). */
+  waitingOn: SeedRunHold | null;
   /**
    * Whether anything in this run was held back for want of the upload consent.
    *
@@ -137,24 +146,6 @@ export interface SeedRunController {
    * disagree with the one that decides.
    */
   needsConsent: boolean;
-}
-
-/** Pair each picked document with a run entry, already settled if unreadable. */
-function toQueuedDocuments(
-  documents: readonly PickedDocument[],
-  from: number,
-  tier: JournalClassification,
-): QueuedDocument[] {
-  return documents.map((document, index) => ({
-    entry: {
-      id: `seed-${from + index}`,
-      // A folder document is named by its path, so two `Index.md` rows differ.
-      name: document.source?.relativePath ?? document.name,
-      status: document.seedable ? 'queued' : 'unsupported_format',
-    },
-    document,
-    tier,
-  }));
 }
 
 /**
@@ -168,98 +159,38 @@ function emptyPickNotice(kind: 'cancelled' | 'failed'): string {
   return kind === 'cancelled' ? SEED_CANCELLED_NOTICE : SEED_FAILED_PICK_NOTICE;
 }
 
-/** What one document's send needs from its run. */
-interface SendContext {
-  dispatch: Dispatch<SeedRunAction>;
-  signal: AbortSignal;
-  pacer: SeedUploadPacer;
+/** Whether any document stands at `status`, off the run's counts. */
+function has(counts: SeedStatusCounts, status: SeedItemStatus): boolean {
+  return (counts[status] ?? 0) > 0;
 }
 
-/** Hold a document for `ms`, shown as waiting; false if the run stopped meanwhile. */
-async function holdFor(id: string, ms: number, context: SendContext): Promise<boolean> {
-  context.dispatch({ type: 'wait', id });
-  return waitOrStop(ms, context.signal);
-}
-
-/**
- * Wait for the pace to allow a send, then make one attempt. Null when the run
- * stopped during the wait, so the document never went.
- */
-async function pacedAttempt(
-  id: string,
-  queued: QueuedDocument,
-  context: SendContext,
-): Promise<SeedAttempt | null> {
-  const paceMs = context.pacer.delayMs();
-  if (paceMs > 0 && !(await holdFor(id, paceMs, context))) return null;
-  context.dispatch({ type: 'start', id });
-  const attempt = await attemptSeedDocument(queued.document, queued.tier);
-  if (attempt.answered) context.pacer.record();
-  return attempt;
+/** What the whole run is held for, read off the document it holds (#3868). */
+function runHold(counts: SeedStatusCounts): SeedRunHold | null {
+  if (has(counts, 'session_waiting')) return 'session';
+  if (has(counts, 'connection_waiting')) return 'connection';
+  return null;
 }
 
 /**
- * Send one document, waiting out a 429 a bounded number of times, and answer
- * the status it settles on. A wait cut short by the run stopping settles as
- * `cancelled`: the refused attempt kept nothing, and no other was made.
+ * What the run's counts say about it as a whole: what it waits on, and what
+ * it asks. Read off the counts the run keeps, never by walking its rows (#3882).
  */
-async function sendOne(
-  id: string,
-  queued: QueuedDocument,
-  context: SendContext,
-): Promise<SettledSeedStatus> {
-  let attempt = await pacedAttempt(id, queued, context);
-  for (let waits = 0; attempt !== null && attempt.status === 'rate_limited'; waits += 1) {
-    const waitMs = rateLimitWaitMs(attempt.retryAfterSeconds);
-    if (waits >= MAX_SEED_RATE_LIMIT_WAITS || waitMs === null) break;
-    if (!(await holdFor(id, waitMs, context))) return 'cancelled';
-    attempt = await pacedAttempt(id, queued, context);
-  }
-  return attempt === null ? 'cancelled' : attempt.status;
+function runFlags(
+  counts: SeedStatusCounts,
+): Pick<
+  SeedRunController,
+  'isPaused' | 'isWaitingOnVault' | 'isCatchingUp' | 'waitingOn' | 'needsConsent'
+> {
+  return {
+    isPaused: has(counts, 'waiting'),
+    isWaitingOnVault: has(counts, 'vault_waiting'),
+    isCatchingUp: has(counts, 'vault_catching_up'),
+    waitingOn: runHold(counts),
+    needsConsent: has(counts, 'consent_required'),
+  };
 }
 
-/**
- * Send these documents, one at a time, recording each outcome, and answer the
- * batch's own final state.
- *
- * The order comes from the state machine rather than from the array: a local
- * copy of the batch's run is advanced by the same reducer the screen renders
- * from, and {@link selectNextQueued} decides what goes next. That is what makes
- * "one in flight at a time" a property of the machine instead of a promise the
- * loop makes — the loop cannot start a second document while one is in flight,
- * because the selector will not offer it one.
- *
- * The signal is read between documents and by every wait, never handed to the
- * request. A loop held by this callback's stack outlives the screen that
- * started it, so without the check an abandoned run keeps uploading while the
- * person sees an empty screen — and aborting mid-request instead would leave
- * the opposite divergence, a document the server accepted that nothing on
- * device recorded. Checked here, an aborted run stops cleanly at a document
- * boundary: what was sent is known, and what was not was never sent.
- */
-async function sendSequentially(
-  queued: readonly QueuedDocument[],
-  context: SendContext,
-): Promise<SeedRunState> {
-  const documents = new Map(queued.map((item) => [item.entry.id, item]));
-  let batch = seedRunReducer(EMPTY_SEED_RUN, {
-    type: 'add',
-    entries: queued.map((item) => item.entry),
-  });
-  for (let next = selectNextQueued(batch); next !== null; next = selectNextQueued(batch)) {
-    if (context.signal.aborted) break;
-    const document = documents.get(next.id);
-    if (!document) break;
-    batch = seedRunReducer(batch, { type: 'start', id: next.id });
-    // Awaited inside the loop deliberately: this is the one-at-a-time guarantee.
-    const status = await sendOne(next.id, document, context);
-    context.dispatch({ type: 'settle', id: next.id, status });
-    batch = seedRunReducer(batch, { type: 'settle', id: next.id, status });
-  }
-  return batch;
-}
-
-/** The run's items in pick order, for rendering. */
+/** The run's items in queue order. */
 function orderedItems(run: SeedRunState): SeedItem[] {
   const ordered: SeedItem[] = [];
   for (const id of run.order) {
@@ -269,169 +200,148 @@ function orderedItems(run: SeedRunState): SeedItem[] {
   return ordered;
 }
 
-/**
- * Drop every handle a retry can no longer use: a document that landed, was
- * refused for good, was stopped, or has spent its retries.
- */
-function pruneHeld(held: Map<string, HeldDocument>, batch: SeedRunState): void {
-  for (const id of batch.order) {
-    const status = batch.items[id]?.status;
-    const kept = held.get(id);
-    const usable =
-      kept !== undefined &&
-      status !== undefined &&
-      isRetryableSeedStatus(status) &&
-      kept.retries < MAX_SEED_RETRIES_PER_DOCUMENT;
-    if (!usable) held.delete(id);
-  }
-}
+/** The status a vault answers a document it took with. */
+const VAULT_LANDED: SeedItemStatus = 'ingested';
 
 /**
- * Take the held documents a retry will send, counting the retry against each,
- * as a batch to queue. An id with no handle left is skipped.
+ * The names of the documents the vault took, in queue order: each under the
+ * name its receipt keeps, which for a kept-both document is the one it landed
+ * as (#3992).
  */
-function takeForRetry(held: Map<string, HeldDocument>, ids: readonly string[]): QueuedDocument[] {
-  const queued: QueuedDocument[] = [];
-  for (const id of ids) {
-    const kept = held.get(id);
-    if (kept === undefined) continue;
-    kept.retries += 1;
-    queued.push({
-      entry: { id, name: kept.document.name, status: 'queued' },
-      document: kept.document,
-      tier: kept.tier,
-    });
-  }
-  return queued;
+function landedNames(run: SeedRunState): string[] {
+  return orderedItems(run)
+    .filter((item) => item.status === VAULT_LANDED)
+    .map((item) => item.storedAs ?? item.name);
 }
 
-/** One batch at a time through the paced sender, with the handles a retry needs. */
-interface BatchRunner {
-  run: (_queued: readonly QueuedDocument[]) => Promise<void>;
-  cancel: () => void;
-  isSending: boolean;
-  /** Read synchronously, so a second batch cannot start before a render catches up. */
-  sendingRef: { current: boolean };
-  /** Sent documents' handles, for a retry; never in the reducer, a log, or storage. */
-  heldRef: { current: Map<string, HeldDocument> };
-  /** The documents whose handles a retry still holds. */
-  heldIds: ReadonlySet<string>;
+/** The names of what the vault took in the queue as it stands now: read when asked. */
+function landedInVaultNames(): string[] {
+  return landedNames(useUploadQueueStore.getState().run);
 }
 
 /**
- * Run batches through {@link sendSequentially}, stoppable by `cancel` and by
- * unmount, keeping each sent document's handle only while a retry may use it.
+ * Where a batch stands, read off its counts. A skipped file settled on
+ * arrival (#3771), so it says nothing about whether the batch has started.
  */
-function useBatchRunner(dispatch: Dispatch<SeedRunAction>): BatchRunner {
-  const [isSending, setIsSending] = useState(false);
-  const [heldIds, setHeldIds] = useState<ReadonlySet<string>>(() => new Set());
-  // Held in refs rather than in state: the loop reads them, nothing renders
-  // them, and a re-render must not hand an in-flight run a fresh controller.
-  const abortRef = useRef<AbortController | null>(null);
-  const sendingRef = useRef(false);
-  const heldRef = useRef(new Map<string, HeldDocument>());
-  const [pacer] = useState(() => createSeedUploadPacer());
-
-  const cancel = useCallback(() => {
-    abortRef.current?.abort();
-    dispatch({ type: 'cancel' });
-  }, [dispatch]);
-
-  // The safety net under the navigation guard: a screen can be torn down by
-  // routes the guard never sees, and an unmounted run that kept uploading is
-  // the exact divergence between what the person saw and what the server holds.
-  // The handles a retry would have used go with the screen.
-  useEffect(() => {
-    const held = heldRef.current;
-    return () => {
-      abortRef.current?.abort();
-      held.clear();
-    };
-  }, []);
-
-  const run = useCallback(
-    async (queued: readonly QueuedDocument[]) => {
-      const controller = new AbortController();
-      abortRef.current = controller;
-      sendingRef.current = true;
-      setIsSending(true);
-      try {
-        const batch = await sendSequentially(queued, {
-          dispatch,
-          signal: controller.signal,
-          pacer,
-        });
-        pruneHeld(heldRef.current, batch);
-      } finally {
-        sendingRef.current = false;
-        setIsSending(false);
-        setHeldIds(new Set(heldRef.current.keys()));
-      }
-    },
-    [dispatch, pacer],
-  );
-
-  return { run, cancel, isSending, sendingRef, heldRef, heldIds };
+function batchState(tally: SeedRunTally, counts: SeedStatusCounts): SeedBatchState {
+  if (tally.remaining === 0) return 'settled';
+  return (counts.queued ?? 0) + tally.skipped === tally.total ? 'queued' : 'sending';
 }
 
-/** The sequential sender a run's picks, reviewed folders and retries all go through. */
-interface RunSender {
-  sendDocuments: (_documents: readonly PickedDocument[]) => Promise<void>;
-  retry: (_ids: readonly string[]) => Promise<void>;
-  cancel: () => void;
-  isSending: boolean;
-  /** The documents whose handles a retry still holds. */
-  heldIds: ReadonlySet<string>;
+/** One batch with its counts and how far it has got: no step per document (#3882). */
+function toBatchView(batch: SeedBatch, run: SeedRunState): SeedBatchView {
+  const counts = seedGroupCounts(run, batch.id);
+  const tally = tallyOfCounts(counts);
+  return {
+    id: batch.id,
+    name: batch.name,
+    ids: batch.ids,
+    skippedIds: batch.skippedIds,
+    counts,
+    remaining: tally.remaining,
+    state: batchState(tally, counts),
+    tally,
+  };
 }
 
-/** Queue picked documents, or a retry of held ones, into the run and send them. */
-function useRunSender(
-  classification: JournalClassification,
-  dispatch: Dispatch<SeedRunAction>,
-): RunSender {
-  const { run, cancel, isSending, sendingRef, heldRef, heldIds } = useBatchRunner(dispatch);
-  // Monotonic so a document picked twice, or two files of the same name, each
-  // get their own row instead of overwriting one another.
-  const mintedCount = useRef(0);
-
-  const sendDocuments = useCallback(
-    async (documents: readonly PickedDocument[]) => {
-      const queued = toQueuedDocuments(documents, mintedCount.current, classification);
-      mintedCount.current += queued.length;
-      dispatch({ type: 'add', entries: queued.map((item) => item.entry) });
-      for (const { entry, document, tier } of queued) {
-        heldRef.current.set(entry.id, { document, tier, retries: 0 });
-      }
-      await run(queued);
-    },
-    [classification, dispatch, heldRef, run],
-  );
-
-  const retry = useCallback(
-    async (ids: readonly string[]) => {
-      if (sendingRef.current) return;
-      const queued = takeForRetry(heldRef.current, ids);
-      if (queued.length === 0) return;
-      dispatch({ type: 'requeue', ids: queued.map((item) => item.entry.id) });
-      await run(queued);
-    },
-    [dispatch, heldRef, run, sendingRef],
-  );
-
-  return { sendDocuments, retry, cancel, isSending, heldIds };
+/**
+ * The ids a retry may send: settled as worth sending again, with a handle
+ * still held. Only ever asked while the queue is idle, since a retry is
+ * offered only then, so a running import is never walked for it (#3882).
+ */
+function retryableIdsOf(run: SeedRunState, heldIds: ReadonlySet<string>): string[] {
+  return orderedItems(run)
+    .filter((item) => isRetryableSeedStatus(item.status) && heldIds.has(item.id))
+    .map((item) => item.id);
 }
 
-/** The seeding run's state plus the actions the screen offers. */
-export function useSeedRun(): SeedRunController {
-  const [run, dispatch] = useReducer(seedRunReducer, EMPTY_SEED_RUN);
+/** The queue's batches, and the ones a retry may send while it is idle. */
+function useQueueView(isSending: boolean): {
+  batches: SeedBatchView[];
+  retryableIds: readonly string[];
+  run: SeedRunState;
+} {
+  const run = useUploadQueueStore((state) => state.run);
+  const batches = useUploadQueueStore((state) => state.batches);
+  const heldIds = useUploadQueueStore((state) => state.heldIds);
+  const batchViews = useMemo(() => batches.map((batch) => toBatchView(batch, run)), [batches, run]);
+  const retryableIds = useMemo(
+    () => (isSending ? NOTHING_TO_RETRY : retryableIdsOf(run, heldIds)),
+    [isSending, run, heldIds],
+  );
+  return { batches: batchViews, retryableIds, run };
+}
+
+/** What a running queue offers to retry: nothing, and the same nothing each time. */
+const NOTHING_TO_RETRY: readonly string[] = [];
+
+/** What the screen hands the run: how to ask about the owner's key (#3815). */
+export interface SeedRunOptions {
+  /**
+   * Ask the owner whether a new run may use their own AI key; resolves to
+   * their answer, or false at once when there is nothing to ask about.
+   */
+  askKeyConsent?: () => Promise<boolean>;
+  /**
+   * Whether the account's vault is a managed one (#3872), which takes far
+   * smaller documents than the app's own cap. False when it is kept elsewhere
+   * or not yet known, and the server then judges each document alone.
+   */
+  managedVault?: boolean;
+}
+
+/** The tier never sent to a model, so never asked about a key. */
+const NEVER_SENT_TIER: JournalClassification = 'intimate';
+
+/** The owner's key answer for documents about to be queued, `tier` where a document has none. */
+async function keyAnswerFor(
+  tier: JournalClassification,
+  documents: readonly PickedDocument[],
+  askKeyConsent: SeedRunOptions['askKeyConsent'],
+): Promise<boolean> {
+  // A batch joining the run going keeps that run's own answer.
+  if (useUploadQueueStore.getState().isSending) return false;
+  const anyIsSent = documents.some((document) => (document.tier ?? tier) !== NEVER_SENT_TIER);
+  if (!anyIsSent) return false;
+  return (await askKeyConsent?.()) ?? false;
+}
+
+/** What a pick or a retry does: the screen's own choices and the queue actions they drive. */
+type SeedRunActions = Pick<
+  SeedRunController,
+  | 'classification'
+  | 'chooseClassification'
+  | 'choose'
+  | 'fileReview'
+  | 'sendDocuments'
+  | 'retryFailed'
+  | 'notice'
+>;
+
+/** The picker, the privacy choice, and the retry, bound to the queue. */
+function useSeedRunActions(
+  { askKeyConsent, managedVault = false }: SeedRunOptions,
+  retryableIds: readonly string[],
+): SeedRunActions {
+  const enqueue = useUploadQueueStore((state) => state.enqueue);
+  const retry = useUploadQueueStore((state) => state.retry);
   const [classification, setClassification] = useState<JournalClassification>(
     DEFAULT_SEED_CLASSIFICATION,
   );
   const [notice, setNotice] = useState<string | null>(null);
-  const { sendDocuments, retry, cancel, isSending, heldIds } = useRunSender(
-    classification,
-    dispatch,
+
+  const sendDocuments = useCallback(
+    async (documents: readonly PickedDocument[]) => {
+      // A large conversation export is opened here and queued as its parts;
+      // everything else is queued exactly as it was chosen.
+      const expanded = await expandSeedExports(documents, setNotice);
+      const useKey = await keyAnswerFor(classification, expanded, askKeyConsent);
+      await enqueue(expanded, classification, useKey, managedVault);
+    },
+    [enqueue, classification, askKeyConsent, managedVault],
   );
+
+  const { controller: fileReview, take } = useSeedFileReview(sendDocuments);
 
   const choose = useCallback(async () => {
     const picked = await pickSeedDocuments();
@@ -440,32 +350,45 @@ export function useSeedRun(): SeedRunController {
       return;
     }
     setNotice(null);
-    await sendDocuments(picked.documents);
-  }, [sendDocuments]);
+    await take(picked.documents);
+  }, [take]);
 
-  const items = useMemo(() => orderedItems(run), [run]);
-  const retryableIds = useMemo(
-    () =>
-      items
-        .filter((item) => isRetryableSeedStatus(item.status) && heldIds.has(item.id))
-        .map((item) => item.id),
-    [items, heldIds],
-  );
   const retryFailed = useCallback(() => retry(retryableIds), [retry, retryableIds]);
 
   return {
-    items,
-    tally: seedRunTally(run),
     classification,
     chooseClassification: setClassification,
     choose,
+    fileReview,
     sendDocuments,
     retryFailed,
+    notice,
+  };
+}
+
+/** The seeding screen's view of the upload queue, plus the actions it offers. */
+export function useSeedRun(options: SeedRunOptions = {}): SeedRunController {
+  const isSending = useUploadQueueStore((state) => state.isSending);
+  const { batches, retryableIds, run } = useQueueView(isSending);
+  const cancel = useUploadQueueStore((state) => state.cancelAll);
+  const cancelBatch = useUploadQueueStore((state) => state.cancelBatch);
+  const actions = useSeedRunActions(options, retryableIds);
+
+  return {
+    // A getter, not a value: the screen never reads every row, so a run of
+    // thousands is not put in order on each update for nothing (#3882).
+    get items() {
+      return orderedItems(run);
+    },
+    batches,
+    tally: seedRunTally(run),
+    landedInVault: run.counts[VAULT_LANDED] ?? 0,
+    landedInVaultNames,
+    ...actions,
     retryableCount: retryableIds.length,
     cancel,
-    notice,
+    cancelBatch,
     isSending,
-    isPaused: items.some((item) => item.status === 'waiting'),
-    needsConsent: items.some((item) => item.status === 'consent_required'),
+    ...runFlags(run.counts),
   };
 }

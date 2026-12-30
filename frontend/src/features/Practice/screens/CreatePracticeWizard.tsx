@@ -26,6 +26,7 @@
  */
 
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { ChevronLeft } from 'lucide-react-native';
 import React, { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -46,7 +47,9 @@ import { validateModeConfig } from '../engine/validation';
 
 import { practices, userPractices } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { IconLabel } from '@/components/IconLabel';
 import {
+  contentColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -277,18 +280,20 @@ const StepIndicator = ({ step, steps }: StepIndicatorProps): React.JSX.Element =
       style={styles.indicator}
       testID="create-practice-step-indicator"
     >
-      <View style={styles.progressTrack}>
-        {steps.map((s, i) => (
-          <View
-            key={s}
-            style={[styles.progressSegment, i <= index && styles.progressSegmentFilled]}
-          />
-        ))}
+      <View style={styles.indicatorContent}>
+        <View style={styles.progressTrack}>
+          {steps.map((s, i) => (
+            <View
+              key={s}
+              style={[styles.progressSegment, i <= index && styles.progressSegmentFilled]}
+            />
+          ))}
+        </View>
+        <Text style={styles.indicatorStep}>
+          Step {index + 1} of {steps.length}
+        </Text>
+        <Text style={styles.indicatorTitle}>{STEP_TITLES[step]}</Text>
       </View>
-      <Text style={styles.indicatorStep}>
-        Step {index + 1} of {steps.length}
-      </Text>
-      <Text style={styles.indicatorTitle}>{STEP_TITLES[step]}</Text>
     </View>
   );
 };
@@ -593,7 +598,9 @@ const BackButton = ({ onPress }: BackButtonProps): React.JSX.Element => (
     style={styles.backButton}
     testID="create-practice-back"
   >
-    <Text style={styles.backButtonText}>← Back</Text>
+    <IconLabel icon={ChevronLeft} textStyle={styles.backButtonText}>
+      Back
+    </IconLabel>
   </TouchableOpacity>
 );
 
@@ -792,13 +799,16 @@ function metadataErrors(state: WizardState): string[] {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: surface.canvas },
-  body: { padding: SPACING.md, paddingBottom: SPACING.xl },
+  body: { ...contentColumn, padding: SPACING.md, paddingBottom: SPACING.xl },
   indicator: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
     borderBottomWidth: 1,
     borderBottomColor: surface.hairline,
     backgroundColor: surface.raised,
+  },
+  indicatorContent: {
+    ...contentColumn,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
   },
   progressTrack: { flexDirection: 'row', gap: SPACING.xs, marginBottom: SPACING.sm },
   progressSegment: {

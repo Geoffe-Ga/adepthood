@@ -87,12 +87,13 @@ describe('essayExplainerCost requires an own key for eligible app-provider lette
 });
 
 describe('ESSAY_ASK_WHAT names everything a letter sends to the model', () => {
-  // The letter's prompt carries the entry body, the margin note itself, and
-  // truncated excerpts of the writer's earlier letters as anti-repetition
-  // context (`_prior_letter_essays`). The offer must not undersell that.
-  it('discloses the entry, the margin note, and excerpts of earlier letters', () => {
+  // The letter's prompt carries the entry body, the margin note itself, up to
+  // GROUNDING_LIMIT dated pieces of the writer's own writing (`read_for_letter`),
+  // and truncated excerpts of their earlier letters as anti-repetition context
+  // (`_prior_letter_essays`). The offer must not undersell that.
+  it('discloses the entry, the margin note, other writing, and earlier letters', () => {
     expect(ESSAY_ASK_WHAT).toBe(
-      'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, and short excerpts of your earlier letters are sent to an AI model.',
+      'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, up to three other pieces of your own writing and the days you wrote them, and short excerpts of your earlier letters are sent to an AI model.',
     );
   });
 });

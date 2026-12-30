@@ -98,7 +98,9 @@ class ReflectingVaultClient:
         """Return a fixed classification tag set (write path)."""
         return VaultClassification(tags=("courage",))
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the call, then raise the scripted error or return the scripted reflection."""
         self.reflect_calls.append((body, tier_ceiling))
         if self._reflect_error is not None:

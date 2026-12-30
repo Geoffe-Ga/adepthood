@@ -153,6 +153,31 @@ describe('JournalEntryScreen -- arriving to read a letter (#3659)', () => {
     expect(queryByTestId('essay-modal')).toBeNull();
   });
 
+  it('leaves an open note for the past page its words are from', async () => {
+    mockList.mockResolvedValue({
+      items: [
+        note({
+          past_note: {
+            title: 'Low water',
+            written_on: '2026-03-04',
+            relation: 'same_place',
+            quote: 'I rested before the fall',
+          },
+          past_note_entry_id: 3,
+        }),
+      ],
+    });
+    const { findByTestId, queryByTestId, navigation } = renderScreen({
+      entryId: 7,
+      openLetterFor: 9,
+    });
+
+    fireEvent.press(await findByTestId('past-note-open-9'));
+
+    expect(navigation.push).toHaveBeenCalledWith('JournalEntry', { entryId: 3 });
+    await waitFor(() => expect(queryByTestId('essay-modal')).toBeNull());
+  });
+
   it('opens nothing when that note is gone', async () => {
     const { findByTestId, queryByTestId } = renderScreen({ entryId: 7, openLetterFor: 99 });
 

@@ -25,6 +25,7 @@ import {
   withoutCovers,
   type Hotspot,
   type MapMeasurement,
+  type Padlock,
 } from './mapGeometry';
 import {
   arrangeMapState,
@@ -127,7 +128,6 @@ const CASES: Readonly<Record<MapState, readonly Size[]>> = {
   completed: [WIDE_VIEWPORT, NARROW_VIEWPORT, SHORT_VIEWPORT],
 };
 
-const PADLOCK = '\u{1F512}';
 /** The chip the lens wears over the current stage. */
 const YOU_ARE_HERE = 'YOU ARE HERE';
 const HOTSPOT = /^stage-hotspot-(\d+)-([01])$/u;
@@ -152,22 +152,31 @@ function gridText(m: MapMeasurement): TextRecord[] {
   );
 }
 
-/** The stage hotspot a census record sits inside, found by document order, not by testID. */
-function hotspotOf(m: MapMeasurement, record: TextRecord): Hotspot | undefined {
-  return m.hotspots.find((spot) => within(record, spot));
+/** The grid's own padlocks: inside `map-grid`, the magnifier pill's copy excluded. */
+function gridPadlocks(m: MapMeasurement): Padlock[] {
+  const { grid, lens } = m;
+  if (grid === null) return [];
+  return m.padlocks.filter((lock) => within(lock, grid) && (lens === null || !within(lock, lens)));
 }
 
-/** Padlocks, by the hotspot column they sit in: 0 is the left text, 1 the centre cell. */
-function padlocks(
-  m: MapMeasurement,
-  records: readonly TextRecord[],
-  column: '0' | '1',
-): Array<{ record: TextRecord; stage: string }> {
-  return records.flatMap((record) => {
-    const spot = record.text === PADLOCK ? HOTSPOT.exec(hotspotOf(m, record)?.id ?? '') : null;
-    return spot?.[1] !== undefined && spot[2] === column ? [{ record, stage: spot[1] }] : [];
+/** The stage hotspot a padlock sits inside, found by document order, not by testID. */
+function hotspotOf(m: MapMeasurement, lock: Padlock): Hotspot | undefined {
+  return m.hotspots.find((spot) => within(lock, spot));
+}
+
+/**
+ * Padlocks, by the hotspot column they sit in: 0 is the left text, 1 the centre
+ * cell. A padlock is a drawn icon, so it is measured as an element of its own
+ * (`stage-lock-*`) and not read out of the text census.
+ */
+function padlocks(m: MapMeasurement, column: '0' | '1'): Array<{ lock: Padlock; stage: string }> {
+  return gridPadlocks(m).flatMap((lock) => {
+    const spot = HOTSPOT.exec(hotspotOf(m, lock)?.id ?? '');
+    return spot?.[1] !== undefined && spot[2] === column ? [{ lock, stage: spot[1] }] : [];
   });
 }
+
+const describePadlock = (lock: Padlock): string => `${lock.id} at ${describeBox(lock.box)}`;
 
 function hotspotBox(m: MapMeasurement, stage: string, column: '0' | '1'): Box | null {
   return m.hotspots.find((spot) => spot.id === `stage-hotspot-${stage}-${column}`)?.box ?? null;
@@ -184,8 +193,8 @@ function assertMeasured(m: MapMeasurement, state: MapState, where: string): void
   expect(m.wave.halfStroke, `${where}: the wave has no stroke`).toBeGreaterThan(0);
   const unlocks = text.filter((record) => UNLOCK.test(record.testId ?? ''));
   expect(unlocks, `${where}: unlock lines`).toHaveLength(locked);
-  expect(padlocks(m, text, '1'), `${where}: centre padlocks`).toHaveLength(locked);
-  expect(padlocks(m, text, '0'), `${where}: left padlocks`).toHaveLength(locked);
+  expect(padlocks(m, '1'), `${where}: centre padlocks`).toHaveLength(locked);
+  expect(padlocks(m, '0'), `${where}: left padlocks`).toHaveLength(locked);
   expect(m.badges, `${where}: check badges`).toHaveLength(complete);
   assertStateMarkers(m, state, where);
 }
@@ -245,6 +254,9 @@ function strokeFindings(m: MapMeasurement): string[] {
     ...m.badges
       .filter((badge) => withoutCovers([badge.box], covers).length > 0 && hit(badge.box))
       .map((badge) => `${badge.id} at ${describeBox(badge.box)}`),
+    ...gridPadlocks(m)
+      .filter((lock) => withoutCovers([lock.box], covers).length > 0 && hit(lock.box))
+      .map(describePadlock),
   ];
 }
 
@@ -279,18 +291,20 @@ function scrollExtent(scroll: NonNullable<MapMeasurement['scroll']>): Box {
 function associationFindings(m: MapMeasurement): string[] {
   const text = gridText(m);
   const findings: string[] = [];
-  const check = (record: TextRecord, stage: string, column: '0' | '1'): void => {
+  const check = (box: Box, what: string, stage: string, column: '0' | '1'): void => {
     const cell = hotspotBox(m, stage, column);
-    if (cell === null || !insideBox(record, cell, SUBPIXEL_TOLERANCE)) {
-      findings.push(`${describeRecord(record)} outside stage-hotspot-${stage}-${column}`);
+    if (cell === null || !insideBox(box, cell, SUBPIXEL_TOLERANCE)) {
+      findings.push(`${what} outside stage-hotspot-${stage}-${column}`);
     }
   };
   for (const record of text) {
     const unlock = UNLOCK.exec(record.testId ?? '');
-    if (unlock?.[1] !== undefined) check(record, unlock[1], '1');
+    if (unlock?.[1] !== undefined) check(record, describeRecord(record), unlock[1], '1');
   }
   for (const column of ['0', '1'] as const) {
-    for (const { record, stage } of padlocks(m, text, column)) check(record, stage, column);
+    for (const { lock, stage } of padlocks(m, column)) {
+      check(lock.box, describePadlock(lock), stage, column);
+    }
   }
   return findings;
 }

@@ -55,6 +55,7 @@
  */
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Flower2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -77,6 +78,7 @@ import {
   useScreenDrawer,
   type ScreenDrawerState,
 } from '@/components/drawer';
+import { Glyph } from '@/components/Glyph';
 import { ContentContainer } from '@/components/layout/ContentContainer';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -102,7 +104,9 @@ import PracticeCatalogSwitcher, {
   type PracticeTab,
 } from '@/features/Practice/components/PracticeCatalogSwitcher';
 import PracticeDetailSheet from '@/features/Practice/components/PracticeDetailSheet';
-import PracticeDrawer from '@/features/Practice/components/PracticeDrawer';
+import PracticeDrawer, {
+  ReturnPracticeDrawer,
+} from '@/features/Practice/components/PracticeDrawer';
 import PracticeHabitConnection from '@/features/Practice/components/PracticeHabitConnection';
 import {
   PracticeHabitSessionControls,
@@ -111,6 +115,9 @@ import {
 } from '@/features/Practice/components/PracticeHabitSessionProvider';
 import PracticeIdentityHeader from '@/features/Practice/components/PracticeIdentityHeader';
 import QuickLaunchWriting from '@/features/Practice/components/QuickLaunchWriting';
+import ReturnPracticeRecord, {
+  useNotedSit,
+} from '@/features/Practice/components/ReturnPracticeRecord';
 import type { RitualState } from '@/features/Practice/engine/types';
 import { useActivePractice } from '@/features/Practice/hooks/useActivePractice';
 import {
@@ -119,6 +126,10 @@ import {
 } from '@/features/Practice/hooks/useDetailOverlay';
 import { useWeeklyProgress } from '@/features/Practice/hooks/useWeeklyProgress';
 import PracticeCatalogList from '@/features/Practice/screens/PracticeCatalogList';
+import ReturnPracticePlayer, {
+  type ReturnPracticePlayerProps,
+} from '@/features/Return/ReturnPracticePlayer';
+import { useReturnPractice } from '@/features/Return/useReturnPractice';
 import { useTabCrossFade } from '@/hooks/useTabCrossFade';
 import { useThresholdFade } from '@/hooks/useThresholdFade';
 import { useAppRoute } from '@/navigation/hooks';
@@ -140,8 +151,10 @@ type ActivePracticeHook = ReturnType<typeof useActivePractice>;
 type WeeklyProgressHook = ReturnType<typeof useWeeklyProgress>;
 type RitualStatus = RitualState['status'];
 
-/** The glyph fronting the dark empty state. */
-const EMPTY_GLYPH = '🧘';
+/** The icon fronting the dark empty state: the Practice destination's own. */
+const EMPTY_ICON = Flower2;
+/** A large icon wants a lighter line than a row icon, or it reads as heavy. */
+const EMPTY_ICON_STROKE = 1.5;
 
 /**
  * Re-fetch the active practice whenever the screen regains focus. The
@@ -225,7 +238,7 @@ function useQuickLaunch(active: ActivePracticeHook, userTimezone: string): Quick
   const begin = useCallback(() => {
     if (plan === null) return;
     navigation.navigate('JournalEntry', {
-      writingSession: { minutes: plan.minutes, userPracticeId: plan.userPracticeId },
+      writingSession: { ...plan },
       prefillTitle: morningPageTitle(todayInUserTZ(userTimezone)),
     });
   }, [plan, navigation, userTimezone]);
@@ -246,7 +259,6 @@ interface PracticeScreenModel extends PracticeTabsState {
   openConfigurator: () => void;
   drawer: ScreenDrawerState;
   hasActivePractice: boolean;
-  topInset: number;
   status: RitualStatus;
   setStatus: (_next: RitualStatus) => void;
   showSwitcher: boolean;
@@ -286,7 +298,6 @@ function usePracticeScreenModel(): PracticeScreenModel {
   useFocusRefresh(active.refresh);
   const drawer = useScreenDrawer('Practice');
   const sessionRef = useRef<ActiveRitualSessionHandle>(null);
-  const insets = useSafeAreaInsets();
   const tabs = usePracticeTabs(active.refresh);
   const detail = useDetailOverlay(tabs.tab, tabs.onCatalogActivated, active.refresh);
   const logSheet = useLogSheet();
@@ -317,7 +328,6 @@ function usePracticeScreenModel(): PracticeScreenModel {
     openConfigurator,
     drawer,
     hasActivePractice,
-    topInset: insets.top,
     status,
     setStatus,
     showSwitcher: status !== 'running' && status !== 'paused',
@@ -331,9 +341,110 @@ interface PracticeScreenProps {
   habitBindings?: PracticeHabitBindings;
 }
 
-const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.Element => {
-  const s = usePracticeScreenModel();
+/**
+ * The Practice tab: the person's own practice, or — while a Return runs —
+ * this week's metta in its place (#3973). The choice waits on the Return's
+ * first read, so the tab never flashes the practice the Return replaces; the
+ * person's own practice is never changed and is back once the arc ends.
+ */
+const PracticeScreen = (props: PracticeScreenProps = {}): React.JSX.Element => {
+  const ret = useReturnPractice();
+  if (!ret.loaded) {
+    return (
+      <PracticeShell>
+        <LoadingView />
+      </PracticeShell>
+    );
+  }
+  if (ret.arc !== null && ret.week !== null) {
+    return (
+      <ReturnPracticeScreen
+        {...props}
+        arc={ret.arc}
+        week={ret.week}
+        satToday={ret.satToday}
+        onSitComplete={ret.recordSit}
+      />
+    );
+  }
+  return <OwnPracticeScreen {...props} />;
+};
+
+/**
+ * The screen shell: the umber ground under the top inset, and the light
+ * overlay the threshold fade dissolves on focus over all of it.
+ */
+const PracticeShell = ({ children }: { children: React.ReactNode }): React.JSX.Element => {
   const { overlayOpacity } = useThresholdFade();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top }]} testID="practice-screen-safe-area">
+      {children}
+      {/* top: -insets.top extends the fade up over the safe-area strip the
+          shell pads for, so the whole ground dims together on focus. */}
+      <Animated.View
+        style={[styles.groundFade, { opacity: overlayOpacity, top: -insets.top }]}
+        pointerEvents="none"
+        testID="practice-ground-fade"
+      />
+    </View>
+  );
+};
+
+/**
+ * This week of a running Return in the player (#3973), with a drawer that
+ * opens its details. No tab switcher: the catalog would change the person's
+ * own practice, which waits until the arc ends. That practice is read only for
+ * its linked habit: the metta sits in its place, so a sit fills the same week
+ * and logs to the same habit (#4157, #4158).
+ */
+const ReturnPracticeScreen = ({
+  habitBindings,
+  ...props
+}: ReturnPracticePlayerProps & PracticeScreenProps): React.JSX.Element => {
+  const drawer = useScreenDrawer('Practice');
+  const { userTimezone } = useAuth();
+  const active = useActivePractice(useStageResolution().stageNumber);
+  useFocusRefresh(active.refresh);
+  const weekly = useWeeklyProgress();
+  const sit = useNotedSit({
+    arc: props.arc,
+    timezone: userTimezone,
+    record: props.onSitComplete,
+    refreshWeek: weekly.refresh,
+  });
+  return (
+    <PracticeShell>
+      <ReturnPracticePlayer
+        {...props}
+        onSitComplete={sit.onSitComplete}
+        renderFooter={(sitting) => (
+          <ReturnPracticeRecord
+            active={active}
+            timezone={userTimezone}
+            weekCount={weekly.count}
+            sit={sit}
+            sitting={sitting}
+            bindings={habitBindings}
+          />
+        )}
+      />
+      <ScreenDrawer
+        visible={drawer.isOpen}
+        onClose={drawer.close}
+        screenName="Practice"
+        title="Practice"
+      >
+        <DrawerNavSection currentScreen="Practice" onNavigate={drawer.close} />
+        <ReturnPracticeDrawer week={props.week} onClose={drawer.close} />
+      </ScreenDrawer>
+    </PracticeShell>
+  );
+};
+
+/** The player for the person's own practice, with its catalog and drawer. */
+const OwnPracticeScreen = ({ habitBindings }: PracticeScreenProps): React.JSX.Element => {
+  const s = usePracticeScreenModel();
   const content = (
     <>
       <PracticeStage model={s} />
@@ -358,7 +469,7 @@ const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.
       content
     );
   return (
-    <View style={[styles.screen, { paddingTop: s.topInset }]} testID="practice-screen-safe-area">
+    <PracticeShell>
       {s.showSwitcher && (
         <PracticeCatalogSwitcher
           active={s.tab}
@@ -367,14 +478,7 @@ const PracticeScreen = ({ habitBindings }: PracticeScreenProps = {}): React.JSX.
         />
       )}
       {connectedContent}
-      {/* top: -s.topInset extends the fade up over the safe-area strip the
-          shell pads for, so the whole ground dims together on focus. */}
-      <Animated.View
-        style={[styles.groundFade, { opacity: overlayOpacity, top: -s.topInset }]}
-        pointerEvents="none"
-        testID="practice-ground-fade"
-      />
-    </View>
+    </PracticeShell>
   );
 };
 
@@ -533,7 +637,9 @@ interface PracticeBodyProps {
 const PracticeBody = (props: PracticeBodyProps): React.JSX.Element => (
   <View style={styles.leaf}>
     {props.stageUnconfirmed && (
-      <UnconfirmedStageNotice stageNumber={props.stageNumber} onRetry={props.onRetryStageLoad} />
+      <ContentContainer testID="practice-stage-notice-column">
+        <UnconfirmedStageNotice stageNumber={props.stageNumber} onRetry={props.onRetryStageLoad} />
+      </ContentContainer>
     )}
     <PracticeBodyState {...props} />
   </View>
@@ -806,9 +912,7 @@ const EmptyStateView = ({ onBrowseCatalog }: EmptyStateViewProps): React.JSX.Ele
           style={[styles.emptyState, { paddingBottom: insets.bottom }]}
           testID="practice-empty-state"
         >
-          <Text style={styles.emptyGlyph} {...decorativeHidden()}>
-            {EMPTY_GLYPH}
-          </Text>
+          <Glyph icon={EMPTY_ICON} textStyle={styles.emptyGlyph} strokeWidth={EMPTY_ICON_STROKE} />
           <Text style={styles.emptyTitle} accessibilityRole="header">
             No practice yet
           </Text>
@@ -1009,7 +1113,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: SPACING.xxl,
   },
-  emptyGlyph: { fontSize: 48, marginBottom: SPACING.lg },
+  emptyGlyph: { fontSize: 48, marginBottom: SPACING.lg, color: onShowcase.soft },
   emptyTitle: { ...editorialType.display, color: onShowcase.primary, marginBottom: SPACING.sm },
   emptyBody: {
     ...editorialType.note,

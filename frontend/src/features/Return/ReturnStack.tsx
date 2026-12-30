@@ -1,14 +1,18 @@
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
-import ReturnArcCard from './ReturnArcCard';
+import HabitTriageCard from './HabitTriageCard';
 import ReturnCompletionCard from './ReturnCompletionCard';
-import ReturnLetGoCard from './ReturnLetGoCard';
+import { RETURN_RELAUNCH_ERROR } from './returnCopy';
 import ReturnOfferCard from './ReturnOfferCard';
 import { restingHabits } from './ReturnRecommitSection';
+import ReturnRelaunchDialog from './ReturnRelaunchDialog';
 import ReturnRestingCard from './ReturnRestingCard';
+import RunningArcCard from './RunningArcCard';
 import { useMettaReturn } from './useMettaReturn';
 
-import type { ReleasedHabit } from '@/api';
+import type { ReleasedHabit, ReturnArc } from '@/api';
+import { spacing } from '@/design/tokens';
 import { useReportNotificationPresence } from '@/features/Journal/notificationPresence';
 
 /**
@@ -66,55 +70,116 @@ function useReportedMettaReturn(): ReturnType<typeof useMettaReturn> {
   return metta;
 }
 
+interface RelaunchConfirm {
+  open: boolean;
+  pending: boolean;
+  error: string | null;
+  ask: () => void;
+  cancel: () => void;
+  confirm: () => void;
+}
+
+/**
+ * The relaunch confirm's state (#3952). A ref guards the call so a second press
+ * in the same frame sends nothing; a failure keeps the confirm open with its
+ * error so it can be tried again. A success clears the arc, which unmounts the
+ * finished card and this state with it, so nothing is set after it lands.
+ */
+function useRelaunchConfirm(relaunch: () => Promise<void>): RelaunchConfirm {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const ask = useCallback((): void => {
+    setError(null);
+    setOpen(true);
+  }, []);
+  const cancel = useCallback((): void => setOpen(false), []);
+  const confirm = useCallback((): void => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setError(null);
+    relaunch().catch(() => {
+      inFlight.current = false;
+      setPending(false);
+      setError(RETURN_RELAUNCH_ERROR);
+    });
+  }, [relaunch]);
+  return { open, pending, error, ask, cancel, confirm };
+}
+
+/** The finished arc: its close, with the way back in at Beige behind one confirm. */
+function CompletedArc({ metta }: { metta: ReturnType<typeof useMettaReturn> }): React.JSX.Element {
+  const relaunch = useRelaunchConfirm(metta.relaunch);
+  return (
+    <>
+      <ReturnCompletionCard
+        onLeave={() => void metta.leave()}
+        onRelaunch={relaunch.ask}
+        releasedHabits={metta.releasedHabits}
+        onRecommit={(habitId) => void metta.recommit([habitId])}
+      />
+      <ReturnRelaunchDialog
+        visible={relaunch.open}
+        pending={relaunch.pending}
+        error={relaunch.error}
+        onConfirm={relaunch.confirm}
+        onCancel={relaunch.cancel}
+      />
+    </>
+  );
+}
+
+/**
+ * The running arc: complete, or underway with its habit triage (#3953) offered
+ * above it while the server still asks. The triage is a declinable invitation,
+ * so it never takes the arc card's place: the day's sit stays one tap away
+ * (#3949) whether or not the habits have been sorted yet.
+ */
+function ActiveArc({
+  metta,
+  arc,
+}: {
+  metta: ReturnType<typeof useMettaReturn>;
+  arc: ReturnArc;
+}): React.JSX.Element {
+  if (arc.complete) return <CompletedArc metta={metta} />;
+  return (
+    <>
+      {metta.triageVisible ? (
+        <HabitTriageCard
+          pending={metta.triagePending}
+          error={metta.triageError}
+          onAnswer={(answer) => void metta.answerTriage(answer)}
+          onDefer={() => void metta.deferTriage()}
+        />
+      ) : null}
+      <View style={metta.triageVisible ? styles.followsTriage : undefined}>
+        <RunningArcCard metta={metta} arc={arc} />
+      </View>
+    </>
+  );
+}
+
 /** The Return surface: the soft-landing offer when invited, or the active arc. */
 const ReturnStack = (): React.JSX.Element | null => {
-  const {
-    weeks,
-    arc,
-    offerVisible,
-    letGoVisible,
-    releasedHabits,
-    dismissOffer,
-    start,
-    pause,
-    resume,
-    leave,
-    release,
-    recommit,
-    skipLetGo,
-  } = useReportedMettaReturn();
-  if (arc !== null && arc.complete) {
-    return (
-      <ReturnCompletionCard
-        onLeave={() => void leave()}
-        releasedHabits={releasedHabits}
-        onRecommit={(habitId) => void recommit([habitId])}
-      />
-    );
-  }
-  if (arc !== null && letGoVisible) {
-    return <ReturnLetGoCard onRelease={(ids) => void release(ids)} onSkip={skipLetGo} />;
-  }
-  if (arc !== null) {
-    return (
-      <ReturnArcCard
-        weeks={weeks}
-        arc={arc}
-        onPause={() => void pause()}
-        onResume={() => void resume()}
-        onLeave={() => void leave()}
-      />
-    );
-  }
+  const metta = useReportedMettaReturn();
+  if (metta.arc !== null) return <ActiveArc metta={metta} arc={metta.arc} />;
   return (
     <ReturnIdleStack
-      offerVisible={offerVisible}
-      resting={restingHabits(releasedHabits)}
-      onAccept={() => void start()}
-      onDismiss={dismissOffer}
-      onRecommit={(habitId) => void recommit([habitId])}
+      offerVisible={metta.offerVisible}
+      resting={restingHabits(metta.releasedHabits)}
+      onAccept={() => void metta.start()}
+      onDismiss={metta.dismissOffer}
+      onRecommit={(habitId) => void metta.recommit([habitId])}
     />
   );
 };
+
+const styles = StyleSheet.create({
+  // The gap a second card in the stack keeps from the first, as the resting card does.
+  followsTriage: { marginTop: spacing(1) },
+});
 
 export default ReturnStack;

@@ -6,7 +6,11 @@ import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { HELD_OVERVIEW_OPACITY, ProgressScreen } from '../ProgressScreen';
 
 import type { ApiProgressOverview } from '@/api';
-import { progressOverviewFixture } from '@/features/Map/testSupport/progressOverviewFixture';
+import {
+  passesFixture,
+  progressOverviewFixture,
+  returnArcsFixture,
+} from '@/features/Map/testSupport/progressOverviewFixture';
 
 interface Read {
   overview: ApiProgressOverview | null;
@@ -52,6 +56,126 @@ beforeEach(() => {
 });
 
 describe('ProgressScreen', () => {
+  it('stacks one ribbon per pass, oldest on top, in place of the single ribbon (#3727)', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.passes = passesFixture().slice(0, 3);
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    const arc = within(tree.getByTestId('progress-arc'));
+    expect(arc.queryByTestId('progress-ribbon')).toBeNull();
+    expect(arc.getAllByTestId(/^progress-pass-\d+$/).map((row) => row.props.testID)).toEqual([
+      'progress-pass-1',
+      'progress-pass-2',
+      'progress-pass-4',
+    ]);
+    expect(arc.getByText('Pass 1 · began 5 Jan · reached stage 7, week 21')).toBeTruthy();
+    expect(arc.getByText('Pass 2 · began 1 Jun · completed')).toBeTruthy();
+    expect(arc.getByText('Pass 4 · began 1 Jun · in progress — week 8')).toBeTruthy();
+    const live = tree.getByTestId('progress-pass-4-inspect');
+    expect(live.props.accessibilityLabel).toMatch(/^Pass 4, began 1 June 2026\./);
+    fireEvent(live, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
+    expect(tree.getByTestId('progress-pass-4-value')).toHaveTextContent(
+      'Habit 1 · Morning pages · unlocked 1 Jun, week 1',
+    );
+  });
+
+  it('lists a pass’s habits in its table twin', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.passes = passesFixture();
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    const live = within(tree.getByTestId('progress-pass-4'));
+    fireEvent.press(live.getByRole('button', { name: 'Show as table' }));
+    expect(live.getByText('Habit 5 · Meditation')).toBeTruthy();
+    expect(live.getByText('Unlocked 20 Jul')).toBeTruthy();
+    expect(live.getByText('Locked now')).toBeTruthy();
+    expect(
+      within(tree.getByTestId('progress-pass-5')).getByText('Pass 5 · begins 31 Aug'),
+    ).toBeTruthy();
+  });
+
+  it('keeps the single ribbon when the server sends no passes', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.passes = [];
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    expect(tree.getByTestId('progress-ribbon')).toBeTruthy();
+    expect(tree.queryByTestId('progress-pass-1')).toBeNull();
+  });
+
+  it('draws each Metta Return arc as its own row, in time order among the passes (#3746)', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.passes = passesFixture();
+    overview.arc.return_arcs = returnArcsFixture();
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    const arc = within(tree.getByTestId('progress-arc'));
+    expect(
+      arc.getAllByTestId(/^progress-(pass|return)-\d+$/).map((row) => row.props.testID),
+    ).toEqual([
+      'progress-pass-1',
+      'progress-return-1',
+      'progress-pass-2',
+      'progress-return-2',
+      'progress-pass-4',
+      'progress-return-3',
+      'progress-pass-5',
+    ]);
+    expect(arc.getByText('Metta Return · began 10 Feb · left at week 3')).toBeTruthy();
+    expect(arc.getByText('Metta Return · began 7 Jul · completed')).toBeTruthy();
+    expect(arc.getByText('Metta Return · began 3 Aug · week 3 of 5')).toBeTruthy();
+    const active = tree.getByTestId('progress-return-3-inspect');
+    expect(active.props.accessibilityLabel).toBe(
+      'Metta Return, began 3 August 2026. In week 3 of 5: A face you barely know.',
+    );
+    fireEvent(active, 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
+    expect(tree.getByTestId('progress-return-3-value')).toHaveTextContent(
+      'Week 1 · Coming home to steady ground · lived',
+    );
+  });
+
+  it('lists a Return arc’s five weeks in its table twin', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.passes = passesFixture();
+    overview.arc.return_arcs = returnArcsFixture();
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    const left = within(tree.getByTestId('progress-return-1'));
+    fireEvent.press(left.getByRole('button', { name: 'Show as table' }));
+    expect(left.getByText('Week 3 · A face you barely know')).toBeTruthy();
+    expect(left.getByText('Left here')).toBeTruthy();
+    expect(left.getAllByText('Not begun')).toHaveLength(2);
+  });
+
+  it('draws Return arcs under the single ribbon when no pass is recorded', () => {
+    const overview = progressOverviewFixture();
+    overview.arc.return_arcs = returnArcsFixture().slice(0, 1);
+    mockRead = read({ overview });
+    const tree = render(<ProgressScreen />);
+    const arc = within(tree.getByTestId('progress-arc'));
+    expect(arc.getByTestId('progress-ribbon')).toBeTruthy();
+    expect(arc.getByText('Metta Return · began 10 Feb · left at week 3')).toBeTruthy();
+  });
+
+  it('leaves the screen exactly as it was with no Return arcs', () => {
+    const rendered = (arcs?: ReturnType<typeof returnArcsFixture>) => {
+      const overview = progressOverviewFixture();
+      overview.arc.passes = passesFixture();
+      if (arcs) overview.arc.return_arcs = arcs;
+      mockRead = read({ overview });
+      return JSON.stringify(render(<ProgressScreen />).toJSON());
+    };
+    const before = rendered();
+    expect(rendered([])).toBe(before);
+    expect(before).not.toContain('Metta Return');
+    const fallback = progressOverviewFixture();
+    fallback.arc.return_arcs = [];
+    mockRead = read({ overview: fallback });
+    const single = JSON.stringify(render(<ProgressScreen />).toJSON());
+    mockRead = read();
+    expect(JSON.stringify(render(<ProgressScreen />).toJSON())).toBe(single);
+  });
+
   it('keeps all sections in the scroll container when the arc table expands', () => {
     const tree = render(<ProgressScreen />);
     const scroller = tree.UNSAFE_getByType(ScrollView);
@@ -138,6 +262,24 @@ describe('ProgressScreen', () => {
     const brought = within(render(<ProgressScreen />).getByTestId('progress-carryovers'));
     expect(brought.getByText('Brought with you')).toBeTruthy();
     expect(brought.getByText('Water')).toBeTruthy();
+  });
+
+  it('lists carryovers deepest first, the order the Habits screen pages them in', () => {
+    const overview = progressOverviewFixture();
+    const history = [{ unit: 'glasses', days: [{ date: '2026-05-18', units: 8, average: 8 }] }];
+    // Served nearest-first: Water is -1, Stretching is -2.
+    overview.arc.habit_births[2]!.unit_histories = history;
+    overview.arc.habit_births.push({
+      ...overview.arc.habit_births[2]!,
+      habit_id: 4,
+      name: 'Stretching',
+    });
+    mockRead = read({ overview });
+
+    const brought = within(render(<ProgressScreen />).getByTestId('progress-carryovers'));
+
+    const names = brought.getAllByText(/^(Water|Stretching)$/).map((node) => node.props.children);
+    expect(names).toEqual(['Stretching', 'Water']);
   });
 
   it('heads the wave with its latest share and reads the latest point by default', () => {

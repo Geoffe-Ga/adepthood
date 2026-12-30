@@ -612,8 +612,9 @@ the persisted vault fragment.
 - [ ] `complete: false`, unchanged tags after all retries, internal provider timeout,
       partial counts, or a terminal job with per-fragment failure is shown/telemetried as
       incomplete and is recoverable. It must not be counted as a successful classification.
-- [ ] Temporal linking runs only after the required classification outcome and produces no
-      duplicate or self-links on retry.
+- [ ] No temporal link pass is requested at all (#3817), and a classification the vault
+      answers with `method: "rules"` is recorded failed (`inference_unavailable`) and shown
+      as waiting for AI, never as a sort partly done.
 - [ ] Re-editing into a different obvious Frequency updates classification deliberately;
       a stale F-tag cannot silently survive if the contract says reclassification occurs.
 - [ ] Changing Public↔Personal preserves the ceiling and classification. Changing to
@@ -808,7 +809,7 @@ Run one supported document at a time, then a mixed multi-file batch if the UI pe
 
 Stats live in four places, all read from the server's one counting rule: the Habit Story
 sheet (the tile's Story glyph), the Habit Ledger (Story → Everything), the Practice Story
-(Practice → practice details), and the Map's "Your progress" door.
+(Practice → practice details), and the Map's "Stats and progress" door.
 
 - [ ] Check in each goal tier/unit; count, star fill, streak, date, and the Habit Story
       sheet's runs, rates, and calendar change once.
@@ -819,7 +820,7 @@ sheet (the tile's Story glyph), the Habit Ledger (Story → Everything), the Pra
 - [ ] Undo completions and backdated (past-day) logs affect only intended days and time zone.
 - [ ] Day rollover while the screen stays mounted updates eligibility and today state without
       refresh.
-- [ ] The Habit Story, the Practice Story, and the Map's "Your progress" door handle no data,
+- [ ] The Habit Story, the Practice Story, and the Map's "Stats and progress" door handle no data,
       one event, many events, DST, timezone change, future data, and legacy rows, and report
       the same streak the tile shows.
 

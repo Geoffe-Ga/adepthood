@@ -350,7 +350,7 @@ describe('JournalEntryScreen — nothing is charged before the cost is disclosed
     const refill = await findByTestId('journal-resonance-refill');
     expect(refill).toHaveTextContent(/July 1, 2026/u);
     expect(refill).toHaveTextContent(
-      /vault answers use BotMason credits, even when an API key is saved/u,
+      /Corpus writes use BotMason credits, even when an API key is saved/u,
     );
     expect(refill).not.toHaveTextContent(/Don.t show this again/u);
     expect(refill).not.toHaveTextContent(/Continue/u);
@@ -373,6 +373,7 @@ describe('JournalEntryScreen — nothing is charged before the cost is disclosed
   });
 
   it('takes the key-required invitation directly to API-key settings', async () => {
+    mockFreeExits.mockRejectedValue(apiError(402, 'llm_key_required'));
     mockUsage.mockResolvedValueOnce(
       usageSnapshot({
         resonance_route: 'app_provider',
@@ -758,6 +759,107 @@ describe('JournalEntryScreen — an exhausted wallet still reaches the free answ
   });
 });
 
+describe('JournalEntryScreen — a writer with no key still reaches the free answers (#3427)', () => {
+  const PRIVATE_MESSAGE =
+    "This entry stays private — it's not sent to any AI. Change its privacy to enable reflection.";
+
+  function freeAnswer(overrides: Partial<ResonanceResponse>): ResonanceResponse {
+    return {
+      marginalia: [],
+      suggestions: [],
+      remaining_messages: 7,
+      remaining_balance: 0,
+      monthly_reset_date: '2026-07-01T00:00:00Z',
+      care: null,
+      private: false,
+      private_message: null,
+      ...overrides,
+    } as ResonanceResponse;
+  }
+
+  beforeEach(() => {
+    mockUsage.mockResolvedValue(usageSnapshot({ resonance_route: 'app_provider' }));
+    mockFreeExits.mockRejectedValue(apiError(402, 'llm_key_required'));
+  });
+
+  /** One keyless free-exits ask, and nothing that could charge or generate. */
+  function expectOnlyTheFreeAsk(): void {
+    expect(mockFreeExits).toHaveBeenCalledTimes(1);
+    expect(mockFreeExits).toHaveBeenCalledWith(7);
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(mockDetect).not.toHaveBeenCalled();
+  }
+
+  it('shows a distressed writer the reviewed care instead of a key note', async () => {
+    mockFreeExits.mockResolvedValueOnce(
+      freeAnswer({
+        care: {
+          title: "You're not alone in this",
+          message: 'What you shared sounds heavy. Here are some people who can help right now.',
+          resources: [
+            {
+              kind: 'hotline',
+              name: '988 Suicide & Crisis Lifeline',
+              contact: '988',
+              what_it_is: 'Free, confidential crisis support — call or text anytime.',
+            },
+          ],
+        },
+      }),
+    );
+    const view = await openEntryAndAsk();
+
+    expect(await view.findByTestId('care-support-card')).toHaveTextContent(
+      /988 Suicide & Crisis Lifeline/u,
+    );
+    expect(view.queryByTestId('resonance-explainer')).toBeNull();
+    expect(view.queryByTestId('journal-resonance-refill')).toBeNull();
+    expectOnlyTheFreeAsk();
+  });
+
+  it('shows the privacy message for an entry the server holds as intimate', async () => {
+    mockFreeExits.mockResolvedValueOnce(
+      freeAnswer({ private: true, private_message: PRIVATE_MESSAGE }),
+    );
+    const view = await openEntryAndAsk();
+
+    expect(await view.findByTestId('privacy-resonance-reason')).toHaveTextContent(PRIVATE_MESSAGE);
+    expect(view.queryByTestId('resonance-explainer')).toBeNull();
+    expectOnlyTheFreeAsk();
+  });
+
+  it('keeps the key-required note for an ordinary entry, dismissed cost note or not', async () => {
+    mockLoadDismissed.mockResolvedValue(true);
+    const view = await openEntryAndAsk();
+
+    expect(await view.findByTestId('resonance-explainer-open-settings')).toBeTruthy();
+    expect(view.queryByTestId('journal-resonance-refill')).toBeNull();
+    expect(view.queryByTestId('journal-resonance-error')).toBeNull();
+    expectOnlyTheFreeAsk();
+  });
+
+  it('asks for the free answers when the key is gone by the time Continue is pressed', async () => {
+    mockApiKeyState.apiKey = 'sk-key-removed-after-open'; // pragma: allowlist secret
+    const view = await openEntryAndAsk();
+    await waitFor(() =>
+      expect(
+        view.getByTestId('resonance-explainer-continue').props.accessibilityState.disabled,
+      ).toBe(false),
+    );
+    expect(mockFreeExits).not.toHaveBeenCalled();
+
+    mockApiKeyState.apiKey = null;
+    await act(async () => view.rerender(screenElement()));
+    await act(async () => {
+      fireEvent.press(view.getByTestId('resonance-explainer-continue'));
+    });
+
+    expect(await view.findByTestId('journal-resonance-refill')).toBeTruthy();
+    expect(view.queryByTestId('resonance-explainer')).toBeNull();
+    expectOnlyTheFreeAsk();
+  });
+});
+
 describe('JournalEntryScreen — Continue is bound to the route it disclosed (#3385)', () => {
   it('sends the disclosed route with the pass it confirms', async () => {
     const view = await openEntryAndAsk();
@@ -819,7 +921,8 @@ describe('JournalEntryScreen — Continue is bound to the route it disclosed (#3
     const view = await openEntryAndAsk();
 
     expect(await view.findByTestId('resonance-explainer-payer-changed')).toBeTruthy();
-    expect(view.getByTestId('resonance-explainer-cost')).toHaveTextContent(/own API key/u);
+    // The vault went away, so the changed route now needs a key: the one ask (#4001).
+    expect(view.getByTestId('resonance-key-ask')).toHaveTextContent(/Add your own AI key/u);
     expect(mockGenerate).toHaveBeenCalledTimes(1);
     expect(mockGenerate).toHaveBeenCalledWith(7, undefined, null, 'vault_bound');
   });
@@ -1053,8 +1156,11 @@ describe('JournalEntryScreen — an essay 402 opens the same refill remedy', () 
     expect(await view.findByTestId('essay-offer')).toBeTruthy();
     expect(mockEssay).not.toHaveBeenCalled();
 
+    // The proceed button exists only once the usage read has settled the cost
+    // (`cost.canContinue`), which can land after the offer card itself.
+    const ask = await view.findByTestId('essay-ask');
     await act(async () => {
-      fireEvent.press(view.getByTestId('essay-ask'));
+      fireEvent.press(ask);
     });
 
     expect(mockEssay).toHaveBeenCalledWith(ESSAY_NOTE.id, {
@@ -1164,28 +1270,40 @@ describe('JournalEntryScreen — a guardrail refusal is honest and costs nothing
 
 /**
  * With no key, a production build prices only what credits can pay for
- * (#3262): a reading the writer's own vault answers. A letter, and a reading
- * with no vault, lead with "This needs your own API key" and send the writer to
- * Settings instead of to a request the server can only refuse.
+ * (#3262): a reading the writer's own vault answers. A letter leads with "This
+ * needs your own API key"; a reading with no vault meets one ask for an AI key
+ * (#4001, owner decision 2026-12-22: key only, no token pack). Both send the
+ * writer to Settings instead of to a request the server can only refuse.
  */
 describe('JournalEntryScreen — with no key, only a vault-answered reading has a price', () => {
-  const KEY_NEEDED_READING =
-    'This needs your own API key. Add one in Settings to ask for this reading.';
+  const KEY_ASK = 'A reflection needs AI. Add your own AI key to get one.';
 
   beforeEach(() => {
     mockKeylessReachesServer = false;
     mockUsage.mockResolvedValue(usageSnapshot({ resonance_route: 'app_provider' }));
+    // The server's answer to a keyless app-provider pass with nothing free to say.
+    mockFreeExits.mockRejectedValue(apiError(402, 'llm_key_required'));
   });
 
-  it('leads a vaultless reading with the key, names no price, and sends nothing', async () => {
+  it('asks a vaultless writer for an AI key, names no price, and asks only for the free exits', async () => {
     const view = await openEntryAndAsk();
 
-    const cost = await view.findByTestId('resonance-explainer-cost');
-    await waitFor(() => expect(cost).toHaveTextContent(KEY_NEEDED_READING));
-    expect(cost).not.toHaveTextContent(/BotMason/u);
+    const ask = await view.findByTestId('resonance-key-ask');
+    expect(ask).toHaveTextContent(KEY_ASK);
+    const card = view.getByTestId('resonance-explainer-card');
+    expect(card).not.toHaveTextContent(/BotMason|token|pack|gumroad|buy|credit/iu);
+    expect(view.getByTestId('resonance-explainer-open-settings')).toHaveTextContent(
+      'Add your AI key',
+    );
+    expect(view.queryByTestId('resonance-explainer-cost')).toBeNull();
     expect(view.queryByTestId('resonance-explainer-continue')).toBeNull();
     expect(view.queryByTestId('resonance-explainer-dont-show')).toBeNull();
     expect(mockUsage).toHaveBeenCalledTimes(1);
+    expect(mockFreeExits).toHaveBeenCalledTimes(1);
+    expect(mockFreeExits).toHaveBeenCalledWith(7);
+    expect(mockDetect).not.toHaveBeenCalled();
+    expect(view.queryByTestId('journal-resonance-refill')).toBeNull();
+    expect(view.queryByTestId('journal-resonance-error')).toBeNull();
     expect(mockGenerate).not.toHaveBeenCalled();
   });
 
@@ -1203,9 +1321,7 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
     mockLoadDismissed.mockResolvedValue(true);
     const view = await openEntryAndAsk();
 
-    expect(await view.findByTestId('resonance-explainer-cost')).toHaveTextContent(
-      KEY_NEEDED_READING,
-    );
+    expect(await view.findByTestId('resonance-key-ask')).toHaveTextContent(KEY_ASK);
     expect(mockGenerate).not.toHaveBeenCalled();
   });
 
@@ -1225,6 +1341,11 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
       ),
     );
     expect(view.getByTestId('resonance-explainer-continue')).toBeTruthy();
+    // A writer with a vault sees today's disclosure, not the key ask (#4001).
+    expect(view.getByTestId('resonance-explainer-what')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-dont-show')).toBeTruthy();
+    expect(view.queryByTestId('resonance-key-ask')).toBeNull();
+    expect(view.queryByTestId('resonance-explainer-open-settings')).toBeNull();
   });
 
   it('keeps the key-pays line unchanged once a key is saved', async () => {
@@ -1235,6 +1356,12 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
       'Your own API key pays for this reading. Nothing is drawn from your BotMason messages.',
     );
     expect(mockVaultConnection).not.toHaveBeenCalled();
+    // A writer with a key sees today's disclosure, not the key ask (#4001).
+    expect(view.getByTestId('resonance-explainer-what')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-continue')).toBeTruthy();
+    expect(view.getByTestId('resonance-explainer-dont-show')).toBeTruthy();
+    expect(view.queryByTestId('resonance-key-ask')).toBeNull();
+    expect(view.queryByTestId('resonance-explainer-open-settings')).toBeNull();
   });
 
   it('leads a letter with the key, even with a vault, and sends the writer to Settings', async () => {

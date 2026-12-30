@@ -847,6 +847,176 @@
       "release_decision": null,
       "exclusions": [],
       "limitations": []
+    },
+    {
+      "claim_id": "C25",
+      "status": "withheld",
+      "implementers": [],
+      "reviewer": null,
+      "tested_commits": {
+        "backend": null,
+        "frontend": null
+      },
+      "serving_receipt": null,
+      "automated_evidence": [],
+      "live_journey_evidence": [],
+      "required_gates": [
+        [
+          {
+            "item": "creek-vault#2214",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ],
+        [
+          {
+            "item": "adepthood#3888",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ]
+      ],
+      "issued_on": null,
+      "expires_on": null,
+      "release_decision": null,
+      "exclusions": [],
+      "limitations": []
+    },
+    {
+      "claim_id": "C26",
+      "status": "withheld",
+      "implementers": [],
+      "reviewer": null,
+      "tested_commits": {
+        "backend": null,
+        "frontend": null
+      },
+      "serving_receipt": null,
+      "automated_evidence": [],
+      "live_journey_evidence": [],
+      "required_gates": [
+        [
+          {
+            "item": "adepthood#3887",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ],
+        [
+          {
+            "item": "creek-vault#2214",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ],
+        [
+          {
+            "item": "adepthood#3888",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ]
+      ],
+      "issued_on": null,
+      "expires_on": null,
+      "release_decision": null,
+      "exclusions": [],
+      "limitations": []
+    },
+    {
+      "claim_id": "C27",
+      "status": "withheld",
+      "implementers": [],
+      "reviewer": null,
+      "tested_commits": {
+        "backend": null,
+        "frontend": null
+      },
+      "serving_receipt": null,
+      "automated_evidence": [],
+      "live_journey_evidence": [],
+      "required_gates": [
+        [
+          {
+            "item": "adepthood#3886",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ],
+        [
+          {
+            "item": "creek-vault#2210",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ]
+      ],
+      "issued_on": null,
+      "expires_on": null,
+      "release_decision": null,
+      "exclusions": [],
+      "limitations": []
+    },
+    {
+      "claim_id": "C28",
+      "status": "withheld",
+      "implementers": [],
+      "reviewer": null,
+      "tested_commits": {
+        "backend": null,
+        "frontend": null
+      },
+      "serving_receipt": null,
+      "automated_evidence": [],
+      "live_journey_evidence": [],
+      "required_gates": [
+        [
+          {
+            "item": "creek-vault#2211",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ],
+        [
+          {
+            "item": "adepthood#3064",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ]
+      ],
+      "issued_on": null,
+      "expires_on": null,
+      "release_decision": null,
+      "exclusions": [],
+      "limitations": []
+    },
+    {
+      "claim_id": "C29",
+      "status": "withheld",
+      "implementers": [],
+      "reviewer": null,
+      "tested_commits": {
+        "backend": null,
+        "frontend": null
+      },
+      "serving_receipt": null,
+      "automated_evidence": [],
+      "live_journey_evidence": [],
+      "required_gates": [
+        [
+          {
+            "item": "creek-vault#2215",
+            "status": "pending",
+            "evidence_ref": null
+          }
+        ]
+      ],
+      "issued_on": null,
+      "expires_on": null,
+      "release_decision": null,
+      "exclusions": [],
+      "limitations": []
     }
   ]
 }

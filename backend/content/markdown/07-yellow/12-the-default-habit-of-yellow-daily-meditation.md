@@ -2,7 +2,7 @@
 id: yellow-12
 stage: 7
 chapter: 12
-order: 12
+order: 13
 slug: the-default-habit-of-yellow-daily-meditation
 title: "The Default Habit of Yellow: Daily Meditation"
 content_type: chapter

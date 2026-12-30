@@ -8,6 +8,7 @@ import { captureNetInfoListener, type NetInfoHandle } from './netInfoTestKit';
 
 import type { JournalMessage } from '@/api';
 import { NetworkStatusProvider } from '@/context/NetworkStatusContext';
+import '@/testing/loadReactNative';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<
@@ -892,7 +893,9 @@ describe('a page whose deletion is in progress, and a copy in another vault (#30
       await pressTier(screen, 'intimate');
 
       expect(tierSelected(screen, 'intimate')).toBe(true);
-      expect(hint(screen)).toMatch(/no longer connected to — reconnect that vault/);
+      expect(hint(screen)).toMatch(
+        /in storage you’re no longer connected to — reconnect it in Settings/,
+      );
       expect(hint(screen)).not.toMatch(/choose Intimate again/);
     },
   );

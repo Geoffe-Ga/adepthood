@@ -12,6 +12,12 @@ media: []
 
 ## The Mood of Teal: Wisdom—True Self Wisdom
 
+> … we are leaving the Information Age and entering the Intuition Age …
+>
+> ~ Penney Peirce, *Frequency: The Power of Personal Vibration* (2009), introduction
+
+Peirce offers that as something she believes, not something she's measured. Bring it down to the size of one life and it describes this stage well: you have the information, and now you learn to listen.
+
 Teal completes the **Wisdom** category. Yellow gave you Systems Wisdom—right action seen from the zoomed-out vantage available to the conscious mind. Teal zooms out further, past where the conscious mind can follow, and taps something more fundamental.
 
 We call it **True Self Wisdom**: the small clear voice of the Atman, the Monad, the True Self. Deep Intuition. Gnosis of fundamental law—Dao, dharma, the way things actually go.

@@ -3,10 +3,16 @@ import { useCallback, useMemo, useRef } from 'react';
 import { ApiError, ApiValidationError } from '../../../api';
 import type { CheckInResult } from '../../../api';
 import { formatApiError } from '../../../api/errorMessages';
+import type { ToastIcon } from '../../../components/Toast';
 import { colors } from '../../../design/tokens';
 import { useOptimisticMutation } from '../../../hooks/useOptimisticMutation';
 import { savePendingCheckIn } from '../../../storage/habitStorage';
-import type { HabitMergePlan, HabitsActions, OnboardingHabit } from '../Habits.types';
+import type {
+  HabitMergePlan,
+  HabitsActions,
+  OnboardingHabit,
+  ScaffoldSaveOptions,
+} from '../Habits.types';
 import {
   GOAL_UNITS_NOT_SAVED_COPY,
   habitManager,
@@ -18,16 +24,16 @@ import { ClientMintedIdError } from '../services/serverIds';
 import type { useHabitUI } from './useHabitUI';
 
 /** Toast icon for log-sync failures — visually distinct from milestone celebrations. */
-const SYNC_ERROR_ICON = '\u{26A0}\u{FE0F}';
+const SYNC_ERROR_ICON: ToastIcon = 'warning';
 
 /** Show the rejection long enough to read on a phone before auto-dismiss. */
 const SYNC_ERROR_TOAST_DURATION_MS = 6000;
 
 /** Toast icon for an offline check-in that was queued for later sync. */
-const OFFLINE_QUEUED_ICON = '\u{1F4F6}';
+const OFFLINE_QUEUED_ICON: ToastIcon = 'offline';
 
 /** Toast icon for a tap on a sample tile — an invitation, not a warning. */
-const DEMO_TILE_ICON = '\u{2728}';
+const DEMO_TILE_ICON: ToastIcon = 'invitation';
 
 /**
  * Any failed log on a demo-seed tile, offline or online. Those tiles' goal
@@ -258,8 +264,11 @@ export const useHabitActions = (
   // which has no row to name) or a plan it derived from the habits it just
   // showed the user, and the merge already speaks both.
   const onboardingSave = useCallback(
-    (input: readonly OnboardingHabit[] | HabitMergePlan) =>
-      habitManager.onboardingSave(input, showToast, tz),
+    (
+      input: readonly OnboardingHabit[] | HabitMergePlan,
+      programStartDay?: string,
+      options?: ScaffoldSaveOptions,
+    ) => habitManager.onboardingSave(input, showToast, tz, programStartDay, options),
     [showToast, tz],
   );
 
@@ -275,7 +284,7 @@ export const useHabitActions = (
       updateHabit: (habit) => habitManager.updateHabit(habit, tz),
       deleteHabit: habitManager.deleteHabit,
       addHabit: (input, isCarryover) => habitManager.addHabit(input, isCarryover, tz),
-      saveHabitOrder: (habits) => habitManager.saveHabitOrder(habits, tz),
+      saveHabitOrder: (habits, options) => habitManager.saveHabitOrder(habits, tz, options),
       onboardingSave,
       iconPress,
       emojiSelect,

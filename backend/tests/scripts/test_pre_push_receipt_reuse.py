@@ -34,6 +34,7 @@ pinned so the receipt's environment components are stable.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -58,7 +59,8 @@ _REFUSED_EXIT_CODE = 3
 _NO_TESTS_COLLECTED_EXIT_CODE = 5
 
 _REUSE_FLAG = "--reuse-verified-unit"
-_HOOK_ARGS = ("--all", "--coverage", _REUSE_FLAG)
+_SKIP_FLAG = "--skip-unaffected-push"
+_HOOK_ARGS = ("--all", "--coverage", _REUSE_FLAG, _SKIP_FLAG)
 _FULL_ARGS = ("--all", "--coverage")
 
 _SUITE_GATE = "backend-suite"
@@ -793,27 +795,183 @@ def test_no_tests_collected_still_fails_a_full_run(checkout: _Checkout) -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        pytest.param((_REUSE_FLAG,), id="unit-default"),
-        pytest.param(("--all", _REUSE_FLAG), id="no-coverage"),
-        pytest.param(("--all", "--coverage-data", _REUSE_FLAG), id="coverage-data"),
-        pytest.param((*_HOOK_ARGS, "tests/test_x.py"), id="positional-path"),
+        pytest.param((), id="unit-default"),
+        pytest.param(("--all",), id="no-coverage"),
+        pytest.param(("--all", "--coverage-data"), id="coverage-data"),
+        pytest.param((*_FULL_ARGS, "tests/test_x.py"), id="positional-path"),
     ],
 )
+@pytest.mark.parametrize("flag", [_REUSE_FLAG, _SKIP_FLAG])
 def test_the_flag_outside_the_hook_shape_is_a_usage_error(
-    checkout: _Checkout, args: tuple[str, ...]
+    checkout: _Checkout, args: tuple[str, ...], flag: str
 ) -> None:
-    """The flag means one thing: the pre-push ``--all --coverage`` run.
+    """Each flag means one thing: the pre-push ``--all --coverage`` run.
 
     Args:
         checkout: Clean committed fixture.
         args: An invocation the flag cannot describe.
+        flag: The hook-only flag under test.
     """
     checkout.record_receipt()
 
-    result = checkout.run(*args)
+    result = checkout.run(*args, flag)
 
     assert result.returncode == _USAGE_ERROR_EXIT_CODE, result.stdout + result.stderr
     assert checkout.invocations() == []
+
+
+# --- a push that cannot affect the suite ---
+
+_SCREEN_FILE = Path("frontend/src/Screen.tsx")
+_BROWSER_SPEC = Path("frontend/e2e/screen.e2e.test.ts")
+_MAIN_TRACKING_REF = "refs/remotes/origin/main"
+_BACKEND_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "backend-ci.yml"
+
+
+def _write(checkout: _Checkout, relative: Path, content: str = _EDIT_TEXT) -> None:
+    """Write one file in the checkout, creating its directory.
+
+    Args:
+        checkout: The staged checkout.
+        relative: Path below the tree root.
+        content: The file's new content.
+    """
+    path = checkout.root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+
+
+@pytest.fixture
+def branch(checkout: _Checkout) -> _Checkout:
+    """Return the checkout on a feature branch, with the remote's main tracked.
+
+    Args:
+        checkout: Clean committed fixture, on main.
+
+    Returns:
+        The same checkout on ``feature``.
+    """
+    checkout.git("update-ref", _MAIN_TRACKING_REF, "HEAD")
+    checkout.git("checkout", "-q", "-b", "feature")
+    return checkout
+
+
+def _advance_and_merge_main(branch: _Checkout) -> None:
+    """Land a backend change on the remote's main, then merge it into the branch.
+
+    Args:
+        branch: The checkout on its feature branch.
+    """
+    branch.git("checkout", "-q", "main")
+    _write(branch, _SOURCE_FILE, _MODULE_TEXT + _EDIT_TEXT)
+    branch.commit_all("somebody else's backend change")
+    branch.git("update-ref", _MAIN_TRACKING_REF, "HEAD")
+    branch.git("checkout", "-q", "feature")
+    branch.git("merge", "-q", "--no-edit", "main")
+
+
+def test_a_screen_only_branch_skips_the_suite_after_merging_main(branch: _Checkout) -> None:
+    """Main's own backend files in the pushed range are not this branch's change."""
+    _write(branch, _SCREEN_FILE)
+    _write(branch, _BROWSER_SPEC)
+    branch.commit_all("a screen and its browser spec")
+    _advance_and_merge_main(branch)
+
+    result = branch.push_hook(to_ref=branch.head())
+
+    assert result.returncode == _PASSED_EXIT_CODE, result.stdout + result.stderr
+    assert branch.invocations() == []
+    assert "skipping the backend suite" in result.stdout.lower(), result.stdout
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        pytest.param(_SOURCE_FILE, id="backend"),
+        pytest.param(_OUTSIDE_FILE, id="root-document"),
+        pytest.param(Path("docs/adr/0001-example.md"), id="adr"),
+        pytest.param(Path(".github/workflows/example.yml"), id="workflow"),
+        pytest.param(Path("frontend/package.json"), id="frontend-manifest"),
+        pytest.param(Path("frontend/srcs/lookalike.ts"), id="prefix-lookalike"),
+    ],
+)
+def test_one_path_the_suite_can_read_runs_the_suite(branch: _Checkout, relative: Path) -> None:
+    """The skip is an allowlist: one file outside it, and everything runs.
+
+    Args:
+        branch: The checkout on its feature branch.
+        relative: A changed file the allowlist does not cover.
+    """
+    _write(branch, _SCREEN_FILE)
+    _write(branch, relative)
+    branch.commit_all("a screen and one more file")
+
+    _assert_full_run(branch, branch.push_hook(to_ref=branch.head()))
+
+
+def test_a_file_moved_out_of_backend_runs_the_suite(branch: _Checkout) -> None:
+    """A rename is reported from both ends, so a departure still counts."""
+    (branch.root / _SCREEN_FILE).parent.mkdir(parents=True)
+    branch.git("mv", str(_SOURCE_FILE), str(_SCREEN_FILE))
+    branch.commit_all("move a backend module among the screens")
+
+    _assert_full_run(branch, branch.push_hook(to_ref=branch.head()))
+
+
+def test_the_branchs_own_backend_change_still_runs_the_suite(branch: _Checkout) -> None:
+    """The branch's own backend commit counts even after main is merged in."""
+    _write(branch, _BACKEND_DIR / "src" / "mine.py")
+    branch.commit_all("a backend change of this branch")
+    _advance_and_merge_main(branch)
+
+    _assert_full_run(branch, branch.push_hook(to_ref=branch.head()))
+
+
+@pytest.mark.parametrize("missing", ["pushed-sha", "main-ref", "resolvable-sha"])
+def test_not_being_able_to_tell_runs_the_suite(branch: _Checkout, missing: str) -> None:
+    """A manual or CI run, an untracked main and a bad sha are never a skip.
+
+    Args:
+        branch: The checkout on its feature branch.
+        missing: Which piece of evidence is absent.
+    """
+    _write(branch, _SCREEN_FILE)
+    branch.commit_all("a screen")
+    to_ref: str | None = branch.head()
+    if missing == "pushed-sha":
+        to_ref = None
+    elif missing == "main-ref":
+        branch.git("update-ref", "-d", _MAIN_TRACKING_REF)
+    else:
+        to_ref = "0" * 40
+
+    _assert_full_run(branch, branch.push_hook(to_ref=to_ref))
+
+
+def test_without_the_skip_flag_a_screen_only_push_runs_the_suite(branch: _Checkout) -> None:
+    """The skip is opt-in: every other caller of ``--all --coverage`` is unchanged."""
+    _write(branch, _SCREEN_FILE)
+    branch.commit_all("a screen")
+
+    _assert_full_run(branch, branch.run(*_FULL_ARGS, extra_env={_TO_REF_ENV: branch.head()}))
+
+
+def test_backend_ci_does_not_start_for_the_paths_the_skip_allows() -> None:
+    """If CI ever starts for one of these paths, the hook must stop skipping it."""
+    allowed = re.search(r"UNAFFECTING_PATH_PREFIXES=\((?P<items>[^)]*)\)", _TEST_SCRIPT.read_text())
+    assert allowed, "the allowlist is no longer where this test reads it"
+    prefixes = re.findall(r'"([^"]+)"', allowed.group("items"))
+    triggers = re.findall(r'^      - "([^"]+)"$', _BACKEND_WORKFLOW.read_text(), re.MULTILINE)
+
+    assert prefixes, "the allowlist is empty"
+    assert "backend/**" in triggers, "no trigger paths were parsed"
+    for prefix in prefixes:
+        covering = [
+            glob
+            for glob in triggers
+            if prefix.startswith(glob.rstrip("*")) or glob.startswith(prefix)
+        ]
+        assert not covering, f"Backend CI starts for {covering}, but {prefix} skips the suite"
 
 
 # --- the wiring ---
@@ -839,6 +997,7 @@ def test_the_pre_push_hook_opts_into_the_reuse() -> None:
 
     assert entry.startswith(_HOOK_ENTRY_PREFIX), entry
     assert _REUSE_FLAG in entry.split(), entry
+    assert _SKIP_FLAG in entry.split(), entry
 
 
 def test_claude_md_says_the_pre_push_reuses_the_receipt() -> None:

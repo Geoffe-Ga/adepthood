@@ -9,8 +9,16 @@ import { join, resolve } from 'node:path';
 export interface LaneState {
   /** Process group leader of the server, killed as a group at teardown. */
   pid: number;
+  /** Process group leader of the real pinned Habit Goblin service. */
+  habitGoblinPid: number;
+  /** Loopback origin used by Adepthood's production Habit Goblin adapter. */
+  habitGoblinUrl: string;
+  /** Per-run directory holding Habit Goblin's SQLite database and signing key. */
+  habitGoblinDir: string;
   /** Process group leader of the isolated fake Creek control plane. */
   creekPid: number;
+  /** Origin of that control plane, which a journey arms its next handoff through. */
+  creekUrl: string;
   /** Process group leader of the loopback fake the provider SDKs are pointed at. */
   providerPid: number;
   /** Origin of that fake, which a journey reads its attempt counters from. */

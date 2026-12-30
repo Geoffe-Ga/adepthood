@@ -4,7 +4,9 @@
 // per-mode validator returns a list of human-readable errors; an empty
 // list means the payload is acceptable.
 
+import { BELL_SOUNDS, isBellSound } from './bells';
 import type {
+  BellSound,
   CardMeditationCard,
   CardMeditationConfig,
   CountUpConfig,
@@ -69,7 +71,8 @@ export const OPTION_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 export const ALLOWED_SENSES: readonly SenseKind[] = ['sight', 'touch', 'hearing', 'smell', 'taste'];
 
-export const ALLOWED_BELL_TONES = ['bowl', 'chime', 'gong'] as const;
+/** Every bell a config may name; mirrors the backend ``BellSound`` literal. */
+export const ALLOWED_BELL_SOUNDS = BELL_SOUNDS;
 
 function pushIfOutOfDurationRange(
   errors: string[],
@@ -85,6 +88,9 @@ function pushIfOutOfDurationRange(
 export function validateMeditationTimer(config: MeditationTimerConfig): string[] {
   const errors: string[] = [];
   pushIfOutOfDurationRange(errors, 'Duration', config.duration_minutes);
+  errors.push(
+    ...checkBellSounds([config.start_bell_sound, config.halfway_bell_sound, config.end_bell_sound]),
+  );
   return errors;
 }
 
@@ -132,8 +138,11 @@ function checkIntervalSpacing(interval: number, duration: number): string[] {
   return [];
 }
 
-function checkBellTone(tone: IntervalBellConfig['bell_tone']): string[] {
-  return ALLOWED_BELL_TONES.includes(tone) ? [] : ['Unknown bell tone'];
+/** Reject any bell field that names a bell the library does not hold. */
+function checkBellSounds(values: readonly (BellSound | undefined)[]): string[] {
+  return values.every((value) => value === undefined || isBellSound(value))
+    ? []
+    : ['Unknown bell sound'];
 }
 
 export function validateIntervalBell(config: IntervalBellConfig): string[] {
@@ -158,7 +167,9 @@ export function validateIntervalBell(config: IntervalBellConfig): string[] {
   } else if (offsets !== null) {
     errors.push(...checkOffsetList(offsets, config.duration_minutes));
   }
-  errors.push(...checkBellTone(config.bell_tone));
+  errors.push(
+    ...checkBellSounds([config.bell_tone, config.start_bell_sound, config.end_bell_sound]),
+  );
   return errors;
 }
 
@@ -209,7 +220,9 @@ export function validateRandomIntervalBell(config: RandomIntervalBellConfig): st
   );
   errors.push(...checkRandomIntervalBounds(config));
   errors.push(...checkMaxBells(config.max_bells));
-  errors.push(...checkBellTone(config.bell_tone));
+  errors.push(
+    ...checkBellSounds([config.bell_tone, config.start_bell_sound, config.end_bell_sound]),
+  );
   return errors;
 }
 
@@ -313,6 +326,7 @@ export function validateTarot(config: TarotConfig): string[] {
   if (config.per_card_minutes !== undefined) {
     pushIfOutOfDurationRange(errors, 'Per-card minutes', config.per_card_minutes);
   }
+  errors.push(...checkBellSounds([config.end_bell_sound]));
   return errors;
 }
 
@@ -371,6 +385,7 @@ export function validateCardMeditation(config: CardMeditationConfig): string[] {
   if (!CARD_DECK_ID_PATTERN.test(config.deck_id)) {
     errors.push("That deck isn't available — pick another one");
   }
+  errors.push(...checkBellSounds([config.end_bell_sound]));
   if (config.deck_id === CARD_MEDITATION_CUSTOM_DECK_ID) {
     const cards = config.cards ?? [];
     if (cards.length === 0) {

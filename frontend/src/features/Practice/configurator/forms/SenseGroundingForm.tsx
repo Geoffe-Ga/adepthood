@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, type LucideIcon } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -8,6 +9,7 @@ import GroundingDropdown from './GroundingDropdown';
 import { useStableRowKeys } from './rowKeys';
 import { AddRowButton, TextField } from './shared';
 
+import { Glyph } from '@/components/Glyph';
 import { BORDER_RADIUS, SPACING, editorialType, ink, surface } from '@/design/tokens';
 
 interface Props {
@@ -110,13 +112,15 @@ const PromptRow = ({
     />
     <View style={localStyles.actionsRow}>
       <SmallButton
-        label="↑"
+        label="Move up"
+        icon={ArrowUp}
         onPress={() => onMove(-1)}
         disabled={index === 0}
         testID={`sense-prompt-${index}-up`}
       />
       <SmallButton
-        label="↓"
+        label="Move down"
+        icon={ArrowDown}
         onPress={() => onMove(1)}
         disabled={last}
         testID={`sense-prompt-${index}-down`}
@@ -127,7 +131,10 @@ const PromptRow = ({
 );
 
 interface SmallButtonProps {
+  /** The button's name: its words, or what assistive tech reads when an icon stands for them. */
   label: string;
+  /** Drawn in place of the words (a move arrow); the label still names the button. */
+  icon?: LucideIcon;
   onPress: () => void;
   disabled?: boolean;
   testID: string;
@@ -135,6 +142,7 @@ interface SmallButtonProps {
 
 const SmallButton = ({
   label,
+  icon,
   onPress,
   disabled = false,
   testID,
@@ -147,7 +155,11 @@ const SmallButton = ({
     style={[localStyles.smallButton, disabled && localStyles.disabled]}
     testID={testID}
   >
-    <Text style={localStyles.smallButtonText}>{label}</Text>
+    {icon === undefined ? (
+      <Text style={localStyles.smallButtonText}>{label}</Text>
+    ) : (
+      <Glyph icon={icon} textStyle={localStyles.smallButtonText} />
+    )}
   </TouchableOpacity>
 );
 

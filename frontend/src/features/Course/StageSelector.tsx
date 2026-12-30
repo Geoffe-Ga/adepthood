@@ -1,8 +1,8 @@
-import { Lock } from 'lucide-react-native';
 import React from 'react';
 import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 
 import type { Stage } from '../../api';
+import { decorativeHidden } from '../../components/a11yHidden';
 import { readableGlyphOn } from '../../design/tokens';
 
 import styles from './Course.styles';
@@ -11,15 +11,15 @@ import {
   isCompleted,
   isUnlocked,
   START_HERE,
-  STAGE_COMPLETED_GLYPH,
-  STAGE_STATUS,
   stagePillFill,
-  stageStatus,
+  stageStatusIcon,
   totalStageCount,
 } from './stageDisplay';
 
-// Matches the removed stagePillLock fontSize so the tintable icon keeps the emoji's footprint.
-const STAGE_PILL_LOCK_ICON_SIZE = 14;
+/** Side of a pill's status icon (its tick or padlock), in dp: one footprint for both. */
+const STAGE_PILL_ICON_SIZE = 14;
+/** Stroke of a pill's status icon: firm enough to read on a coloured fill at this size. */
+const STAGE_PILL_ICON_STROKE = 2.5;
 
 interface StageSelectorProps {
   stages: Stage[];
@@ -52,7 +52,7 @@ const StagePill = ({
   const glyphColor = readableGlyphOn(effectiveFill);
   // Precedence (completed beats locked) lives once in stageStatus; each pill
   // only maps the resolved status onto its per-state marker.
-  const status = stageStatus(unlocked, completed);
+  const StatusIcon = stageStatusIcon(unlocked, completed);
   return (
     <TouchableOpacity
       testID={`stage-pill-${stageNumber}`}
@@ -68,12 +68,15 @@ const StagePill = ({
         isActive && styles.stagePillActive,
       ]}
     >
-      {status === STAGE_STATUS.Completed ? (
-        <Text style={[styles.stagePillCheck, { color: glyphColor }]}>{STAGE_COMPLETED_GLYPH}</Text>
-      ) : status === STAGE_STATUS.Locked ? (
-        <Lock size={STAGE_PILL_LOCK_ICON_SIZE} color={glyphColor} />
-      ) : (
+      {StatusIcon === null ? (
         <Text style={[styles.stagePillText, { color: glyphColor }]}>{stageNumber}</Text>
+      ) : (
+        <StatusIcon
+          {...decorativeHidden()}
+          color={glyphColor}
+          size={STAGE_PILL_ICON_SIZE}
+          strokeWidth={STAGE_PILL_ICON_STROKE}
+        />
       )}
     </TouchableOpacity>
   );

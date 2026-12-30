@@ -128,8 +128,8 @@ def keyless_probe_due(
 
     Only a vault-bound pass that carries no key the vault will spend, is not
     already refused whoever pays, and would actually reach the vault -- not a
-    locally care-flagged entry, not a classification with no vault tier -- is
-    probed. The router reads the same answer to know the pass's own reflect
+    classification with no vault tier; a locally care-flagged entry does
+    reach it -- is probed. The router reads the same answer to know the pass's own reflect
     gate may reuse that handshake rather than dial again.
     """
     keyless_vault_pass = boundary is ReflectionBoundary.VAULT_BOUND and vault_key is None
@@ -169,7 +169,7 @@ class PassReach:
 
     ``refused_whatever_pays`` is :func:`refused_whatever_pays`'s answer, and
     ``reaches_vault`` whether an admitted pass would dial its vault at all
-    (not a care-flagged entry, not a classification with no vault tier).
+    (not a classification with no vault tier; a care-flagged entry does).
     """
 
     refused_whatever_pays: bool

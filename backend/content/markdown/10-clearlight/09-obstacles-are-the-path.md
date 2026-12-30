@@ -2,7 +2,7 @@
 id: clearlight-9
 stage: 10
 chapter: 9
-order: 9
+order: 12
 slug: obstacles-are-the-path
 title: "Obstacles Are the Path"
 content_type: chapter
@@ -11,6 +11,12 @@ media: []
 ---
 
 ## Obstacles Are the Path
+
+![Practice Itself: Obstacles ARE the Path. A six-phase grey wave. Rising: consistent, diligent, deliberate practice. Peaking: balanced integration of one or more Stages of APTITUDE. Withdrawal: a karma-generated emergency derails practice temporarily. Diminishing: delayed loss of the benefits of practice. Bottoming Out: despair over ever returning to the attained state again. Restoration: return to practice, often switching techniques.](assets/clear-light-practice-obstacles.png)
+
+One more wave, and this time the thing that's cycling is your practice. You sit diligently and something comes together. Then life blows up and the cushion gathers dust, which the drawing calls a *karma-generated emergency*. The benefits don't vanish the next morning. They fade late, so by the time you hit the bottom you're sure you'll never get back to where you were.
+
+Then you go back, often through a different technique than the one you left with. Nothing in this drawing is off the path, and that includes the part where you quit.
 
 This is one of Clear Light's deepest teachings, and the one the Clear Light infographics are built around.
 

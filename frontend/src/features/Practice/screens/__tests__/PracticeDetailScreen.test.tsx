@@ -20,7 +20,7 @@ const samplePractice: PracticeItem = {
     duration_minutes: 5,
     min_interval_seconds: 10,
     max_interval_seconds: 30,
-    bell_tone: 'bowl',
+    bell_tone: 'tibetan_bell',
   },
 };
 
@@ -468,18 +468,18 @@ describe('PracticeDetailScreen — config summary variants', () => {
         mode: 'interval_bell',
         duration_minutes: 20,
         interval_minutes: 5,
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       } as const,
-      ['Duration: 20 min', 'Spacing: every 5 min', 'Tone: bowl'],
+      ['Duration: 20 min', 'Spacing: every 5 min', 'Bell: Tibetan bell'],
     ],
     [
       {
         mode: 'interval_bell',
         duration_minutes: 20,
         cue_offsets_minutes: [2, 7, 15],
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       } as const,
-      ['Duration: 20 min', 'Spacing: 3 custom cues', 'Tone: bowl'],
+      ['Duration: 20 min', 'Spacing: 3 custom cues', 'Bell: Tibetan bell'],
     ],
     [{ mode: 'rep_counter', target_reps: 12, unit_label: 'reps' } as const, ['Target: 12 reps']],
     [

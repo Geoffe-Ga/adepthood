@@ -2,7 +2,7 @@
 id: ultraviolet-17
 stage: 9
 chapter: 17
-order: 17
+order: 18
 slug: the-practice-as-prayer-what-happens-at-75-minutes
 title: "The Practice as Prayer: What Happens Inside 45 Minutes"
 content_type: chapter

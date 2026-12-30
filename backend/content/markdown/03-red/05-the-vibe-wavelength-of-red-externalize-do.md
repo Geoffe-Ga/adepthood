@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Red: Express (Do)
 
+![Express (Do). A six-phase wave drawn as red arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Dominating, Rx Leading. Peaking: OD Power-Over, Rx Power-With. Withdrawal: OD Crumbling, Rx Stepping Back. Diminishing: OD Shame, Rx Self-Acceptance. Bottoming Out: OD Subjugation, Rx Following. Restoration: OD Revenge, Rx Assembling.](assets/red-mode-express-do.png)
+
+Now the wave points outward. Everything in these boxes is something other people can feel you doing, so the dose matters more. Leading and Dominating can start from the very same spark.
+
+Follow it down to the bottom and look at the medicine there: Following. Red’s strength includes letting somebody else hold the map for a while.
+
 This stage continues our exploration of the Archetypal Wavelength—APTITUDE’s core model for understanding how all energy moves in cycles. If you haven’t yet read the foundational Philosophy material, now’s a great time to check it out. It’s the ground we build on.
 
 In each stage of the spiral, we explore a different energetic rhythm.

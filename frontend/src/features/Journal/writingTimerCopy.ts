@@ -28,6 +28,8 @@ export const WRITING_TIMER_RESUME_A11Y = 'Resume the writing timer';
 export const WRITING_TIMER_STOP = 'Stop';
 /** Stopping keeps the time already written; the label says so, so it is not a discard. */
 export const WRITING_TIMER_STOP_A11Y = 'Stop the writing timer and keep the time so far';
+/** The handle that drags a running timer out of the way; web only (#3132). */
+export const WRITING_TIMER_MOVE_A11Y = 'Move the timer';
 
 /** The dismissal on the finished-session note — the only thing it offers. */
 export const WRITING_SESSION_DISMISS = 'Close';
@@ -76,6 +78,7 @@ export const WRITING_TIMER_COPY_ENTRIES: readonly string[] = [
   WRITING_TIMER_RESUME_A11Y,
   WRITING_TIMER_STOP,
   WRITING_TIMER_STOP_A11Y,
+  WRITING_TIMER_MOVE_A11Y,
   WRITING_SESSION_DISMISS,
   WRITING_SESSION_DISMISS_A11Y,
   WRITING_TIMER_PRESET_UNIT,

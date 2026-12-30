@@ -12,8 +12,11 @@ import {
 } from '@playwright/test';
 
 import { backendUrl, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending, ownerWallet } from './ownerWallet';
+import { withoutBackgroundReads } from './vaultBackgroundReads';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -26,6 +29,14 @@ const BODY = 'The willow bent all night and did not break. I woke grateful besid
 const ARTIFACTS =
   process.env.MONEY_COPY_ARTIFACTS ?? join(__dirname, 'artifacts', 'money-copy-3262');
 const WIDTHS = [390, 1280];
+// Per-step budgets for the own-key pass, each well inside the 60s test timeout
+// so a stall reports the step that stalled instead of the test timeout.
+const STEP_TIMEOUT_MS = 10_000;
+// Measured from before the press: the enabled check and the click come first.
+const PASS_SENT_TIMEOUT_MS = 2 * STEP_TIMEOUT_MS;
+// Under the client's own FETCH_TIMEOUT_MS (30s), so a pass that never settles
+// is reported here as unanswered rather than as a silent client abort.
+const PASS_SETTLED_TIMEOUT_MS = 25_000;
 
 function lane() {
   const state = readLaneState();
@@ -218,7 +229,7 @@ async function settingsHintFrames(page: Page, width: number): Promise<void> {
   await expect(page.getByTestId('essay-modal')).toHaveCount(0);
   await expect(page.getByTestId('resonance-explainer')).toHaveCount(0);
   const hint = page.getByTestId('no-key-hint');
-  await expect(hint).toContainText('Resonance notes and letters can still come from your vault');
+  await expect(hint).toContainText('Resonance notes and letters can still come from your Corpus');
   await completeCopy(hint);
   await capture(
     page,
@@ -238,7 +249,7 @@ async function removeKeyFrames(page: Page, width: number): Promise<void> {
   await page.goto(`${frontendUrl()}/api-key-settings`);
   await page.getByTestId('remove-key-button').click();
   const dialog = page.getByTestId('remove-key-dialog');
-  await expect(dialog).toContainText('Resonance notes and letters can still come from your vault');
+  await expect(dialog).toContainText('Resonance notes and letters can still come from your Corpus');
   const message = dialog.getByText(/Without your own key/u);
   await completeCopy(message);
   await capture(page, `settings-remove-key-${width}-normal`);
@@ -262,12 +273,6 @@ async function vaultLedger(page: Page): Promise<VaultLedger> {
   });
   expect(response.status()).toBe(200);
   return (await response.json()) as VaultLedger;
-}
-
-function wallet(): { monthly_messages_used: number; offering_balance: number; rows: unknown[] } {
-  return JSON.parse(
-    runBackendModule('tests.e2e.wallet_audit', ['show', '--email', lane().vaultOwnerEmail]),
-  );
 }
 
 /** Control only affordability; the canonical route still comes from the real owner resolver. */
@@ -423,7 +428,7 @@ for (const width of WIDTHS) {
 }
 
 for (const width of WIDTHS) {
-  test(`controlled production app-provider keyless reading and letter open Settings without an ask at ${width}`, async ({
+  test(`controlled production app-provider keyless reading and letter open Settings without a chargeable ask at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -447,25 +452,32 @@ for (const width of WIDTHS) {
         json: { ...usage, resonance_demo_available: false },
       });
     });
+    // The press may ask the server for its free answers (#3427), and only that.
     let asks = 0;
     page.on('request', (request) => {
+      const url = new URL(request.url());
       if (
         request.method() === 'POST' &&
-        /\/resonance$|\/essay$/u.test(new URL(request.url()).pathname)
+        /\/resonance$|\/essay$/u.test(url.pathname) &&
+        url.searchParams.get('free_only') !== 'true'
       )
         asks += 1;
     });
+    const readingAsks = recordResonanceAsks(page, id);
     await openPage(page, id);
     await page.getByRole('button', { name: 'Get resonance' }).click();
     const refill = page.getByTestId('resonance-explainer');
-    await expect(refill).toContainText('This needs your own API key');
-    await expect(refill).not.toContainText(/BotMason|buy|credit packs/iu);
+    await expect(refill).toContainText('A reflection needs AI. Add your own AI key to get one.');
+    await expect(refill).not.toContainText(/BotMason|buy|credit packs|token pack/iu);
     await doubleText(page);
     await capture(page, `app-keyless-reading-${width}-200-percent-lead`);
     const addKey = page.getByTestId('resonance-explainer-open-settings');
     await reachable(addKey);
     await capture(page, `app-keyless-reading-${width}-200-percent`);
     expect(asks).toBe(0);
+    // The lane's armed demo seam could answer this page, so its real server
+    // refuses the free ask as unconfirmed; production answers llm_key_required.
+    await expectOneFreeExitsAsk(readingAsks, 409);
     await addKey.focus();
     await expect(addKey).toBeFocused();
     await addKey.press('Enter');
@@ -529,7 +541,7 @@ for (const width of WIDTHS) {
       );
       await reachable(proceed);
       await capture(page, `vault-reading-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`);
-      const before = wallet();
+      const before = ownerWallet();
       const providerBefore = await (
         await page.request.get(`${lane().providerUrl}/__lane/attempts`)
       ).json();
@@ -570,7 +582,7 @@ for (const width of WIDTHS) {
       ).toEqual(providerBefore);
       const note = payload.marginalia[0];
       expect(note).toBeDefined();
-      const after = wallet();
+      const after = ownerWallet();
       expect(after.monthly_messages_used).toBe(before.monthly_messages_used + 1);
       expect(after.offering_balance).toBe(before.offering_balance);
       expect(after.rows.length).toBe(before.rows.length + 1);
@@ -588,7 +600,7 @@ for (const width of WIDTHS) {
       const ask = page.getByTestId('essay-ask');
       await reachable(ask);
       await capture(page, `vault-letter-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`);
-      expect(wallet()).toEqual(after);
+      expect(ownerWallet()).toEqual(after);
       // Neither a stored key nor opening the offer consents to the one-unit charge.
       const vaultBefore = await vaultLedger(page);
       const letterResponse = page.waitForResponse((reply) =>
@@ -607,7 +619,7 @@ for (const width of WIDTHS) {
       await expect(page.getByTestId('essay-text')).toHaveText(
         'The lane vault wrote this letter back to you.',
       );
-      const paidLetter = wallet();
+      const paidLetter = ownerWallet();
       expect(paidLetter.monthly_messages_used).toBe(after.monthly_messages_used + 1);
       expect(paidLetter.offering_balance).toBe(after.offering_balance);
       expect(paidLetter.rows.length).toBe(after.rows.length + 1);
@@ -627,8 +639,14 @@ for (const width of WIDTHS) {
         'The lane vault wrote this letter back to you.',
       );
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
-      expect(wallet()).toEqual(paidLetter);
-      expect(await vaultLedger(page)).toEqual(ledger);
+      expect(ownerWallet()).toEqual(paidLetter);
+      // Reopening the cached letter dials the vault for nothing; the backend's
+      // own background reads of this owner's vault are set aside.
+      const reopened = await vaultLedger(page);
+      expect({ ...reopened, received: withoutBackgroundReads(reopened.received) }).toEqual({
+        ...ledger,
+        received: withoutBackgroundReads(ledger.received),
+      });
       await doubleText(page);
       await completeCopy(page.getByTestId('essay-text'));
       await capture(
@@ -658,7 +676,7 @@ for (const width of WIDTHS) {
       await page.getByTestId(`margin-note-open-${note!.id}`).click();
       const ask = page.getByTestId('essay-ask');
       await expect(page.getByTestId('essay-ask-cost')).toContainText('This letter spends one');
-      const before = wallet();
+      const before = ownerWallet();
       const vaultBefore = await vaultLedger(page);
       const providerBefore = await (
         await page.request.get(`${lane().providerUrl}/__lane/attempts`)
@@ -694,7 +712,7 @@ for (const width of WIDTHS) {
           page,
           `vault-letter-missing-${hasKey ? 'own-key' : 'no-key'}-${width}-200-percent`,
         );
-        expect(wallet()).toEqual(before);
+        expect(ownerWallet()).toEqual(before);
         const ledger = await vaultLedger(page);
         expect(ledger.received.filter((item) => item.path.startsWith('/v1/letters/'))).toEqual(
           vaultBefore.received.filter((item) => item.path.startsWith('/v1/letters/')),
@@ -723,7 +741,7 @@ for (const width of WIDTHS) {
     const token = await loginVaultOwner(page);
     await storeOwnKey(page);
     const id = await createPage(page, token);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
     await serveEmptyVaultWallet(page);
@@ -731,7 +749,7 @@ for (const width of WIDTHS) {
     await page.getByRole('button', { name: 'Get resonance' }).click();
     const refill = page.getByTestId('journal-resonance-refill');
     await expect(refill).toContainText(
-      'Readings your vault answers use BotMason credits, even when an API key is saved.',
+      'Readings your Corpus writes use BotMason credits, even when an API key is saved.',
     );
     await expect(page.getByTestId('journal-resonance-refill-add-key')).toHaveCount(0);
     const packUrl = process.env.EXPO_PUBLIC_CREDIT_PACK_URL ?? '';
@@ -777,7 +795,7 @@ for (const width of WIDTHS) {
     // funded, so the server refused to turn that ask into an undisclosed
     // charge (409), and the controlled reread still found it empty.
     await expectOneFreeExitsAsk(asks, 409);
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
   });
 }
@@ -810,7 +828,7 @@ for (const width of WIDTHS) {
       expect(reading.status()).toBe(200);
       const note = ((await reading.json()) as { marginalia: { id: number }[] }).marginalia[0];
       expect(note).toBeDefined();
-      const before = wallet();
+      const before = ownerWallet();
       const vaultBefore = await vaultReflections(page);
       const asks = recordEssayAsks(page, note!.id);
       await serveEmptyVaultWallet(page);
@@ -823,7 +841,7 @@ for (const width of WIDTHS) {
       );
       const remedy = page.getByTestId('essay-wallet-remedy');
       await expect(remedy).toContainText(
-        'Letters your vault writes use BotMason credits, even when an API key is saved.',
+        'Letters your Corpus writes use BotMason credits, even when an API key is saved.',
       );
       await expect(remedy).toContainText(/reset/u);
       await expect(page.getByTestId('essay-ask')).toHaveCount(0);
@@ -871,7 +889,7 @@ for (const width of WIDTHS) {
       await cancel.press('Enter');
       await expect(page.getByTestId('essay-modal')).toHaveCount(0);
       expect(asks).toHaveLength(0);
-      expect(wallet()).toEqual(before);
+      expect(ownerWallet()).toEqual(before);
       expect(await vaultReflections(page)).toEqual(vaultBefore);
     });
   }
@@ -898,7 +916,7 @@ for (const width of WIDTHS) {
       data: { classification: 'intimate' },
     });
     expect(narrowed.status()).toBe(200);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
 
@@ -914,7 +932,7 @@ for (const width of WIDTHS) {
       marginalia: [],
       private_message: INTIMATE_REASON,
     });
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     await completeCopy(reason);
     await capture(page, `vault-empty-intimate-${width}`, page.locator('body'));
@@ -941,7 +959,7 @@ for (const width of WIDTHS) {
     });
     expect(finished.status()).toBe(200);
     await serveEmptyVaultWallet(page);
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const asks = recordResonanceAsks(page, id);
     await openPage(page, id);
@@ -956,7 +974,7 @@ for (const width of WIDTHS) {
     const answer = await asks[0]!.response().then((reply) => reply?.json());
     expect(answer).toMatchObject({ private: false, marginalia: [] });
     expect(answer.care).not.toBeNull();
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     await card.scrollIntoViewIfNeeded();
     await capture(page, `vault-empty-care-${width}`, page.locator('body'));
@@ -1047,7 +1065,7 @@ for (const width of WIDTHS) {
     );
     const providerAttempts = async (): Promise<unknown> =>
       (await page.request.get(`${lane().providerUrl}/__lane/attempts`)).json();
-    const before = wallet();
+    const before = ownerWallet();
     const vaultBefore = await vaultReflections(page);
     const providerBefore = await providerAttempts();
 
@@ -1069,7 +1087,7 @@ for (const width of WIDTHS) {
     expect(await refusal.json()).toEqual({ detail: 'resonance_payment_unconfirmed' });
     expect(new URL(refusal.url()).searchParams.get('disclosed_route')).toBe('app_provider');
     await expect(cost).toContainText('BotMason');
-    expect(wallet()).toEqual(before);
+    expect(ownerWallet()).toEqual(before);
     expect(await vaultReflections(page)).toEqual(vaultBefore);
     expect(await providerAttempts()).toEqual(providerBefore);
     await payerChangedFrames(
@@ -1093,7 +1111,7 @@ for (const width of WIDTHS) {
     expect(reading.status()).toBe(200);
     expect(new URL(reading.url()).searchParams.get('disclosed_route')).toBe('vault_bound');
     expect(asks).toHaveLength(2);
-    const paid = wallet();
+    const paid = ownerWallet();
     expect(paid.monthly_messages_used).toBe(before.monthly_messages_used + 1);
     expect(paid.rows.length).toBe(before.rows.length + 1);
     const note = ((await reading.json()) as { marginalia: { id: number }[] }).marginalia[0];
@@ -1123,7 +1141,7 @@ for (const width of WIDTHS) {
       disclosed_route: 'app_provider',
     });
     await expect(letterCost).toContainText('This letter spends one');
-    expect(wallet()).toEqual(paid);
+    expect(ownerWallet()).toEqual(paid);
     await payerChangedFrames(
       page,
       `route-changed-letter-${width}`,
@@ -1145,7 +1163,7 @@ for (const width of WIDTHS) {
     await expect(page.getByTestId('essay-text')).toHaveText(
       'The lane vault wrote this letter back to you.',
     );
-    expect(wallet().monthly_messages_used).toBe(paid.monthly_messages_used + 1);
+    expect(ownerWallet().monthly_messages_used).toBe(paid.monthly_messages_used + 1);
     expect(await providerAttempts()).toEqual(providerBefore);
   });
 }
@@ -1170,32 +1188,58 @@ for (const width of WIDTHS) {
     const proceed = page.getByTestId('resonance-explainer-continue');
     await reachable(proceed);
     await capture(page, `app-own-key-reading-${width}-200-percent`);
-    const settled = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === `/journal/${id}/resonance` &&
-        response.request().method() === 'POST',
-    );
+    const isPass = (request: Request): boolean =>
+      new URL(request.url()).pathname === `/journal/${id}/resonance` && request.method() === 'POST';
+    // Each wait carries its own budget, well inside the 60s test timeout, so a
+    // stall names the step that stalled. Without them every hang surfaced as
+    // the test timeout pinned on whatever ran next (the receipt-reflection reset).
+    const sent = page.waitForRequest(isPass, { timeout: PASS_SENT_TIMEOUT_MS });
+    const settled = page.waitForResponse((response) => isPass(response.request()), {
+      timeout: PASS_SETTLED_TIMEOUT_MS,
+    });
+    // An early failure must not leave these to reject unobserved after the test.
+    sent.catch(() => undefined);
+    settled.catch(() => undefined);
     expect(
       (await page.request.post(`${lane().providerUrl}/__lane/enable-receipt-reflection`)).status(),
     ).toBe(200);
+    let passFailure: Error | undefined;
     try {
-      await proceed.click();
-      const response = await settled;
-      expect(response.status()).toBe(200);
-      expect(Boolean(response.request().headers()['x-llm-api-key'])).toBe(true);
-      expect((await response.json()).provenance.paid_by).toBe('own_key');
-      expect(
-        await (
-          await page.request.get(`${backendUrl()}/user/usage`, { headers: bearer(token) })
-        ).json(),
-      ).toEqual(before);
-    } finally {
-      expect(
-        (
-          await page.request.post(`${lane().providerUrl}/__lane/disable-receipt-reflection`)
-        ).status(),
-      ).toBe(200);
+      await test.step('Continue is enabled, then pressed', async () => {
+        await expect(proceed, 'Continue must be enabled before the press').toBeEnabled({
+          timeout: STEP_TIMEOUT_MS,
+        });
+        await proceed.click({ timeout: STEP_TIMEOUT_MS });
+      });
+      await test.step('the press sends the resonance POST (not swallowed)', async () => {
+        await sent;
+      });
+      await test.step('the resonance POST is answered (no client abort)', async () => {
+        const response = await settled;
+        expect(response.status()).toBe(200);
+        expect(Boolean(response.request().headers()['x-llm-api-key'])).toBe(true);
+        expect((await response.json()).provenance.paid_by).toBe('own_key');
+      });
+      await test.step('the wallet is untouched', async () => {
+        const usage = await page.request.get(`${backendUrl()}/user/usage`, {
+          headers: bearer(token),
+          timeout: STEP_TIMEOUT_MS,
+        });
+        expect(await usage.json()).toEqual(before);
+      });
+    } catch (error) {
+      passFailure = error instanceof Error ? error : new Error(String(error));
     }
+    // The reset always runs, but its own error never replaces the failure that
+    // explains the run: that one is rethrown first.
+    const reset = await page.request
+      .post(`${lane().providerUrl}/__lane/disable-receipt-reflection`, {
+        timeout: STEP_TIMEOUT_MS,
+      })
+      .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    if (passFailure !== undefined) throw passFailure;
+    if (reset instanceof Error) throw reset;
+    expect(reset.status()).toBe(200);
     await removeKeyFrames(page, width);
   });
 

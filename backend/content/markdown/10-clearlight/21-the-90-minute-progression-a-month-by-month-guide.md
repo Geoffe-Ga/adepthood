@@ -2,7 +2,7 @@
 id: clearlight-21
 stage: 10
 chapter: 21
-order: 21
+order: 24
 slug: the-90-minute-progression-a-month-by-month-guide
 title: "The 90-Minute Progression: A Month-by-Month Guide"
 content_type: chapter

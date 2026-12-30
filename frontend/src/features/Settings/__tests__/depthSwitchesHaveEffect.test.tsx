@@ -20,6 +20,13 @@ import React from 'react';
  * defect this file exists to keep out.
  */
 
+// The Return's switch owns its state through ``useReturnMode`` and is pinned in
+// ``ReturnModeRow.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('@/features/Settings/ReturnModeRow', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
 }));
@@ -53,6 +60,9 @@ const ALL_ON: DepthPreferences = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 // The fake server. Read lazily inside the jest.fn bodies, never in the mock
@@ -75,7 +85,7 @@ jest.mock('@/api', () => {
 });
 
 import ChooseDepthsSection from '../ChooseDepthsSection';
-import SettingsHubScreen from '../SettingsHubScreen';
+import SanghaSection from '../SanghaSection';
 
 import { depthPreferences } from '@/api';
 import type { DepthPreferences } from '@/api';
@@ -85,6 +95,9 @@ import { settle } from '@/testing/asyncSettle';
 
 /** Each switch under Choose-your-depths, and the destination it governs. */
 const DESTINATION_BY_SWITCH: ReadonlyMap<string, string> = new Map([
+  ['depth-toggle-journal', 'drawer-nav-Journal'],
+  ['depth-toggle-prompts', 'drawer-nav-Prompts'],
+  ['depth-toggle-map', 'drawer-nav-Map'],
   ['depth-toggle-habits', 'drawer-nav-Habits'],
   ['depth-toggle-practices', 'drawer-nav-Practice'],
   ['depth-toggle-course', 'drawer-nav-Course'],
@@ -97,9 +110,23 @@ beforeEach(() => {
   useDepthPreferencesStore.setState({ ...ALL_ON });
 });
 
+/**
+ * The two sections the switches and the Sangha door live in, rendered without
+ * the rest of the hub. That the hub places them is pinned by
+ * ``SettingsHubScreen.test.tsx``; here the wire from switch to door is the
+ * subject, and every other hub section only added work -- under a loaded
+ * machine, enough to run this test past Jest's five-second test budget.
+ */
+const DepthsAndSangha = (): React.JSX.Element => (
+  <>
+    <ChooseDepthsSection />
+    <SanghaSection />
+  </>
+);
+
 describe('the Sangha switch and the Digital Sangha door', () => {
   it('turning Sangha off closes the door, and turning it back on reopens it', async () => {
-    const { getByTestId, queryByTestId } = render(<SettingsHubScreen />);
+    const { getByTestId, queryByTestId } = render(<DepthsAndSangha />);
 
     expect(getByTestId('settings-group-sangha')).toBeTruthy();
     expect(getByTestId('settings-row-sangha-discord')).toBeTruthy();
@@ -150,9 +177,37 @@ describe('the ring switches and their drawer rows', () => {
   });
 });
 
+describe('the Journal, Prompts and Map switches and their drawer rows (#4017)', () => {
+  it.each([
+    ['journal', 'Journal'],
+    ['prompts', 'Prompts'],
+    ['map', 'Map'],
+  ])('turning %s off removes the %s drawer row; turning it on restores it', async (key, row) => {
+    const { getByTestId, queryByTestId } = render(
+      <>
+        <ChooseDepthsSection />
+        <DrawerNavSection currentScreen="Course" onNavigate={jest.fn()} />
+      </>,
+    );
+
+    expect(getByTestId(`drawer-nav-${row}`)).toBeTruthy();
+
+    fireEvent(getByTestId(`depth-toggle-${key}`), 'valueChange', false);
+
+    await settle();
+    expect(queryByTestId(`drawer-nav-${row}`)).toBeNull();
+    expect(getByTestId('drawer-nav-Course')).toBeTruthy();
+
+    fireEvent(getByTestId(`depth-toggle-${key}`), 'valueChange', true);
+
+    await settle();
+    expect(queryByTestId(`drawer-nav-${row}`)).toBeTruthy();
+  });
+});
+
 describe('every switch under Choose your depths', () => {
   it('maps to a destination — an unmapped switch is a dead control', () => {
-    const { getByTestId } = render(<SettingsHubScreen />);
+    const { getByTestId } = render(<ChooseDepthsSection />);
 
     const switches = within(getByTestId('settings-group-depths')).getAllByRole('switch');
 

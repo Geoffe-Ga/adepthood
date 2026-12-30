@@ -3,6 +3,7 @@
 // StageSelector so the drawer's stage grouping can reuse the same
 // color/lock/completion rules without duplicating them.
 import { describe, it, expect } from '@jest/globals';
+import { Check, Lock } from 'lucide-react-native';
 
 import type { Stage } from '../../../api';
 import { colors, resolveStageColor, STAGE_ORDER } from '../../../design/tokens';
@@ -10,11 +11,11 @@ import {
   getStageColor,
   isCompleted,
   isUnlocked,
-  STAGE_COMPLETED_GLYPH,
-  STAGE_LOCKED_GLYPH,
+  STAGE_COMPLETED_ICON,
+  STAGE_LOCKED_ICON,
   STAGE_STATUS,
   stageStatus,
-  stageStatusGlyph,
+  stageStatusIcon,
   totalStageCount,
 } from '../stageDisplay';
 
@@ -60,6 +61,12 @@ describe('getStageColor', () => {
 
   it('falls back to the STAGE_ORDER position when the stage is missing from the map', () => {
     const stageById = new Map<number, Stage>();
+    expect(getStageColor(2, stageById)).toBe(resolveStageColor(STAGE_ORDER[1]));
+  });
+
+  it('falls back to the STAGE_ORDER position when the served colour is blank (#2666)', () => {
+    const stage = makeStage({ stage_number: 2, spiral_dynamics_color: '' });
+    const stageById = new Map([[2, stage]]);
     expect(getStageColor(2, stageById)).toBe(resolveStageColor(STAGE_ORDER[1]));
   });
 
@@ -125,20 +132,25 @@ describe('stageStatus', () => {
   });
 });
 
-describe('stageStatusGlyph', () => {
-  it('returns the completed glyph for a completed stage', () => {
-    expect(stageStatusGlyph(true, true)).toBe(STAGE_COMPLETED_GLYPH);
+describe('stageStatusIcon', () => {
+  it('draws a completed stage and a locked stage with different icons', () => {
+    expect(STAGE_COMPLETED_ICON).toBe(Check);
+    expect(STAGE_LOCKED_ICON).toBe(Lock);
   });
 
-  it('returns the lock glyph for a locked, incomplete stage', () => {
-    expect(stageStatusGlyph(false, false)).toBe(STAGE_LOCKED_GLYPH);
+  it('returns the completed icon for a completed stage', () => {
+    expect(stageStatusIcon(true, true)).toBe(STAGE_COMPLETED_ICON);
+  });
+
+  it('returns the lock icon for a locked, incomplete stage', () => {
+    expect(stageStatusIcon(false, false)).toBe(STAGE_LOCKED_ICON);
   });
 
   it('returns null for an open (unlocked, incomplete) stage', () => {
-    expect(stageStatusGlyph(true, false)).toBeNull();
+    expect(stageStatusIcon(true, false)).toBeNull();
   });
 
   it('prioritizes completed over locked when a stage is both', () => {
-    expect(stageStatusGlyph(false, true)).toBe(STAGE_COMPLETED_GLYPH);
+    expect(stageStatusIcon(false, true)).toBe(STAGE_COMPLETED_ICON);
   });
 });

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import date, timedelta
@@ -260,6 +261,45 @@ async def test_independent_completion_check_reports_provider_failure_honestly(
     entry_id = await _create_entry(async_client, headers, body="I meditated")
 
     resp = await async_client.post(f"/journal/{entry_id}/suggestions/detect", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json() == {"items": [], "checked": False}
+
+
+# A pass budget short enough to keep the suite fast, and a settle time far
+# above it that turns an unbounded dial into a failure rather than a hung run.
+_TEST_PASS_BUDGET_SECONDS = 0.2
+_SETTLE_SECONDS = 5.0
+
+
+@pytest.mark.asyncio
+async def test_independent_completion_check_answers_inside_the_pass_budget(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A provider that never answers costs one pass budget, then an honest miss (#3920).
+
+    The route dials through ``BotmasonResonanceLLM``, so the one
+    ``PROVIDER_PASS_DEADLINE_SECONDS`` budget bounds every retry; the phone's
+    ``DETECTION_TIMEOUT_MS`` is held above it on the frontend.
+    """
+    _fake(monkeypatch, hits=[])
+    headers = await _signup(async_client, "independent-hang")
+    await _seed_habit(db_session, await _user_id(db_session, "independent-hang"))
+    entry_id = await _create_entry(async_client, headers, body="I meditated")
+
+    async def _hang(*_args: object, **_kwargs: object) -> LLMResponse:
+        await asyncio.Event().wait()
+        raise AssertionError  # pragma: no cover - the wait never returns
+
+    monkeypatch.setattr(marginalia_service, "generate_response", _hang)
+    monkeypatch.setattr(
+        marginalia_service, "PROVIDER_PASS_DEADLINE_SECONDS", _TEST_PASS_BUDGET_SECONDS
+    )
+
+    resp = await asyncio.wait_for(
+        async_client.post(f"/journal/{entry_id}/suggestions/detect", headers=headers),
+        _SETTLE_SECONDS,
+    )
 
     assert resp.status_code == HTTPStatus.OK
     assert resp.json() == {"items": [], "checked": False}

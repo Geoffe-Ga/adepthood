@@ -207,3 +207,121 @@ async def test_patch_empty_body_returns_422(async_client: AsyncClient) -> None:
     resp = await async_client.patch(_PREFS_URL, json={}, headers=headers)
 
     assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+# ---------------------------------------------------------------------------
+# Screen flags (#4017): Journal, Prompts and Map join the four rings
+# ---------------------------------------------------------------------------
+
+# The three screens that had no flag before #4017.
+_NEW_SCREEN_KEYS = ("enable_journal", "enable_prompts", "enable_map")
+
+# The six screens the first-login chooser and Settings toggle; Sangha is not one.
+_SCREEN_KEYS = (
+    "enable_journal",
+    "enable_prompts",
+    "enable_habits",
+    "enable_practices",
+    "enable_course",
+    "enable_map",
+)
+
+
+@pytest.mark.asyncio
+async def test_get_provisions_the_new_screen_flags_on(async_client: AsyncClient) -> None:
+    """A fresh account starts with Journal, Prompts and Map on, like every ring."""
+    headers = await _signup(async_client, "screens_default")
+
+    resp = await async_client.get(_PREFS_URL, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    body = resp.json()
+    for key in _NEW_SCREEN_KEYS:
+        assert body[key] is True, f"expected {key}=True, got {body.get(key)}"
+
+
+@pytest.mark.asyncio
+async def test_patch_turns_one_screen_off_and_leaves_the_rest(async_client: AsyncClient) -> None:
+    """Each submitted screen flag changes independently of every other flag."""
+    headers = await _signup(async_client, "screens_patch")
+
+    resp = await async_client.patch(_PREFS_URL, json={"enable_journal": False}, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    body = resp.json()
+    assert body["enable_journal"] is False
+    for key in (*_SCREEN_KEYS[1:], "enable_sangha"):
+        assert body[key] is True, f"{key} changed when only enable_journal was sent"
+    reread = await async_client.get(_PREFS_URL, headers=headers)
+    assert reread.json()["enable_journal"] is False
+
+
+@pytest.mark.asyncio
+async def test_patch_keeps_prompts_and_map_independent(async_client: AsyncClient) -> None:
+    """Prompts and Map persist across separate PATCHes."""
+    headers = await _signup(async_client, "screens_two")
+
+    await async_client.patch(_PREFS_URL, json={"enable_prompts": False}, headers=headers)
+    resp = await async_client.patch(_PREFS_URL, json={"enable_map": False}, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    body = resp.json()
+    assert body["enable_prompts"] is False
+    assert body["enable_map"] is False
+    assert body["enable_journal"] is True
+
+
+@pytest.mark.asyncio
+async def test_patch_refuses_to_turn_every_screen_off(async_client: AsyncClient) -> None:
+    """The last enabled screen cannot be turned off; nothing in the refused PATCH is kept."""
+    headers = await _signup(async_client, "screens_last")
+    all_off = dict.fromkeys(_SCREEN_KEYS, False)
+
+    resp = await async_client.patch(_PREFS_URL, json=all_off, headers=headers)
+
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert resp.json()["detail"] == "at_least_one_screen_required"
+    reread = (await async_client.get(_PREFS_URL, headers=headers)).json()
+    for key in _SCREEN_KEYS:
+        assert reread[key] is True, f"refused PATCH still wrote {key}"
+
+
+@pytest.mark.asyncio
+async def test_patch_refuses_the_last_screen_against_stored_state(
+    async_client: AsyncClient,
+) -> None:
+    """The rule reads the stored row: five off earlier, the sixth cannot follow."""
+    headers = await _signup(async_client, "screens_stored")
+    five_off = dict.fromkeys(_SCREEN_KEYS[:-1], False)
+    first = await async_client.patch(_PREFS_URL, json=five_off, headers=headers)
+    assert first.status_code == HTTPStatus.OK
+
+    resp = await async_client.patch(_PREFS_URL, json={"enable_map": False}, headers=headers)
+
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert (await async_client.get(_PREFS_URL, headers=headers)).json()["enable_map"] is True
+
+
+@pytest.mark.asyncio
+async def test_sangha_does_not_count_as_a_screen(async_client: AsyncClient) -> None:
+    """Sangha stays a Settings-only ring: leaving it on does not satisfy the rule."""
+    headers = await _signup(async_client, "screens_sangha")
+    payload = {**dict.fromkeys(_SCREEN_KEYS, False), "enable_sangha": True}
+
+    resp = await async_client.patch(_PREFS_URL, json=payload, headers=headers)
+
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+@pytest.mark.asyncio
+async def test_turning_sangha_off_is_allowed_with_every_screen_but_one_off(
+    async_client: AsyncClient,
+) -> None:
+    """Sangha toggles freely while one screen stays on."""
+    headers = await _signup(async_client, "screens_sangha_off")
+    payload = {**dict.fromkeys(_SCREEN_KEYS[1:], False), "enable_sangha": False}
+
+    resp = await async_client.patch(_PREFS_URL, json=payload, headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["enable_journal"] is True

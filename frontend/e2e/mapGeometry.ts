@@ -61,6 +61,14 @@ export interface Hotspot extends Subtree {
   content: Box | null;
 }
 
+/** A locked stage's drawn padlock: its box and its place in document order. */
+export interface Padlock {
+  id: string;
+  box: Box;
+  /** Its index among the body's elements, as a census record's is. */
+  index: number;
+}
+
 /** A `map-row-<label>` band and the stage numbers its hotspots carry. */
 export interface Band {
   id: string;
@@ -109,6 +117,8 @@ export interface MapMeasurement {
   hotspots: Hotspot[];
   bands: Band[];
   badges: Array<{ id: string; box: Box }>;
+  /** Every drawn padlock (`stage-lock-*`): an icon, so the text census does not see it. */
+  padlocks: Padlock[];
   labels: LabelRun[];
   /** Begin again's button, or null before the arc is complete. */
   beginAgainButton: Box | null;
@@ -191,6 +201,16 @@ function collectHotspots(): Hotspot[] {
   }));
 }
 
+/** Every `stage-lock-*` padlock with its place in document order. */
+function collectPadlocks(): Padlock[] {
+  const all = [...document.body.querySelectorAll('*')];
+  return [...document.querySelectorAll('[data-testid^="stage-lock-"]')].map((el) => ({
+    id: idOf(el),
+    box: rectBox(el.getBoundingClientRect()),
+    index: all.indexOf(el),
+  }));
+}
+
 /** Every `map-row-*` band with the stage numbers of the hotspots inside it. */
 function collectBands(): Band[] {
   return [...document.querySelectorAll('[data-testid^="map-row-"]')].map((el) => ({
@@ -260,6 +280,7 @@ function collectMap(census: TextRecord[], step: number): MapMeasurement {
       id: idOf(el),
       box: rectBox(el.getBoundingClientRect()),
     })),
+    padlocks: collectPadlocks(),
     labels: collectLabels(),
     beginAgainButton: beginAgainEl === null ? null : rectBox(beginAgainEl.getBoundingClientRect()),
   };
@@ -273,6 +294,7 @@ const MAP_PAGE_FUNCTIONS: readonly ((...args: never[]) => unknown)[] = [
   contentOf,
   sampleWave,
   collectHotspots,
+  collectPadlocks,
   collectBands,
   holdsOwnText,
   collectLabels,
@@ -391,7 +413,7 @@ export function withoutCovers<T extends Box>(boxes: readonly T[], covers: readon
   return boxes.filter((box) => !covers.some((cover) => intersects(box, cover)));
 }
 
-/** True when a census record's element sits inside `subtree`'s element. */
-export function within(record: TextRecord, subtree: Subtree): boolean {
+/** True when a measured element (a census record, a padlock) sits inside `subtree`'s element. */
+export function within(record: Pick<TextRecord, 'index'>, subtree: Subtree): boolean {
   return record.index > subtree.index && record.index <= subtree.index + subtree.span;
 }

@@ -15,8 +15,8 @@
  * exactly under the transparent characters of the real textarea. Hence faux bold (a
  * same-ink text shadow) instead of a heavier weight, and italic shown as an
  * upright accent-ink run: a true italic face has different advances and would
- * drift every later glyph on the line. Read mode keeps the real bold weight and
- * italic face.
+ * drift every later glyph on the line. Read mode keeps the real bold weight, the
+ * italic face and code's monospace one.
  */
 import { StyleSheet, type TextStyle } from 'react-native';
 
@@ -115,6 +115,24 @@ const liveStyles = StyleSheet.create({
   },
   underline: {
     textDecorationLine: 'underline',
+  },
+  strike: {
+    textDecorationLine: 'line-through',
+  },
+  highlight: {
+    backgroundColor: colors.paper.textHighlight,
+  },
+  /** The wash alone: a monospace face has other advances and would drift off the caret. */
+  code: {
+    backgroundColor: colors.paper.backgroundAlt,
+  },
+  /** Drawn as read mode draws it, but nothing to press: the field is on top. */
+  link: {
+    color: accent.strong,
+    textDecorationLine: 'underline',
+  },
+  tag: {
+    color: accent.strong,
   },
   quoteLine: {
     backgroundColor: colors.paper.backgroundAlt,

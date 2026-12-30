@@ -25,8 +25,14 @@ import type {
   GoalUpdatePayload,
 } from '../../../api';
 import { formatApiError } from '../../../api/errorMessages';
-import { captureSessionToken, getAuthSession } from '../../../api/sessionToken';
-import type { ToastConfig } from '../../../components/Toast';
+import {
+  captureAuthScope,
+  captureSessionToken,
+  getAuthSession,
+  isAuthScopeCurrent,
+  type AuthScope,
+} from '../../../api/sessionToken';
+import type { ToastConfig, ToastIcon } from '../../../components/Toast';
 import { HABIT_DEMO_MODE } from '../../../config';
 import { colors } from '../../../design/tokens';
 import {
@@ -67,10 +73,27 @@ import {
   dayKeyInTZ,
   dayKeyToInstant,
   detectDeviceTimezone,
+  MS_PER_DAY,
   todayInUserTZ,
 } from '../../../utils/dateUtils';
+import {
+  commitPassStart,
+  commitProgramStart,
+  holdPendingProgramStart,
+  PROGRAM_START_PENDING_COPY,
+  type ProgramStartOutcome,
+} from '../../Program/programAnchor';
 import { HABIT_DEFAULTS } from '../HabitDefaults';
-import type { AddHabitInput, Goal, Habit, HabitMergePlan, OnboardingHabit } from '../Habits.types';
+import type {
+  AddHabitInput,
+  Goal,
+  Habit,
+  HabitMergePlan,
+  OnboardingHabit,
+  SaveOrderOptions,
+  ScaffoldSaveNotify,
+  ScaffoldSaveOptions,
+} from '../Habits.types';
 import {
   getGoalTier,
   getGoalTarget,
@@ -94,7 +117,13 @@ import {
   planHabitMerge,
   toApiPayload,
 } from './habitMerge';
-import { clampPosition, insertAt, stampPositionalOrder } from './habitOrdering';
+import {
+  clampPosition,
+  insertAt,
+  layProgramRows,
+  recalculatePassRows,
+  stampPositionalOrder,
+} from './habitOrdering';
 import { habitSyncScopeKey } from './habitSyncScope';
 import {
   clearLogUnitRollbackBaseline,
@@ -109,6 +138,7 @@ import { milestoneLine } from './milestoneCopy';
 import { ReplayCalendarRegistry } from './replayCalendarRegistry';
 import type { ReplayCalendar } from './replayCalendarRegistry';
 import { classifyReplayFailure, hasExhaustedRetries, nextHeadState } from './replayPolicy';
+import { scaffoldOpensPassNow } from './scaffoldPass';
 import {
   ClientMintedIdError,
   isNotDemoSeed,
@@ -148,14 +178,14 @@ const INSTRUCTIONAL_TOAST_DURATION_MS = 5000;
 const SYNC_FAILURE_TITLE = "Couldn't sync";
 
 /** Milestone icon per goal tier. */
-const MILESTONE_ICONS: Record<string, string> = {
-  low: '\u{1F3C5}',
-  clear: '\u{1F3AF}',
-  stretch: '\u{1F31F}',
-};
+const MILESTONE_ICONS = {
+  low: 'goal-low',
+  clear: 'goal-clear',
+  stretch: 'goal-stretch',
+} as const satisfies Record<string, ToastIcon>;
 
 /** Generic check-mark used for the "logged, no milestone yet" confirmation. */
-const LOG_CONFIRMATION_ICON = '\u{2705}';
+const LOG_CONFIRMATION_ICON: ToastIcon = 'logged';
 
 // ---------------------------------------------------------------------------
 // Pure helpers — safe to unit-test without React or the store.
@@ -284,7 +314,7 @@ const buildLogConfirmationToast = (habitName: string, amount: number): ToastConf
 
 /**
  * Where the program's ladder starts, for a row about to be laid on it. The
- * stored anchor when there is one; otherwise the same lossy inverse
+ * held anchor -- the server's, mirrored (#3097) -- when there is one; otherwise the same lossy inverse
  * ``syncProgramAnchorFromHabits`` would take at the next load, so an add made
  * with no anchor stored lands AFTER the rows that already exist rather than
  * becoming a new, earlier minimum — which is the whole defect. ``null`` only
@@ -323,8 +353,9 @@ const buildAddedGoals = (name: string, tempId: number, input: AddHabitInput): Go
 
 /**
  * Build a brand-new habit row from a minimal user input. Stage cycles through
- * STAGE_ORDER so habits added after the original ten still pick up an
- * aptitude color; the ids are placeholders replaced when the server round-trip
+ * the ring of ``HabitUtils.stageAtIndex`` (the ten colour names as persisted
+ * habit identity keys, not a served-stage lookup) so habits added after the
+ * original ten still pick up an aptitude color; the ids are placeholders replaced when the server round-trip
  * succeeds and `loadHabits` rehydrates from the API.
  *
  * `hasClientMintedIds` — not the negative sign — is what keeps those ids off
@@ -421,48 +452,39 @@ const deriveProgramAnchor = (
 
 /**
  * Fill a MISSING universal program anchor by re-deriving it from the live
- * habits. Map, Practice, Course and Journal all read this anchor to compute the
- * current week/stage, and only ``loadHabits`` runs on every session, so without
- * this a returning user — whose persisted anchor was wiped on logout, or who
- * onboarded before the anchor existed — keeps a calendar-correct Habits screen
- * while every other screen falls back to a divergent server value.
+ * habits -- the offline / no-server-row fallback, and nothing more.
  *
- * Three writers set this anchor, and they are not equal. Two are EXPLICIT and
- * authoritative, because each records a day the user chose: the scaffolding
- * date at ``onboardingSave``, and the reorder modal's date picker. This one is
- * DERIVED and subordinate, and it writes only when no anchor is stored at all.
+ * The anchor is the SERVER's (#3097): ``program_started_at`` on
+ * ``backend/src/models/stage_progress.py``, which the person picks through
+ * ``PUT /stages/program-calendar`` and every reader -- habit reveal, Course
+ * drip, prompts, the Map -- counts from. The client store is its cached mirror,
+ * written from the server only by ``src/features/Program`` (the session
+ * reconcile, the PUT's echo after the scaffolding pick, the reorder modal's
+ * date and the Settings edit), so Map, Practice, Course and Journal agree with
+ * the server rather than with a second, client-only anchor.
  *
- * The ordering is not a tie-break, it is the direction of the data. Program
- * habit dates are laid out FROM the anchor by both explicit writers, so the
- * anchor is the input and those dates are its output. Deriving it back out of
- * them is a lossy inverse, worth doing only when the input is lost. When a
- * stored anchor and the rows disagree, it is therefore the ROWS that are wrong
- * — and a derived value that overwrote the stored one would silently discard a
- * date the user actually picked, durably, since it persists to disk.
+ * This one is DERIVED and subordinate: it writes only when no anchor is held
+ * at all -- a returning user whose cached anchor was wiped on logout and whose
+ * reconcile has not answered (offline, or no server row yet). A server-adopted
+ * anchor is never null, so this can never overwrite one.
+ *
+ * Program habit dates are laid out FROM the anchor, so the anchor is the input
+ * and those dates are its output; deriving it back out of them is a lossy
+ * inverse, worth doing only when the input is lost.
  *
  * Demo FALLBACK seeds and carryover habits are filtered out inside
  * ``deriveProgramAnchor``, so a store holding only those yields no anchor and
  * nothing is written.
  *
- * A fourth function touches the anchor without writing one: ``useHydrateProgramStore``
- * (``src/store/useProgramStore.ts``) seeds it from AsyncStorage on cold start.
- * It is a restorer, not a writer, and it is what makes the "no anchor stored"
- * case here mean "genuinely lost" rather than "not read yet".
+ * ``useHydrateProgramStore`` (``src/store/useProgramStore.ts``) restores the
+ * cached anchor from AsyncStorage on cold start -- a no-op once the server's
+ * answer has landed -- which is what makes "no anchor held" here mean
+ * "genuinely lost" rather than "not read yet".
  *
  * The ROWS the inverse reads from have three writers of their own, and all
  * three must lay a program row on the cadence for the inverse to be a fixed
- * point: ``OnboardingModal``'s scaffold layout, ``updateStartDates`` in
- * ``ReorderHabitsModal``, and ``buildAddedHabit`` above -- which was the one
- * that did not, stamping the wall clock and so undercutting the minimum
- * whenever the stored anchor was in the future and had been wiped.
- *
- * This is the client's anchor only. The server keeps its own --
- * ``program_started_at`` on ``backend/src/models/stage_progress.py``, stamped
- * when the progress row is created and read by ``resolve_program_anchor`` in
- * ``backend/src/domain/program_calendar.py`` -- and the two are not reconciled
- * here: a user who picks a future start date will have a client anchor on that
- * date and a server anchor on the day they first arrived. Reconciling them is a
- * separate change.
+ * point: ``OnboardingModal``'s scaffold layout, ``layProgramRows`` (the reorder
+ * modal and the Settings edit), and ``buildAddedHabit`` above.
  */
 const syncProgramAnchorFromHabits = (tz: string): void => {
   if (useProgramStore.getState().programStartDate !== null) return;
@@ -470,6 +492,274 @@ const syncProgramAnchorFromHabits = (tz: string): void => {
   if (anchor === null) return;
   useProgramStore.getState().setProgramStartDay(dayKeyInTZ(anchor, tz));
 };
+
+/**
+ * The day a scaffolding pass lays its new program rows from, as a
+ * ``YYYY-MM-DD`` in the account zone -- or null when it lays none.
+ *
+ * The picked day is the source of truth: the modal hands over the very
+ * ``YYYY-MM-DD`` its picker showed, exactly as the Reorder modal and Settings
+ * do, so no instant is ever converted back into a day. A caller that hands
+ * over none gets the earliest laid pick read on the DEVICE calendar it was
+ * built on (the modal lays from a device midnight) -- never in the account
+ * zone, which would read a device-east-of-account pick as the day before and
+ * move it back again on every re-scaffold (#3097 review). Seeding the picker
+ * from the held anchor and keying the pick are then exact inverses.
+ */
+const laidStartDay = (
+  picks: readonly OnboardingHabit[],
+  pickedDay: string | undefined,
+): string | null => {
+  // ``deriveProgramAnchor`` drops carryover picks, whose dates predate the program.
+  const laidAnchor = deriveProgramAnchor(picks.filter((p) => p.keepsOwnBeginning !== true));
+  if (laidAnchor === null) return null;
+  return pickedDay ?? dayKeyInTZ(laidAnchor, detectDeviceTimezone());
+};
+
+/**
+ * The day a scaffolding pass starts the program on: the day its new rows are
+ * laid from, unless a habit whose beginning is kept began earlier. Such a habit
+ * carries the server's own date, an account-zone midnight, so it is read in the
+ * account zone; an earlier one still anchors the program, as the earliest pick
+ * always has.
+ */
+const scaffoldStartDay = (
+  picks: readonly OnboardingHabit[],
+  laidDay: string | null,
+  zone: string,
+): string | null => {
+  const days = picks
+    .filter((p) => p.keepsOwnBeginning === true)
+    .map((p) => deriveProgramAnchor([p]))
+    .filter((anchor): anchor is Date => anchor !== null)
+    .map((anchor) => dayKeyInTZ(anchor, zone));
+  if (laidDay !== null) days.push(laidDay);
+  return days.reduce<string | null>(
+    (earliest, day) => (earliest === null || day < earliest ? day : earliest),
+    null,
+  );
+};
+
+/**
+ * Re-lay the pass's new rows from the account-zone instant of ``laidDay``, the
+ * way ``layProgramRows`` lays them for the reorder modal and Settings (#3097
+ * re-review). The modal lays its picks from the DEVICE midnight of that day;
+ * keyed in the account zone, a device east of the account would post every row
+ * a day before the anchor the PUT just fixed. Each row keeps its whole-day
+ * place on the cadence -- only the base instant moves. A habit whose beginning
+ * is kept is left exactly as it is.
+ */
+const layFromAccountDay = (plan: HabitMergePlan, laidDay: string, zone: string): HabitMergePlan =>
+  layOntoDay(plan, laidDay, laidDay, zone);
+
+/**
+ * ``layFromAccountDay`` with the base moved: rows the modal laid from the
+ * device midnight of ``pickedDay`` keep their whole-day place on the cadence
+ * and are laid from the account-zone instant of ``ontoDay`` instead. A habit
+ * whose beginning is kept is left exactly as it is.
+ */
+const layOntoDay = (
+  plan: HabitMergePlan,
+  pickedDay: string,
+  ontoDay: string,
+  zone: string,
+): HabitMergePlan => {
+  const deviceStart = new Date(`${pickedDay}T00:00:00`).getTime();
+  const accountStart = dayKeyToInstant(ontoDay, zone).getTime();
+  const relay = (start: Date): Date => {
+    const days = Math.floor((new Date(start).getTime() - deviceStart) / MS_PER_DAY);
+    return new Date(accountStart + days * MS_PER_DAY);
+  };
+  return plan.map((disposition) =>
+    'habit' in disposition && disposition.habit.keepsOwnBeginning !== true
+      ? {
+          ...disposition,
+          habit: { ...disposition.habit, start_date: relay(disposition.habit.start_date) },
+        }
+      : disposition,
+  );
+};
+
+/** What a scaffolding save's anchor write came to, as the row save reads it. */
+type ScaffoldAnchorResult =
+  /** The picked day stands -- sent, not needed, or held/unsent: rows keep it. */
+  | 'stands'
+  /** The server refused the day: the running anchor stands, and rows follow it (#3748). */
+  | 'refused'
+  /** The session that saved ended while the write was out: write nothing more. */
+  | 'ended';
+
+/**
+ * The merge a scaffolding save writes once its anchor write has answered. When
+ * the picked day stands that is the merge already laid. A REFUSED day (#3748)
+ * leaves the new rows laid from the running pass's own day instead, exactly as
+ * a save that picked no new day would lay them, and moves the optimistic store
+ * onto those dates. Nothing changes when no rows were laid, the device holds no
+ * running day, or the running day is the one picked. Only ``start_date`` is reconciled, by id: the
+ * re-plan mints the same ids over the same snapshot and differs in nothing
+ * else, so no row is added, dropped or duplicated.
+ */
+const layFromRunningPass = (
+  anchored: ScaffoldAnchorResult,
+  picked: HabitMergePlan,
+  existing: readonly Habit[],
+  laid: { ops: HabitMergeOps; laidDay: string | null; zone: string },
+): HabitMergeOps => {
+  const runningDay = useProgramStore.getState().programStartDay;
+  if (
+    anchored !== 'refused' ||
+    laid.laidDay === null ||
+    runningDay === null ||
+    runningDay === laid.laidDay
+  )
+    return laid.ops;
+  const relaid = planHabitMerge(layOntoDay(picked, laid.laidDay, runningDay, laid.zone), existing);
+  const laidAt = new Map(laid.ops.nextStore.map((row) => [row.id, row.start_date]));
+  const moved = new Map(
+    relaid.nextStore
+      .filter((row) => laidAt.get(row.id) !== row.start_date)
+      .map((row) => [row.id, row.start_date]),
+  );
+  setHabits(
+    getHabits().map((row) => {
+      const start = moved.get(row.id);
+      return start === undefined ? row : { ...row, start_date: start };
+    }),
+  );
+  return relaid;
+};
+
+/**
+ * Send the scaffolding pass's start date to the server before any row is
+ * created (#3097), so the anchor every reader counts from is the day the person
+ * picked rather than the day the server would otherwise stamp. Skipped once
+ * begin-again has fixed the date, and when the server already holds this day.
+ *
+ * A REFUSAL keeps the prior anchor, says so, and resolves ``'refused'``: the
+ * habits still save, laid from that prior anchor rather than the refused day
+ * (#3748), so they are exactly what a save that picked no new day would write.
+ * A dropped connection keeps the prior anchor and says so too, but resolves
+ * ``'stands'``: the PUT may have landed, and the habits keep the day picked.
+ *
+ * A FIRST pick that could not be sent has no prior anchor to keep: it is held
+ * for the next session's reconcile to send again, the device counts from it
+ * meanwhile -- so the habits keep it (``'stands'``) -- and the copy says so
+ * rather than promising an earlier date that does not exist.
+ *
+ * Resolves ``'ended'`` when the session that made the pick ended while the PUT
+ * was out (#3097 re-review): nothing is held, written or said, because the
+ * device -- and the pending key -- may now belong to someone else, and the
+ * caller writes nothing further for an account that is no longer here.
+ */
+const commitScaffoldStart = async (
+  day: string | null,
+  zone: string,
+  notify: ScaffoldSaveNotify,
+): Promise<ScaffoldAnchorResult> => {
+  if (day === null || !needsScaffoldPut(day)) return 'stands';
+  const firstPick = useProgramStore.getState().programStartDay === null;
+  const scope = captureAuthScope();
+  const outcome = await commitProgramStart(day, { tz: zone });
+  if (!isAuthScopeCurrent(scope)) return 'ended';
+  if (outcome.kind === 'saved') return 'stands';
+  if (outcome.kind === 'unsaved' && firstPick) {
+    return (await holdFirstPick(day, scope, notify)) ? 'stands' : 'ended';
+  }
+  notify(outcome.message);
+  return outcome.kind === 'refused' ? 'refused' : 'stands';
+};
+
+/** Whether ``day`` needs sending: not once begin-again fixed it, nor when the server holds it. */
+const needsScaffoldPut = (day: string): boolean => {
+  const { programStartLocked, programStartDay, anchorSource } = useProgramStore.getState();
+  return !programStartLocked && !(anchorSource === 'server' && day === programStartDay);
+};
+
+/**
+ * Hold an unsent first pick for the account that made it, and count from it
+ * meanwhile. ``false`` when that session ended while the hold was written.
+ */
+const holdFirstPick = async (
+  day: string,
+  scope: AuthScope,
+  notify: ScaffoldSaveNotify,
+): Promise<boolean> => {
+  const held = useProgramStore.getState();
+  await holdPendingProgramStart({
+    owner: scope.owner,
+    day,
+    priorServerDay: held.anchorSource === 'server' ? held.programStartDay : null,
+  });
+  if (!isAuthScopeCurrent(scope)) return false;
+  useProgramStore.getState().setProgramStartDay(day);
+  notify(PROGRAM_START_PENDING_COPY);
+  return true;
+};
+
+/**
+ * Where a scaffolding save's start-day message goes when its caller names no
+ * place: a native alert. The modal always names one -- ``Alert.alert`` shows
+ * nothing on react-native-web (#3728) -- so this is the fallback for callers
+ * that drive the save directly.
+ */
+const alertScaffoldNotice: ScaffoldSaveNotify = (message) => {
+  Alert.alert(SYNC_FAILURE_TITLE, message);
+};
+
+/**
+ * Open the pass a scaffolding save asks for (#3728): ``POST /stages/passes``
+ * with the picked day, exactly once, before any habit row is written. Every
+ * such save opens one -- the same day the server already holds included --
+ * so nothing is skipped.
+ *
+ * A REFUSAL leaves the running pass running, says so, and resolves
+ * ``'refused'``: the habits still save, laid from the running pass's own day
+ * rather than the refused one (#3748), so a refusal leaves them exactly as a
+ * save that picked no new day would. A dropped connection says so too but
+ * resolves ``'stands'``: the POST may have landed, so the habits keep the day
+ * picked. Nothing is held for replay: unlike a first pick there is a pass to
+ * fall back on, and the person who saw it fail can save again.
+ *
+ * Resolves ``'ended'`` when the session that saved ended while the POST was out.
+ */
+const commitScaffoldPass = async (
+  day: string | null,
+  zone: string,
+  notify: ScaffoldSaveNotify,
+): Promise<ScaffoldAnchorResult> => {
+  if (day === null) return 'stands';
+  const scope = captureAuthScope();
+  const outcome = await commitPassStart(day, { tz: zone });
+  if (!isAuthScopeCurrent(scope)) return 'ended';
+  if (outcome.kind === 'saved') return 'stands';
+  notify(outcome.message);
+  return outcome.kind === 'refused' ? 'refused' : 'stands';
+};
+
+interface ScaffoldAnchorWrite {
+  /** The save opens a new pass (#3728) rather than correcting pass 1's start. */
+  opensPass: boolean;
+  /** The day the picker showed: what a new pass opens on, as picked. */
+  pickedDay: string | null;
+  /** The day a correction anchors pass 1 to (an earlier kept habit's, if any). */
+  correctionDay: string | null;
+  zone: string;
+  notify: ScaffoldSaveNotify;
+}
+
+/**
+ * Send a scaffolding save's day before any row is written: as a new pass on
+ * the picked day once there is a pass to keep (#3728) -- a save that keeps
+ * every habit and adds none included -- else as pass 1's own start, so the
+ * Map, Practice, Course, Journal and habit reveal all count from the day the
+ * person chose. ``'refused'`` when the server turned the day down, so the rows
+ * are laid from the running anchor instead (#3748); ``'ended'`` when the
+ * session that saved has ended.
+ */
+const commitScaffoldAnchor = (write: ScaffoldAnchorWrite): Promise<ScaffoldAnchorResult> =>
+  write.opensPass
+    ? commitScaffoldPass(write.pickedDay, write.zone, write.notify)
+    : commitScaffoldStart(write.correctionDay, write.zone, write.notify);
 
 const syncOnboardingHabits = async (fullHabits: readonly Habit[], tz: string): Promise<void> => {
   for (const habit of fullHabits) {
@@ -532,10 +822,16 @@ const releaseHabits = async (releases: readonly Habit[]): Promise<Habit[]> => {
 };
 
 /** Per-row tolerance, matching the create loop: one bad row does not stop the pass. */
-const pushHabitUpdates = async (updates: readonly Habit[], tz: string): Promise<void> => {
+const pushHabitUpdates = async (
+  { updates, offeredAgain }: HabitMergeOps,
+  tz: string,
+): Promise<void> => {
   for (const habit of updates) {
     try {
-      await habitsApi.update(habit.id, toApiPayload(habit, tz));
+      await habitsApi.update(habit.id, {
+        ...toApiPayload(habit, tz),
+        ...(offeredAgain.has(habit.id) ? { offer_again: true } : {}),
+      });
     } catch {
       reportDiagnostic('habit_update_failed');
     }
@@ -567,7 +863,7 @@ const asMergePlan = (
  */
 const commitHabitMerge = async (ops: HabitMergeOps, tz: string): Promise<Habit[]> => {
   const stillHere = await releaseHabits(ops.releases);
-  await pushHabitUpdates(ops.updates, tz);
+  await pushHabitUpdates(ops, tz);
   await syncOnboardingHabits(ops.creates, tz);
   return stillHere;
 };
@@ -1088,12 +1384,114 @@ const revertOnFailure = (
   fallback: string,
   scope = captureHabitMutationScope(),
 ): ((err: unknown) => void) => {
+  const restore = restoreRows(prev, scope);
   return (err: unknown) => {
-    if (!scope.current()) return;
-    setHabits(prev);
-    void persistHabits(prev);
+    if (!restore()) return;
     Alert.alert(SYNC_FAILURE_TITLE, formatApiError(err, { fallback }));
   };
+};
+
+/**
+ * The silent half of ``revertOnFailure``: put ``prev`` back in the store and on
+ * disk, for a caller that tells the person itself. The returned function says
+ * whether it ran -- a write from a lifecycle that has since ended restores
+ * nothing.
+ */
+function restoreRows(prev: Habit[], scope = captureHabitMutationScope()): () => boolean {
+  return () => {
+    if (!scope.current()) return false;
+    setHabits(prev);
+    void persistHabits(prev);
+    return true;
+  };
+}
+
+/** The alert a refused reorder raises when no start date moved with it. */
+export const HABIT_ORDER_NOT_SAVED_COPY =
+  "We couldn't save the new habit order. Your previous order was restored — check your connection and try again.";
+
+/**
+ * Copy for a start date the server took whose habit rows could not be moved to
+ * match. Saving the same date again is safe: the anchor PUT is idempotent and
+ * the rows are re-laid from it.
+ */
+export const HABIT_ROWS_NOT_MOVED_COPY =
+  "Your new start date saved, but your habits' start dates didn't move to match. Check your connection and save the date again.";
+
+/**
+ * What a Settings start-date change came to: the anchor's own outcome, or --
+ * when the server took the date but the program rows could not follow --
+ * ``rows_unsaved``, so the screen never reports a plain "saved" over rows still
+ * laid from the old day (#3097 review).
+ */
+export type ProgramStartChangeOutcome =
+  ProgramStartOutcome | { kind: 'rows_unsaved'; message: string };
+
+/**
+ * Stamp ``ordered`` into the store and on disk, then PUT every server-backed
+ * row. Resolves whether every PUT landed; on a refusal ``onFailure`` runs once
+ * (one deterministic rollback, never one per failed PUT) and it resolves
+ * false. Never rejects.
+ */
+const commitOrderedRows = async (
+  ordered: Habit[],
+  zone: string,
+  onFailure: (_err: unknown) => unknown,
+): Promise<boolean> => {
+  const stamped = stampPositionalOrder(ordered);
+  setHabits(stamped);
+  void persistHabits(stamped);
+  const updates: Array<Promise<unknown>> = [];
+  for (const habit of stamped) {
+    if (!isServerBackedHabit(habit)) continue;
+    updates.push(habitsApi.update(habit.id, toApiPayload(habit, zone)));
+  }
+  if (updates.length === 0) return true;
+  return Promise.all(updates).then(
+    () => true,
+    (err: unknown) => {
+      onFailure(err);
+      return false;
+    },
+  );
+};
+
+/**
+ * Copy for a pending pass the server moved whose habit rows could not follow
+ * (#3762). Saving again is safe: the move is not sent twice, and the rows are
+ * re-cascaded from the day the pass now begins.
+ */
+export const PASS_HABITS_NOT_MOVED_COPY =
+  "Your next pass moved, but its habits' start dates didn't move with it. Check your connection and save again.";
+
+/**
+ * Move the habits waiting for a pending pass with it (#3762): every row being
+ * recalculated -- a locked program habit -- is re-cascaded from ``toDay`` at
+ * its own slot's interval (``recalculatePassRows``), in the store, on disk and
+ * on the server. Only the rows that moved are PUT, each once; an unlocked habit
+ * keeps its own date whatever that date is. Resolves whether every PUT landed;
+ * a refusal puts every row back silently, for the caller to say so. Never
+ * rejects.
+ */
+const movePassHabits = async (toDay: string, zone: string): Promise<boolean> => {
+  const scope = captureHabitMutationScope();
+  if (!scope.authorized) return false;
+  const prev = getHabits();
+  const next = recalculatePassRows(prev, toDay, zone);
+  const moved = next.filter((habit, index) => habit !== prev[index]);
+  if (moved.length === 0) return true;
+  setHabits(next);
+  void persistHabits(next);
+  const updates = moved
+    .filter(isServerBackedHabit)
+    .map((habit) => habitsApi.update(habit.id, toApiPayload(habit, zone), ...scope.credentials));
+  return Promise.all(updates).then(
+    () => true,
+    () => {
+      restoreRows(prev, scope)();
+      return false;
+    },
+  );
 };
 
 /**
@@ -1175,6 +1573,9 @@ const postPendingCheckIn = async (
  *
  * The record is built field by field rather than spread from the entry, so
  * nothing the queue might one day carry leaks into the quarantine unnamed.
+ *
+ * An entry whose loss an earlier version of the app already recorded is not
+ * recorded again (#3207): one lost tap is reported once.
  */
 const quarantineCheckIn = async (
   checkIn: PendingCheckIn,
@@ -1184,6 +1585,7 @@ const quarantineCheckIn = async (
 ): Promise<void> => {
   if (!scope.current()) return;
   reportDiagnostic(reason === 'gave_up' ? 'checkin_gave_up' : 'checkin_rejected', { status });
+  if (checkIn.loss_recorded) return;
   const quarantined: DroppedCheckIn = {
     goal_id: checkIn.goal_id,
     did_complete: checkIn.did_complete,
@@ -2097,24 +2499,27 @@ export const habitManager = {
    * the reorder server-side while the store and the on-disk snapshot both went
    * on claiming it saved. Completion has to be observable for the modal (and
    * the browser journey) to have anything truthful to wait on.
+   *
+   * It resolves WHETHER THE ROWS LANDED (#3707): ``true`` once every PUT did
+   * (or there was nothing to PUT), ``false`` once a refusal has been rolled
+   * back. The settle guarantee above is unchanged -- it still never rejects.
+   * The boolean exists for the reorder modal's one case that needs it: a start
+   * date it saved in this sitting whose re-laid rows were then refused. That
+   * caller passes ``anchorSaved``, and the rows are restored silently, because
+   * "your previous order was restored" would hide that the anchor moved; the
+   * modal says so itself (``HABIT_ROWS_NOT_MOVED_COPY``) and stays open on the
+   * saved date. Every other refusal keeps its alert.
    */
-  saveHabitOrder: async (ordered: Habit[], tz?: string): Promise<void> => {
+  saveHabitOrder: async (
+    ordered: Habit[],
+    tz?: string,
+    options: SaveOrderOptions = {},
+  ): Promise<boolean> => {
     const prev = getHabits();
-    const stamped = stampPositionalOrder(ordered);
-    setHabits(stamped);
-    void persistHabits(stamped);
-    const updates: Array<Promise<unknown>> = [];
-    const zone = tz ?? detectDeviceTimezone();
-    for (const habit of stamped) {
-      if (!isServerBackedHabit(habit)) continue;
-      updates.push(habitsApi.update(habit.id, toApiPayload(habit, zone)));
-    }
-    if (updates.length === 0) return;
-    await Promise.all(updates).catch(
-      revertOnFailure(
-        prev,
-        "We couldn't save the new habit order. Your previous order was restored — check your connection and try again.",
-      ),
+    return commitOrderedRows(
+      ordered,
+      tz ?? detectDeviceTimezone(),
+      options.anchorSaved ? restoreRows(prev) : revertOnFailure(prev, HABIT_ORDER_NOT_SAVED_COPY),
     );
   },
 
@@ -2357,34 +2762,51 @@ export const habitManager = {
    * showed the user their current habits and asked would state a release.
    * Picks are read against the store here so the fix is reachable through the
    * screen that exists rather than waiting on the one that does not.
+   *
+   * ``programStartDay`` is the ``YYYY-MM-DD`` the modal's start-date picker
+   * showed: the day the program is anchored to, sent as picked (#3097).
+   * ``options.notify`` receives the one message to show when that day did not
+   * take -- a refusal, or a pick that never reached the server (#3728); the
+   * modal renders it, because ``Alert.alert`` shows nothing on the web.
+   * ``options.opensPass`` is the decision the modal showed (pass window or
+   * pass 1's own), so the save cannot decide differently from what was seen.
    */
   onboardingSave: async (
     input: readonly OnboardingHabit[] | HabitMergePlan,
     showToast?: ShowToast,
     tz?: string,
+    programStartDay?: string,
+    options: ScaffoldSaveOptions = {},
   ): Promise<void> => {
     const existing = getHabits();
-    const plan = asMergePlan(input, existing);
-    const ops = planHabitMerge(plan, existing);
-    setHabits(ops.nextStore);
-    // Anchor the universal course calendar to the first picked habit's start
-    // date so the Map, Practice, Course, Journal and habit-unlock logic all
-    // derive the same stage/week from one source. Without this a freshly-
-    // onboarded user has a null anchor and every screen silently falls back to
-    // divergent server/position values.
-    //
+    const zone = tz ?? detectDeviceTimezone();
+    const picked = asMergePlan(input, existing);
     // Read from the picks, not from the merged store: the picks are the dates
     // the user just chose, while a kept row carries a date this pass did not
     // ask about — a carryover's is from before the program began at all.
-    const anchor = deriveProgramAnchor(pickedHabits(plan));
-    if (anchor) useProgramStore.getState().setProgramStartDate(anchor);
+    const laidDay = laidStartDay(pickedHabits(picked), programStartDay);
+    const plan = laidDay === null ? picked : layFromAccountDay(picked, laidDay, zone);
+    const ops = planHabitMerge(plan, existing);
+    setHabits(ops.nextStore);
     showToast?.({
       message: 'Tap a habit tile to edit its goals.',
-      icon: '\u{1F449}',
+      icon: 'hint',
       duration: INSTRUCTIONAL_TOAST_DURATION_MS,
     });
-    const zone = tz ?? detectDeviceTimezone();
-    const stillHere = await commitHabitMerge(ops, zone);
+    // The picked day reaches the server before any row is created (#3097). A
+    // session that ended while it was out writes nothing more under whoever
+    // holds the device now.
+    const anchored = await commitScaffoldAnchor({
+      opensPass: options.opensPass ?? scaffoldOpensPassNow(existing, zone),
+      pickedDay: programStartDay ?? laidDay,
+      correctionDay: scaffoldStartDay(pickedHabits(plan), laidDay, zone),
+      zone,
+      notify: options.notify ?? alertScaffoldNotice,
+    });
+    if (anchored === 'ended') return;
+    // A refused day leaves the habits as if it had never been picked (#3748).
+    const saving = layFromRunningPass(anchored, picked, existing, { ops, laidDay, zone });
+    const stillHere = await commitHabitMerge(saving, zone);
     if (stillHere.length > 0) setHabits([...getHabits(), ...stillHere]);
     // Persist BEFORE the reload, which is the only order that survives a pass
     // that released everything: ``loadHabits`` reads this cache back, and its
@@ -2395,6 +2817,59 @@ export const habitManager = {
     // Round-trip server-assigned ids — synthetic goal ids would 404 on log.
     // If this GET fails, synthetic ids survive until the next launch — see #282.
     await loadHabits(zone);
+  },
+
+  /**
+   * Change the program start date from outside the scaffolding pass -- the
+   * Settings edit (#3097). The server moves the anchor first; only once it has
+   * agreed are the program rows re-laid from the new day and committed through
+   * ``saveHabitOrder``, the same commit the reorder modal uses. No row is
+   * re-POSTed, carryover rows keep their own dates, and a ring already revealed
+   * stays revealed (the server guarantees that). A refusal or a dropped
+   * connection changes nothing and is returned for the caller to show. When
+   * the anchor moved but the row PUTs failed, the rows are put back as the
+   * server holds them and ``rows_unsaved`` is returned -- never ``saved`` --
+   * with no alert of its own, so the screen says one honest thing.
+   */
+  changeProgramStart: async (day: string, tz?: string): Promise<ProgramStartChangeOutcome> => {
+    const zone = tz ?? detectDeviceTimezone();
+    const outcome = await commitProgramStart(day, { tz: zone });
+    if (outcome.kind !== 'saved') return outcome;
+    const current = getHabits();
+    if (current.length === 0) return outcome;
+    const moved = await commitOrderedRows(
+      layProgramRows(current, day, zone),
+      zone,
+      restoreRows(current),
+    );
+    return moved ? outcome : { kind: 'rows_unsaved', message: HABIT_ROWS_NOT_MOVED_COPY };
+  },
+
+  /**
+   * Re-cascade the habits waiting for a pending pass from ``toDay`` (#3762),
+   * without moving the pass: the retry after ``movePendingPass`` came back
+   * ``rows_unsaved``, whose pass already stands on ``toDay``. Resolves whether
+   * the rows landed.
+   */
+  movePassHabits: (toDay: string, tz?: string): Promise<boolean> =>
+    movePassHabits(toDay, tz ?? detectDeviceTimezone()),
+
+  /**
+   * Move a pending pass to ``toDay`` -- a later day reschedules it, today or an
+   * earlier day starts it now -- and the habits waiting for it with it (#3762).
+   * The server moves the pass first through ``POST /stages/passes``; only once
+   * it has agreed are the locked program habits re-cascaded from ``toDay``,
+   * each at its own slot's interval. An unlocked habit is never touched. A refusal or a dropped connection writes no row and is returned
+   * for the caller to show; when the pass moved but the rows could not follow,
+   * the rows are put back and ``rows_unsaved`` is returned -- never ``saved``.
+   */
+  movePendingPass: async (toDay: string, tz?: string): Promise<ProgramStartChangeOutcome> => {
+    const zone = tz ?? detectDeviceTimezone();
+    const outcome = await commitPassStart(toDay, { tz: zone });
+    if (outcome.kind !== 'saved') return outcome;
+    return (await movePassHabits(toDay, zone))
+      ? outcome
+      : { kind: 'rows_unsaved', message: PASS_HABITS_NOT_MOVED_COPY };
   },
 
   revealAllHabits: (tz?: string): void => {

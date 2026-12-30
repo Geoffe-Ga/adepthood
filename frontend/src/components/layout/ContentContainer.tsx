@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 
-import { contentLayout } from '@/design/tokens';
+import { contentColumn } from '@/design/tokens';
 
 interface ContentContainerProps {
   children: React.ReactNode;
@@ -50,11 +50,7 @@ export const ContentContainer = ({
 );
 
 const styles = StyleSheet.create({
-  container: {
-    width: '100%',
-    maxWidth: contentLayout.maxWidth,
-    alignSelf: 'center',
-  },
+  container: contentColumn,
   fill: {
     flex: 1,
   },

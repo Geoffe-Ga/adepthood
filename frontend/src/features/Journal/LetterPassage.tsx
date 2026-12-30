@@ -7,7 +7,7 @@
  * ``QuoteSelectionSurface`` over the very same words, the floating Promote pill
  * comes to whatever passage the reader chooses, and the letter returns with
  * the shared notice under it. Whatever card the letter sits in -- the essay
- * modal over a page, or the Voice drafts shelf's letter -- stays open
+ * modal over a page, or the Reflections shelf's letter -- stays open
  * throughout, so the first promote's one-time explainer is set in the card in
  * place of the letter rather than over it as a second dialog.
  *

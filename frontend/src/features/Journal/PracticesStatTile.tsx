@@ -5,18 +5,19 @@
  */
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 
 import StatTile from './StatTile';
 
 import { WEEKLY_TARGET } from '@/features/Practice/constants';
 import { useWeeklyProgress } from '@/features/Practice/hooks/useWeeklyProgress';
+import { usePracticeRecordRevision } from '@/features/Practice/practiceRecordEvents';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
 
 type PracticesTileNav = BottomTabNavigationProp<RootTabParamList>;
 
 const TITLE = 'Practices';
-const CUE = 'Open practice →';
+const CUE = 'Open practice';
 
 interface PracticesDescriptor {
   loading: boolean;
@@ -46,9 +47,21 @@ function describePractices(
   };
 }
 
+/** Re-read the week when a sitting is saved elsewhere: the shelf stays mounted behind it. */
+function useSavedSittingRefresh(refresh: () => Promise<void>): void {
+  const revision = usePracticeRecordRevision();
+  const seen = useRef(revision);
+  useEffect(() => {
+    if (seen.current === revision) return;
+    seen.current = revision;
+    void refresh();
+  }, [revision, refresh]);
+}
+
 const PracticesStatTile = (): React.JSX.Element => {
   const navigation = useNavigation<PracticesTileNav>();
-  const { count, isLoading, error } = useWeeklyProgress();
+  const { count, isLoading, error, refresh } = useWeeklyProgress();
+  useSavedSittingRefresh(refresh);
   const descriptor = describePractices(count, isLoading, error);
 
   return (

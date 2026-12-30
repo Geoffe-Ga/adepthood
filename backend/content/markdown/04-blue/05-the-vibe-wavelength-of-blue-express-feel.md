@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Blue: Express (Feel)
 
+![Express (Feel). A six-phase wave drawn as blue arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Voraciousness, Rx Ambition. Peaking: OD Leprosy, Rx Attunement. Withdrawal: OD Self-Medication, Rx Discernment. Diminishing: OD Rage, Rx Conviction. Bottoming Out: OD Misery, Rx Surrender. Restoration: OD Self-Repression, Rx Catharsis.](assets/blue-mode-express-feel.png)
+
+Red's wave sent your will out into the world. This one sends your heart. Follow it around and you'll see a whole relationship in six boxes: you reach out, you meet, you step back to see clearly, you stand by what you feel, you stop fighting it, and you finally let it out.
+
+The OD side is the same closeness with no edges on it.
+
 Blue introduces the second Mode in the APTITUDE framework: **Express**. Where Inhabit (Beige, Purple) was about building your own foundation and internal coherence, Express is about *externalizing*. Broadcasting. Sharing what's inside of you with the world.
 
 But here's the key: Blue is **Express (Feel)**. It's the Divine Feminine expression of expression—relational, emotional, vulnerable. Where Red was Express (Do)—assertive, fiery, action-oriented—Blue is the softer, wetter, more receptive cousin. You're not *demanding* to be seen (that's Red). You're *inviting* connection. You're opening your heart and trusting that someone will meet you there.

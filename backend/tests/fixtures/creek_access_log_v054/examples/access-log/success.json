@@ -1,0 +1,50 @@
+{
+  "head": {
+    "hash": "708c4719563c1cdfbefc745850c26ab64bba33d8b05a08ddee435a0941dd7c59",
+    "seq": 4
+  },
+  "rows": [
+    {
+      "at": "2026-11-30T09:14:03Z",
+      "consumer": "adepthood",
+      "on_behalf_of": "s_7f3a9c",
+      "outcome": "admitted",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "returns_content": true,
+      "seq": 1,
+      "tool": "creek.reflect"
+    },
+    {
+      "at": "2026-11-30T09:20:41Z",
+      "consumer": "adepthood",
+      "on_behalf_of": "s_7f3a9c",
+      "outcome": "admitted",
+      "prev": "507fa1e24946b82129aa28d63666f30ca032c1473a3ce28beb00ab951852e7bf",
+      "returns_content": false,
+      "seq": 2,
+      "tool": "creek.journal"
+    },
+    {
+      "at": "2026-11-30T11:02:17Z",
+      "consumer": "claude-desktop",
+      "on_behalf_of": null,
+      "outcome": "refused",
+      "prev": "b3772a53504a4660430c6594d8faff33679281c48b518dfa47ab212c1c0f2c48",
+      "returns_content": false,
+      "seq": 3,
+      "tool": "creek.purge.vault"
+    },
+    {
+      "at": "2026-11-30T14:40:09Z",
+      "consumer": "operator-grant:g_41c9e2",
+      "on_behalf_of": null,
+      "operator_reason": "owner_requested_support",
+      "outcome": "admitted",
+      "prev": "bb0411cdb7efaca6051694854be9bdadfc6982141d9d14fde42b34c2b635d212",
+      "returns_content": true,
+      "seq": 4,
+      "tool": "creek.wheel"
+    }
+  ],
+  "status": "ok"
+}

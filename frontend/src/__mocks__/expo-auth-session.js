@@ -2,8 +2,9 @@
 /* global jest */
 // ``expo-auth-session`` ships untranspiled ESM and is not covered by the
 // preset's transformIgnorePatterns allowlist, so Jest cannot parse the real
-// module. Only the code trade is imported from the root package; tests that
-// care about it override this with jest.mock.
+// module. Tests that care about the flow override this with jest.mock.
 module.exports = {
+  makeRedirectUri: jest.fn(({ path }) => `https://app.example/${path}`),
+  useAuthRequest: jest.fn(() => [null, null, jest.fn(() => Promise.resolve({ type: 'dismiss' }))]),
   exchangeCodeAsync: jest.fn(() => Promise.reject(new Error('exchangeCodeAsync is not mocked'))),
 };

@@ -21,8 +21,10 @@ import {
  * Purple habit -- and every ring after it -- stayed locked however long they
  * stayed.
  *
- * The journey therefore never touches the Course: a request guard fails the run
- * on any `/course/` call, so a passing run cannot be a Course read in disguise.
+ * The journey therefore never touches the Course: every `/course/` call is cut
+ * off in the browser, so none reaches the server and a passing run cannot be a
+ * Course read in disguise. The Journal home's Readings tile does ask for its
+ * stage's count once a program exists (#3144); any other Course call fails the run.
  *
  * Order is load-bearing. `showProgramProgress` runs BEFORE
  * `setProgramAnchorDaysAgo` because the anchor arrange provisions a row itself
@@ -43,6 +45,8 @@ const BEIGE_WINDOW_DAYS = 21;
 const FIRST_STAGE = 1;
 const HABITS_PATH = '/habits/';
 const COURSE_PREFIX = '/course/';
+/** The Readings tile's count, the one Course read a home screen makes. */
+const READINGS_TILE_READ = /^\/course\/stages\/\d+\/progress$/u;
 const JOURNAL_MENU = 'Open Journal menu';
 const HABITS_MENU = 'Open Habits menu';
 const ISO_DATE_LENGTH = 10;
@@ -80,14 +84,22 @@ async function seedLadderedHabit(
   expect(response.ok(), `seeding ${name} failed with ${response.status()}`).toBe(true);
 }
 
-/** Every `/course/` path the page asked the server for. */
-function watchCourseRequests(page: Page): string[] {
-  const seen: string[] = [];
-  page.on('request', (request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith(COURSE_PREFIX)) seen.push(pathname);
-  });
-  return seen;
+/**
+ * Cut the server's Course router off from the page, and collect every call the
+ * page tried to make to it beyond the Readings tile's own.
+ */
+async function cutOffCourse(page: Page): Promise<string[]> {
+  const backend = new URL(backendUrl()).origin;
+  const tried: string[] = [];
+  await page.route(
+    (url) => url.origin === backend && url.pathname.startsWith(COURSE_PREFIX),
+    async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (!READINGS_TILE_READ.test(pathname)) tried.push(pathname);
+      await route.abort();
+    },
+  );
+  return tried;
 }
 
 /**
@@ -114,7 +126,7 @@ async function reloadHabits(page: Page): Promise<void> {
 test('a habits-only account reaches its Purple habit without ever opening the Course', async ({
   page,
 }) => {
-  const courseRequests = watchCourseRequests(page);
+  const courseRequests = await cutOffCourse(page);
   const email = await signUp(page, 'habit-reveal-without-course');
   const { token, timezone } = await sessionFor(page.request, email);
   expect(timezone, 'the account did not take the pinned zone').toBe(PINNED_ZONE);

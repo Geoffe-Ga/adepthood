@@ -21,6 +21,9 @@ import {
 
 import { showcase } from '@/design/tokens';
 
+// The Return entry owns its state through ``useReturnMode`` and is pinned in
+// ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
 jest.mock('react-native/Libraries/Interaction/InteractionManager', () =>
   jest.requireActual('./mapTestHarness').mockInteractionManagerModule(),
 );
@@ -32,6 +35,9 @@ jest.mock('@react-navigation/bottom-tabs', () =>
 );
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('./mapTestHarness').mockSafeAreaModule(),
+);
+jest.mock('@/context/AuthContext', () =>
+  jest.requireActual('./mapTestHarness').mockAuthContextModule(),
 );
 
 // Reduced-motion-safe path: no Animated pulse (Animated trips the test

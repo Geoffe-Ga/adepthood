@@ -51,13 +51,14 @@ owns the wire shapes.
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from datetime import date
+from typing import Final
 from uuid import UUID
 
 from domain.constants import TOTAL_STAGES
 from domain.creek_vault import (
-    INFERENCE_SOURCE_PATTERN,
     CreekCapability,
     CreekVaultCareEscalationError,
     CreekVaultPayloadError,
@@ -88,12 +89,17 @@ from domain.creek_vault import (
     VaultVoiceDraftDeleteResult,
     VaultVoiceDraftRequest,
     VaultVoiceDraftResult,
+    VaultVoicePass,
     VaultWheelAspect,
     VaultWheelBalance,
     WireTierCeiling,
     wire_ceiling_for,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX
+from domain.vault_inference_route import INFERENCE_SOURCE_PATTERN
+from domain.vault_model_only import CreekVaultClassifierRefusedError
+from domain.vault_past_notes import VaultPastNote, VaultPastNoteRelation
+from domain.vault_related import VaultRelatedThread, VaultReplyVoice, VaultThreadStatus
 
 # The status a reflection response reports when it is a care handoff rather than
 # a reflection. Creek publishes it as a ``const`` on its own ``CareEscalationResponse``
@@ -145,6 +151,12 @@ _MAX_REFLECT_NOTES = 12
 # margin, not a dashboard.
 _MAX_RELATED_PRAXIS = 3
 _MAX_RELATED_EDDIES = 2
+# Threads (contract 0.36, #3778), on the same terms as the two above.
+_MAX_RELATED_THREADS = 2
+
+# How long a thread page's own ``id`` may be before adepthood stops reading it:
+# an opaque handle, bounded like a fragment id rather than like prose.
+_RELATED_THREAD_ID_MAX = 256
 
 # How long a compiled page's own title may be before adepthood stops reading it.
 # A title is a page's identity, so it is bounded like a note's quote rather than
@@ -217,6 +229,13 @@ def _capability_message(prefix: str, capability: CreekCapability) -> str:
 
 _REFLECT_UNREADABLE_MESSAGE = _capability_message(_RESPONSE_UNREADABLE, CreekCapability.REFLECT)
 _LETTER_UNREADABLE_MESSAGE = _capability_message(_RESPONSE_UNREADABLE, CreekCapability.LETTERS)
+
+#: What a classification answer that did not come from the model is refused
+#: with (#3817). Static and capability-named, like every message here: it never
+#: quotes the classifier the vault named.
+CLASSIFIER_REFUSED_MESSAGE = _capability_message(
+    "creek vault answered with a classifier that is not the model", CreekCapability.PIPELINE
+)
 
 
 def _bounded_text(raw: object, limit: int) -> str | None:
@@ -310,7 +329,77 @@ def _marginalia_kind(raw: object) -> str | None:
     return _MARGINALIA_KIND_BY_CREEK_KIND.get(raw)
 
 
-def _reflection_note(item: object) -> dict[str, str] | None:
+#: How a journal write spells an entry's id (``_journal_external_id``).
+_ENTRY_ID: Final = re.compile(r"[1-9][0-9]{0,9}")
+#: The largest id the ``journalentry.id`` column (a 32-bit integer) can hold.
+_LARGEST_ENTRY_ID: Final = 2**31 - 1
+
+
+def _past_note(raw: object) -> VaultPastNote | None:
+    """Project the past note a margin note draws on (0.63), or read it as none.
+
+    Dropped whole when any part is unreadable, and never at the margin note's
+    cost: the note stands without it.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    page = _past_page(raw)
+    written_on = _calendar_day(raw.get("written_on"))
+    words = _past_words(raw)
+    if page is None or written_on is None or words is None:
+        return None
+    entry_id, title = page
+    relation, quote = words
+    return VaultPastNote(
+        entry_id=entry_id, title=title, written_on=written_on, relation=relation, quote=quote
+    )
+
+
+def _past_page(raw: Mapping[str, object]) -> tuple[int | None, str | None] | None:
+    """Which entry of ours a past note is, and its title; ``None`` when unreadable.
+
+    Creek sends ``null`` for a note that is not ours, and for one nobody named.
+    A missing or malformed value is neither: a past note naming a page of ours
+    that cannot be read could not be asked whether it may still be quoted.
+    """
+    external_id, named = raw.get("external_id", ""), raw.get("title", "")
+    entry_id = _entry_id(external_id)
+    title = _bounded_text(named, _RELATED_TITLE_MAX)
+    if entry_id is None and external_id is not None:
+        return None
+    if title is None and named is not None:
+        return None
+    return entry_id, title
+
+
+def _past_words(raw: Mapping[str, object]) -> tuple[VaultPastNoteRelation, str] | None:
+    """Why a past note was read, and the words copied from it."""
+    relation = _wire_value(VaultPastNoteRelation, raw.get("relation"))
+    quote = _bounded_text(raw.get("quote"), ANCHOR_TEXT_MAX)
+    if relation is None or quote is None:
+        return None
+    return VaultPastNoteRelation(relation), quote
+
+
+def _entry_id(external_id: object) -> int | None:
+    """The entry of ours ``external_id`` names, or ``None`` when it names none."""
+    if not isinstance(external_id, str) or not _ENTRY_ID.fullmatch(external_id):
+        return None
+    entry_id = int(external_id)
+    return entry_id if entry_id <= _LARGEST_ENTRY_ID else None
+
+
+def _calendar_day(raw: object) -> date | None:
+    """Read a ``YYYY-MM-DD`` day, or ``None`` for anything else."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _reflection_note(item: object) -> VaultReflectionNote | None:
     """Project one Creek note onto the marginalia contract, or drop it whole.
 
     This is the boundary where an untrusted vault's output becomes something
@@ -328,10 +417,12 @@ def _reflection_note(item: object) -> dict[str, str] | None:
     note = _bounded_text(item.get("note"), NOTE_MAX)
     if kind is None or quote is None or note is None:
         return None
-    return {"kind": kind, "quote": quote, "note": note}
+    return VaultReflectionNote(
+        kind=kind, quote=quote, note=note, past_note=_past_note(item.get("past_note"))
+    )
 
 
-def _reflection_notes(raw: object) -> list[dict[str, str]]:
+def _reflection_notes(raw: object) -> tuple[VaultReflectionNote, ...]:
     """Narrow a vault's note list to the ones adepthood can actually render.
 
     A :func:`_bounded_items` read over :data:`_MAX_REFLECT_NOTES`, so a malformed
@@ -340,11 +431,11 @@ def _reflection_notes(raw: object) -> list[dict[str, str]]:
     an over-eager or hostile vault cannot grow this work (or the JSON it feeds)
     without bound.
     """
-    return [
+    return tuple(
         note
         for item in _bounded_items(raw, _MAX_REFLECT_NOTES)
         if (note := _reflection_note(item)) is not None
-    ]
+    )
 
 
 def _praxis_vocabulary(
@@ -461,7 +552,7 @@ def _related_eddy(item: object) -> VaultRelatedEddy | None:
 
 
 def _related_praxis_pages(raw: object) -> tuple[VaultRelatedPraxis, ...]:
-    """Project a reflection's praxis array, bounded at :data:`_MAX_RELATED_PRAXIS`."""
+    """Project a reflection's or letter's praxis array, bounded at :data:`_MAX_RELATED_PRAXIS`."""
     return tuple(
         page
         for item in _bounded_items(raw, _MAX_RELATED_PRAXIS)
@@ -470,12 +561,45 @@ def _related_praxis_pages(raw: object) -> tuple[VaultRelatedPraxis, ...]:
 
 
 def _related_eddy_pages(raw: object) -> tuple[VaultRelatedEddy, ...]:
-    """Project a reflection's eddy array, bounded at :data:`_MAX_RELATED_EDDIES`."""
+    """Project a reflection's or letter's eddy array, bounded at :data:`_MAX_RELATED_EDDIES`."""
     return tuple(
         eddy
         for item in _bounded_items(raw, _MAX_RELATED_EDDIES)
         if (eddy := _related_eddy(item)) is not None
     )
+
+
+def _related_thread(item: object) -> VaultRelatedThread | None:
+    """Project one thread page onto the seam's value, or drop it whole (0.36, #3778).
+
+    Item-wise fail-soft on the same terms as :func:`_related_praxis`: an id and
+    a title that are real text within their bounds, and a lifecycle inside
+    Creek's published three. Only those labels are read -- Creek sends nothing
+    else about a thread.
+    """
+    if not isinstance(item, Mapping):
+        return None
+    thread_id = _bounded_text(item.get("id"), _RELATED_THREAD_ID_MAX)
+    title = _bounded_text(item.get("title"), _RELATED_TITLE_MAX)
+    status = _wire_value(VaultThreadStatus, item.get("status"))
+    if thread_id is None or title is None or status is None:
+        return None
+    return VaultRelatedThread(id=thread_id, title=title, status=VaultThreadStatus(status))
+
+
+def _related_thread_pages(raw: object) -> tuple[VaultRelatedThread, ...]:
+    """Project a reply's thread array, bounded at :data:`_MAX_RELATED_THREADS`."""
+    return tuple(
+        thread
+        for item in _bounded_items(raw, _MAX_RELATED_THREADS)
+        if (thread := _related_thread(item)) is not None
+    )
+
+
+def _reply_voice(raw: object) -> VaultReplyVoice | None:
+    """The voice a reply says wrote it (0.35), or ``None`` for no readable claim."""
+    voice = _wire_value(VaultReplyVoice, raw)
+    return None if voice is None else VaultReplyVoice(voice)
 
 
 def _admissible_ceiling(echoed: object, accepted: VaultTierCeiling) -> VaultTierCeiling | None:
@@ -527,10 +651,12 @@ def _ceiling_admissible(echoed: object, accepted: VaultTierCeiling) -> bool:
     return _admissible_ceiling(echoed, accepted) is not None
 
 
-def _reflection_request_body(body: str) -> Mapping[str, object]:
+def _reflection_request_body(body: str, external_id: str | None = None) -> Mapping[str, object]:
     """Map a reflection request onto the ratified ``/v1`` fields.
 
-    Exactly two, and no more. There is no ``entry_ref`` because adepthood
+    Two, and a third for a vault that lists 0.63: ``journal_external_id``, the id
+    this entry's journal write used, so the vault does not read the entry beside
+    its own saved copy (Creek-Vault#2288). There is no ``entry_ref`` because adepthood
     reflects on an ad-hoc body rather than on a fragment the vault has already
     stored, and no tier-ceiling field under any spelling because the published
     request is ``additionalProperties: false`` and names none -- sending one
@@ -540,7 +666,10 @@ def _reflection_request_body(body: str) -> Mapping[str, object]:
     never "not on this request". ``max_notes`` asks for the schema's own maximum
     (:data:`_REQUESTED_NOTE_BUDGET`).
     """
-    return {"content": body, "max_notes": _REQUESTED_NOTE_BUDGET}
+    request: dict[str, object] = {"content": body, "max_notes": _REQUESTED_NOTE_BUDGET}
+    if external_id is not None:
+        request["journal_external_id"] = external_id
+    return request
 
 
 def _reflection_status(raw: object) -> VaultReflectionStatus | None:
@@ -580,21 +709,6 @@ def _reflection_essay(raw: object) -> str | None:
     never rendered, anchored, or logged, and the consumer is where that holds.
     """
     return raw if isinstance(raw, str) else None
-
-
-def _reflection_notes_tuple(raw: object) -> tuple[VaultReflectionNote, ...]:
-    """Project a reflection's note array onto the domain's note values.
-
-    Reuses :func:`_reflection_notes` -- the one canonical projection onto
-    adepthood's marginalia vocabulary, bounded and item-wise fail-soft -- and only
-    re-shapes what survives into the pure-domain value type, so the domain module
-    carries no wire dependency and there is still exactly one place a Creek note
-    kind is translated.
-    """
-    return tuple(
-        VaultReflectionNote(kind=note["kind"], quote=note["quote"], note=note["note"])
-        for note in _reflection_notes(raw)
-    )
 
 
 def _complete_reflection(payload: Mapping[str, object]) -> bool:
@@ -659,12 +773,13 @@ def _readable_reflection(
         return None
     return VaultReflection(
         status=status,
-        notes=_reflection_notes_tuple(payload["notes"]),
+        notes=_reflection_notes(payload["notes"]),
         essay=_reflection_essay(payload.get("essay")),
         essay_grounded=False,
         routed_tier=routed_tier,
         related_praxis=_related_praxis_pages(payload.get("related_praxis")),
         related_eddies=_related_eddy_pages(payload.get("related_eddies")),
+        related_threads=_related_thread_pages(payload.get("related_threads")),
         inference_source=_inference_source(payload.get("inference_source")),
     )
 
@@ -1008,6 +1123,12 @@ def _readable_letter(
     """Project a verified letter response, or ``None`` when any claim fails."""
     if not _letter_response_matches_request(payload, request):
         return None
+    shown = _shown_entry_ids(payload.get("past_notes", []))
+    return None if shown is None else _letter_shown(payload, shown)
+
+
+def _letter_shown(payload: Mapping[str, object], shown: frozenset[int]) -> VaultLetter | None:
+    """The letter of a verified response, with the pages it was ``shown``."""
     action = _letter_action(payload)
     fragment_id = _usable_fragment_id(payload)
     letter = _letter_text(payload)
@@ -1018,7 +1139,35 @@ def _readable_letter(
         vault_ref=fragment_id,
         action=action,
         inference_source=_inference_source(payload.get("inference_source")),
+        voice=_reply_voice(payload.get("voice")),
+        related_praxis=_related_praxis_pages(payload.get("related_praxis")),
+        related_eddies=_related_eddy_pages(payload.get("related_eddies")),
+        related_threads=_related_thread_pages(payload.get("related_threads")),
+        shown_entry_ids=shown,
     )
+
+
+def _shown_entry_ids(raw: object) -> frozenset[int] | None:
+    """Which pages of this journal a letter was shown (0.67); ``None`` when unreadable.
+
+    ``null`` is a past note the vault holds from elsewhere, and an id no journal
+    write here could have used names no page of ours. Anything else that cannot
+    be read makes the whole letter unreadable: one kept without knowing its pages
+    could not go when they do.
+    """
+    if not isinstance(raw, list) or not all(map(_names_its_page, raw)):
+        return None
+    # Every note names its page, or that it has none, by the check above.
+    ours = filter(None, (_entry_id(note["external_id"]) for note in raw))
+    return frozenset(ours)
+
+
+def _names_its_page(note: object) -> bool:
+    """Whether one past note says which page of its caller's it is, or that it is none."""
+    if not isinstance(note, Mapping):
+        return False
+    external_id = note.get("external_id", False)
+    return external_id is None or isinstance(external_id, str)
 
 
 def _parse_http_letter_result(
@@ -1194,15 +1343,21 @@ _LINK_COUNT_FIELDS = (
     "oversized_discarded",
 )
 
+# ``VoiceProfilesResponse`` (Creek 0.45, #3816): its counts, and every field its
+# schema requires, in the order it declares them.
+_VOICE_COUNT_FIELDS = ("profiles", "samples_written", "samples_removed")
+_VOICE_RESPONSE_REQUIRED_FIELDS = ("status", "tier_ceiling", *_VOICE_COUNT_FIELDS)
+
 
 def _classification_request_body() -> Mapping[str, object]:
     """Build the body of a whole-vault classification request.
 
     Two fields exist on the published shape and this sends one of them.
 
-    ``method`` is sent explicitly even though Creek defaults to rules, because
-    rules alone can leave a new fragment ontologically unclassified. Contract
-    0.14 gives ``llm`` a durable job surface, so Adepthood can request semantic
+    ``method`` is sent explicitly, and it is always the model: a vault on a
+    contract before Creek-Vault#2156 defaults an unnamed method to its keyword
+    classifier, which adepthood never asks for (#3817). Contract 0.14 gives
+    ``llm`` a durable job surface, so Adepthood can request semantic
     classification without binding a journal save to model runtime. It is
     emphatically *not* sent as ``null``: that remains a type violation.
 
@@ -1264,10 +1419,18 @@ def _admissible_pipeline_body(
     return _ceiling_admissible(payload["tier_ceiling"], accepted)
 
 
+def _split_route(raw: object) -> bool | None:
+    """Read Creek 0.61's ``split_route``: a published boolean, else ``None``.
+
+    ``None`` is "not said", never ``False``: an older vault and a job recorded
+    before 0.61 both omit it, and a wrong-typed value cannot be read as either.
+    """
+    return raw if isinstance(raw, bool) else None
+
+
 def _parse_classification_pass(
     payload: Mapping[str, object],
     accepted: VaultTierCeiling,
-    expected_method: VaultClassificationMethod,
 ) -> VaultClassificationPass | None:
     """Project an admissible classification body onto its domain value, or ``None``.
 
@@ -1275,12 +1438,21 @@ def _parse_classification_pass(
     ``bool`` specifically: it is the field that says whether the pass finished,
     so a vault answering ``"false"`` or ``0`` must not read as a clean run, and
     truthiness is exactly the reading that would let it.
+
+    The two route fields are optional and say nothing about whether the pass
+    finished, so one that cannot be read is dropped and the counts still land.
+
+    Raises:
+        CreekVaultClassifierRefusedError: When an otherwise admissible body
+            names any classifier but the model (#3817). A managed vault on a
+            contract before Creek-Vault#2156 answers a keyless pass with
+            ``rules``; that is a keyword sort, not the pass that was asked
+            for, and it is refused rather than read as progress.
     """
     if not _admissible_pipeline_body(payload, _CLASSIFICATION_RESPONSE_REQUIRED_FIELDS, accepted):
         return None
-    method = _wire_value(VaultClassificationMethod, payload["method"])
-    if method not in {expected_method.value, VaultClassificationMethod.RULES.value}:
-        return None
+    if payload["method"] != VaultClassificationMethod.LLM.value:
+        raise CreekVaultClassifierRefusedError(CLASSIFIER_REFUSED_MESSAGE)
     complete = payload["complete"]
     counts = _counts(payload, _CLASSIFICATION_COUNT_FIELDS)
     if counts is None or not isinstance(complete, bool):
@@ -1295,7 +1467,8 @@ def _parse_classification_pass(
         praxis_marked=counts["praxis_marked"],
         tags_extracted=counts["tags_extracted"],
         complete=complete,
-        method=VaultClassificationMethod(method),
+        inference_source=_inference_source(payload.get("inference_source")),
+        split_route=_split_route(payload.get("split_route")),
     )
 
 
@@ -1307,7 +1480,7 @@ def _parse_link_pass(
     The echoed ``method`` is checked against the stage that was *asked for*
     rather than merely read back. Creek publishes the echo "for correlation",
     and a correlation nobody verifies is a label: a body echoing ``threads`` for
-    a ``temporal`` request would otherwise be filed as the temporal stage having
+    an ``eddies`` request would otherwise be filed as the eddies stage having
     run, and the ladder would move on from a rung it never climbed.
     """
     if not _admissible_pipeline_body(payload, _LINK_RESPONSE_REQUIRED_FIELDS, accepted):
@@ -1324,6 +1497,28 @@ def _parse_link_pass(
         largest_cluster_fragments=counts["largest_cluster_fragments"],
         clusters_split=counts["clusters_split"],
         oversized_discarded=counts["oversized_discarded"],
+    )
+
+
+def _parse_voice_pass(
+    payload: Mapping[str, object], accepted: VaultTierCeiling
+) -> VaultVoicePass | None:
+    """Project an admissible voice-pass body onto its counts, or ``None``.
+
+    The same discipline the two pipeline shapes keep: every published field
+    present, ``status`` the success constant, the ceiling no wider than the one
+    accepted, and each count a count. Creek's body names no path, register or
+    sample, so there is nothing else here to refuse or to keep.
+    """
+    if not _admissible_pipeline_body(payload, _VOICE_RESPONSE_REQUIRED_FIELDS, accepted):
+        return None
+    counts = _counts(payload, _VOICE_COUNT_FIELDS)
+    if counts is None:
+        return None
+    return VaultVoicePass(
+        profiles=counts["profiles"],
+        samples_written=counts["samples_written"],
+        samples_removed=counts["samples_removed"],
     )
 
 
@@ -1399,17 +1594,15 @@ def _parse_succeeded_pipeline_job(
     payload: Mapping[str, object],
     job: VaultPipelineJob,
     accepted: VaultTierCeiling,
-) -> VaultClassificationPass | VaultLinkPass | None:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | None:
     """Project the counts-only result of one successful correlated job."""
     result = payload.get("result")
     if not isinstance(result, Mapping):
         return None
     if job.stage is VaultPipelineStage.CLASSIFY:
-        return _parse_classification_pass(
-            result,
-            accepted,
-            VaultClassificationMethod.LLM,
-        )
+        return _parse_classification_pass(result, accepted)
+    if job.stage is VaultPipelineStage.VOICE:
+        return _parse_voice_pass(result, accepted)
     return _parse_link_pass(result, VaultLinkStage(job.stage.value), accepted)
 
 
@@ -1417,7 +1610,7 @@ def _parse_pipeline_job_status(
     payload: Mapping[str, object],
     job: VaultPipelineJob,
     accepted: VaultTierCeiling,
-) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob | None:
+) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob | None:
     """Read one consumer-bound status document and its counts-only terminal result."""
     job_id = _job_id(payload.get("job_id"))
     if payload.get("status") != "ok" or job_id != job.job_id:

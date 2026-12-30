@@ -59,7 +59,7 @@ describe('the BYOK disclosure follows the key across both service boundaries', (
     ].join(' ');
 
     expect(copy).not.toMatch(/never upload/i);
-    expect(BYOK_DETAIL_DISCLOSURE).toMatch(/without a managed vault, adepthood does not persist/i);
+    expect(BYOK_DETAIL_DISCLOSURE).toMatch(/without managed storage, adepthood does not persist/i);
     expect(prose(PRIVACY_POLICY)).toMatch(/never persisted/i);
   });
 
@@ -68,10 +68,13 @@ describe('the BYOK disclosure follows the key across both service boundaries', (
     expect(BYOK_STORED_COPY_DISCLOSURE).toMatch(/keeps one encrypted copy of your key/i);
     expect(BYOK_STORED_COPY_DISCLOSURE).toMatch(/adepthood can technically read it/i);
     expect(BYOK_STORED_COPY_DISCLOSURE).toMatch(/removing or replacing your key here deletes it/i);
+    // It pays for the voice pass too (ADR 0009, amendment 2026-12-22), and says so.
+    expect(BYOK_STORED_COPY_DISCLOSURE).toMatch(/learning your voice/i);
+    expect(prose(PRIVACY_POLICY)).toMatch(/learning your voice from it/i);
     // The unqualified promise is gone from the screen: it is now false for a
     // managed vault's writer.
     expect(BYOK_DETAIL_DISCLOSURE).not.toMatch(
-      /(?<!managed vault, )adepthood does not persist it/i,
+      /(?<!managed storage, )adepthood does not persist it/i,
     );
     expect(prose(PRIVACY_POLICY)).toContain('adepthood keeps one encrypted copy of your key');
   });

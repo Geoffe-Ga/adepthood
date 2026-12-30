@@ -2,9 +2,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
+import { resolveBellSound } from '../engine/bells';
 import type {
   AudioAdapter,
-  IntervalBellTone,
+  BellSound,
   RandomIntervalBellConfig,
   RandomIntervalBellMetadata,
   RitualControls,
@@ -98,16 +99,23 @@ function useBoundaryBells(
     prevStatusRef.current = status;
     const sessionBegan = (prev === 'idle' || prev === 'complete') && status === 'running';
     if (sessionBegan && (config.start_bell ?? true)) {
-      audio.play('start_bell');
+      audio.play('start_bell', resolveBellSound(config.start_bell_sound, 'start'));
     }
     if (prev !== 'complete' && status === 'complete' && (config.end_bell ?? true)) {
-      audio.play('end_bell');
+      audio.play('end_bell', resolveBellSound(config.end_bell_sound, 'end'));
     }
-  }, [status, config.start_bell, config.end_bell, audio]);
+  }, [
+    status,
+    config.start_bell,
+    config.end_bell,
+    config.start_bell_sound,
+    config.end_bell_sound,
+    audio,
+  ]);
 }
 
 /**
- * Strike the configured-tone bell when a scheduled offset passes. Several
+ * Strike the configured bell when a scheduled offset passes. Several
  * offsets passing at once means the app was backgrounded past them: they
  * strike as one bell, never a burst of every bell missed.
  */
@@ -116,7 +124,7 @@ function useIntervalBells(
   struckCount: number,
   status: RitualState['status'],
   audio: AudioAdapter,
-  tone: IntervalBellTone,
+  bell: BellSound,
 ): void {
   const playedRef = useRef(0);
   useEffect(() => {
@@ -124,9 +132,9 @@ function useIntervalBells(
       playedRef.current = 0;
       return;
     }
-    if (struckCount > playedRef.current) audio.play('interval_bell', tone);
+    if (struckCount > playedRef.current) audio.play('interval_bell', bell);
     playedRef.current = struckCount;
-  }, [schedule, struckCount, status, audio, tone]);
+  }, [schedule, struckCount, status, audio, bell]);
 }
 
 /** Lift the live schedule metadata to the parent so it can harvest it on save. */
@@ -164,7 +172,13 @@ const RandomIntervalBellView = ({
   }, [schedule, state.elapsedMs]);
 
   useBoundaryBells(config, state.status, audio);
-  useIntervalBells(schedule, struckCount, state.status, audio, config.bell_tone);
+  useIntervalBells(
+    schedule,
+    struckCount,
+    state.status,
+    audio,
+    resolveBellSound(config.bell_tone, 'interval'),
+  );
 
   useReportedMetadata(schedule, struckCount, onMetadataChange);
 

@@ -134,7 +134,7 @@ it('refuses a dismissal from a stale callback after the account changed', () => 
   setActiveUser(null);
 });
 
-it('answers a stale read “not dismissed” once its account has been replaced', async () => {
+it('cancels a stale read once its account has been replaced, whatever it stored (#3320)', async () => {
   setActiveUser(1);
   const first = heldLoad();
   const { result, unmount } = renderHook(() => useStoredDismissal(first.load, noSave));
@@ -144,7 +144,7 @@ it('answers a stale read “not dismissed” once its account has been replaced'
     setActiveUser(1);
   });
   first.settle(true);
-  await expect(staleRead).resolves.toBe(false);
+  await expect(staleRead).resolves.toBeNull();
   unmount();
   setActiveUser(null);
 });

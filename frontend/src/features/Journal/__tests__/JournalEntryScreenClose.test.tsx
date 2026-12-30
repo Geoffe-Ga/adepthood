@@ -8,6 +8,7 @@ import { KEYED } from './idempotencyTestKit';
 
 import type { JournalMessage } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<(_e: unknown) => Promise<JournalMessage>>;
@@ -131,6 +132,19 @@ describe('JournalEntryScreen — always-available close', () => {
     expect(close.props.accessibilityRole).toBe('button');
     expect(typeof close.props.accessibilityLabel).toBe('string');
     expect(close.props.accessibilityLabel.length).toBeGreaterThan(0);
+  });
+
+  it('returns to the first screen kept when the Journal is turned off (#4017)', async () => {
+    useDepthPreferencesStore.setState({ enable_journal: false });
+    try {
+      const { getByTestId, navigation } = renderScreen();
+      await act(async () => {
+        fireEvent.press(getByTestId('journal-close-entry'));
+      });
+      expect(navigation.navigate).toHaveBeenCalledWith('Tabs', { screen: 'Prompts' });
+    } finally {
+      useDepthPreferencesStore.setState({ enable_journal: true });
+    }
   });
 
   it('returns an empty draft to the Journal shelf', async () => {

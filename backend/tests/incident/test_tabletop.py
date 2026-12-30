@@ -319,7 +319,7 @@ async def test_stuck_deletion_visible_and_withdraw_continues(
 
     recorder = _VaultRecorder()
     vault = await handshaken_vault(recorder)
-    await vault.withdraw_journal_entry(_WITHDRAWN_ENTRY)
+    await vault.withdraw_journal_entry(_WITHDRAWN_ENTRY, 1)
     trail.append(("withdrawal under both switches", recorder.methods()))
 
     assert trail == [

@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col
 
+from domain.constants import TOTAL_STAGES
 from domain.dates import MAX_BACKFILL_DAYS, today_in_tz
 from models.completion_suggestion import (
     CompletionSuggestion,
@@ -25,6 +26,7 @@ from models.goal_log_event import GoalLogEvent
 from models.habit import Habit
 from models.practice import Practice
 from models.practice_session import PracticeSession
+from models.stage_progress import StageProgress
 from models.user import User
 from models.user_practice import UserPractice
 from routers import journal as journal_router
@@ -585,6 +587,38 @@ async def test_accept_practice_for_locked_stage_is_forbidden(
     ).scalar_one()
     await db_session.refresh(suggestion)
     assert suggestion.status == SuggestionStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_accept_practice_for_a_stage_reached_before_begin_again_logs_it(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The accept gate shares the Course mark: a reset never revokes a practice (#3752)."""
+    headers = await _signup(async_client)
+    user_id = await _user_id(db_session)
+    entry_id = await _create_entry(async_client, headers)
+    up_id = await _seed_locked_user_practice(db_session, user_id)
+    sug_id = await _seed_practice_suggestion(
+        db_session, entry_id=entry_id, user_id=user_id, user_practice_id=up_id
+    )
+    db_session.add(
+        StageProgress(
+            user_id=user_id,
+            current_stage=TOTAL_STAGES,
+            completed_stages=list(range(1, TOTAL_STAGES)),
+            highest_stage_reached=TOTAL_STAGES,
+        )
+    )
+    await db_session.commit()
+    looped = await async_client.post("/stages/begin-again", headers=headers)
+    assert looped.status_code == HTTPStatus.OK
+    assert looped.json()["current_stage"] == 1
+
+    resp = await async_client.post(f"/journal/suggestions/{sug_id}/accept", headers=headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["suggestion"]["status"] == "accepted"
+    assert await _practice_session_count(db_session, up_id) == 1
 
 
 @pytest.mark.asyncio

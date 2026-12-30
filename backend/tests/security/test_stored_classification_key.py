@@ -46,14 +46,18 @@ from main import app
 from models.user import User
 from models.vault_classification_key import STORED_KEY_PROVIDERS, VaultClassificationKey
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services import journal_encryption
 from services.creek_vault_client import HttpCreekVaultClient
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import (
+    VaultPipelineTrigger,
+)
 from services.creek_vault_relay import PROVIDER_HEADER, PROVIDER_KEY_HEADER, forwarding_provider_key
 from services.encryption_inventory import EncryptedColumn, raw_table
+from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.user_vault_config import clear_vault_config
 from services.vault_classification_key import retire_on_enrolment
+from services.vault_pass_start import drive_vault_pipeline
+from tests.support.tick_vault import recover_on_ticks, settle_on_ticks
 
 _FIXTURES: Final = Path(__file__).parent.parent / "fixtures"
 _VAULT_URL: Final = "https://vault.example.test"
@@ -67,7 +71,6 @@ _JOURNAL_ENTRIES: Final = "/v1/journal-entries/"
 _JOB_ID: Final = "55555555-5555-4555-8555-555555555555"
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 _UNUSED_HASH: Final = "not-a-real-hash"  # pragma: allowlist secret
-_FAST: Final = 0.001
 _WRITER: Final = 1
 _NEIGHBOUR: Final = 2
 _KEY_COLUMN: Final = EncryptedColumn("vaultclassificationkey", "api_key")
@@ -91,11 +94,12 @@ _CLASSIFIED: Final[Mapping[str, object]] = {
 }
 
 
-def _capabilities(providers: tuple[str, ...]) -> dict[str, Any]:
-    """The published 0.26 handshake, advertising exactly ``providers``."""
+def _capabilities(providers: tuple[str, ...], extra_minors: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The published 0.26 handshake, advertising exactly ``providers`` (and ``extra_minors``)."""
     path = _FIXTURES / "creek_jobs_v026" / "examples" / "capabilities" / "success.json"
     loaded: dict[str, Any] = json.loads(path.read_bytes())
     loaded["request_key_providers"] = list(providers)
+    loaded["supported_contract_minors"] = [*extra_minors, *loaded["supported_contract_minors"]]
     return loaded
 
 
@@ -107,6 +111,8 @@ class _Vault:
     #: ``ok`` answers counts; ``unavailable`` refuses with 503; ``rejected``
     #: admits a job whose vendor turns the key down (contract 0.26).
     classify: str = "ok"
+    #: Minors listed beside the 0.26 document's own, e.g. 0.40's scoped pass (#3859).
+    extra_minors: tuple[str, ...] = ()
     sends: list[tuple[str, str | None, str | None]] = field(default_factory=list)
 
     def classification_keys(self) -> list[str | None]:
@@ -124,7 +130,9 @@ class _Vault:
             (path, request.headers.get(PROVIDER_HEADER), request.headers.get(PROVIDER_KEY_HEADER))
         )
         if path == "/v1/capabilities":
-            return httpx.Response(HTTPStatus.OK, json=_capabilities(self.providers))
+            return httpx.Response(
+                HTTPStatus.OK, json=_capabilities(self.providers, self.extra_minors)
+            )
         if path == _CLASSIFICATIONS:
             return self._classify()
         if path.startswith(_JOURNAL_ENTRIES):
@@ -190,8 +198,6 @@ def _encrypted(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _fast_clocks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink polling and retry backoff so background work finishes inside the test."""
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", _FAST)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST)
 
 
 @pytest_asyncio.fixture
@@ -202,9 +208,7 @@ async def _accounts(db_session: AsyncSession) -> AsyncIterator[None]:
             User(id=user_id, email=f"stored-key-{user_id}@example.com", password_hash=_UNUSED_HASH)
         )
     await db_session.commit()
-    await pipeline.close_vault_pipeline_tasks()
     yield
-    await pipeline.close_vault_pipeline_tasks()
 
 
 def _key(secret: str = _WRITER_KEY) -> VaultProviderKey:
@@ -221,7 +225,7 @@ async def _drive(
     user_id: int = _WRITER,
     request_key: VaultProviderKey | None = None,
 ) -> None:
-    """One journal write's pass for ``user_id``, then whatever it left running in the background."""
+    """One journal write's pass for ``user_id``, then the ticks that carry what it left."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(_VAULT_URL, _VAULT_CREDENTIAL, http_client=http)
         await client.handshake()
@@ -234,7 +238,7 @@ async def _drive(
                 await drive_vault_pipeline(
                     session, client, user_id=user_id, trigger=VaultPipelineTrigger.JOURNAL_WRITE
                 )
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await settle_on_ticks(session, client)
 
 
 async def _age_passes(session: AsyncSession) -> None:
@@ -423,8 +427,7 @@ async def test_restart_recovery_submits_queued_classification_with_the_stored_ke
         async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
             return client
 
-        await pipeline.resume_vault_pipeline_runs(factory, _resolve)
-        await pipeline.wait_for_vault_pipeline_tasks()
+        await recover_on_ticks(factory, _resolve)
 
     assert vault.classification_keys() == [_WRITER_KEY]
 
@@ -608,12 +611,22 @@ async def test_account_deletion_deletes_the_stored_key(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_encrypted")
-async def test_a_keyed_journal_save_on_a_managed_vault_keeps_the_key(
+async def test_a_keyed_journal_finish_on_a_managed_vault_keeps_the_key(
     async_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """The whole path: ``POST /journal/`` with the header stores the key, encrypted."""
+    """The whole path: a keyed autosave spends and keeps nothing; its keyed Finish does both.
+
+    Since #3859 a save starts no classification, so the keyed admission that
+    retains the key is the Finish's scoped pass, served by a vault listing 0.40.
+    """
     headers, writer_id, _email = await _signup(async_client, "keeper")
-    vault = _Vault()
+    # A Finish sorts only while the journal sorting switch is on (#4002).
+    granted = await async_client.put(
+        "/corpus/consent/journal", json={"granted": True}, headers=headers
+    )
+    assert granted.status_code == HTTPStatus.OK, granted.text
+    vault = _Vault(extra_minors=("0.40",))
+    keyed = {**headers, "X-LLM-API-Key": _WRITER_KEY}
     async with httpx.AsyncClient(transport=httpx.MockTransport(vault)) as http:
         client = HttpCreekVaultClient(
             _VAULT_URL, _VAULT_CREDENTIAL, http_client=http, pin_destination=False
@@ -623,14 +636,24 @@ async def test_a_keyed_journal_save_on_a_managed_vault_keeps_the_key(
             response = await async_client.post(
                 "/journal/",
                 json={"message": "a synthetic line", "classification": "personal"},
-                headers={**headers, "X-LLM-API-Key": _WRITER_KEY},
+                headers=keyed,
             )
-            await pipeline.wait_for_vault_pipeline_tasks()
+            await settle_on_ticks(db_session, client)
+            assert vault.classification_keys() == []
+            assert await _stored_rows(db_session) == {}
+            finished = await async_client.patch(
+                f"/journal/{response.json()['id']}",
+                json={"message": "a synthetic line, done", "status": "finished"},
+                headers=keyed,
+            )
+            await wait_for_deferred_journal_writes()
         finally:
             app.dependency_overrides.pop(get_creek_vault_client, None)
 
     assert response.status_code == HTTPStatus.CREATED, response.text
+    assert finished.status_code == HTTPStatus.OK, finished.text
     assert _WRITER_KEY not in response.text
+    assert _WRITER_KEY not in finished.text
     assert vault.classification_keys() == [_WRITER_KEY]
     assert await _stored_rows(db_session) == {writer_id: _WRITER_KEY}
     assert all(_WRITER_KEY not in value for value in await _raw_column(db_session))

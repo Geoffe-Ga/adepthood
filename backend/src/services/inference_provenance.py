@@ -71,8 +71,9 @@ def detection_receipt(
     """Return detection's receipt: what answered, else what was sent to, else ``None``.
 
     ``None`` -- rendered ``none`` -- is reserved for a check that never sent
-    anything (no candidates, or a vault-bound caller). A call that went out and
-    failed is the app provider's, with ``detection_checked`` false beside it.
+    anything (no candidates, or a vault that does not offer the check). A call that
+    went out and failed keeps the receipt of whoever it was sent to -- a vault's
+    arrives as ``answered`` (#4159) -- with ``detection_checked`` false beside it.
     """
     if answered is not None:
         return answered

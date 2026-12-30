@@ -12,6 +12,12 @@ media: []
 
 ## The Mood of Clear Light: Awareness—Emptiness
 
+> We live in illusion, the appearance of things. But there is a reality. We are that reality. When you understand this, you see that you are nothing. And being nothing, you are everything. That's all.
+>
+> ~ Kalu Rinpoche, as quoted by Ram Dass in the talk "Promises and Pitfalls of the Spiritual Path" (1988)
+
+Most of us hurry past "nothing" to get to "everything." This chapter stays with the nothing for a while.
+
 Clear Light opens the last category of APTITUDE: **Awareness**. Not a summit—a floor. The one that was underneath the other nine the whole time. And it opens through the recognition of **Emptiness** (śūnyatā): the direct experiential knowing that all phenomena are empty of inherent, independent existence.
 
 This is not a concept. You can't think your way here. Emptiness is *realized*. It's the moment when you look for the "self" and you can't find it. When you investigate any phenomenon—thoughts, emotions, sensations, perceptions—and you discover they have no solid, permanent core. When you see directly that everything arises dependent on conditions and has no independent existence.

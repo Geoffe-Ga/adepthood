@@ -16,6 +16,7 @@ This folder contains the modular sections for the ULTRAVIOLET stage of the APTIT
 - [Ultraviolet's Divine Gender: Divine Hermaphrodite—Precision Married to Receptivity](./09-ultraviolets-divine-gender-divine-masculineprecision-and-hie.md)
 - [Ultraviolet's Gift: The Recognition of Developmental Complexity](./10-ultraviolets-gift-the-recognition-of-natural-hierarchy.md)
 - [Ultraviolet's Shadow: Spiritual Superiority](./11-ultraviolets-shadow-spiritual-superiority.md)
+- [Ultraviolet's Shadow: Spiritual Bypassing](./22-ultraviolets-shadow-spiritual-bypassing.md)
 - ["ABSORB (Do/Feel)"—Full 6-Phase Wavelength Breakdown](./12-absorb-dofull-6-phase-wavelength-breakdown.md)
 - [Practicing the Chord Off the Cushion](./13-practicing-hierarchy-off-the-cushion.md)
 - [The 45-Minute Sit: Why the Same Clock Goes Deeper Here](./14-the-75-minute-threshold-why-this-is-the-gateway-practice.md)
@@ -38,4 +39,6 @@ This folder contains the modular sections for the ULTRAVIOLET stage of the APTIT
 
 Original monolithic file: `../9.ULTRAVIOLET.md` (preserved as backup)
 
-Total sections: 22
+Total sections: 23
+
+Note on numbering: chapter 22 is read right after chapter 11 (`order: 12`). Chapter ids are stable once shipped, so it takes the next free id and the `order` of chapters 12-21 moves up by one.

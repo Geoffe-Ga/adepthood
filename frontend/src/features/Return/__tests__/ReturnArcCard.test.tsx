@@ -2,6 +2,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 const mockPressIn = jest.fn();
 const mockPressOut = jest.fn();
@@ -9,9 +10,22 @@ jest.mock('@/hooks/usePressScale', () => ({
   usePressScale: () => ({ scale: 1, onPressIn: mockPressIn, onPressOut: mockPressOut }),
 }));
 
+import {
+  METTA_SESSION_BEGIN,
+  METTA_SESSION_SAT_TODAY,
+  METTA_SESSION_SIT_TODAY,
+  METTA_SESSION_SIT_AGAIN,
+  METTA_SESSION_SIT_AGAIN_A11Y,
+} from '../mettaSessionCopy';
 import ReturnArcCard, { RETURN_WEEK_COUNT } from '../ReturnArcCard';
+import { returnHeroPosition } from '../returnCopy';
+
+jest.mock('@/features/Practice/engine/adapters/audio', () => ({
+  createExpoAudioAdapter: () => ({ play: () => undefined, dispose: () => undefined }),
+}));
 
 import type { ReturnArc, ReturnWeek } from '@/api';
+import { showcase } from '@/design/tokens';
 
 function week(overrides: Partial<ReturnWeek> = {}): ReturnWeek {
   return {
@@ -75,6 +89,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     expect(getByText('Toward yourself')).toBeTruthy();
@@ -89,6 +104,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     expect(getByText('Toward a stranger')).toBeTruthy();
@@ -103,6 +119,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     expect(RETURN_WEEK_COUNT).toBe(5);
@@ -126,6 +143,7 @@ describe('ReturnArcCard', () => {
         onPause={onPause}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-pause'));
@@ -141,6 +159,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={onResume}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-resume'));
@@ -156,6 +175,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={onLeave}
+        onSitToday={noop}
       />,
     );
     fireEvent.press(getByTestId('return-arc-leave'));
@@ -170,6 +190,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     const leaveBtn = getByTestId('return-arc-leave');
@@ -187,6 +208,7 @@ describe('ReturnArcCard', () => {
         onPause={noop}
         onResume={noop}
         onLeave={noop}
+        onSitToday={noop}
       />,
     );
     const beginSession = getByTestId('return-arc-begin-session');
@@ -196,37 +218,148 @@ describe('ReturnArcCard', () => {
     expect(label.length).toBeGreaterThan(0);
   });
 
-  it('pressing begin-session reveals the guided Metta session', () => {
-    const { getByTestId } = render(
-      <ReturnArcCard
-        weeks={fiveWeeks()}
-        arc={arc({ week: 1, focus: 'self' })}
-        onPause={noop}
-        onResume={noop}
-        onLeave={noop}
-      />,
-    );
-    fireEvent.press(getByTestId('return-arc-begin-session'));
-    expect(getByTestId('metta-session-begin')).toBeTruthy();
+  describe("today's sit (#3951)", () => {
+    it('a day not yet sat offers today\'s sit, not "Begin", and marks nothing done', () => {
+      const { getByTestId, queryByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+          onSitToday={noop}
+        />,
+      );
+      // The Return has already begun; the card's button opens the day's sit (#3971).
+      expect(getByTestId('return-arc-begin-session')).toHaveTextContent(METTA_SESSION_SIT_TODAY);
+      expect(getByTestId('return-arc-begin-session')).not.toHaveTextContent(METTA_SESSION_BEGIN);
+      expect(queryByTestId('return-arc-sat-today')).toBeNull();
+    });
+
+    it('a day already sat says so gently and offers to sit again, never a count', () => {
+      const { getByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          satToday
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+          onSitToday={noop}
+        />,
+      );
+      expect(getByTestId('return-arc-sat-today')).toHaveTextContent(`✓${METTA_SESSION_SAT_TODAY}`);
+      const again = getByTestId('return-arc-begin-session');
+      expect(again).toHaveTextContent(METTA_SESSION_SIT_AGAIN);
+      expect(again.props.accessibilityLabel).toBe(METTA_SESSION_SIT_AGAIN_A11Y);
+    });
+
+    it("opens today's sit where it plays, and touches nothing else on the arc", () => {
+      const onSitToday = jest.fn();
+      const onPause = jest.fn();
+      const onResume = jest.fn();
+      const onLeave = jest.fn();
+      const { getByTestId, queryByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          onPause={onPause}
+          onResume={onResume}
+          onLeave={onLeave}
+          onSitToday={onSitToday}
+        />,
+      );
+      fireEvent.press(getByTestId('return-arc-begin-session'));
+      expect(onSitToday).toHaveBeenCalledTimes(1);
+      // The sit is on the Practice tab now (#3973), never a modal over the card.
+      expect(queryByTestId('metta-session-modal')).toBeNull();
+      expect(onPause).not.toHaveBeenCalled();
+      expect(onResume).not.toHaveBeenCalled();
+      expect(onLeave).not.toHaveBeenCalled();
+    });
+
+    it('offers no sit where there is no way to one', () => {
+      const { queryByTestId, getByTestId } = render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc()}
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+        />,
+      );
+      expect(queryByTestId('return-arc-begin-session')).toBeNull();
+      expect(getByTestId('return-arc-pause')).toBeTruthy();
+      expect(getByTestId('return-arc-leave')).toBeTruthy();
+    });
   });
 
-  it('opening then closing the session calls none of onPause, onResume, or onLeave', () => {
-    const onPause = jest.fn();
-    const onResume = jest.fn();
-    const onLeave = jest.fn();
-    const { getByTestId } = render(
-      <ReturnArcCard
-        weeks={fiveWeeks()}
-        arc={arc({ week: 1, focus: 'self' })}
-        onPause={onPause}
-        onResume={onResume}
-        onLeave={onLeave}
-      />,
-    );
-    fireEvent.press(getByTestId('return-arc-begin-session'));
-    fireEvent.press(getByTestId('metta-session-close'));
-    expect(onPause).not.toHaveBeenCalled();
-    expect(onResume).not.toHaveBeenCalled();
-    expect(onLeave).not.toHaveBeenCalled();
+  describe('the showcase hero, merged with the greeting (#3971)', () => {
+    function renderCard(overrides: Partial<ReturnArc> = {}, onOpenMap?: () => void) {
+      return render(
+        <ReturnArcCard
+          weeks={fiveWeeks()}
+          arc={arc(overrides)}
+          onPause={noop}
+          onResume={noop}
+          onLeave={noop}
+          onSitToday={noop}
+          onOpenMap={onOpenMap}
+        />,
+      );
+    }
+
+    it('sits on the dark showcase ground', () => {
+      const { getByTestId } = renderCard();
+      const style = StyleSheet.flatten(getByTestId('return-arc-card').props.style);
+      expect(style.backgroundColor).toBe(showcase.canvas);
+    });
+
+    it('greets the person under a "Today" eyebrow, as the Journal hero does', () => {
+      const { getByText, getByRole } = renderCard();
+      expect(getByText('Today')).toBeTruthy();
+      expect(getByRole('header')).toHaveTextContent(/^Good (morning|afternoon|evening)$/);
+    });
+
+    it('says the person is in the Return, and which of its five weeks', () => {
+      const { getByTestId } = renderCard({ week: 3, focus: 'stranger' });
+      expect(getByTestId('return-arc-position')).toHaveTextContent('The Return · Week 3 of 5');
+    });
+
+    it('says so when the Return is resting', () => {
+      expect(returnHeroPosition(2, true)).toBe('The Return · Week 2 of 5 · Paused');
+      const { getByTestId } = renderCard({ week: 2, paused: true });
+      expect(getByTestId('return-arc-position')).toHaveTextContent(returnHeroPosition(2, true));
+    });
+
+    it('keeps the week title, framing, five segments and all three buttons', () => {
+      const { getByText, getByTestId } = renderCard({ week: 2, focus: 'benefactor' });
+      expect(getByText('Toward a benefactor')).toBeTruthy();
+      expect(getByText('Frame two.')).toBeTruthy();
+      for (let index = 0; index < RETURN_WEEK_COUNT; index += 1) {
+        expect(getByTestId(`return-week-segment-${index}`)).toBeTruthy();
+      }
+      expect(getByTestId('return-arc-begin-session')).toBeTruthy();
+      expect(getByTestId('return-arc-pause')).toBeTruthy();
+      expect(getByTestId('return-arc-leave')).toBeTruthy();
+    });
+
+    it('opens the map from its position line when given the way there', () => {
+      const onOpenMap = jest.fn();
+      const { getByTestId } = renderCard({}, onOpenMap);
+      const position = getByTestId('return-arc-position');
+      expect(position.props.accessibilityRole).toBe('button');
+      expect(position.props.accessibilityLabel).toBe(
+        `${returnHeroPosition(1, false)}. Open the map`,
+      );
+      fireEvent.press(position);
+      expect(onOpenMap).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers no map cue where no way to the map is given', () => {
+      const { getByTestId, queryByText } = renderCard();
+      expect(getByTestId('return-arc-position').props.accessibilityRole).toBeUndefined();
+      expect(queryByText('Open the map')).toBeNull();
+    });
   });
 });

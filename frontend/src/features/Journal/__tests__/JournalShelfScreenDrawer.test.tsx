@@ -11,6 +11,7 @@ import { useSyncExternalStore, type ReactElement } from 'react';
 import type { JournalListResponse, JournalMessage, PromptDetail } from '@/api';
 import type { VoiceReadinessT } from '@/api/schemas';
 import { setActiveUser } from '@/storage/userScope';
+import { settle } from '@/testing/asyncSettle';
 
 const mockList = jest.fn() as jest.MockedFunction<
   (_p?: { search?: string; limit?: number; offset?: number }) => Promise<JournalListResponse>
@@ -174,10 +175,12 @@ beforeEach(() => {
 describe('Journal header drawer from JournalShelfScreen', () => {
   it('installs a header-left drawer toggle and opens the drawer on press', async () => {
     const { getByTestId, getByLabelText } = render(<ShelfScreenWithHeader />);
-    await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-shelf-card-1')).toBeTruthy();
     expect(mockSetOptions).toHaveBeenCalled();
 
     fireEvent.press(getByLabelText('Open Journal menu'));
+    await settle();
     expect(getByTestId('screen-drawer')).toBeTruthy();
   });
 
@@ -189,10 +192,12 @@ describe('Journal header drawer from JournalShelfScreen', () => {
 
   it('fetches entries once when the drawer first opens', async () => {
     const { getByTestId, getByLabelText } = render(<ShelfScreenWithHeader />);
-    await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-shelf-card-1')).toBeTruthy();
 
     fireEvent.press(getByLabelText('Open Journal menu'));
-    await waitFor(() => expect(getByTestId('journal-drawer-entry-1')).toBeTruthy());
+    await settle();
+    expect(getByTestId('journal-drawer-entry-1')).toBeTruthy();
 
     expect(mockList).toHaveBeenCalledTimes(2); // 1 shelf load + 1 drawer open
   });
@@ -288,7 +293,24 @@ describe('Journal header drawer from JournalShelfScreen', () => {
     expect(queryByTestId('screen-drawer')).toBeNull();
   });
 
-  it('opens Promoted quotes from the drawer and closes the drawer behind it', async () => {
+  it('opens the vault dashboard from the drawer and closes the drawer behind it', async () => {
+    const { getByTestId, getByLabelText, queryByTestId } = render(<ShelfScreenWithHeader />);
+    await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
+
+    fireEvent.press(getByLabelText('Open Journal menu'));
+    await waitFor(() => expect(getByTestId('journal-drawer-vault-dashboard')).toBeTruthy());
+
+    await act(async () => {
+      fireEvent.press(getByTestId('journal-drawer-vault-dashboard'));
+    });
+
+    // A plain door for every account (#3794): no vault lookup stands in front
+    // of it, because the dashboard says for itself when nothing is connected.
+    expect(mockNavigate).toHaveBeenCalledWith('VaultDashboard');
+    expect(queryByTestId('screen-drawer')).toBeNull();
+  });
+
+  it('opens Write a review from the drawer and closes the drawer behind it', async () => {
     const { getByTestId, getByLabelText, queryByTestId } = render(<ShelfScreenWithHeader />);
     await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
 
@@ -318,7 +340,7 @@ describe('Journal header drawer from JournalShelfScreen', () => {
     expect(queryByTestId('screen-drawer')).toBeNull();
   });
 
-  it("keeps Everything you've written in the drawer and routes an undecided account to consent", async () => {
+  it('keeps Corpus upload in the drawer and routes an undecided account to consent', async () => {
     const { getByTestId, getByLabelText, queryByTestId } = render(<ShelfScreenWithHeader />);
     await waitFor(() => expect(getByTestId('journal-shelf-card-1')).toBeTruthy());
     const callsBeforeDrawerPress = mockVoiceReadiness.mock.calls.length;

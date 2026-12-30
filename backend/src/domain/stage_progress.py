@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.constants import TOTAL_STAGES
-from domain.stage_authority import open_through
+from domain.course import course_open_through
+from domain.dates import ensure_aware, to_user_date
+from domain.metta_sits import metta_sits_by_stage
+from domain.program_calendar import resolve_program_anchor
+from domain.program_pass import first_pass
 from models.content_completion import ContentCompletion
 from models.course_stage import CourseStage
 from models.goal import Goal
@@ -24,6 +28,7 @@ from models.stage_content import StageContent
 from models.stage_progress import StageProgress
 from models.user_practice import UserPractice
 from schemas.stage import CadenceUnit, HabitHistoryItem, PracticeHistoryItem
+from services.users import get_user_timezone
 
 # The stage every user starts at, and the only stage a row is ever created at.
 _STAGE_1 = 1
@@ -68,14 +73,23 @@ async def ensure_user_progress(session: AsyncSession, user_id: int) -> StageProg
     SAVEPOINT race must re-read the winner's committed row, and ``get_session``
     does not auto-commit. Callers must therefore not hold uncommitted writes
     across this call. Mirrors ``_create_initial_progress`` in ``stages.py``.
+
+    The new row opens the account's live pass 1 (``first_run``, issue #3723) in
+    the same SAVEPOINT, dated in the account's zone from the row's own anchor, so
+    a lost race discards both together and the winner's pass is the only one.
     """
     progress = await get_user_progress(session, user_id)
     if progress is not None:
         return progress
+    tz = await get_user_timezone(session, user_id)
     progress = StageProgress(user_id=user_id, current_stage=_STAGE_1, completed_stages=[])
+    opening = first_pass(
+        user_id,
+        started_on=to_user_date(tz, ensure_aware(resolve_program_anchor(progress))),
+    )
     try:
         async with session.begin_nested():
-            session.add(progress)
+            session.add_all([progress, opening])
         await session.commit()
         await session.refresh(progress)
     except IntegrityError as exc:
@@ -115,9 +129,16 @@ def is_stage_unlocked(
     *,
     tz: str | None = None,
 ) -> bool:
-    """Return True iff the stage is open by the calendar OR by the record.
+    """Return True iff the stage is open by the calendar, the record OR the Course mark.
 
-    The gate is :func:`domain.stage_authority.open_through` and nothing else:
+    The gate is :func:`domain.course.course_open_through` and nothing else --
+    :func:`domain.stage_authority.open_through` widened by
+    :func:`domain.stage_authority.course_mark`, so a stage once open stays open
+    after begin-again, a rescaffold or a re-pick (issue #3744). The gate is
+    shared on purpose (issue #3752): it also answers for practice-session
+    logging, accepting a journal's practice suggestion, the Map padlock and
+    stage history, because opening is never revoked anywhere -- a practice taken
+    up before a reset stays loggable after it. ``open_through`` is:
     the union of what the calendar has opened and what the record has entered,
     evaluated in the caller's timezone (``tz``; UTC when None) so the server
     counts the same local midnights the client does and never 403s a stage the
@@ -126,7 +147,7 @@ def is_stage_unlocked(
     calendar is server-computed, so the union cannot let a client skip ahead
     either. Stage 1 is open to everyone, including a user with no row yet.
     """
-    return stage_number <= open_through(progress, now, tz=tz)
+    return stage_number <= course_open_through(progress, now, tz=tz)
 
 
 async def _compute_habits_progress(
@@ -242,10 +263,13 @@ async def compute_stage_progress(
             UserPractice.stage_number == stage_number,
         )
     )
-    practice_count: int = ps_result.scalar() or 0
+    metta_sits = await metta_sits_by_stage(session, user_id)
+    practice_count: int = (ps_result.scalar() or 0) + metta_sits[stage_number]
 
     habits_progress, habits_present = await _compute_habits_progress(session, user_id, stage_number)
-    practice_present = await _count_user_practices(session, user_id, stage_number) > 0
+    practice_present = (
+        practice_count > 0 or await _count_user_practices(session, user_id, stage_number) > 0
+    )
     course_items = await _compute_course_items_completed(session, user_id, stage_number)
     course_total = await _compute_course_items_total(session, stage_number)
 
@@ -304,7 +328,8 @@ async def _batch_practice_metrics(
     Based on ``UserPractice`` (outer-joined to sessions) so the practice
     component's *presence* is "the user selected a practice for this stage",
     independent of whether any session was logged — matching the per-stage
-    :func:`_count_user_practices` presence signal.
+    :func:`_count_user_practices` presence signal. The Return's metta sits are
+    added to the stage that held them, and count as its practice (#4157).
     """
     result = await session.execute(
         select(
@@ -321,7 +346,12 @@ async def _batch_practice_metrics(
         .where(UserPractice.user_id == user_id)
         .group_by(col(UserPractice.stage_number))
     )
-    return {row.stage_number: (row.selected, row.sessions) for row in result.all()}
+    own = {row.stage_number: (row.selected, row.sessions) for row in result.all()}
+    metta_sits = await metta_sits_by_stage(session, user_id)
+    return {
+        stage: (own.get(stage, (0, 0))[0], own.get(stage, (0, 0))[1] + metta_sits[stage])
+        for stage in own.keys() | metta_sits.keys()
+    }
 
 
 async def _batch_course_metrics(session: AsyncSession, user_id: int) -> dict[int, tuple[int, int]]:
@@ -364,7 +394,7 @@ def _assemble_stage_progress(
     overall = _average_present(
         [
             (habits_progress, total_habits > 0),
-            (1.0 if sessions > 0 else 0.0, selected > 0),
+            (1.0 if sessions > 0 else 0.0, selected > 0 or sessions > 0),
             (course_progress, total_course > 0),
         ]
     )
@@ -383,8 +413,8 @@ async def compute_stage_progress_batch(
 ) -> dict[int, dict[str, float | int]]:
     """Batched equivalent of :func:`compute_stage_progress` for many stages.
 
-    Issues exactly three grouped queries (habits, practice sessions, course
-    items) regardless of stage count, then assembles a per-stage mapping with
+    Issues a fixed set of queries (habits, practice sessions, metta sits,
+    course items) regardless of stage count, then assembles a per-stage mapping with
     values identical to calling :func:`compute_stage_progress` per stage —
     eliminating the N+1 on ``list_stages`` (issue #473). Returns ``{}`` for an
     empty ``stage_numbers``.

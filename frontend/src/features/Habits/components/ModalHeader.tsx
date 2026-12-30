@@ -1,7 +1,8 @@
+import { X } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import { decorativeHidden } from '../../../components/a11yHidden';
+import { Glyph } from '../../../components/Glyph';
 import { editorialType, ink, SPACING, surface, touchTarget } from '../../../design/tokens';
 
 import { MODAL_CLOSE_LABEL } from './modalCloseLabels';
@@ -16,6 +17,11 @@ interface ModalHeaderProps {
    */
   closeLabel?: string;
   closeTestID?: string;
+  /**
+   * Make the close button inert, and announce it as disabled, while the modal
+   * cannot be dismissed (for example while a save it owns is in flight).
+   */
+  closeDisabled?: boolean;
   children?: React.ReactNode;
 }
 
@@ -30,6 +36,7 @@ const ModalHeader = ({
   onClose,
   closeLabel = MODAL_CLOSE_LABEL,
   closeTestID,
+  closeDisabled = false,
   children,
 }: ModalHeaderProps) => (
   <View style={styles.modalHeader}>
@@ -37,14 +44,14 @@ const ModalHeader = ({
     {children}
     <TouchableOpacity
       onPress={onClose}
+      disabled={closeDisabled}
       style={styles.closeButton}
       testID={closeTestID}
       accessibilityRole="button"
       accessibilityLabel={closeLabel}
+      accessibilityState={{ disabled: closeDisabled }}
     >
-      <Text style={styles.closeButtonText} {...decorativeHidden()}>
-        ×
-      </Text>
+      <Glyph icon={X} textStyle={styles.closeButtonText} />
     </TouchableOpacity>
   </View>
 );

@@ -3,12 +3,14 @@
  * caption title, an optional stat line (or a loading skeleton), and an accent
  * cue. Purely presentational — parents own the data and the press action.
  */
+import { ArrowRight } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, Text } from 'react-native';
 
 import s, { SKELETON_HEIGHT, SKELETON_WIDTH } from './StatTile.styles';
 
 import { Skeleton } from '@/components/feedback/Skeleton';
+import { IconLabel } from '@/components/IconLabel';
 
 interface StatTileProps {
   title: string;
@@ -53,7 +55,9 @@ const StatTile = ({
   >
     <Text style={s.title}>{title}</Text>
     <StatBody loading={loading} stat={stat} testID={testID} />
-    <Text style={s.cue}>{cue}</Text>
+    <IconLabel icon={ArrowRight} side="trailing" textStyle={s.cue} style={s.cueRow}>
+      {cue}
+    </IconLabel>
   </Pressable>
 );
 

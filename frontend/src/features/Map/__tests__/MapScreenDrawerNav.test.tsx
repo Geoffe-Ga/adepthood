@@ -12,6 +12,9 @@ import { mockMakeStage, mockMapState, mockSetOptions, resetMapMocks } from './ma
 
 const mockRootNavigate = jest.fn();
 // The drawer now dispatches through the root stack, not the tab navigator.
+// The Return entry owns its state through ``useReturnMode`` and is pinned in
+// ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
 jest.mock('@react-navigation/native', () => ({
   ...(jest.requireActual('@react-navigation/native') as object),
   useNavigation: () => ({ navigate: mockRootNavigate }),
@@ -28,6 +31,9 @@ jest.mock('@react-navigation/bottom-tabs', () =>
 );
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('./mapTestHarness').mockSafeAreaModule(),
+);
+jest.mock('@/context/AuthContext', () =>
+  jest.requireActual('./mapTestHarness').mockAuthContextModule(),
 );
 jest.mock('../hooks/useWheelBalance', () =>
   jest.requireActual('./mapTestHarness').mockWheelBalanceModule(),

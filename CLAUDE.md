@@ -112,6 +112,13 @@ cd frontend && npx tsc --noEmit     # Type check
 
 ### Things I Must Never Do
 - Comment out tests to make the suite pass
+- Build a no-AI stand-in for an AI feature: no word-matching "reflections",
+  keyword or rule classifiers, or other heuristic passed off as the feature.
+  Without AI, the feature asks for an AI key or a token pack (owner rule,
+  2026-12-22)
+- Retry, quarantine or skip a flaky test to get green — a flaky test is worse
+  than no test: fix its root cause, decouple what it tests, or delete it with a
+  stated reason
 - Add `# noqa`, `# type: ignore`, `// @ts-ignore`, `// eslint-disable` for real errors
 - Use `any` types to dodge proper typing
 - Reduce coverage thresholds or weaken test config
@@ -149,14 +156,16 @@ once:
 1. **Targeted tests** (`./scripts/backend/test.sh <paths>`) on every TDD
    red → green cycle: seconds.
 2. **`./scripts/<side>/check-all.sh`**, once targeted tests are green: lint,
-   format, mypy, security, complexity, full suite, coverage (~4m23s cold
-   backend; ~8s when it reuses a receipt for an unchanged tree).
+   format, mypy, security, complexity, full suite, coverage (~10 min cold
+   backend on 4 cores; seconds when it reuses a receipt for an unchanged tree).
 3. **Git hooks** (automatic): `git commit` runs the pre-commit-stage hooks on
    your staged files; `git push` runs the pre-push-stage hooks (full suite +
-   coverage + complexity), ~5 min. When a fresh check-all receipt covers the
+   coverage + complexity), ~10 min on 4 cores. When a fresh check-all receipt covers the
    unchanged, committed tree being pushed, the pre-push reuses its unit-suite
    and coverage verdict and still runs the integration remainder (integration/
-   e2e-marked tests and the Postgres pass). All three hook types are installed by a bare
+   e2e-marked tests and the Postgres pass). It skips the backend suite when the
+   branch itself, compared with `origin/main`, changes only `frontend/src/` or
+   `frontend/e2e/`, so merging main in does not trigger it. All three hook types are installed by a bare
    `pre-commit install`, via `default_install_hook_types` in
    `.pre-commit-config.yaml`. On a checkout set up before that landed, run
    `pre-commit install` once to pick up the `pre-push` hook — `ls .git/hooks/`

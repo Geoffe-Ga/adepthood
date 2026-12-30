@@ -7,8 +7,10 @@
 import type { ApiProgressOverview } from '@/api';
 import type { ChartPoint, Dumbbell, RibbonBlock, RibbonMarker } from '@/components/charts';
 import { formatHistoryValue } from '@/components/charts/HistoryPlot';
-import { chart, STAGE_COLORS, STAGE_ORDER } from '@/design/tokens';
-import { dayKeyToInstant } from '@/utils/dateUtils';
+import { chart, STAGE_COLORS } from '@/design/tokens';
+import { RETURN_WEEK_TITLES } from '@/features/Return/returnCopy';
+import { storedStageColorName } from '@/store/stageColorName';
+import { addDaysInTZ, dayKeyToInstant } from '@/utils/dateUtils';
 
 /** The rhythm has no shape to show before four weeks of days (D09). */
 export const RHYTHM_MIN_DAYS = 28;
@@ -22,7 +24,7 @@ const format = (date: string, options: Intl.DateTimeFormatOptions): string =>
   new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...options }).format(instant(date));
 
 export const stageName = (stageNumber: number): string =>
-  STAGE_ORDER[stageNumber - 1] ?? `Stage ${stageNumber}`;
+  storedStageColorName(stageNumber) ?? `Stage ${stageNumber}`;
 export const stageColor = (stageNumber: number): string =>
   STAGE_COLORS[stageName(stageNumber)] ?? chart.dim;
 export const percent = (rate: number): string => `${Math.round(rate * PERCENT)}%`;
@@ -42,6 +44,259 @@ export const birthMarkers = (overview: ApiProgressOverview): RibbonMarker[] =>
       ? []
       : [{ week: birth.week, label: `${birth.name} began` }],
   );
+
+type ArcPass = NonNullable<ApiProgressOverview['arc']['passes']>[number];
+type PassMarker = ArcPass['markers'][number];
+
+/** One pass drawn as one ribbon row (#3727): oldest on top, aligned week for week. */
+export interface PassRow {
+  key: string;
+  /** The row's header: `Pass 2 · began 1 Jun · in progress — week 8`. */
+  label: string;
+  blocks: RibbonBlock[];
+  /** Weeks drawn in stage colour; the rest of the arc is an unfilled track. */
+  drawnWeeks: number;
+  /** The live pass's week, drawn as the you-are-here line. */
+  currentWeek?: number;
+  markers: RibbonMarker[];
+  /** The whole row as one sentence for screen readers. */
+  summary: string;
+}
+
+const ONE_DAY_BACK = -1;
+const arcWeeks = (overview: ApiProgressOverview): number =>
+  overview.arc.stages.reduce((sum, stage) => sum + stage.weeks, 0);
+const dayShort = (date: string): string => format(date, { day: 'numeric', month: 'short' });
+const dayLong = (date: string): string =>
+  format(date, { day: 'numeric', month: 'long', year: 'numeric' });
+const dayBefore = (date: string): string => addDaysInTZ(date, ONE_DAY_BACK, 'UTC');
+const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/**
+ * How far an ended pass got. The server sends ``reached_*`` for every begun
+ * pass, but the schema allows null, so a missing figure is left unsaid rather
+ * than printed: the stage and week, the week alone, or just the day it ended.
+ */
+function ended(pass: ArcPass): string {
+  if (pass.completed) return 'completed';
+  const { reached_stage: stage, reached_week: week } = pass;
+  if (week === null) return pass.ended_on ? `ended ${dayShort(pass.ended_on)}` : 'ended';
+  return stage === null ? `reached week ${week}` : `reached stage ${stage}, week ${week}`;
+}
+
+/** How far a begun pass got, in the row's words. */
+function reach(pass: ArcPass, until: string | null): string {
+  if (pass.state !== 'live') return ended(pass);
+  const week = pass.reached_week === null ? '' : ` — week ${pass.reached_week}`;
+  return `in progress${week}${until ? `, until ${dayShort(until)}` : ''}`;
+}
+
+/** The sentence's middle: where the pass is, or how far it got, out of the arc's weeks. */
+function whereSentence(pass: ArcPass, weeks: number): string {
+  const week = pass.reached_week;
+  if (pass.state === 'live')
+    return `In progress${week === null ? '' : `, week ${week} of ${weeks}`}.`;
+  if (pass.completed) return `Completed all ${weeks} weeks.`;
+  return `${capitalise(ended(pass))}${week === null ? '' : ` of ${weeks}`}.`;
+}
+
+/** What a marker's ring means: locked by the pass's end, or locked now on the live pass. */
+const lockNote = (pass: ArcPass): string =>
+  pass.state === 'live' ? 'locked now' : 'locked by the pass’s end';
+
+const passMarker = (pass: ArcPass, marker: PassMarker): RibbonMarker => ({
+  week: marker.week,
+  number: marker.program_number,
+  hollow: marker.currently_locked,
+  label: `Habit ${marker.program_number} · ${marker.name}`,
+  unlocked: dayShort(marker.unlocked_on),
+  ...(marker.currently_locked ? { note: lockNote(pass) } : {}),
+});
+
+function passSentence(pass: ArcPass, weeks: number, numbered: boolean): string {
+  const lead = numbered ? `Pass ${pass.pass_number}, began` : 'Began';
+  const where = whereSentence(pass, weeks);
+  const habits = pass.markers.map(
+    (marker) =>
+      `habit ${marker.program_number}, ${marker.name}, week ${marker.week}${marker.currently_locked ? `, ${lockNote(pass)}` : ''}`,
+  );
+  const unlocked =
+    habits.length === 0 ? 'No habits unlocked.' : `Habits unlocked: ${habits.join('; ')}.`;
+  return `${lead} ${dayLong(pass.started_on)}. ${where} ${unlocked}`;
+}
+
+function pendingRow(pass: ArcPass, base: Omit<PassRow, 'label' | 'summary'>, numbered: boolean) {
+  const begins = numbered ? `Pass ${pass.pass_number} begins` : 'Begins';
+  return {
+    ...base,
+    drawnWeeks: 0,
+    markers: [],
+    label: numbered
+      ? `Pass ${pass.pass_number} · begins ${dayShort(pass.started_on)}`
+      : `Begins ${dayShort(pass.started_on)}`,
+    summary: `${begins} ${dayLong(pass.started_on)}, in ${plural(pass.days_until_start, 'day')}.`,
+  };
+}
+
+/** A lone live pass reads as today's ribbon did, `Week 8 · Red`, saying only what is known. */
+function soleLabel(pass: ArcPass): string {
+  if (pass.state !== 'live')
+    return capitalise(`began ${dayShort(pass.started_on)} · ${reach(pass, null)}`);
+  const { reached_stage: stage, reached_week: week } = pass;
+  if (week === null) return 'In progress';
+  return stage === null ? `Week ${week}` : `Week ${week} · ${stageName(stage)}`;
+}
+
+function passRow(
+  overview: ApiProgressOverview,
+  pass: ArcPass,
+  next: ArcPass | undefined,
+  numbered: boolean,
+): PassRow {
+  const weeks = arcWeeks(overview);
+  const base = {
+    key: `pass-${pass.pass_number}`,
+    blocks: ribbonBlocks(overview),
+    drawnWeeks: pass.state === 'ended' && !pass.completed ? (pass.reached_week ?? 0) : weeks,
+    markers: pass.markers.map((marker) => passMarker(pass, marker)),
+  };
+  if (pass.state === 'pending') return pendingRow(pass, base, numbered);
+  const until = next?.state === 'pending' ? dayBefore(next.started_on) : null;
+  return {
+    ...base,
+    ...(pass.state === 'live' && pass.reached_week !== null
+      ? { currentWeek: pass.reached_week }
+      : {}),
+    label: numbered
+      ? `Pass ${pass.pass_number} · began ${dayShort(pass.started_on)} · ${reach(pass, until)}`
+      : soleLabel(pass),
+    summary: passSentence(pass, weeks, numbered),
+  };
+}
+
+/**
+ * One row per pass, oldest first (#3727). Empty for an older server or with
+ * the habits ring off, so the screen keeps the single ribbon. A lone pass is
+ * not numbered: a first-time reader sees today's ribbon, plus numbers.
+ */
+export function passRows(overview: ApiProgressOverview): PassRow[] {
+  const passes = overview.arc.passes ?? [];
+  const numbered = passes.length > 1;
+  return passes.map((pass, index) => passRow(overview, pass, passes[index + 1], numbered));
+}
+
+type ReturnArc = NonNullable<ApiProgressOverview['arc']['return_arcs']>[number];
+
+/** One Metta Return arc drawn as its own ribbon row (#3746), a pass week wide per week. */
+export interface ReturnRow {
+  key: string;
+  /** `Metta Return · began 3 Aug · week 3 of 5`. */
+  label: string;
+  /** One block per week of the Return, named with its focus. */
+  blocks: RibbonBlock[];
+  /** Weeks drawn in the Return colour; the rest is an unfilled track. */
+  drawnWeeks: number;
+  /** The running arc's week, drawn as the week line. */
+  currentWeek?: number;
+  /** The weeks the pass rows span, so a Return week is as wide as a pass week. */
+  scaleWeeks: number;
+  /** What each week was, for inspection and the table twin. */
+  weekNotes: string[];
+  /** The whole row as one sentence for screen readers. */
+  summary: string;
+}
+
+const WEEK_DAYS = 7;
+const returnDone = (arc: ReturnArc): boolean => arc.completed || arc.state === 'complete';
+const returnWeekName = (week: number): string => {
+  const title = RETURN_WEEK_TITLES[week - 1];
+  return title ? `Week ${week} · ${title}` : `Week ${week}`;
+};
+/** `: A face you barely know`, or nothing for a week past the known five. */
+const focusClause = (week: number): string => {
+  const title = RETURN_WEEK_TITLES[week - 1];
+  return title ? `: ${title}` : '';
+};
+
+/** Where the arc stands, in the row's header: the Return's own words. */
+function returnStatus(arc: ReturnArc): string {
+  if (returnDone(arc)) return 'completed';
+  if (arc.state === 'left') return `left at week ${arc.reached_week}`;
+  if (arc.state === 'paused') return 'paused';
+  return `week ${arc.reached_week} of ${arc.weeks_total}`;
+}
+
+/** What the reached week was: the one running, paused in, or set down in. */
+const REACHED_NOTE: Record<ReturnArc['state'], string> = {
+  active: 'this week',
+  paused: 'paused here',
+  left: 'left here',
+  complete: 'lived',
+};
+
+function weekNote(arc: ReturnArc, week: number): string {
+  if (returnDone(arc) || week < arc.reached_week) return 'lived';
+  return week === arc.reached_week ? REACHED_NOTE[arc.state] : 'not begun';
+}
+
+/** The sentence's middle: where the arc is, how far it got, or when it ended. */
+function returnWhere(arc: ReturnArc): string {
+  const week = `week ${arc.reached_week} of ${arc.weeks_total}${focusClause(arc.reached_week)}`;
+  if (returnDone(arc)) {
+    const end = arc.ended_on ?? addDaysInTZ(arc.started_on, arc.weeks_total * WEEK_DAYS, 'UTC');
+    return `Completed all ${arc.weeks_total} weeks, ending ${dayLong(end)}.`;
+  }
+  if (arc.state === 'left')
+    return arc.ended_on ? `Left on ${dayLong(arc.ended_on)} in ${week}.` : `Left in ${week}.`;
+  return arc.state === 'paused' ? `Paused in ${week}.` : `In ${week}.`;
+}
+
+function returnRow(overview: ApiProgressOverview, arc: ReturnArc, index: number): ReturnRow {
+  const weeks = Array.from({ length: arc.weeks_total }, (_, offset) => offset + 1);
+  const running = arc.state === 'active' && !returnDone(arc);
+  return {
+    key: `return-${index + 1}`,
+    label: `Metta Return · began ${dayShort(arc.started_on)} · ${returnStatus(arc)}`,
+    blocks: weeks.map((week) => ({
+      label: returnWeekName(week),
+      weeks: 1,
+      color: chart.returnArc,
+    })),
+    drawnWeeks: returnDone(arc) ? arc.weeks_total : arc.reached_week,
+    ...(running ? { currentWeek: arc.reached_week } : {}),
+    scaleWeeks: arcWeeks(overview),
+    weekNotes: weeks.map((week) => weekNote(arc, week)),
+    summary: `Metta Return, began ${dayLong(arc.started_on)}. ${returnWhere(arc)}`,
+  };
+}
+
+/** One row per Metta Return arc, oldest first (#3746); empty when the server sends none. */
+export const returnRows = (overview: ApiProgressOverview): ReturnRow[] =>
+  (overview.arc.return_arcs ?? []).map((arc, index) => returnRow(overview, arc, index));
+
+export type ArcRow = { kind: 'pass'; row: PassRow } | { kind: 'return'; row: ReturnRow };
+
+/**
+ * The pass rows with each Return arc placed in time order (#3746): an arc
+ * follows the passes begun on or before its first day, so it sits under the
+ * pass it began inside. An arc never opens or closes a pass, so it may overlap
+ * the live one. With no arcs this is exactly the pass rows.
+ */
+export function arcRows(overview: ApiProgressOverview): ArcRow[] {
+  const passes = overview.arc.passes ?? [];
+  const arcs = overview.arc.return_arcs ?? [];
+  const returns = returnRows(overview);
+  const rows: ArcRow[] = [];
+  let next = 0;
+  // Passes keep the server's order; each arc goes in before the first pass begun after it.
+  passRows(overview).forEach((row, index) => {
+    while (next < arcs.length && arcs[next]!.started_on < passes[index]!.started_on)
+      rows.push({ kind: 'return', row: returns[next++]! });
+    rows.push({ kind: 'pass', row });
+  });
+  return [...rows, ...returns.slice(next).map((row): ArcRow => ({ kind: 'return', row }))];
+}
 
 export const carryovers = (overview: ApiProgressOverview): string[] =>
   overview.arc.habit_births.filter((birth) => birth.is_carryover).map((birth) => birth.name);

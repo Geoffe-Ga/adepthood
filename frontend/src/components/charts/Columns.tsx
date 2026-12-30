@@ -17,11 +17,40 @@ export interface ColumnsProps extends ChartBaseProps {
   ask?: ChartAsk;
 }
 
-export const columnTableRows = (columns: readonly ChartColumn[]): ChartTableRow[] =>
-  columns.map((column) => ({
-    label: column.label,
-    values: [...column.segments, ...(column.quiet === undefined ? [] : [column.quiet])],
+/** How many series the table carries: every declared one, and any a column adds. */
+const seriesWidth = (columns: readonly ChartColumn[], declared: number): number =>
+  Math.max(declared, ...columns.map((column) => column.segments.length));
+
+/**
+ * The table twin's rows. A column that stops short of the series count is
+ * filled out with zeroes -- it drew nothing there -- so its quiet value always
+ * sits in the last cell, under the Quiet header, not under a missing series.
+ */
+export const columnTableRows = (
+  columns: readonly ChartColumn[],
+  declaredSeries = 0,
+): ChartTableRow[] => {
+  const width = seriesWidth(columns, declaredSeries);
+  return columns.map(({ label, segments, quiet }) => ({
+    label,
+    values: [
+      ...Array.from({ length: width }, (_, index) => segments[index] ?? 0),
+      ...(quiet === undefined ? [] : [quiet]),
+    ],
   }));
+};
+
+/** The table twin's headers; a series the caller supplied but never named is numbered. */
+const columnTableHeaders = (
+  columns: readonly ChartColumn[],
+  seriesLabels: readonly string[],
+): string[] => [
+  ...Array.from(
+    { length: seriesWidth(columns, seriesLabels.length) },
+    (_, index) => seriesLabels[index] ?? `Series ${index + 1}`,
+  ),
+  'Quiet',
+];
 
 function ColumnMarks({
   columns,
@@ -110,8 +139,8 @@ export function Columns({
     <ChartFrame
       {...base}
       onLayout={size.onLayout}
-      rows={columnTableRows(columns)}
-      headers={[...seriesLabels, 'Quiet']}
+      rows={columnTableRows(columns, seriesLabels.length)}
+      headers={columnTableHeaders(columns, seriesLabels)}
     >
       <AskLabel ask={ask} />
       <ColumnPlot columns={columns} size={size} domain={domain} colors={seriesColors} ask={ask} />

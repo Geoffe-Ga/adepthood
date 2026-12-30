@@ -427,16 +427,42 @@ export type TranscribePageT = z.infer<typeof transcribePageSchema>;
 
 /**
  * What the vault did with one uploaded document — the wire strings of the
- * backend's ``VaultUploadStatus``. All four are distinct outcomes with distinct
- * remedies, so the enum is pinned rather than left as a bare string: a fifth
+ * backend's ``VaultUploadStatus``. Each is a distinct outcome with a distinct
+ * remedies, so the enum is pinned rather than left as a bare string: a sixth
  * value the client has no honest sentence for must surface as
  * ``ApiValidationError`` rather than render as a blank row.
+ *
+ * ``vault_busy`` (#3770) is a wait, not an answer: the vault was busy (a pass
+ * holding its lock, or a shed), kept nothing, and named how long to wait in
+ * ``retry_after_seconds``.
+ *
+ * ``unsupported_source`` (#3771) is the vault refusing the file's type with a
+ * ``415``: nothing was stored, and the same file is refused the same way.
+ *
+ * ``vault_unresponsive`` (#3852) is the second wait: the vault never answered
+ * (a timeout or a dropped connection), so the document may or may not have
+ * arrived. Sending it again is safe because the upload is idempotent, and
+ * ``retry_after_seconds`` names the first wait.
+ *
+ * ``name_conflict`` (#3869) answers an upload sent with ``on_conflict: "ask"``
+ * whose name already holds a different document: nothing was stored, and the
+ * writer chooses whether to replace it or keep both. Seed asks for every loose
+ * file and offers the two answers on the row (#3992).
+ *
+ * ``staged`` (#4006) is pending, never success: a busy vault kept the document
+ * to file once its pass lets go. Nothing is resent; the server follows the
+ * vault's job and the receipt appears once the document lands.
  */
 export const vaultUploadStatusSchema = z.enum([
   'accepted',
   'vault_unavailable',
   'capability_unsupported',
   'degraded',
+  'vault_busy',
+  'unsupported_source',
+  'vault_unresponsive',
+  'name_conflict',
+  'staged',
 ]);
 export type VaultUploadStatusT = z.infer<typeof vaultUploadStatusSchema>;
 
@@ -489,9 +515,57 @@ export const documentImportSchema = z.object({
   tags: z.array(z.string()),
   corpus_status: corpusImportStatusSchema.nullable().optional(),
   fragment_id: z.number().int().nullable().optional(),
+  /** For the two waits only: whole seconds to wait before sending it again. */
+  retry_after_seconds: z.number().int().positive().nullable().optional(),
+  /** The sibling name a ``keep_both`` upload landed under, when it differs (#3869). */
+  stored_as: z.string().nullable().optional(),
+  /** Whether a pass is going over this account's vault right now (#3855). */
+  vault_pass_running: z.boolean().optional(),
   message: z.string(),
 });
 export type DocumentImportT = z.infer<typeof documentImportSchema>;
+
+/**
+ * One bundle member's fate -- the backend's ``VaultBundleMemberStatus`` (#3884,
+ * #3993): a lone upload's status, or ``deferred`` when the vault's time budget
+ * for the bundle ran out before it reached the member, so nothing of it was
+ * written and it goes again.
+ */
+export const vaultBundleMemberStatusSchema = z.enum([
+  'accepted',
+  'capability_unsupported',
+  'degraded',
+  'unsupported_source',
+  'deferred',
+]);
+export type VaultBundleMemberStatusT = z.infer<typeof vaultBundleMemberStatusSchema>;
+
+/** What became of one member, in the order it was declared. */
+export const uploadBundleMemberSchema = z.object({
+  relative_path: z.string(),
+  stored: z.boolean(),
+  /** Null when the bundle's own ``vault_status`` answers for every member. */
+  vault_status: vaultBundleMemberStatusSchema.nullable().optional(),
+  vault_ref: z.string().nullable().optional(),
+});
+export type UploadBundleMemberT = z.infer<typeof uploadBundleMemberSchema>;
+
+/**
+ * One bundle's answer (``POST /corpus/import/bundle``, #3884): the bundle-level
+ * fields of a lone import's answer, then one row per declared member. A
+ * ``vault_status`` other than ``accepted`` answers for the whole bundle --
+ * ``capability_unsupported`` asks the device to send one file per request.
+ */
+export const uploadBundleSchema = z.object({
+  destination: importDestinationSchema,
+  vault_status: vaultUploadStatusSchema.nullable().optional(),
+  corpus_status: corpusImportStatusSchema.nullable().optional(),
+  retry_after_seconds: z.number().int().positive().nullable().optional(),
+  vault_pass_running: z.boolean().optional(),
+  message: z.string(),
+  members: z.array(uploadBundleMemberSchema),
+});
+export type UploadBundleT = z.infer<typeof uploadBundleSchema>;
 
 // ---------------------------------------------------------------------------
 // Per-item schemas for paginated endpoints (replacing loosePageSchema casts).
@@ -512,10 +586,32 @@ const stageExpressionSchema = z.object({
  * or misspelled phase raises ``ApiValidationError`` at the boundary rather than
  * rendering an unlabelled block downstream.
  */
+const wavelengthPhaseSchema = z.enum([
+  'Rising',
+  'Peaking',
+  'Withdrawal',
+  'Diminishing',
+  'Bottoming Out',
+  'Restoration',
+]);
+
 export const stageManifestationSchema = z.object({
-  phase: z.enum(['Rising', 'Peaking', 'Withdrawal', 'Diminishing', 'Bottoming Out', 'Restoration']),
+  phase: wavelengthPhaseSchema,
   integrated: stageExpressionSchema,
   shadow: stageExpressionSchema,
+});
+
+/** A stage's Mode statement (mirrors the backend ``StageMode``). */
+const stageModeSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  holds_all_modes: z.boolean(),
+});
+
+/** One phase of a Neither/Both stage's chord (mirrors the backend ``StagePhaseChord``). */
+const stagePhaseChordSchema = z.object({
+  phase: wavelengthPhaseSchema,
+  notes: z.array(z.object({ stage_number: z.number().int(), name: z.string() })),
 });
 
 /** A course stage row (mirrors the backend ``Stage`` response). */
@@ -537,6 +633,10 @@ export const stageSchema = z.object({
   // Per-phase integrated/shadow expressions. Optional so responses predating
   // the field still validate; the live backend always sends it.
   manifestations: z.array(stageManifestationSchema).optional(),
+  // The Mode statement and, for Clear Light, its chord per phase. Optional for
+  // the same reason as manifestations.
+  mode: stageModeSchema.nullable().optional(),
+  chord: z.array(stagePhaseChordSchema).optional(),
 });
 
 /** A user's stage-progress record (mirrors the backend ``StageProgressRecord``). */
@@ -550,6 +650,19 @@ export const stageProgressRecordSchema = z.object({
 
 export type StageProgressRecordT = z.infer<typeof stageProgressRecordSchema>;
 
+/**
+ * The inclusive range of start dates the person may pick, as local ``YYYY-MM-DD``
+ * days in their zone (mirrors ``ProgramStartWindow``; #3097). Computed server-side
+ * by the same rule the PUT enforces, so a picker clamped to it never offers a date
+ * the server would refuse.
+ */
+export const programStartWindowSchema = z.object({
+  earliest: z.string(),
+  latest: z.string(),
+});
+
+export type ProgramStartWindowT = z.infer<typeof programStartWindowSchema>;
+
 /** The server's date-derived program calendar (mirrors ``ProgramCalendarResponse``). */
 export const programCalendarSchema = z.object({
   program_started_at: z.string().nullable(),
@@ -557,6 +670,19 @@ export const programCalendarSchema = z.object({
   calendar_week: z.number().int(),
   current_stage: z.number().int(),
   cycle_number: z.number().int(),
+  // Null once begin-again has fixed the anchor (cycle 2 and later). Optional so
+  // a fixture written before the field existed still validates; the live
+  // backend always sends it.
+  program_start_window: programStartWindowSchema.nullable().optional(),
+  // A pass a scaffolding save opens (#3725). Each is optional so a fixture
+  // written before the fields existed still validates; the live backend always
+  // sends all three. ``days_until_start`` counts down to an anchor still ahead
+  // (a first pass placed in the future), ``pending_pass_starts_on`` is the day
+  // a pass held for the future begins, and ``pass_start_window`` is the range
+  // ``POST /stages/passes`` accepts, offered in every cycle.
+  days_until_start: z.number().int().nonnegative().optional(),
+  pending_pass_starts_on: z.string().nullable().optional(),
+  pass_start_window: programStartWindowSchema.nullable().optional(),
 });
 
 export type ProgramCalendarT = z.infer<typeof programCalendarSchema>;
@@ -930,6 +1056,12 @@ export const returnArcSchema = z.object({
   focus: mettaFocusSchema,
   // The backend always sends it; completion is the arc's reflective close.
   complete: z.boolean(),
+  // The user-local day of the arc's most recent recorded sit (#3951), or null
+  // before the first. Nullish so a server predating the sit reads as "none yet".
+  last_sat_on: z.string().nullish(),
+  // The habit triage asked on entering the Return (#3953). Optional so a
+  // server predating it reads as nothing to ask.
+  triage: z.enum(['pending', 'deferred', 'answered']).optional(),
 });
 
 /** A habit set to rest during a Return arc, with whether it has been taken up again. */
@@ -948,6 +1080,8 @@ export const mettaReturnStateSchema = z.object({
   arc: returnArcSchema.nullable(),
   offer_dismissed: z.boolean(),
   released_habits: z.array(releasedHabitSchema),
+  // Habits marked "re-weigh later" whose re-score has not run (#3953).
+  rescore_habit_ids: z.array(z.number().int()).optional(),
 });
 
 export type ReturnWeekT = z.infer<typeof returnWeekSchema>;
@@ -1047,6 +1181,20 @@ function normalizeNoteReceipt(input: unknown): unknown {
 const recordedSource = marginaliaSourceSchema.nullish().catch(null);
 const recordedProvider = inferenceProviderSchema.nullish().catch(null);
 
+/**
+ * One of the writer's own past notes, as the margin note drawing on it shows it
+ * (mirrors the backend ``PastNoteResponse``). ``title`` is null for a page
+ * nobody named; ``written_on`` is a calendar day.
+ */
+const pastNoteSchema = z.object({
+  title: z.string().nullable(),
+  written_on: z.iso.date(),
+  relation: z.enum(['same_place', 'other_dosage', 'nearest']),
+  quote: z.string(),
+});
+
+export type PastNoteT = z.infer<typeof pastNoteSchema>;
+
 /** One margin note (mirrors the backend ``MarginaliaResponse``). */
 const marginaliaFieldsSchema = z.object({
   id: z.number().int(),
@@ -1068,6 +1216,18 @@ const marginaliaFieldsSchema = z.object({
   source_model: z.string().nullish().catch(null),
   essay_source: recordedSource,
   receipt_version: z.number().int().nullish().catch(null),
+  // Which voice a vault letter says wrote it, and the writer's own pages beside
+  // it (#3778). Fail safe like provenance: missing, unknown or malformed reads
+  // as null -- no voice line and no panel -- never a lost note.
+  essay_voice: z.enum(['owner', 'higher_self']).nullish().catch(null),
+  essay_related: z
+    .lazy(() => letterRelatedSchema)
+    .nullish()
+    .catch(null),
+  // The writer's own earlier note this one draws on, and the page of this
+  // journal it is. Fail safe the same way: no quote, never a lost note.
+  past_note: pastNoteSchema.nullish().catch(null),
+  past_note_entry_id: z.number().int().nullish().catch(null),
 });
 
 export const marginaliaSchema = z.preprocess(normalizeNoteReceipt, marginaliaFieldsSchema);
@@ -1304,6 +1464,32 @@ export const relatedEddySchema = z.object({
   formed: z.string(),
 });
 
+/**
+ * The three lifecycles a vault thread may sit in (Creek contract 0.36). Closed
+ * so a drifted value fails at the boundary instead of rendering unlabelled.
+ */
+export const relatedThreadStatusSchema = z.enum(['active', 'dormant', 'resolved']);
+
+/**
+ * One narrative thread of the writer's own vault an entry belongs to (#3778):
+ * the page's id, title and lifecycle, never its body.
+ */
+export const relatedThreadSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: relatedThreadStatusSchema,
+});
+
+/**
+ * The writer's own vault pages a letter's entry touched (mirrors the backend
+ * ``LetterRelatedResponse``, #3778). Each list defaults to empty.
+ */
+export const letterRelatedSchema = z.object({
+  praxis: z.array(relatedPraxisSchema).default([]),
+  eddies: z.array(relatedEddySchema).default([]),
+  threads: z.array(relatedThreadSchema).default([]),
+});
+
 /** Which side answered one operation of a pass (mirrors ``ProvenanceReceipt``). */
 export const provenanceReceiptSchema = z
   .object({
@@ -1389,6 +1575,7 @@ export const resonanceResponseSchema = z.object({
   // these are optional only so responses predating them still validate.
   related_praxis: z.array(relatedPraxisSchema).optional(),
   related_eddies: z.array(relatedEddySchema).optional(),
+  related_threads: z.array(relatedThreadSchema).optional(),
   // Which side answered each operation and who paid (#3062). A missing or
   // malformed object parses to null, read as "Source not recorded".
   provenance: recordedPassProvenanceSchema.nullish().catch(null),
@@ -1429,14 +1616,17 @@ export type RelatedPraxisKindT = z.infer<typeof relatedPraxisKindSchema>;
 export type RelatedPraxisStatusT = z.infer<typeof relatedPraxisStatusSchema>;
 export type RelatedPraxisT = z.infer<typeof relatedPraxisSchema>;
 export type RelatedEddyT = z.infer<typeof relatedEddySchema>;
+export type RelatedThreadT = z.infer<typeof relatedThreadSchema>;
+export type LetterRelatedT = z.infer<typeof letterRelatedSchema>;
 
 // ---------------------------------------------------------------------------
 // Depth preferences (you-choose-your-depth ring toggles)
 // ---------------------------------------------------------------------------
 
 /**
- * The four optional-depth toggles (mirrors the backend ``DepthPreferences``).
- * Each ring is on by default; a user opts *out* of a depth by flipping its
+ * The optional-depth toggles (mirrors the backend ``DepthPreferences``): the
+ * four rings plus, since #4017, the Journal, Prompts and Map screen flags.
+ * Each is on by default; a user opts *out* of a depth by flipping its
  * flag false. Validated at the boundary so a mis-shaped payload (e.g. a
  * stringly-typed "yes") raises ``ApiValidationError`` instead of quietly
  * corrupting a boolean toggle. Unknown keys are stripped (plain object, not
@@ -1447,6 +1637,9 @@ export const depthPreferencesSchema = z.object({
   enable_practices: z.boolean(),
   enable_course: z.boolean(),
   enable_sangha: z.boolean(),
+  enable_journal: z.boolean(),
+  enable_prompts: z.boolean(),
+  enable_map: z.boolean(),
 });
 
 export type DepthPreferencesT = z.infer<typeof depthPreferencesSchema>;
@@ -1461,6 +1654,13 @@ export type DepthPreferencesT = z.infer<typeof depthPreferencesSchema>;
 export const uiFlagsSchema = z.object({
   has_seen_welcome: z.boolean(),
   energy_scaffolding_archived: z.boolean(),
+  /**
+   * Whether this account still owes the one-time screen chooser (#4047
+   * follow-up): set for accounts that saw the welcome before the chooser
+   * existed, cleared once they choose or skip. Defaulted to false so a server
+   * that predates the flag never offers the chooser.
+   */
+  screen_chooser_pending: z.boolean().default(false),
   /**
    * The habit a finished writing session checks off, or ``null`` when the
    * writer has linked none (#2861). Defaulted rather than required so a payload
@@ -1622,6 +1822,72 @@ export const corpusSweepSchema = corpusSweepEstimateSchema.extend({
 
 export type CorpusSweepT = z.infer<typeof corpusSweepSchema>;
 
+/** Where one bulk upload's vault pass is (``BulkImportRunState``, #3773). */
+export const BULK_IMPORT_RUN_STATES = [
+  'queued',
+  'running',
+  'completed',
+  'stopped',
+  'failed',
+] as const;
+
+/** Why a bulk upload's vault pass stopped before handing anything on (``BulkImportStopReason``). */
+export const BULK_IMPORT_STOP_REASONS = ['vault_unavailable', 'pipeline_unsupported'] as const;
+
+/**
+ * One bulk upload's single vault pass (#3773), as ``/corpus/import/complete``
+ * reports it. Keyed by the upload run's own id; a closed vocabulary and
+ * instants, never a document.
+ */
+export const bulkImportRunSchema = z.object({
+  batch_id: z.string(),
+  state: z.enum(BULK_IMPORT_RUN_STATES),
+  stop_reason: z.enum(BULK_IMPORT_STOP_REASONS).nullable(),
+  landed: z.number().int().nonnegative(),
+  /**
+   * Whether every stage of the run's pass completed, on a ``completed`` run
+   * alone (#3867): a run can complete with a stage that did not, and only
+   * ``true`` is said as settled. Null on every other state, and on a run
+   * completed before the server recorded it.
+   */
+  pass_settled: z.boolean().nullable(),
+  started_at: isoDateTime,
+  finished_at: isoDateTime.nullable(),
+});
+
+export type BulkImportRunT = z.infer<typeof bulkImportRunSchema>;
+
+/** The batch's run, or ``null`` for a batch this account never pressed. */
+export const bulkImportCompleteSchema = z.object({
+  run: bulkImportRunSchema.nullable(),
+});
+
+export type BulkImportCompleteT = z.infer<typeof bulkImportCompleteSchema>;
+
+/** How a finished upload run's notice reads (``BulkImportNoticeOutcome``, #3878). */
+export const IMPORT_NOTICE_OUTCOMES = ['done', 'stopped'] as const;
+
+/**
+ * The notice a finished upload run left for its writer (#3878): the batch, how
+ * it ended, how many documents and two instants. Never a document.
+ */
+export const bulkImportNoticeSchema = z.object({
+  batch_id: z.string(),
+  outcome: z.enum(IMPORT_NOTICE_OUTCOMES),
+  landed: z.number().int().nonnegative(),
+  sent_at: isoDateTime,
+  finished_at: isoDateTime,
+});
+
+export type BulkImportNoticeT = z.infer<typeof bulkImportNoticeSchema>;
+
+/** The caller's notices not yet set aside, newest first. */
+export const bulkImportNoticeListSchema = z.object({
+  notices: z.array(bulkImportNoticeSchema),
+});
+
+export type BulkImportNoticeListT = z.infer<typeof bulkImportNoticeListSchema>;
+
 // ---------------------------------------------------------------------------
 // Private vault (whether an account has connected a space of its own)
 // ---------------------------------------------------------------------------
@@ -1650,16 +1916,17 @@ export const vaultConnectionResponseSchema = z.object({
    */
   mcp_address: z.string().nullable(),
   /**
-   * The account's latest settled vault classification stopped because the
-   * writer's own provider key was refused (Creek contract 0.26, #3595).
+   * The account's latest settled pass that spends the writer's key --
+   * classification, or voice (#3816) -- stopped because that key was refused
+   * (Creek contract 0.26, #3595). The name predates voice.
    * Optional so a server from before the field still parses; absent reads as
    * not refused. A boolean and nothing else: no key, no vendor text.
    */
   classification_key_rejected: z.boolean().optional(),
   /**
    * Whether the account's vault sorting is finished (#3577): the outcome of
-   * the latest classification pass that landed labels. `incomplete` covers a
-   * rules-only sort and a partial one; a newer failed pass never masks it, so
+   * the latest classification pass that landed labels. `incomplete` is a
+   * partial sort; a newer failed pass never masks it, so
    * it can stand beside `classification_key_rejected`. Null when the account
    * has no vault. A closed vocabulary: a state this client does not know is a
    * validation error, never a blank. Optional so an older server still parses.
@@ -1717,6 +1984,22 @@ export const connectedAgentSchema = z.object({
 export type ConnectedAgentT = z.infer<typeof connectedAgentSchema>;
 
 /**
+ * Whether a Workshop (Clerk) account can be linked here, whether one is, and
+ * how to start (mirrors the backend ``WorkshopLinkStatus``, #4058). ``sign_in``
+ * is null where the server has no way to finish a sign-in. ``habits`` is whether
+ * Habit Goblin may use this account's habits (#4186); a server from before that
+ * switch leaves it out.
+ */
+export const workshopLinkStatusSchema = z.object({
+  available: z.boolean(),
+  linked: z.boolean(),
+  sign_in: z.object({ authorization_endpoint: z.string(), client_id: z.string() }).nullable(),
+  habits: z.object({ available: z.boolean(), allowed: z.boolean() }).optional(),
+});
+
+export type WorkshopLinkStatusT = z.infer<typeof workshopLinkStatusSchema>;
+
+/**
  * One call an agent (or the app) made against this account's vault, in plain
  * words (mirrors the backend ``AgentActivityRowResponse``, #3535).
  *
@@ -1750,6 +2033,400 @@ export const agentActivityResponseSchema = z
   .strict();
 
 export type AgentActivityT = z.infer<typeof agentActivityResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// "Who has read your Corpus" (``GET /vault/access-log``, #3886)
+// ---------------------------------------------------------------------------
+
+const ACCESS_OUTCOMES = ['admitted', 'refused', 'accepted', 'completed'] as const;
+const OPERATOR_REASONS = [
+  'owner_requested_support',
+  'security_incident',
+  'owner_data_recovery',
+] as const;
+
+/**
+ * One read of the writer's Corpus, in the server's plain words (mirrors
+ * ``AccessLogRowResponse``). ``.strict()``: the list's content-free promise is
+ * that nothing beyond these fields reaches it.
+ */
+export const accessLogRowSchema = z
+  .object({
+    seq: z.number().int(),
+    at: isoDateTime,
+    who: z.string(),
+    tool_label: z.string(),
+    outcome: z.enum(ACCESS_OUTCOMES),
+    operator_reason: z.enum(OPERATOR_REASONS).nullable(),
+    reason_label: z.string().nullable(),
+    not_started_by_you: z.boolean(),
+  })
+  .strict();
+
+/** One stored row in exactly the fields Creek hashes; the device re-hashes it. */
+export const accessChainRowSchema = z
+  .object({
+    seq: z.number().int(),
+    at: z.string(),
+    consumer: z.string(),
+    tool: z.string(),
+    outcome: z.enum(ACCESS_OUTCOMES),
+    returns_content: z.boolean(),
+    on_behalf_of: z.string().nullable(),
+    prev: z.string(),
+    operator_reason: z.enum(OPERATOR_REASONS).nullable(),
+  })
+  .strict();
+
+/** The head's own row and the rows after it, for the device's check. */
+export const accessChainCheckSchema = z
+  .object({
+    since: z.number().int(),
+    link: accessChainRowSchema.nullable(),
+    tail: z.array(accessChainRowSchema),
+    complete: z.boolean(),
+  })
+  .strict();
+
+/** What ``GET /vault/access-log`` answers. */
+export const accessLogResponseSchema = z
+  .object({
+    status: z.enum(['ok', 'unavailable']),
+    vault: z.string().nullable(),
+    rows: z.array(accessLogRowSchema),
+    next_before: z.number().int().nullable(),
+    chain_broken_at: isoDateTime.nullable(),
+    check: accessChainCheckSchema.nullable(),
+  })
+  .strict();
+
+export type AccessLogT = z.infer<typeof accessLogResponseSchema>;
+
+/**
+ * One operator grant as its owner sees it (mirrors ``OperatorGrantResponse``,
+ * #3887): its state, why, the operator's note verbatim, and its instants.
+ */
+export const operatorGrantSchema = z
+  .object({
+    grant_id: z.string(),
+    state: z.enum(['pending', 'open', 'ended', 'declined', 'revoked']),
+    reason: z.enum(OPERATOR_REASONS),
+    reason_label: z.string(),
+    owner_initiated: z.boolean(),
+    note: z.string().nullable(),
+    hours: z.number().int(),
+    requested_at: isoDateTime,
+    opens_at: isoDateTime.nullable(),
+    opened_at: isoDateTime.nullable(),
+    ends_at: isoDateTime.nullable(),
+    closed_at: isoDateTime.nullable(),
+  })
+  .strict();
+
+export type OperatorGrantT = z.infer<typeof operatorGrantSchema>;
+
+// ---------------------------------------------------------------------------
+// "Your vault" dashboard (``GET /vault/pipeline``, #3775 / #3776)
+// ---------------------------------------------------------------------------
+
+/** Why Creek's half of the dashboard is missing, when it is (``VaultStatusReach``). */
+export const VAULT_STATUS_REACHES = [
+  'ok',
+  'not_connected',
+  'unreachable',
+  'update_needed',
+] as const;
+
+/** Why a folder has no writer of its own (``VaultFolderWriterlessReason``). */
+export const VAULT_FOLDER_WRITERLESS_REASONS = [
+  'container',
+  'owner_curated',
+  'indexed_at_parent',
+  'template_example',
+] as const;
+
+/** The stages Creek stamps on one document (``VaultDocumentStage``). */
+export const VAULT_DOCUMENT_STAGES = [
+  'ingested',
+  'classified',
+  'praxis_scanned',
+  'linked:embeddings',
+  'linked:eddies',
+  'linked:threads',
+] as const;
+
+/** How one stage went on one document (``VaultStageOutcome``). */
+export const VAULT_STAGE_OUTCOMES = ['ok', 'partial', 'failed'] as const;
+
+/** What a vault job does, and where it is (``VaultStatusJobKind`` / ``VaultStatusJobState``). */
+export const VAULT_STATUS_JOB_KINDS = ['classification', 'link'] as const;
+export const VAULT_STATUS_JOB_STATES = ['queued', 'running', 'succeeded', 'failed'] as const;
+
+/**
+ * One document this account sent to its vault, and where it landed (mirrors
+ * the backend ``UploadReceiptResponse``). ``batch`` is an opaque value shared
+ * by one folder import and never the folder's name; ``landed_in`` is the folder
+ * Creek reports, or null when Creek did not say.
+ */
+export const uploadReceiptSchema = z.object({
+  id: z.number().int().positive(),
+  filename: z.string(),
+  batch: z.string().nullable(),
+  destination: z.string(),
+  vault_status: z.string(),
+  vault_ref: z.string().nullable(),
+  landed_in: z.string().nullable(),
+  landed_at: isoDateTime,
+});
+
+export type UploadReceiptT = z.infer<typeof uploadReceiptSchema>;
+
+/**
+ * One ontologization pass adepthood drove on this account's vault (mirrors
+ * ``StageRunResponse``). ``stage``, ``outcome`` and ``trigger`` are open
+ * strings on the wire; the screen words the ones it knows and says something
+ * plain for any other, never the token. ``praxis_marked`` is how many fragments
+ * a classification pass raised to praxis, as the model judged it (#3814):
+ * ``null`` on every other run, and on a pass whose count may have come from
+ * keywords, which is never shown.
+ */
+export const stageRunSchema = z.object({
+  trigger: z.string().nullable(),
+  stage: z.string(),
+  outcome: z.string(),
+  failure_code: z.string().nullable(),
+  fragments_seen: z.number().int().nonnegative(),
+  emitted: z.number().int().nonnegative(),
+  fragments_lost: z.number().int().nonnegative(),
+  praxis_marked: z.number().int().nonnegative().nullable(),
+  ran_at: isoDateTime,
+});
+
+export type StageRunT = z.infer<typeof stageRunSchema>;
+
+/** One ontology folder: how many notes, and who fills it (``VaultFolderResponse``). */
+export const vaultFolderSchema = z.object({
+  path: z.string(),
+  count: z.number().int().nonnegative(),
+  last_written_at: isoDateTime.nullable(),
+  writer: z.string().nullable(),
+  writer_reason: z.enum(VAULT_FOLDER_WRITERLESS_REASONS).nullable(),
+});
+
+export type VaultFolderT = z.infer<typeof vaultFolderSchema>;
+
+/** One stage stamp on one document (``VaultStageResponse``). */
+export const vaultStageSchema = z.object({
+  stage: z.enum(VAULT_DOCUMENT_STAGES),
+  at: isoDateTime,
+  outcome: z.enum(VAULT_STAGE_OUTCOMES),
+});
+
+export type VaultStageT = z.infer<typeof vaultStageSchema>;
+
+/** One of the account's recent uploads, as Creek reports it (``VaultDocumentResponse``). */
+export const vaultDocumentSchema = z.object({
+  filename: z.string(),
+  landed_in: z.string().nullable(),
+  fragment_count: z.number().int().nonnegative(),
+  stages: z.array(vaultStageSchema),
+});
+
+export type VaultDocumentT = z.infer<typeof vaultDocumentSchema>;
+
+/** One of the vault's newest durable pipeline jobs (``VaultJobResponse``). */
+export const vaultJobSchema = z.object({
+  kind: z.enum(VAULT_STATUS_JOB_KINDS),
+  method: z.string(),
+  state: z.enum(VAULT_STATUS_JOB_STATES),
+  failure_code: z.string().nullable(),
+  updated_at: isoDateTime,
+});
+
+export type VaultJobT = z.infer<typeof vaultJobSchema>;
+
+/**
+ * How many of the account's documents one stage has reached
+ * (``VaultStageTotalResponse``). The three counts are disjoint.
+ */
+export const vaultStageTotalSchema = z.object({
+  stage: z.enum(VAULT_DOCUMENT_STAGES),
+  covered: z.number().int().nonnegative(),
+  partial: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+});
+
+export type VaultStageTotalT = z.infer<typeof vaultStageTotalSchema>;
+
+/**
+ * Creek's stage counts over every document the account uploaded, not one page
+ * (``VaultStageTotalsResponse``): one row per stage, in pipeline order.
+ */
+export const vaultStageTotalsSchema = z.object({
+  documents: z.number().int().nonnegative(),
+  stages: z.array(vaultStageTotalSchema),
+});
+
+export type VaultStageTotalsT = z.infer<typeof vaultStageTotalsSchema>;
+
+/**
+ * Creek's half: folders, recent uploads, the withheld count and jobs.
+ * ``stage_totals`` is null from a vault that predates contract 0.37.
+ */
+export const vaultSnapshotSchema = z.object({
+  folders: z.array(vaultFolderSchema),
+  documents: z.array(vaultDocumentSchema),
+  documents_withheld: z.number().int().nonnegative(),
+  jobs: z.array(vaultJobSchema),
+  stage_totals: vaultStageTotalsSchema.nullable(),
+});
+
+export type VaultSnapshotT = z.infer<typeof vaultSnapshotSchema>;
+
+/**
+ * Whole-account counts no page of ``recent_uploads`` can give
+ * (``VaultPipelineTotalsResponse``): ``sent`` maps each receipt outcome to how
+ * many of the account's documents stand at it, zeros included -- a document
+ * sent more than once counted once, by its newest receipt (#3883).
+ */
+export const vaultPipelineTotalsSchema = z.object({
+  sent: z.record(z.string(), z.number().int().nonnegative()),
+});
+
+export type VaultPipelineTotalsT = z.infer<typeof vaultPipelineTotalsSchema>;
+
+/**
+ * The whole dashboard read (``VaultPipelineResponse``). Always a 200: ``vault``
+ * is null exactly when ``vault_status`` is not ``ok``, and ``vault_unreachable``
+ * is the outage case alone.
+ */
+export const vaultPipelineSchema = z.object({
+  recent_uploads: z.array(uploadReceiptSchema),
+  next_before: z.number().int().positive().nullable(),
+  stage_runs: z.array(stageRunSchema),
+  totals: vaultPipelineTotalsSchema,
+  vault: vaultSnapshotSchema.nullable(),
+  vault_status: z.enum(VAULT_STATUS_REACHES),
+  vault_unreachable: z.boolean(),
+  /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
+  vault_waking: z.boolean(),
+  /**
+   * Whether the vault, as heard on this read, offers Creek's model-judged voice
+   * pass (``voice-profiles`` and contract 0.50, #3816); null when it was not heard.
+   */
+  voice_offered: z.boolean().nullable(),
+});
+
+export type VaultPipelineT = z.infer<typeof vaultPipelineSchema>;
+
+/** What "Try to fix now" did with a press (``VaultPipelineRunState``): one pass was queued. */
+export const VAULT_PIPELINE_RUN_STATES = ['started'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/run`` (``VaultPipelineRunResponse``). A
+ * refusal is never a 202 with another state: it is a 409 or 503 carrying one
+ * closed ``detail`` token, so the only accepted answer is that a pass started.
+ */
+export const vaultPipelineRunResponseSchema = z.object({
+  state: z.enum(VAULT_PIPELINE_RUN_STATES),
+});
+
+export type VaultPipelineRunT = z.infer<typeof vaultPipelineRunResponseSchema>;
+
+/** The rungs of the ladder a single press may name (``VaultPipelineStage``), in pipeline order. */
+export const VAULT_PIPELINE_STAGES = [
+  'classify',
+  'voice',
+  'embeddings',
+  'eddies',
+  'threads',
+] as const;
+
+/**
+ * What one stage row's "Retry" / "Complete" did (``VaultPipelineStageRunState``).
+ * Either way the stage is going: queued by this press, or already.
+ */
+export const VAULT_PIPELINE_STAGE_RUN_STATES = ['started', 'already_running'] as const;
+
+/**
+ * The answer to ``POST /vault/pipeline/stages/{stage}/run``
+ * (``VaultPipelineStageRunResponse``). A refusal is a 409 or 503 carrying one
+ * closed ``detail`` token, never a third state.
+ */
+export const vaultPipelineStageRunResponseSchema = z.object({
+  stage: z.enum(VAULT_PIPELINE_STAGES),
+  state: z.enum(VAULT_PIPELINE_STAGE_RUN_STATES),
+});
+
+export type VaultPipelineStageRunT = z.infer<typeof vaultPipelineStageRunResponseSchema>;
+
+/** The ``04-Praxis`` folders a page may sit in (``VaultPraxisCadence``), in Creek's order. */
+export const VAULT_PRAXIS_CADENCES = ['Daily', 'Seasonal', 'Situational'] as const;
+
+/** The vault's five praxis types (``VaultPraxisKind``). */
+export const VAULT_PRAXIS_KINDS = [
+  'commitment',
+  'framework',
+  'habit',
+  'insight',
+  'practice',
+] as const;
+
+/** Where a page sits in its lifecycle (``VaultPraxisLifecycle``). */
+export const VAULT_PRAXIS_LIFECYCLES = ['active', 'integrated', 'proposed', 'released'] as const;
+
+/** Who made one of a page's two judgments (``VaultPraxisDerivation``). */
+export const VAULT_PRAXIS_DERIVATIONS = ['model', 'keyword'] as const;
+
+/**
+ * One writing a Praxis page was drawn from (``VaultPraxisSourceResponse``).
+ * ``journal_entry_id`` is set only when the server checked it is one of the
+ * reader's own live entries.
+ */
+export const vaultPraxisSourceSchema = z.object({
+  title: z.string(),
+  journal_entry_id: z.number().int().positive().nullable(),
+});
+
+/** One Praxis page's listing fields (``VaultPraxisPageResponse``). */
+export const vaultPraxisPageSchema = z.object({
+  praxis_id: z.string().min(1),
+  cadence: z.enum(VAULT_PRAXIS_CADENCES),
+  praxis_type: z.enum(VAULT_PRAXIS_KINDS),
+  status: z.enum(VAULT_PRAXIS_LIFECYCLES),
+  title: z.string(),
+  excerpt: z.string(),
+  sources: z.array(vaultPraxisSourceSchema),
+  derivation: z.object({
+    potential: z.enum(VAULT_PRAXIS_DERIVATIONS),
+    cadence: z.enum(VAULT_PRAXIS_DERIVATIONS),
+  }),
+});
+
+export type VaultPraxisPageT = z.infer<typeof vaultPraxisPageSchema>;
+
+/**
+ * ``GET /vault/praxis`` (``VaultPraxisListResponse``, #3908). Always a 200:
+ * ``pages`` is empty and ``vault_status`` says why whenever the vault gave no
+ * listing; ``update_needed`` means the list is absent, not empty.
+ */
+export const vaultPraxisListSchema = z.object({
+  vault_status: z.enum(VAULT_STATUS_REACHES),
+  vault_unreachable: z.boolean(),
+  vault_waking: z.boolean(),
+  pages: z.array(vaultPraxisPageSchema),
+  keyword_derived: z.number().int().nonnegative(),
+});
+
+export type VaultPraxisListT = z.infer<typeof vaultPraxisListSchema>;
+
+/** ``GET /vault/praxis/{praxis_id}`` (``VaultPraxisDetailResponse``): one page and its body. */
+export const vaultPraxisDetailSchema = z.object({
+  page: vaultPraxisPageSchema,
+  markdown: z.string(),
+});
+
+export type VaultPraxisDetailT = z.infer<typeof vaultPraxisDetailSchema>;
 
 /** Durable, secret-free progress for an explicitly requested Creek allocation. */
 export const vaultActivationResponseSchema = z
@@ -2124,3 +2801,67 @@ export type FeedbackTriageSummaryT = z.infer<typeof feedbackTriageSummarySchema>
 export type FeedbackTriageDetailT = z.infer<typeof feedbackTriageDetailSchema>;
 export type FeedbackOperatorNoteT = z.infer<typeof feedbackOperatorNoteSchema>;
 export type FeedbackIssueDraftT = z.infer<typeof feedbackIssueDraftSchema>;
+
+// ---------------------------------------------------------------------------
+// One ribbon per pass (#3726 / #3727) — nested in GET /progress/overview's arc
+// ---------------------------------------------------------------------------
+
+/** How a pass began. */
+export const passOriginSchema = z.enum([
+  'first_run',
+  'rescaffold',
+  'begin_again',
+  'backfill',
+  'metta_return',
+  'restart',
+]);
+
+/** A habit's most recent unlock in one pass, at the program number it carried then. */
+export const passMarkerSchema = z.object({
+  habit_id: z.number().int(),
+  name: z.string(),
+  icon: z.string(),
+  program_number: z.number().int(),
+  /** Counted from this pass's own start, 1..36. */
+  week: z.number().int(),
+  unlocked_on: isoDate,
+  /** Ended pass: locked at its end. Live pass: locked now. */
+  currently_locked: z.boolean(),
+});
+
+/** One recorded (or held) pass through the ten stages, oldest first in the arc. */
+export const arcPassSchema = z.object({
+  pass_number: z.number().int(),
+  started_on: isoDate,
+  ended_on: isoDate.nullable(),
+  origin: passOriginSchema,
+  state: z.enum(['pending', 'live', 'ended']),
+  days_until_start: z.number().int(),
+  reached_stage: z.number().int().nullable(),
+  reached_week: z.number().int().nullable(),
+  completed: z.boolean(),
+  markers: z.array(passMarkerSchema),
+});
+
+/**
+ * One Metta Return arc drawn as its own ribbon segment (#3745, #3746), oldest
+ * first in the arc. Named apart from ``returnArcSchema`` (the ``/metta-return``
+ * arc) so the conformance guard matches it to ``ReturnArcSegment``.
+ */
+export const returnArcSegmentSchema = z.object({
+  /** The day the arc's elapsed time counts from; a resume moves it forward by the pause. */
+  started_on: isoDate,
+  /** The day it was left; null while it has not been. */
+  ended_on: isoDate.nullable(),
+  state: z.enum(['active', 'paused', 'complete', 'left']),
+  weeks_total: z.number().int().min(RETURN_MIN_WEEK),
+  /** The current week, or the week it was paused or left in. */
+  reached_week: returnWeekNumber,
+  completed: z.boolean(),
+  /** The recorded pass live on ``started_on``; null outside every pass. */
+  pass_number: z.number().int().nullable(),
+});
+
+export type PassMarkerT = z.infer<typeof passMarkerSchema>;
+export type ArcPassT = z.infer<typeof arcPassSchema>;
+export type ReturnArcSegmentT = z.infer<typeof returnArcSegmentSchema>;

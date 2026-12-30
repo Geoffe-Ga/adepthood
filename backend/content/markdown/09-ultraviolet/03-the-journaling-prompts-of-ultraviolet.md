@@ -56,7 +56,7 @@ Use a table to map yourself across life domains:
 | Intellectual | Yellow | Systems thinking, reading widely, synthesizing | Overwhelm, analysis paralysis | Teal: trust intuition more |
 | Relational | Green | Shadow work, vulnerability | Over-processing, emotional enmeshment | Yellow: discernment without judgment |
 | Professional | Orange | Goal-setting, optimization | Workaholism, status-seeking | Green: value process over product |
-| Spiritual | Teal | Meditation, listening for the True Self | Spiritual bypassing | Ultraviolet: practice as devotion |
+| Spiritual | Teal | Meditation, listening for the True Self | Spiritual dissociation, floating above my life | Ultraviolet: practice as devotion |
 | Sexuality | Red | Assertion, desire | Shame, power dynamics | Blue: sacred intimacy |
 | Money | Purple | Divination, intuition | Magical thinking, scarcity | Orange: strategic planning |
 

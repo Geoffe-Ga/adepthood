@@ -1,11 +1,13 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import RecipePickerModal from '../RecipePickerModal';
 
 import { practiceTags } from '@/api';
 import type { PracticeRecipe, UserPractice } from '@/api';
+import { contentColumn } from '@/design/tokens';
 
 // RecipePickerModal mounts its nested RecipeEditorModal without injecting
 // listTags/create/update seams, so opening it falls through to the real
@@ -199,7 +201,8 @@ describe('RecipePickerModal', () => {
     const utils = mountPicker();
     await waitFor(() => expect(utils.getByTestId('recipe-row-1')).toBeTruthy());
     fireEvent.press(utils.getByTestId('recipe-picker-new'));
-    expect(await utils.findByTestId('recipe-editor-sheet')).toBeTruthy();
+    const sheet = await utils.findByTestId('recipe-editor-sheet');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(contentColumn);
     expect(utils.getByText('New recipe')).toBeTruthy();
     await waitFor(() => expect(practiceTags.list).toHaveBeenCalled());
   });

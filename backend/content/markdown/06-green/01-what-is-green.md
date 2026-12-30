@@ -24,7 +24,7 @@ Ken Wilber calls this stage "pluralistic" or "postmodern"—the worldview that r
 
 APTITUDE honors all of this. But we reframe it.
 
-Because Green, in its shadow, can become paralyzed by its own sensitivity. It glorifies victimhood. It flattens all hierarchies—even the useful ones. It mistakes emotional resonance for truth and authenticity for virtue. It becomes so focused on not causing harm that it stops taking risks. It gets stuck in the swamp of feelings, unable to move forward because every step might hurt someone.
+Because Green, in its shadow, can become paralyzed by its own sensitivity. It glorifies the dark it went down to rescue, until wanting the light looks like a betrayal. It flattens all hierarchies—even the useful ones. It mistakes emotional resonance for truth and authenticity for virtue. It becomes so focused on not causing harm that it stops taking risks. It gets stuck in the swamp of feelings, unable to move forward because every step might hurt someone.
 
 But Green in its light? It's **Embodied Understanding**. It's the recognition that true knowledge doesn't live in the head—it lives in the body, in the heart, in the spaces between people. It's the capacity to *feel* your way into truth, to sense what's happening beneath the surface, to integrate the parts of yourself that intellect alone can't reach.
 

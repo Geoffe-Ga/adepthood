@@ -1,14 +1,23 @@
 """Typed loader for the vendored Archetypal Wavelength curriculum dataset.
 
 This package vendors a single source of truth for the per-Stage and per-phase
-copy of the Archetypal Wavelength (``archetypal_wavelength.json``) and exposes
-it as validated, frozen dataclasses.  The seeder and any other consumer read
-their Stage definitions from here rather than hardcoding them, so the copy
-cannot drift between call sites.
+copy of the Archetypal Wavelength (``archetypal_wavelength.json``): each
+Stage's title, subtitle, Mode and six phase manifestations. It exposes them as
+validated, frozen dataclasses. The seeder and any other consumer read that
+copy from here rather than hardcoding it, so it cannot drift between call
+sites.
+
+The seven per-Stage correspondence fields are not here. They are owned by the
+generated artifact loaded by :mod:`curriculum.stage_correspondence`, reconciled
+into the ``CourseStage`` table and served by ``GET /stages`` (#2666).
 
 The loader is strict: it rejects any dataset that is not exactly ten Stages
 (numbered one through ten, no duplicates), each carrying exactly the six
 canonical Wavelength phases in order, with every required string populated.
+The one exception is a Stage whose ``mode`` holds all the Modes (Clear Light,
+the Neither/Both Mode): it plays no scale of its own, so it carries no phase
+pairs, and :func:`phase_chords` composes its phases from every other Stage's
+healthy (integrated) expressions instead.
 Malformed JSON and every shape mismatch surface as :class:`CurriculumDataError`
 so callers never have to catch a raw ``json`` or ``KeyError``.
 """
@@ -71,24 +80,54 @@ class PhaseManifestation:
 
 
 @dataclass(frozen=True, slots=True)
+class StageMode:
+    """A Stage's Mode of the Wavelength, where the dataset states one.
+
+    ``holds_all_modes`` marks the Neither/Both Mode: it contains the healthy
+    expression of every other Mode rather than a six-phase scale of its own.
+    """
+
+    name: str
+    description: str
+    holds_all_modes: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChordNote:
+    """One Stage's healthy (integrated) expression, sounding inside a phase chord."""
+
+    stage_number: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseChord:
+    """Every scale Stage's healthy expression of one phase, in Stage order."""
+
+    phase: WavelengthPhase
+    notes: tuple[ChordNote, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class StageCurriculum:
     """The full curriculum record for one APTITUDE Stage.
 
-    Carries the Stage's identifying attributes plus its six phase
-    manifestations, in canonical phase order.
+    Carries the Stage's title and subtitle plus its six phase manifestations,
+    in canonical phase order. A Stage whose ``mode`` holds all the Modes
+    carries no manifestations of its own.
+
+    The seven correspondence fields (category, aspect, colour, Growing Up
+    stage, polarity and the free-will pair) are deliberately absent: they live
+    in :mod:`curriculum.stage_correspondence`, which the seeder reconciles into
+    ``CourseStage`` (#2666). A dataset stage that still carries one is read
+    without error and the key is ignored.
     """
 
     stage_number: int
     title: str
     subtitle: str
-    category: str
-    aspect: str
-    spiral_dynamics_color: str
-    growing_up_stage: str
-    divine_gender_polarity: str
-    relationship_to_free_will: str
-    free_will_description: str
     manifestations: tuple[PhaseManifestation, ...]
+    mode: StageMode | None = None
 
 
 class CurriculumDataError(ValueError):
@@ -139,6 +178,22 @@ def _parse_expression(raw: object, context: str) -> PhaseExpression:
     )
 
 
+def _parse_mode(raw: object, context: str) -> StageMode | None:
+    """Build the optional :class:`StageMode`; ``None`` when the Stage states no mode."""
+    if raw is None:
+        return None
+    obj = _require_dict(raw, f"{context} mode")
+    holds_all_modes = obj.get("holds_all_modes", False)
+    if not isinstance(holds_all_modes, bool):
+        msg = f"{context} mode field 'holds_all_modes' must be a boolean"
+        raise CurriculumDataError(msg)
+    return StageMode(
+        name=_require_str(obj, "name", f"{context} mode"),
+        description=_require_str(obj, "description", f"{context} mode"),
+        holds_all_modes=holds_all_modes,
+    )
+
+
 def _parse_phase(raw: dict[str, Any], context: str) -> WavelengthPhase:
     """Resolve the ``phase`` value to a :class:`WavelengthPhase` member."""
     value = _require_str(raw, "phase", context)
@@ -173,27 +228,35 @@ def _parse_manifestations(raw: object, context: str) -> tuple[PhaseManifestation
     return manifestations
 
 
+def _holds_all_modes(mode: StageMode | None) -> bool:
+    """True for the Neither/Both Mode, which holds every other Mode's medicine."""
+    return mode is not None and mode.holds_all_modes
+
+
+def _parse_stage_manifestations(
+    raw: object, context: str, mode: StageMode | None
+) -> tuple[PhaseManifestation, ...]:
+    """Parse a Stage's manifestations: none for a Mode holding all Modes, else six."""
+    if not _holds_all_modes(mode):
+        return _parse_manifestations(raw, context)
+    if _require_list(raw, f"{context} manifestations"):
+        msg = f"{context} holds all the Modes, so it carries no phase pairs of its own"
+        raise CurriculumDataError(msg)
+    return ()
+
+
 def _parse_stage(raw: object) -> StageCurriculum:
     """Build a :class:`StageCurriculum` from a raw JSON object."""
     obj = _require_dict(raw, "stage")
     stage_number = _require_int(obj, "stage_number", "stage")
     context = f"stage {stage_number}"
+    mode = _parse_mode(obj.get("mode"), context)
     return StageCurriculum(
         stage_number=stage_number,
         title=_require_str(obj, "title", context),
         subtitle=_require_str(obj, "subtitle", context),
-        category=_require_str(obj, "category", context),
-        aspect=_require_str(obj, "aspect", context),
-        spiral_dynamics_color=_require_str(obj, "spiral_dynamics_color", context),
-        growing_up_stage=_require_str(obj, "growing_up_stage", context),
-        divine_gender_polarity=_require_str(obj, "divine_gender_polarity", context),
-        relationship_to_free_will=_require_str(
-            obj,
-            "relationship_to_free_will",
-            context,
-        ),
-        free_will_description=_require_str(obj, "free_will_description", context),
-        manifestations=_parse_manifestations(obj.get("manifestations"), context),
+        manifestations=_parse_stage_manifestations(obj.get("manifestations"), context, mode),
+        mode=mode,
     )
 
 
@@ -283,3 +346,46 @@ def manifestation(stage_number: int, phase: WavelengthPhase) -> PhaseManifestati
             return candidate
     msg = f"stage {stage_number} has no manifestation for phase {phase!r}"
     raise CurriculumDataError(msg)
+
+
+def compose_phase_chords(
+    stages: tuple[StageCurriculum, ...], stage_number: int
+) -> tuple[PhaseChord, ...]:
+    """Compose ``stage_number``'s phase chords from ``stages``.
+
+    A Stage that holds all the Modes sounds, in each phase, the healthy
+    (integrated) expression of every Stage that plays its own scale, in Stage
+    order. Any other Stage has no chord, so the result is empty.
+    """
+    if not _holds_all_modes(_mode_of(stages, stage_number)):
+        return ()
+    scales = _scale_stages(stages)
+    return tuple(
+        _phase_chord(phase, index, scales) for index, phase in enumerate(CANONICAL_PHASE_ORDER)
+    )
+
+
+def _mode_of(stages: tuple[StageCurriculum, ...], stage_number: int) -> StageMode | None:
+    """The Mode ``stage_number`` states in ``stages``, or ``None`` (also when it is absent)."""
+    return next((s.mode for s in stages if s.stage_number == stage_number), None)
+
+
+def _scale_stages(stages: tuple[StageCurriculum, ...]) -> tuple[StageCurriculum, ...]:
+    """The Stages that play a six-phase scale of their own, in their given order."""
+    return tuple(s for s in stages if s.manifestations)
+
+
+def _phase_chord(
+    phase: WavelengthPhase, index: int, scales: tuple[StageCurriculum, ...]
+) -> PhaseChord:
+    """One phase's chord: each scale Stage's integrated name at ``index``, in Stage order."""
+    notes = tuple(
+        ChordNote(stage_number=s.stage_number, name=s.manifestations[index].integrated.name)
+        for s in scales
+    )
+    return PhaseChord(phase=phase, notes=notes)
+
+
+def phase_chords(stage_number: int) -> tuple[PhaseChord, ...]:
+    """Return ``stage_number``'s phase chords from the vendored dataset (empty if none)."""
+    return compose_phase_chords(all_stages(), stage_number)

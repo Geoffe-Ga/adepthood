@@ -90,7 +90,7 @@ const READOUTS: readonly (readonly [string, string, () => React.JSX.Element])[] 
           duration_minutes: 10,
           min_interval_seconds: 30,
           max_interval_seconds: 60,
-          bell_tone: 'bowl',
+          bell_tone: 'tibetan_bell',
         }}
         state={running}
         controls={fakeControls()}
@@ -108,7 +108,7 @@ const READOUTS: readonly (readonly [string, string, () => React.JSX.Element])[] 
           mode: 'interval_bell',
           duration_minutes: 10,
           interval_minutes: 5,
-          bell_tone: 'bowl',
+          bell_tone: 'tibetan_bell',
         }}
         state={running}
         controls={fakeControls()}

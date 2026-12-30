@@ -2,7 +2,7 @@
 id: clearlight-24
 stage: 10
 chapter: 24
-order: 24
+order: 27
 slug: the-complete-integration-living-all-ten-stages
 title: "The Complete Integration: Living All Ten Stages"
 content_type: chapter

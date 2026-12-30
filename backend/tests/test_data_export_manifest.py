@@ -132,11 +132,14 @@ def test_every_omission_names_a_table_the_user_did_not_write() -> None:
     # ``feedbacknote`` is encrypted prose, but an *administrator's* prose about
     # the account's report rather than anything the account wrote (#2900):
     # handing it to the reporter would turn a private triage note into a
-    # message. Every exception is named so another cannot join silently.
+    # message. ``vaultoperatorgrantnote`` is an operator's note to the writer
+    # on a request to read their vault (#3887), shown to them in Settings.
+    # Every exception is named so another cannot join silently.
     assert omitted & encrypted_text_tables == {
         "uservaultconfig",
         "vaultclassificationkey",
         "feedbacknote",
+        "vaultoperatorgrantnote",
     }
 
 
@@ -219,7 +222,11 @@ def test_the_writing_timer_link_is_exported_and_the_interface_flags_are_not() ->
     assert isinstance(rule, Included)
     assert rule.key == "writing_timer"
     assert "writing_session_habit_id" not in rule.dropped()
-    assert {"has_seen_welcome", "energy_scaffolding_archived"} <= rule.dropped()
+    assert {
+        "has_seen_welcome",
+        "energy_scaffolding_archived",
+        "screen_chooser_pending",
+    } <= rule.dropped()
 
 
 def test_every_omission_reason_written_into_the_archive_uses_the_house_dash() -> None:

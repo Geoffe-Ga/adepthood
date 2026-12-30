@@ -1,122 +1,69 @@
-// Audio adapter implementations for the ritual engine. Each cue resolves to a
-// bell rendered in-app as 16-bit mono PCM and handed to expo-audio as a
-// `data:audio/wav;base64,…` URI (interval_bell resolves per tone); no audio is
-// bundled. If a cue has no timbre, or its render comes back inaudible, the
-// adapter logs a single warning per sound and falls back to a no-op — a cue that
-// cannot sound must not break the practice session.
+// Audio adapter implementations for the ritual engine. Each bell cue rings one
+// of the five recorded bells in `../bells.ts`, bundled as MP3s under
+// `frontend/assets/sounds/bells/` (sources and licences in CREDITS.md there).
+// If a bell's player cannot be built or a play fails, the adapter logs a single
+// warning for that bell and goes quiet for it — a bell that cannot sound must
+// not break the practice session.
 //
-// Note the blast radius deliberately: the six timbres are one static table
-// rendered together, so an inaudible render is a code defect rather than a
-// per-device condition, and it degrades ALL SIX bell cues (each warning once)
-// rather than one. Failing loudly and completely is the right answer to a
-// programming error; it is not per-cue isolation, and nothing here pretends it is.
+// History: #1419 shipped six 0-byte `bell-*.mp3` placeholders that played
+// silence without failing, so they were replaced by bells synthesized in code.
+// On 2026-12-23 the owner asked for real recordings, chosen per place. The
+// silence #1419 hid is now caught where it would start: `bellAssets.test.ts`
+// fails on a bundled file that is empty, not an MP3, quiet, or the wrong length.
 //
-// Before #1419 this file required six `bell-*.mp3` assets that were 0 bytes.
-// They resolved, constructed players, and played nothing, so `markFailed` was
-// never reached and the failure was invisible in the logs as well as the room.
+// The recordings ring for 8 to 30 seconds, which the synthesized bells (all
+// under 2.5 s) never did. Two consequences are handled here on purpose:
+//   - Strikes closer together than a ring is long OVERLAP, as a real bell's
+//     would: each bell keeps a few players, and a new strike takes an idle one
+//     rather than cutting off the ring before it. Only past
+//     `MAX_VOICES_PER_BELL` rings at once is the oldest restarted.
+//   - A session that closes mid-ring lets the ring finish: `dispose` releases a
+//     still-playing player only once its recording would have ended.
 
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { Platform } from 'react-native';
 
-import type { AudioAdapter, CueKind, IntervalBellTone } from '../types';
+import { BELL_LENGTH_SECONDS, BELL_SOUNDS, resolveBellSound, type BellPlace } from '../bells';
+import type { AudioAdapter, BellSound, CueKind } from '../types';
 
-import { BELL_TIMBRES, renderBellSource, type BellSpecKey } from './bellSynth';
+import { BELL_ASSETS } from './bellAssets';
 
 import { reportDiagnostic } from '@/observability/diagnostics';
 
-/** Default interval-bell tone applied when a play omits one; mirrors defaults.ts seeds. */
-const DEFAULT_BELL_TONE: IntervalBellTone = 'bowl';
-
-// Internal sound-table keys: tone-less cue kinds plus one entry per bell tone.
-type SoundKey =
-  | Exclude<CueKind, 'interval_bell'>
-  | 'interval_bell_bowl'
-  | 'interval_bell_chime'
-  | 'interval_bell_gong';
-
 /**
- * Which timbre each cue rings. `null` means "no sound; warn once and no-op".
- *
- * The three boundary cues get their OWN timbres rather than following
- * `config.bell_tone`, because `Cue.tone` is absent on boundary cues by design
- * (`engine/types.ts`) and threading one on would change the cue shape across all
- * five mode builders. `end_bell` in particular is deliberately not any
- * selectable tone: under the shipped default `bell_tone: 'bowl'`
- * (`configurator/defaults.ts`), `cuesForIntervalBell` opens, marks and closes a
- * session with the same cue kinds, so a bowl end bell would be byte-identical to
- * every interval strike of that session — and "was that an interval or the end?"
- * is the one discrimination a meditation timer owes its user.
- *
- * Reversing the decision means editing the three values below — all three, not
- * one. Making boundary bells genuinely FOLLOW `config.bell_tone`, which is the
- * likelier reading of the instruction, is not a table edit at all: it needs a
- * `tone` on boundary cues, which `Cue` does not carry and all five builders emit.
+ * Most simultaneous rings of ONE bell. Interval strikes can be 5 s apart while
+ * the gong rings for 27 s; three overlapping rings carry the tail of the strike
+ * before last, which by then has fallen far below the new strike.
  */
-const SOUND_TIMBRES: Record<SoundKey, BellSpecKey | null> = {
-  start_bell: 'open',
-  halfway_bell: 'waypoint',
-  end_bell: 'close',
-  interval_bell_bowl: 'bowl',
-  interval_bell_chime: 'chime',
-  interval_bell_gong: 'gong',
-  // The metronome is silent at HEAD and stays silent here: giving it a sound is
-  // a new user-facing behaviour at up to 4 Hz that #1419 never asked for. Keeping
-  // it timbre-less also keeps `markFailed` reachable from a real cue.
-  metronome_tick: null,
+export const MAX_VOICES_PER_BELL = 3;
+
+const MS_PER_SECOND = 1000;
+/** Slack past a recording's end before a deferred release, so the tail is never clipped. */
+const RELEASE_GRACE_MS = 250;
+
+/** The place whose default a cue rings when it names no bell. */
+const CUE_PLACES: Readonly<Record<Exclude<CueKind, 'metronome_tick'>, BellPlace>> = {
+  start_bell: 'start',
+  halfway_bell: 'halfway',
+  interval_bell: 'interval',
+  end_bell: 'end',
 };
-
-let bellSourceCache: Record<BellSpecKey, string> | null = null;
-
-/**
- * The six rendered bells, synthesized at most once per app session.
- *
- * Measured cold: ~85-95 ms for all six on optimized V8 (Node 22), producing
- * 22.05 kHz mono PCM — 7.7 s of audio, 443 KB of base64. Under Jest's
- * transformed, unoptimised runtime the same work takes ~450 ms, and neither
- * number is a Hermes measurement; this repo has no `frontend/ios` or
- * `frontend/android` to take one in.
- *
- * Deliberately NOT a module-level const. The import chain
- * `BottomTabs → PracticeScreen → ActiveRitualSession → adapters/audio` is static
- * and unconditional, so an eager const would pay that cost during bundle
- * evaluation, at app boot, for every user — including users who never open
- * Practice. Behind this accessor it is paid once, on the first adapter
- * construction, which happens on Practice screen mount and therefore seconds
- * before the `start_bell` at `atMs: 0`. Both construction sites
- * (ActiveRitualSession and RandomIntervalBellView) share the one cache.
- *
- * If a device measurement ever makes that too slow, the levers in order are:
- * shorten `close` (2400 ms is the longest), drop the lowest-gain partials, then
- * halve the sample rate. Never re-introduce a silent table entry.
- */
-export function bellSources(): Record<BellSpecKey, string> {
-  bellSourceCache ??= {
-    bowl: renderBellSource(BELL_TIMBRES.bowl),
-    chime: renderBellSource(BELL_TIMBRES.chime),
-    gong: renderBellSource(BELL_TIMBRES.gong),
-    open: renderBellSource(BELL_TIMBRES.open),
-    waypoint: renderBellSource(BELL_TIMBRES.waypoint),
-    close: renderBellSource(BELL_TIMBRES.close),
-  };
-  return bellSourceCache;
-}
 
 let audioSessionConfigured = false;
 
 /**
  * Ask iOS to keep playing when the ringer switch is silent.
  *
- * expo-audio defaults `playsInSilentMode` to false, and nothing in this app ever
- * called this — so even with correct bytes the bells stay inaudible in a
- * meditation app's single most likely device state. `mixWithOthers` is
- * deliberate: a bell should ring over whatever ambient audio the user chose
- * rather than duck it. A no-op on web and Android.
+ * expo-audio defaults `playsInSilentMode` to false, so without this the bells
+ * are inaudible in a meditation app's single most likely device state.
+ * `mixWithOthers` is deliberate: a bell should ring over whatever ambient
+ * audio the user chose rather than duck it. A no-op on web and Android.
  *
- * The `.catch` is load-bearing, not decoration: a bare `void` on a rejecting
- * promise is an unhandled rejection, and this is an optional convenience that
- * must never take the session down.
+ * The `.catch` is load-bearing: a bare `void` on a rejecting promise is an
+ * unhandled rejection, over an optional convenience. Exported for the picker's
+ * preview, which plays bells outside any session.
  */
-function configureAudioSessionOnce(): void {
+export function configureAudioSessionOnce(): void {
   if (audioSessionConfigured) return;
   audioSessionConfigured = true;
   void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'mixWithOthers' }).catch(
@@ -126,57 +73,68 @@ function configureAudioSessionOnce(): void {
   );
 }
 
-/**
- * Resolve a cue kind (and optional tone) to its internal sound-table key.
- * Tone-less kinds map to their own name; `interval_bell` maps to a
- * tone-specific key, defaulting a missing tone to {@link DEFAULT_BELL_TONE}.
- */
-function soundKeyFor(kind: CueKind, tone?: IntervalBellTone): SoundKey {
-  if (kind === 'interval_bell') return `interval_bell_${tone ?? DEFAULT_BELL_TONE}`;
-  return kind;
-}
-
 // Structural type for the subset of expo-audio's AudioPlayer this adapter uses.
-// Kept structural for the same reason it always was: the adapter should depend on
-// the three operations it performs, not on the library's class typing.
+// The adapter depends on the operations it performs, not the class typing.
 //
-// expo-av's `replayAsync` has no equivalent — expo-audio separates seeking from
-// playing — so restarting a cue is `seekTo(0)` then `play()`. That ordering
-// matters: a cue retriggered mid-playback must restart from the top, which is
-// what a ritual bell means, rather than resuming wherever it was.
-interface PlayableSound {
+// expo-audio separates seeking from playing, so restarting a player is
+// `seekTo(0)` then `play()`. That ordering matters: a reused player must start
+// from the strike, not resume wherever it was.
+export interface PlayableSound {
   seekTo: (seconds: number) => Promise<void>;
   play: () => void;
+  pause?: () => void;
   remove: () => void;
+  /** True while the recording is sounding. */
+  readonly playing?: boolean;
   /** expo-audio's paused state; on web it mirrors the media element synchronously. */
   readonly paused?: boolean;
+  /** Seconds into the recording; 0 until the platform reports it. */
+  readonly currentTime?: number;
+  /** Length of the recording in seconds; 0 or NaN until loaded. */
+  readonly duration?: number;
+}
+
+/** Build a player for one bundled bell. Throws if the platform cannot. */
+export function createBellPlayer(bell: BellSound): PlayableSound {
+  return createAudioPlayer(BELL_ASSETS[bell]) as unknown as PlayableSound;
 }
 
 /**
  * Whether the browser refused the play just requested.
  *
- * expo-audio's web player calls the media element's `play()` and drops the
- * promise it returns, and its `seekTo` never rejects, so a blocked autoplay
- * (NotAllowedError) never reaches a catch. It is still observable without a
- * timer: the HTML `play()` algorithm refuses *before* it clears `paused`, and
- * an allowed play clears it before returning, so an element still paused
- * straight after `play()` was refused. Native players settle `paused`
- * asynchronously, so the check is web-only.
+ * expo-audio's web player drops the promise the media element's `play()`
+ * returns, so a blocked autoplay (NotAllowedError) never reaches a catch. It is
+ * still observable without a timer: the HTML `play()` algorithm refuses
+ * *before* it clears `paused`, so an element still paused straight after
+ * `play()` was refused. Native players settle `paused` asynchronously, so the
+ * check is web-only.
  */
-function playbackRefused(sound: PlayableSound): boolean {
+export function playbackRefused(sound: PlayableSound): boolean {
   return Platform.OS === 'web' && sound.paused === true;
 }
 
-interface SoundEntry {
-  sound: PlayableSound | null;
-  failed: boolean;
+/** Milliseconds until `sound`'s recording of `bell` would finish on its own. */
+export function remainingRingMs(sound: PlayableSound, bell: BellSound): number {
+  const reported = sound.duration;
+  const length =
+    reported !== undefined && Number.isFinite(reported) && reported > 0
+      ? reported
+      : BELL_LENGTH_SECONDS[bell];
+  const at = sound.currentTime ?? 0;
+  const left = Math.min(Math.max(length - at, 0), length);
+  return left * MS_PER_SECOND + RELEASE_GRACE_MS;
 }
 
-function makeEntry(): SoundEntry {
-  return { sound: null, failed: false };
+/** Remove `sound` now if silent, else once its ring would have ended. */
+export function releaseWhenQuiet(sound: PlayableSound, bell: BellSound): void {
+  if (sound.playing !== true) {
+    sound.remove();
+    return;
+  }
+  setTimeout(() => sound.remove(), remainingRingMs(sound, bell));
 }
 
-/** No-op adapter for tests and when audio assets are intentionally absent. */
+/** No-op adapter for tests and surfaces that ring nothing. */
 export function createNoopAudioAdapter(): AudioAdapter {
   return {
     play: () => undefined,
@@ -201,90 +159,119 @@ function onceDeferred(onUnavailable?: () => void): UnavailableReporter {
   };
 }
 
+interface Voice {
+  sound: PlayableSound;
+  /** Order in which this voice last started, for picking the oldest ring. */
+  startedSeq: number;
+}
+
+interface BellPool {
+  voices: Voice[];
+  failed: boolean;
+}
+
+interface AdapterState {
+  pools: Map<BellSound, BellPool>;
+  report: UnavailableReporter;
+  seq: number;
+  disposed: boolean;
+}
+
 /**
- * expo-audio-backed adapter. Sound loading is fire-and-forget; if a cue has no
- * timbre, renders inaudible, or fails to construct a player, that cue degrades
- * to a no-op and a single warning is emitted (subsequent plays do not re-warn).
+ * expo-audio-backed adapter for one session (or one Return sit).
  *
- * `onUnavailable` is told (once) when a bell *fails* — the player cannot be
- * built, a play throws, or the browser refuses the play (blocked web autoplay,
- * see {@link playbackRefused}) — so the session can say so. A cue that is silent by design (the metronome tick) is not a failure and
- * never reports.
+ * Every bell gets one player up front, so the first strike of any bell plays
+ * without a load delay; further players are made only when rings overlap.
+ * `onUnavailable` is told (once) when a bell *fails* — its player cannot be
+ * built, a play throws, or the browser refuses the play (see
+ * {@link playbackRefused}) — so the session can say so. The metronome tick is
+ * silent by design and is never a failure.
  */
 export function createExpoAudioAdapter(onUnavailable?: () => void): AudioAdapter {
   configureAudioSessionOnce();
-  const report = onceDeferred(onUnavailable);
-  const entries = new Map<SoundKey, SoundEntry>();
-  for (const key of Object.keys(SOUND_TIMBRES) as SoundKey[]) {
-    entries.set(key, makeEntry());
-    void loadCue(key, entries, report);
+  const state: AdapterState = {
+    pools: new Map(),
+    report: onceDeferred(onUnavailable),
+    seq: 0,
+    disposed: false,
+  };
+  for (const bell of BELL_SOUNDS) {
+    const pool: BellPool = { voices: [], failed: false };
+    state.pools.set(bell, pool);
+    addVoice(bell, pool, state);
   }
-
   return {
-    play: (kind, tone) => playCue(soundKeyFor(kind, tone), entries, report),
-    dispose: () => disposeAll(entries),
+    play: (kind, bell) => playCue(kind, bell, state),
+    dispose: () => disposeAll(state),
   };
 }
 
-async function loadCue(
-  key: SoundKey,
-  entries: Map<SoundKey, SoundEntry>,
-  report: UnavailableReporter,
-): Promise<void> {
-  const timbre = SOUND_TIMBRES[key];
-  const entry = entries.get(key);
-  if (!entry) return;
-  if (timbre === null) {
-    markFailed(entry);
-    return;
-  }
+/** Build one more player for `bell`; on failure the bell goes quiet. */
+function addVoice(bell: BellSound, pool: BellPool, state: AdapterState): Voice | null {
   try {
-    // expo-audio's createAudioPlayer is synchronous — it returns a player
-    // immediately and loads in the background, where expo-av returned a promise.
-    // The enclosing function stays async so every call site keeps its contract;
-    // only the await disappears.
-    //
-    // A SilentRenderError from bellSources() lands in this same catch, so an
-    // inaudible render warns exactly the way a missing asset always should have.
-    // That is the hole #1419 fell through, closed at the only place a playable
-    // source is born.
-    entry.sound = createAudioPlayer(bellSources()[timbre]) as unknown as PlayableSound;
+    const voice: Voice = { sound: createBellPlayer(bell), startedSeq: -1 };
+    pool.voices.push(voice);
+    return voice;
   } catch {
-    markFailed(entry);
-    report();
+    markFailed(pool);
+    state.report();
+    return null;
   }
 }
 
-function markFailed(entry: SoundEntry): void {
-  if (entry.failed) return;
-  entry.failed = true;
+function markFailed(pool: BellPool): void {
+  if (pool.failed) return;
+  pool.failed = true;
   reportDiagnostic('audio_cue_unavailable');
 }
 
+/**
+ * The voice a new strike of `bell` should use: an idle one if any, else a new
+ * one while under {@link MAX_VOICES_PER_BELL}, else the ring that started first.
+ */
+function voiceFor(bell: BellSound, pool: BellPool, state: AdapterState): Voice | null {
+  const idle = pool.voices.find((voice) => voice.sound.playing !== true);
+  if (idle) return idle;
+  if (pool.voices.length < MAX_VOICES_PER_BELL) return addVoice(bell, pool, state);
+  return pool.voices.reduce((oldest, voice) =>
+    voice.startedSeq < oldest.startedSeq ? voice : oldest,
+  );
+}
+
 async function playCue(
-  key: SoundKey,
-  entries: Map<SoundKey, SoundEntry>,
-  report: UnavailableReporter,
+  kind: CueKind,
+  requested: BellSound | undefined,
+  state: AdapterState,
 ): Promise<void> {
-  const entry = entries.get(key);
-  if (!entry || entry.failed || !entry.sound) return;
+  if (kind === 'metronome_tick' || state.disposed) return;
+  const bell = resolveBellSound(requested, CUE_PLACES[kind]);
+  const pool = state.pools.get(bell);
+  if (!pool || pool.failed) return;
+  const voice = voiceFor(bell, pool, state);
+  if (!voice) return;
   try {
-    await entry.sound.seekTo(0);
-    entry.sound.play();
+    voice.startedSeq = state.seq;
+    state.seq += 1;
+    await voice.sound.seekTo(0);
+    voice.sound.play();
     // Not marked failed: a refused autoplay can be allowed on a later play
-    // (after a user gesture), so the cue keeps trying.
-    if (playbackRefused(entry.sound)) report();
+    // (after a user gesture), so the bell keeps trying.
+    if (playbackRefused(voice.sound)) state.report();
   } catch {
-    markFailed(entry);
-    report();
+    markFailed(pool);
+    state.report();
   }
 }
 
-function disposeAll(entries: Map<SoundKey, SoundEntry>): void {
-  for (const entry of entries.values()) {
-    if (entry.sound) {
-      entry.sound.remove();
-      entry.sound = null;
-    }
+/**
+ * Release every player. One still ringing — the closing bell, typically — is
+ * released only once its recording would have ended, so leaving the session
+ * never cuts a bell off mid-ring.
+ */
+function disposeAll(state: AdapterState): void {
+  state.disposed = true;
+  for (const [bell, pool] of state.pools) {
+    for (const voice of pool.voices) releaseWhenQuiet(voice.sound, bell);
+    pool.voices = [];
   }
 }

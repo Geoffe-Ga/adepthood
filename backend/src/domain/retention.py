@@ -456,6 +456,9 @@ RETENTION: Mapping[str, RetentionRule] = {
         )
     ),
     "habit": until_account_deletion("The account's habits."),
+    "habitunlockevent": until_account_deletion(
+        "Each time one of the account's habits was unlocked or locked again."
+    ),
     "invitationsignal": until_account_deletion("Which invitations the account saw."),
     "journalentry": until_account_deletion(
         "The writing. A live entry lives until the account is erased.",
@@ -506,6 +509,10 @@ RETENTION: Mapping[str, RetentionRule] = {
             exempt_states=frozenset({"pending_delete", "unconfirmed"}),
         )
     ),
+    "lettersource": until_account_deletion(
+        "Which pages each letter was read beside, ids only. A row goes when its letter is "
+        "removed, which deleting any of those pages does." + _DERIVED_FROM_ENTRY,
+    ),
     "licensebinding": until_account_deletion("The claim tying a sale to this account."),
     "llmusagelog": nightly(
         fixed_days(
@@ -533,7 +540,9 @@ RETENTION: Mapping[str, RetentionRule] = {
     ),
     "mettareturnarc": until_account_deletion("The account's return arcs."),
     "mettareturnhabitrelease": until_account_deletion("Habits released during an arc."),
+    "mettareturnhabitrescore": until_account_deletion("Habits marked to re-weigh after an arc."),
     "mettareturnofferdismissal": until_account_deletion("Return offers waved away."),
+    "mettareturnsit": until_account_deletion("Daily Metta sits finished during an arc."),
     "oauth_authorization_code": until_account_deletion(
         "Digests of one-time codes, each spendable once and for sixty seconds, so a row "
         "outlives its use as a spent or expired receipt and nothing more (#3532). A "
@@ -573,6 +582,7 @@ RETENTION: Mapping[str, RetentionRule] = {
         )
     ),
     "practicetag": until_account_deletion("Tags the account defined."),
+    "programpass": until_account_deletion("Each pass the account made through the stages."),
     "promotedquote": until_account_deletion(
         "Passages the account promoted, each anchored to an entry, a letter, or a Course "
         "chapter, encrypted at rest. A letter quote goes with its margin note; a Course "
@@ -610,7 +620,17 @@ RETENTION: Mapping[str, RetentionRule] = {
         )
     ),
     "stagecontent": shared_catalogue("Shared curriculum chapters."),
-    "stageprogress": until_account_deletion("Where the account had reached."),
+    "stagedupload": until_account_deletion(
+        "A pending upload's names and the vault's job id (#4006); deleted when its "
+        "job ends or within a day, exported, and erased with the account.",
+    ),
+    "stageprogress": until_account_deletion(
+        "Where the account had reached, and the Course high-water mark."
+    ),
+    "uploadreceipt": until_account_deletion(
+        "Names and refs of documents the account sent to its vault; exported, "
+        "and erased with the account (#3775).",
+    ),
     "user": until_account_deletion(
         "The account row itself. Account deletion hard-deletes it; its soft-delete "
         "column is never written.",
@@ -624,7 +644,26 @@ RETENTION: Mapping[str, RetentionRule] = {
         "The writer's stored provider key; also deleted on removal, replacement, "
         "vault disconnect, vendor rejection and enrolment."
     ),
+    "vaultbulkimportrun": until_account_deletion("Content-free bulk upload pass progress."),
     "vaultpipelinefollowup": until_account_deletion("Content-free scheduling marker."),
+    "vaultaccesschainbreak": until_account_deletion(
+        "Content-free notes that the vault's access log stopped continuing the app's copy."
+    ),
+    "vaultoperatorgrantevent": until_account_deletion(
+        "The append-only lifecycle of operator access to the account's vault."
+    ),
+    "vaultoperatorgrantnote": until_account_deletion(
+        "An operator's encrypted note to the owner on one request."
+    ),
+    "vaultoperatorgrantnotice": until_account_deletion(
+        "The owner's notices that operator access was asked for or opened."
+    ),
+    "vaultaccesscopy": until_account_deletion(
+        "Content-free scheduling state for the access-log copy."
+    ),
+    "vaultaccessrow": until_account_deletion(
+        "The append-only copy of the account's vault access log, kept for its owner."
+    ),
     "vaultpipelinerun": until_account_deletion("Content-free vault pipeline progress."),
     "vaultteardownreceipt": nightly(
         conditional(

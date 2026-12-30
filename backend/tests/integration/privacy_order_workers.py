@@ -64,6 +64,7 @@ from services.account_egress_barrier import (
     hold_account,
 )
 from services.creek_vault_pipeline import resume_vault_pipeline_runs
+from services.vault_pass_tick import tick_vault_passes
 from tests.vault_client_doubles import NoPipelineVaultDouble
 
 if TYPE_CHECKING:
@@ -252,7 +253,9 @@ class EvidenceVault(NoPipelineVaultDouble):
         await self._evidence.record(UPSERT_LANDED)
         return VaultIngestResult(stored=True, vault_ref=f"vault-ref-{self._ingests}")
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Record the withdrawal and confirm it."""
         del entry_id
         await self._evidence.record(WITHDRAW)
@@ -266,7 +269,9 @@ class EvidenceVault(NoPipelineVaultDouble):
         """A fixed tag set."""
         return VaultClassification(tags=("courage",))
 
-    async def reflect(self, _body: str, _tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, _body: str, _tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """An empty reflection."""
         return VaultReflection(
             status=VaultReflectionStatus.EMPTY,
@@ -352,22 +357,48 @@ def run_egress_section(
 # ── (b) an Intimate reclassification racing a vault mirror ──────────────────
 
 
+#: The foreground budget the mirror's save runs under: none, so its send stays in
+#: flight, under its locks, for exactly as long as the test holds it (#3903).
+#:
+#: A save normally answers after ``JOURNAL_FOREGROUND_REPLICATION_SECONDS`` and
+#: carries the send on off-request (#3856). Left on here, that budget raced the
+#: test's own pacing: once the reclassify process took more than five seconds to
+#: spawn and queue -- routine on a loaded runner -- the budget cancelled the held
+#: ingest before ``upsert-landed`` and released the locks, so the reclassification
+#: either never queued (the test's lock poll timed out) or queued too late (the
+#: mirror answered 200 with nothing landed). ``None`` is the bound a sort already
+#: runs with; the budget's own hand-off is proved in
+#: ``tests/test_journal_save_foreground_budget.py``.
+_MIRROR_FOREGROUND_BUDGET: Final = None
+
+
 async def _mirror_edit(
     worker: Worker, token: str, entry_id: int, pause: tuple[Event, Event]
 ) -> None:
     async with _evidence(worker) as evidence, _worker_database(worker.url) as factory:
         vault = EvidenceVault(evidence, pause=pause)
-        async with app_client(factory, vault) as client:
-            response = await client.patch(
-                f"/journal/{entry_id}", json={"message": _MIRRORED_BODY}, headers=_bearer(token)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                journal_router, "JOURNAL_FOREGROUND_REPLICATION_SECONDS", _MIRROR_FOREGROUND_BUDGET
             )
+            async with app_client(factory, vault) as client:
+                response = await client.patch(
+                    f"/journal/{entry_id}",
+                    json={"message": _MIRRORED_BODY},
+                    headers=_bearer(token),
+                )
         await evidence.record(status_event(response.status_code))
 
 
 def run_mirror_edit(
     worker: Worker, token: str, entry_id: int, started: Event, release: Event
 ) -> None:
-    """Edit the entry's body, so Creek is sent a new copy -- and hold that send mid-flight."""
+    """Edit the entry's body, so Creek is sent a new copy -- and hold that send mid-flight.
+
+    The send is held until the test releases it, however long that takes
+    (:data:`_MIRROR_FOREGROUND_BUDGET`), so the reclassification is certain to
+    queue behind a copy that is still in flight.
+    """
     asyncio.run(_mirror_edit(worker, token, entry_id, (started, release)))
 
 
@@ -438,7 +469,11 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
     async with _evidence(worker) as evidence, _worker_database(worker.url) as factory:
 
         async def _resolve(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
-            """Reached only by the worker holding the run's claim; hold it, then stand down."""
+            """Reached only by the worker whose tick claimed the run; hold it, then fail.
+
+            Since #3897 a run whose client cannot be resolved is set aside rather
+            than letting the failure escape, so this worker records RETURNED.
+            """
             await evidence.record(CLAIMED)
             await asyncio.sleep(hold_seconds)
             raise StandDownError
@@ -446,7 +481,8 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
         await _started_together(start)
         await evidence.record(RESUME_STARTED)
         try:
-            await resume_vault_pipeline_runs(factory, _resolve)
+            await resume_vault_pipeline_runs(factory)
+            await tick_vault_passes(factory, _resolve)
         except StandDownError:
             await evidence.record(STOOD_DOWN)
         else:
@@ -454,5 +490,5 @@ async def _resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
 
 
 def run_resume(worker: Worker, start: Barrier, hold_seconds: float) -> None:
-    """Resume every persisted pipeline run, as each worker does at boot."""
+    """Hand every persisted pipeline run to the tick and tick once, as each worker does."""
     asyncio.run(_resume(worker, start, hold_seconds))

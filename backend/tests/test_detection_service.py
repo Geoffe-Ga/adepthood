@@ -182,8 +182,22 @@ async def test_same_target_is_deduped() -> None:
 
 
 @pytest.mark.asyncio
-async def test_overlapping_spans_are_deduped() -> None:
-    """Distinct targets whose anchors overlap collapse to the first kept."""
+async def test_two_targets_may_share_a_sentence() -> None:
+    """Two habits stated in one sentence are both offered (#4162)."""
+    body = "Did my evening stretch and drank 64 oz of water."
+    cands = (
+        DetectionCandidate(index=0, target_type="habit", target_id=10, name="Evening stretch"),
+        DetectionCandidate(index=1, target_type="habit", target_id=11, name="Drink water"),
+    )
+    llm = FakeLLM(_hits_json({"index": 0, "quote": body}, {"index": 1, "quote": body}))
+    hits = await detect_completions(body, candidates=cands, llm=llm, clock=_CLOCK)
+    assert [hit.target_id for hit in hits] == [10, 11]
+    assert {hit.anchor_text for hit in hits} == {body}
+
+
+@pytest.mark.asyncio
+async def test_two_targets_may_overlap() -> None:
+    """Distinct targets whose anchors partly overlap are both kept (#4162)."""
     body = "I meditated and ran in one breath."
     cands = (
         DetectionCandidate(index=0, target_type="habit", target_id=10, name="Meditation"),
@@ -196,8 +210,7 @@ async def test_overlapping_spans_are_deduped() -> None:
         )
     )
     hits = await detect_completions(body, candidates=cands, llm=llm, clock=_CLOCK)
-    assert len(hits) == 1
-    assert hits[0].target_id == 10
+    assert [hit.target_id for hit in hits] == [10, 20]
 
 
 @pytest.mark.asyncio

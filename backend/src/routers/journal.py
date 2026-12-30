@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Annotated, cast
+from typing import Annotated, Final, cast
 
 from fastapi import Body, Depends, Header, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, Select
@@ -54,14 +55,16 @@ from domain.reflection_hierarchy import ReflectionLevel
 from domain.resonance import (
     PRIOR_DRAFT_CHARS,
     PRIOR_DRAFT_LIMIT,
+    CarefulReading,
     MarginaliaAnchored,
     MarginaliaOutcome,
     ResonanceLLM,
     explain_no_notes,
-    generate_essay,
     generate_marginalia,
 )
 from domain.stage_progress import get_user_progress, is_stage_unlocked
+from domain.vault_completions import ChecksCompletions
+from domain.vault_past_notes import VaultPastNote
 from error_responses import build_router
 from errors import (
     bad_gateway,
@@ -79,7 +82,7 @@ from models.completion_suggestion import (
 from models.goal import Goal
 from models.goal_log_event import GoalLogSource
 from models.habit import Habit
-from models.journal_entry import JournalEntry, JournalTag
+from models.journal_entry import EntryStatus, JournalEntry, JournalTag
 from models.marginalia import Marginalia, MarginaliaKind, MarginaliaStatus
 from models.practice import Practice
 from models.practice_session import PracticeSession
@@ -88,7 +91,6 @@ from models.wallet_audit import (
     REASON_REFUND_DEMO,
     REASON_REFUND_FAILED_ESSAY,
     REASON_REFUND_FAILED_RESONANCE,
-    REASON_REFUND_NO_ESSAY,
 )
 from rate_limit import limiter
 from routers.auth import get_current_user
@@ -117,6 +119,7 @@ from schemas.marginalia import (
     PassProvenance,
     RelatedEddyResponse,
     RelatedPraxisResponse,
+    RelatedThreadResponse,
     ResonanceResponse,
     VoiceDraftListResponse,
     VoiceDraftResponse,
@@ -141,7 +144,7 @@ from services.checkin import (
     record_goal_completion,
 )
 from services.completion_candidates import gather_candidates
-from services.contraction import gather_contraction_aggregates
+from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
 )
@@ -149,8 +152,14 @@ from services.corpus_ingest import (
     withdraw_journal_entry as withdraw_local_journal_entry,
 )
 from services.corpus_invitation import record_completed_pass
+from services.creek_vault_completions import (
+    VaultDetectionLLM,
+    vault_check_receipt,
+    vault_detection_llm,
+)
 from services.creek_vault_letters import (
     LetterEscalation,
+    VaultLetterAnswer,
     VaultLetterSettlement,
     answer_vault_letter,
     letter_ask,
@@ -160,6 +169,7 @@ from services.creek_vault_letters import (
 from services.creek_vault_reflect import (
     VaultRelatedSurfaces,
     pass_reaches_vault,
+    past_notes_of,
     reflection_receipt,
     related_surfaces,
     select_reflection_llm,
@@ -176,6 +186,7 @@ from services.essay_settlement import (
     EssayCharge,
     keep_letter,
     log_settled_essay,
+    settle_letter,
 )
 from services.folded_quote_privacy import egress_body, letter_body
 from services.generation_access import (
@@ -199,7 +210,9 @@ from services.inference_provenance import (
     source_value,
     stamp_note,
 )
+from services.journal_finish_classify import classify_finished_entry
 from services.journal_vault_withdrawal import begin_deletion, withdraw_owed_copies
+from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from services.journal_vault_write import record_vault_outcome as _record_vault_outcome
 from services.journal_withdrawal_obligation import (
     complete_confirmed_delete,
@@ -210,6 +223,9 @@ from services.journal_withdrawal_obligation import (
     withdrawal_pending_detail,
     withdrawal_refusal,
 )
+from services.letter_reading import dial_letter, read_for_letter
+from services.letter_sources import record_letter_sources, record_quotable_sources
+from services.letter_surfaces import stamp_letter_surfaces
 from services.llm_usage import (
     GenerationFeature,
     GenerationKey,
@@ -229,6 +245,12 @@ from services.marginalia import (
     reanchor_entry_suggestions,
     receipt_since,
 )
+from services.past_notes import attach_past_notes, forget_if_restricted
+from services.practice_habit_log import (
+    AttestedSitting,
+    log_attested_sitting,
+    practice_card_marked_habit,
+)
 from services.practice_session_idempotency import record_session, recorded_session_id
 from services.privacy_lineage import LineageOperation, observe_entry_lineage
 from services.privacy_suspension import require_external_ai_available
@@ -239,6 +261,7 @@ from services.reflection_boundary import (
     VaultSourceUnavailableReason,
     app_provider_llm,
     require_app_provider_llm,
+    vault_refusal,
 )
 from services.resonance_care import (
     care_for,
@@ -628,7 +651,12 @@ async def create_journal_entry(
         if current is not None:
             entry = current
             with forwarding_provider_key(vault.relay_key):
-                await _record_vault_outcome(session, entry, vault.client)
+                await _record_vault_outcome(
+                    session,
+                    entry,
+                    vault.client,
+                    foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+                )
             await _record_corpus_fragment(session, entry)
     logger.info("journal_entry_created", extra={"user_id": current_user, "entry_id": entry.id})
     return entry
@@ -1003,11 +1031,20 @@ async def update_journal_entry(
     A re-ingesting edit hands the vault changed writing just as a create does,
     so its classification pass may carry the optional ``X-LLM-API-Key`` under
     the same rule as :func:`create_journal_entry` (#3437): relayed only to that
-    pass and only when the vault advertised the vendor. A PATCH that re-ingests
-    nothing dials nothing, so it relays nothing.
+    pass and only when the vault advertised the vendor.
+
+    **Only the Finish classifies (#3859).** The client's Finish write is the
+    one PATCH that carries ``status: "finished"``; an autosave sends the body
+    and title alone. A Finish asks the vault to classify this entry's own
+    fragments and nothing else, after its re-ingest when it carries a body, or
+    on its own when it carries only the status of an entry already in the
+    vault (a capture's create-then-finish). An autosave replicates and starts
+    no pipeline stage. A PATCH that neither re-ingests nor finishes dials
+    nothing, so it relays nothing.
     """
     reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
-    if not reingests:
+    finishing = payload.status is EntryStatus.FINISHED
+    if not (reingests or finishing):
         entry = await _persist_entry_update(
             entry_id,
             payload,
@@ -1030,21 +1067,68 @@ async def update_journal_entry(
                 payload,
                 current_user,
                 session,
-                withdraw_if_denied=True,
+                withdraw_if_denied=reingests,
             )
-            if not admits_egress(entry.classification):
-                await _apply_intimate_update(
-                    session,
-                    entry,
-                    vault.client,
-                    chose_intimate="classification" in payload.model_fields_set,
-                )
-            else:
-                with forwarding_provider_key(vault.relay_key):
-                    await _record_vault_outcome(session, entry, vault.client)
-                await _record_corpus_fragment(session, entry)
+            await _hand_update_to_vault(session, entry, vault, payload)
     logger.info("journal_entry_updated", extra={"user_id": current_user, "entry_id": entry_id})
     return entry
+
+
+async def _hand_update_to_vault(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault: OnboardingVault,
+    payload: JournalEntryUpdate,
+) -> None:
+    """Send a re-ingesting or finishing PATCH's entry outward, under the caller's locks.
+
+    An entry that may not leave (Intimate) is withdrawn when the PATCH chose
+    that, and otherwise left alone: a Finish on it never dials. A re-ingest
+    replicates the body, and classifies it only when ``finishing``. A
+    status-only Finish of an entry the vault already holds (``vault_ref``)
+    classifies it without sending the body again (#3859).
+    """
+    reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
+    if not admits_egress(entry.classification):
+        if reingests:
+            await _apply_intimate_update(
+                session,
+                entry,
+                vault.client,
+                chose_intimate="classification" in payload.model_fields_set,
+            )
+        return
+    with forwarding_provider_key(vault.relay_key):
+        await _replicate_or_classify(
+            session,
+            entry,
+            vault,
+            reingests=reingests,
+            finishing=payload.status is EntryStatus.FINISHED,
+        )
+    if reingests:
+        await _record_corpus_fragment(session, entry)
+
+
+async def _replicate_or_classify(
+    session: AsyncSession,
+    entry: JournalEntry,
+    vault: OnboardingVault,
+    *,
+    reingests: bool,
+    finishing: bool,
+) -> None:
+    """Re-send a changed body (classifying it on a Finish), or classify a held entry's Finish."""
+    if reingests:
+        await _record_vault_outcome(
+            session,
+            entry,
+            vault.client,
+            finished=finishing,
+            foreground_budget=JOURNAL_FOREGROUND_REPLICATION_SECONDS,
+        )
+    elif entry.vault_ref is not None:
+        await classify_finished_entry(session, vault.client, entry)
 
 
 async def _apply_intimate_update(
@@ -1118,6 +1202,7 @@ async def _persist_entry_update(
         raise not_found("journal_entry")
     await refuse_if_deletion_pending(session, entry)
     await _apply_entry_update(entry, payload, session)
+    await forget_if_restricted(session, entry)
     if withdraw_if_denied:
         await _stage_local_withdrawal(session, entry, payload)
     session.add(entry)
@@ -1251,6 +1336,8 @@ class _DetectionAttempt:
     hits: list[CompletionDetected]
     checked: bool
     dialled: bool = False
+    #: The vault's receipt when the check was asked of a vault, answered or not (#4159).
+    vault: InferenceReceipt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1299,16 +1386,17 @@ async def _detect_hits_with_status(
     message: str,
     *,
     inputs: DetectionInputs,
-    llm: BotmasonResonanceLLM | None,
+    llm: BotmasonResonanceLLM | VaultDetectionLLM | None,
     user_id: int,
     entry_id: int,
 ) -> _DetectionAttempt:
     """Best-effort completion detection against the pre-read candidates.
 
-    ``llm`` is ``None`` when the caller's boundary is vault-bound: a vault has no
-    detection capability, so detection is skipped and reported unchecked rather
-    than sent to the app provider (#3061). This is the one place that decision
-    is read, for both routes that detect.
+    ``llm`` is the source the caller's boundary allows: the app provider, or the
+    writer's own vault (#4159). It is ``None`` when that vault does not offer the
+    check, which is then skipped and reported unchecked rather than sent to the
+    app provider (#3061). This is the one place that decision is read, for both
+    routes that detect.
 
     Runs with no transaction open — the candidates were read and committed
     before the first dial, so the provider round trip holds no pooled
@@ -1333,11 +1421,13 @@ async def _detect_hits_with_status(
             extra={"user_id": user_id, "entry_id": entry_id, "provider": exc.provider},
         )
         return _DetectionAttempt(hits=[], checked=False, dialled=True)
-    except LLMProviderError:
+    except (LLMProviderError, VaultSourceUnavailableError):
         logger.warning("journal_detection_failed", extra={"user_id": user_id, "entry_id": entry_id})
-        return _DetectionAttempt(hits=[], checked=False, dialled=True)
+        return _DetectionAttempt(
+            hits=[], checked=False, dialled=True, vault=vault_check_receipt(llm)
+        )
     _log_detection_checked(hits, user_id=user_id, entry_id=entry_id)
-    return _DetectionAttempt(hits=hits, checked=True, dialled=True)
+    return _DetectionAttempt(hits=hits, checked=True, dialled=True, vault=vault_check_receipt(llm))
 
 
 def _stage_suggestions(
@@ -1485,7 +1575,11 @@ async def _generate_marginalia_or_error(
     """
     try:
         return await generate_marginalia(
-            message, llm=llm, prior_entries=prior, prior_drafts=prior_drafts
+            message,
+            # A flagged entry is still read, just more carefully (NORTH-STAR §10).
+            llm=llm if context.care is None else CarefulReading(llm),
+            prior_entries=prior,
+            prior_drafts=prior_drafts,
         )
     except LLMCreditExhaustedError as exc:
         await _refund_failed_pass(
@@ -1570,9 +1664,10 @@ async def _body_under_hold(
 
     The local care screen re-runs on that body rather than reusing the pre-wait
     verdict. It is pure and local, so re-running it costs nothing and sends
-    nothing, and the verdict decides more than the surface: a flagged entry
-    never reaches the vault. A verdict kept from a calm pre-wait body would
-    answer an edit into crisis with no care and route it to the vault.
+    nothing, and the verdict decides more than the surface: it sets the
+    careful reading and lets care stand in for a reflection that fails. A
+    verdict kept from a calm pre-wait body would answer an edit into crisis
+    with no care beside the reading.
 
     A row that now sanitizes to nothing answers the route's own 422. The
     server-paid unit committed before the wait, so it is refunded first --
@@ -1666,10 +1761,9 @@ async def _escalated_care(
     no BotMason charge, and the same helper safely performs only its rollback.
 
     The care payload is built fresh rather than threaded in from the handler's own
-    screen, and that is provably right: a vault-bound entry adepthood flagged
-    locally is answered with care before the vault is selected, and an
-    app-provider-bound one never selects the vault at all, so ``care`` is always
-    ``None`` on this path. The copy is adepthood's own reviewed
+    screen, because an escalation arrives whether or not adepthood's narrower
+    local screen flagged the entry, and both build the same reviewed payload
+    (:func:`~domain.care.build_care_payload`). The copy is adepthood's own reviewed
     surface — Creek's reason, message, and resource list are Creek's writing and
     are dropped at the adapter.
     """
@@ -1746,6 +1840,7 @@ async def _reflection_source(
         vault_client,
         body=request.message,
         classification=request.classification,
+        entry_id=request.entry_id,
         probed=request.vault_probed,
     )
 
@@ -1759,7 +1854,9 @@ async def _fail_closed_unavailable(
     settles as failed, exactly as a provider failure does -- but it answers a
     retryable 503 under its own token rather than the provider's 502, because
     nothing upstream of a model failed: the one source this writer's pass may
-    use was not there, and no other was asked.
+    use was not there, and no other was asked. A writer key its vendor refused
+    is the one exception (:func:`vault_refusal`): a 424 naming the key, since
+    waiting never clears it.
 
     One WARNING, in a closed vocabulary: ids and this module's own reason word,
     never the body, a prompt, a key, or anything the vault said.
@@ -1769,7 +1866,7 @@ async def _fail_closed_unavailable(
         REFLECTION_SOURCE_UNAVAILABLE,
         extra={"user_id": context.user_id, "entry_id": entry_id, "reason": reason.value},
     )
-    return service_unavailable(REFLECTION_SOURCE_UNAVAILABLE)
+    return vault_refusal(reason)
 
 
 async def _reflect_or_answer(
@@ -1796,9 +1893,15 @@ async def _reflect_or_answer(
         # surface instead of a reflection, and settle any committed charge.
         return await _escalated_care(context.session, context.user_id, context.spent, context.trace)
     except VaultSourceUnavailableError as exc:
-        raise await _fail_closed_unavailable(
+        refusal = await _fail_closed_unavailable(
             context, entry_id=request.entry_id, reason=exc.reason
-        ) from None
+        )
+        if context.care is not None:
+            # Settled and logged like any unreachable vault, but a flagged writer
+            # is answered with care rather than a 503: care never waits on a
+            # reflection (NORTH-STAR §10).
+            return _CareInstead(context.care)
+        raise refusal from None
     if anchored is None:
         # The reflection failed but the entry is flagged: surface care anyway.
         return _CareInstead(cast("CareResponse", context.care))
@@ -1816,6 +1919,7 @@ class _PassSettlementInput:
     the rows it stages; it is empty when no app provider was dialled at all.
     ``key`` is the pass's generation, stamped on every usage row it meters.
     ``receipt`` is which side answered the notes, stamped on every row (#3062).
+    ``past_notes`` are the writer's own past notes the vault drew on, by passage.
     """
 
     entry_id: int
@@ -1826,6 +1930,7 @@ class _PassSettlementInput:
     usage: Sequence[LLMResponse]
     key: GenerationKey
     receipt: InferenceReceipt | None
+    past_notes: Mapping[str, VaultPastNote]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1910,6 +2015,7 @@ async def _persist_settle_commit(
             prepared.anchored.notes,
             receipt=prepared.receipt,
         )
+        await attach_past_notes(session, rows, user_id=prepared.user_id, notes=prepared.past_notes)
         suggestions = _stage_suggestions(session, prepared.entry_id, prepared.user_id, fresh_hits)
         spent, no_notes_message, refund = await _settle_empty_pass(
             session, prepared.user_id, spent, prepared.anchored
@@ -2007,7 +2113,9 @@ async def _contraction_reflection(
     highest_stage = (
         _NO_PROGRESS_HIGHEST_STAGE if progress is None else progress.highest_stage_reached
     )
-    invitation = build_contraction_invitation(highest_stage)
+    invitation = build_contraction_invitation(
+        highest_stage, return_arc_active=await has_active_return_arc(session, user_id)
+    )
     return ContractionReflectionResponse(variant=invitation.variant, message=invitation.message)
 
 
@@ -2040,6 +2148,17 @@ class _ResonanceSurfaces:
     provenance: PassProvenance | None = None
 
 
+def _related_page_responses(
+    related: VaultRelatedSurfaces,
+) -> tuple[list[RelatedPraxisResponse], list[RelatedEddyResponse], list[RelatedThreadResponse]]:
+    """The praxis, eddy and thread responses of the pages a pass surfaced (#3778)."""
+    return (
+        [RelatedPraxisResponse.model_validate(p, from_attributes=True) for p in related.praxis],
+        [RelatedEddyResponse.model_validate(e, from_attributes=True) for e in related.eddies],
+        [RelatedThreadResponse.model_validate(t, from_attributes=True) for t in related.threads],
+    )
+
+
 def _resonance_response(
     rows: list[Marginalia],
     suggestions: list[CompletionSuggestion],
@@ -2048,6 +2167,7 @@ def _resonance_response(
     surfaces: _ResonanceSurfaces,
 ) -> ResonanceResponse:
     """Build the success response: notes, suggestions, refreshed balances, surfaces."""
+    praxis, eddies, threads = _related_page_responses(surfaces.related)
     return ResonanceResponse(
         marginalia=[MarginaliaResponse.model_validate(r, from_attributes=True) for r in rows],
         suggestions=[
@@ -2060,14 +2180,9 @@ def _resonance_response(
         care=surfaces.care,
         contraction=surfaces.contraction,
         no_notes_message=surfaces.no_notes_message,
-        related_praxis=[
-            RelatedPraxisResponse.model_validate(praxis, from_attributes=True)
-            for praxis in surfaces.related.praxis
-        ],
-        related_eddies=[
-            RelatedEddyResponse.model_validate(eddy, from_attributes=True)
-            for eddy in surfaces.related.eddies
-        ],
+        related_praxis=praxis,
+        related_eddies=eddies,
+        related_threads=threads,
         provenance=surfaces.provenance,
     )
 
@@ -2212,10 +2327,12 @@ async def run_resonance(
     provisioning, or currently undialable -- the vault answers the reflection or
     nothing does: a vault with nothing to say is a refunded zero-note pass, a
     vault that cannot answer is a refunded, retryable 503
-    ``reflection_source_unavailable``, a locally flagged entry gets the care
-    surface alone, and completion detection is skipped (``checked`` false on the
-    standalone route). None of those reaches the app provider, whatever key the
-    request carries.
+    ``reflection_source_unavailable`` (or, for a locally flagged entry, the
+    care surface instead of the 503), a locally flagged entry is still read by
+    its vault with the care surface beside the notes, and completion detection
+    is asked of the same vault where it offers one (#4159), else skipped
+    (``checked`` false on the standalone route). None of those reaches the app
+    provider, whatever key the request carries.
 
     The context that accompanies the entry is chosen by
     :func:`~services.higher_self_grounding.gather_grounding` — the account's own
@@ -2284,7 +2401,7 @@ async def run_resonance(
                 disclosed_route=clients.disclosed_route,
                 boundary=clients.boundary,
             ),
-            reaches_vault=pass_reaches_vault(message, entry.classification),
+            reaches_vault=pass_reaches_vault(entry.classification),
         ),
     )
     clients = replace(clients, vault_key=reading.key, vault_probed=reading.probed)
@@ -2323,7 +2440,9 @@ def _pass_receipts(
     return PassReceipts(
         notes=notes,
         detection=detection_receipt(
-            receipt_since(detection_usage), dialled=attempt.dialled, api_key=api_key
+            attempt.vault or receipt_since(detection_usage),
+            dialled=attempt.dialled,
+            api_key=api_key,
         ),
         detection_checked=attempt.checked,
     )
@@ -2332,6 +2451,52 @@ def _pass_receipts(
 def _charge_kept(spent: SpendResult | None, settled: _SettledPass) -> bool:
     """Whether the pass's wallet deduction was taken and still stands after settlement."""
     return spent is not None and settled.outcome is GenerationOutcome.KEPT
+
+
+#: How far into a pass its vault may still be checking for completed habits (#4159).
+#: Under the 45 s the phone waits (``REFLECTION_TIMEOUT_MS``), so the notes the
+#: pass already holds are saved and answered in time.
+_PASS_CHECK_BY_SECONDS: Final = 40.0
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletionCheck:
+    """One completion check: what it may offer, and the one source it may ask (#3061).
+
+    ``app_llm`` for an app-provider caller; ``None`` for a vault-bound one, whose
+    vault behind ``client`` has already shaken hands (#4159). ``check_by`` is the
+    monotonic moment a pass can no longer wait for its vault.
+    """
+
+    inputs: DetectionInputs
+    client: CreekVaultClient
+    app_llm: BotmasonResonanceLLM | None = None
+    vault_key: VaultProviderKey | None = field(default=None, repr=False)
+    check_by: float | None = None
+
+
+async def _run_check(
+    check: _CompletionCheck, entry: JournalEntry, message: str
+) -> _DetectionAttempt:
+    """Check ``message``, the body of ``entry`` as it reads under the account hold.
+
+    The writer's key rides only this dial, and only to their own vault.
+    """
+    llm = check.app_llm or vault_detection_llm(
+        check.client,
+        body=message,
+        classification=entry.classification,
+        candidates=check.inputs.candidates,
+        deadline_seconds=None if check.check_by is None else check.check_by - time.monotonic(),
+    )
+    with forwarding_provider_key(check.vault_key):
+        return await _detect_hits_with_status(
+            message,
+            inputs=check.inputs,
+            llm=llm,
+            user_id=entry.user_id,
+            entry_id=cast("int", entry.id),
+        )
 
 
 async def _run_admitted_resonance(
@@ -2349,6 +2514,7 @@ async def _run_admitted_resonance(
     re-read under the account hold (#3008).
     """
     entry_id = cast("int", entry.id)
+    check_by = time.monotonic() + _PASS_CHECK_BY_SECONDS
     # Resolve who pays before touching either BotMason bucket. A valid caller
     # key pays the app provider directly; a vault-answered pass draws from the
     # allowance or purchased offerings whatever key it carries (#3258).
@@ -2384,11 +2550,6 @@ async def _run_admitted_resonance(
                 session, current_user, care_response(care_for(entry.message))
             )
         message, care = await _body_under_hold(session, entry, spent=spent, trace=trace)
-        if app_llm is None and care is not None:
-            # Vault-bound and flagged locally: adepthood's care surface alone. No
-            # vault and no model is asked, and the committed charge is refunded.
-            await _refund_failed_pass(session, current_user, spent, trace=trace)
-            return await care_only_response(session, current_user, care)
         grounding, prior_letters = await _pass_context_under_hold(session, entry)
         # The writer's key rides only this dial, and only to their own vault.
         with forwarding_provider_key(clients.vault_key):
@@ -2416,9 +2577,14 @@ async def _run_admitted_resonance(
         anchored, reflection_llm = reflected
         notes_receipt = reflection_receipt(reflection_llm, usage)
         detection_mark = len(usage)
-        attempt = await _detect_hits_with_status(
-            message, inputs=detection, llm=app_llm, user_id=current_user, entry_id=entry_id
+        check = _CompletionCheck(
+            inputs=detection,
+            client=clients.vault_client,
+            app_llm=app_llm,
+            vault_key=clients.vault_key,
+            check_by=check_by,
         )
+        attempt = await _run_check(check, entry, message)
         receipts = _pass_receipts(notes_receipt, usage[detection_mark:], attempt, api_key=byok_key)
         settled = await _persist_settle_commit(
             session,
@@ -2431,6 +2597,7 @@ async def _run_admitted_resonance(
                 usage=usage,
                 key=key,
                 receipt=notes_receipt,
+                past_notes=past_notes_of(reflection_llm),
             ),
         )
         await _refresh_persisted(session, settled.rows, settled.suggestions)
@@ -2564,7 +2731,7 @@ async def _persist_detected_suggestions(
     entry_id: int,
     user_id: int,
     hits: Sequence[CompletionDetected],
-    llm: BotmasonResonanceLLM,
+    usage: Sequence[LLMResponse],
 ) -> CompletionDetectionResponse:
     """Persist only offers this entry has not already made."""
     # Provider calls run without a transaction. Once they return, lock the
@@ -2580,7 +2747,7 @@ async def _persist_detected_suggestions(
         session,
         user_id=user_id,
         journal_entry_id=entry_id,
-        responses=llm.usage,
+        responses=usage,
         generation=GenerationKey.uncharged(),
     )
     await session.commit()
@@ -2632,20 +2799,12 @@ async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> De
 
 
 async def _detect_fresh_suggestions(
-    session: AsyncSession,
-    *,
-    entry: JournalEntry,
-    inputs: DetectionInputs,
-    caller: _DetectionCaller,
+    session: AsyncSession, *, entry: JournalEntry, check: _CompletionCheck
 ) -> CompletionDetectionResponse:
     """Dial without a transaction, then persist a concurrency-safe fresh subset.
 
-    The dial carries this account's *stored* entry body to a
-    cloud provider, which is the same egress the vault sites take the account
-    barrier for, by a different transport. Ordering it against erasure is
-    therefore the same rule, not a new one; the only reason this site went
-    unbarriered is that the route resolves no vault client and the site walk
-    looked for vault clients.
+    The dial carries this account's *stored* entry body to a cloud provider or
+    to the writer's own vault, so it takes the account barrier like every other.
 
     The barrier opens *after* the commit above and before the dial, so the wait
     holds no pooled connection and an erasure racing this pass waits only for
@@ -2661,13 +2820,7 @@ async def _detect_fresh_suggestions(
     practices, and answers ``checked: false``; a deleted row answers the uniform
     404; otherwise the body dialled is the refreshed one. The re-read commits,
     so no connection is held across the dial (#3008).
-
-    Reached only for an app-provider-bound caller: the route answered a
-    vault-bound one before reading any candidate. The adapter is still taken
-    through :func:`~services.reflection_boundary.require_app_provider_llm`, so
-    losing that check would refuse here rather than dial (#3061).
     """
-    llm = require_app_provider_llm(caller.boundary, resolve_chat_api_key(caller.api_key))
     await session.commit()
     async with hold_account(session, entry.user_id):
         await ensure_account_live(session, entry.user_id)
@@ -2678,13 +2831,7 @@ async def _detect_fresh_suggestions(
         await observe_entry_lineage(session, LineageOperation.DETECT, entry)
         message = await egress_body(session, entry, _sanitize_message(entry.message))
         await session.commit()
-        return await _detect_and_persist(
-            session,
-            entry=entry,
-            message=message,
-            inputs=inputs,
-            llm=llm,
-        )
+        return await _detect_and_persist(session, entry=entry, message=message, check=check)
 
 
 async def _detect_and_persist(
@@ -2692,17 +2839,10 @@ async def _detect_and_persist(
     *,
     entry: JournalEntry,
     message: str,
-    inputs: DetectionInputs,
-    llm: BotmasonResonanceLLM,
+    check: _CompletionCheck,
 ) -> CompletionDetectionResponse:
     """The dial and its persistence, both inside the caller's account barrier."""
-    attempt = await _detect_hits_with_status(
-        message,
-        inputs=inputs,
-        llm=llm,
-        user_id=entry.user_id,
-        entry_id=cast("int", entry.id),
-    )
+    attempt = await _run_check(check, entry, message)
     if not attempt.checked:
         return CompletionDetectionResponse(items=[], checked=False)
     return await _persist_detected_suggestions(
@@ -2710,13 +2850,13 @@ async def _detect_and_persist(
         entry_id=cast("int", entry.id),
         user_id=entry.user_id,
         hits=attempt.hits,
-        llm=llm,
+        usage=_metered_usage(check.app_llm),
     )
 
 
 @dataclass(frozen=True)
 class _DetectionCaller:
-    """Who is asking for standalone detection: their optional BYOK key and their boundary.
+    """Who is asking for standalone detection: their optional key, boundary and vault.
 
     Bundled for the same argument-budget reason as :class:`_ReflectionClients`.
     ``boundary`` is server-derived, never taken from the request.
@@ -2724,21 +2864,52 @@ class _DetectionCaller:
 
     api_key: str | None = field(repr=False)
     boundary: ReflectionBoundary
+    vault_client: CreekVaultClient
 
 
 def _detection_caller(
+    vault_client: Annotated[CreekVaultClient, Depends(get_creek_vault_client)],
     boundary: Annotated[ReflectionBoundary, Depends(get_reflection_boundary)],
     x_llm_api_key: Annotated[
         str | None, Header(alias="X-LLM-API-Key", max_length=LLM_API_KEY_MAX_LENGTH)
     ] = None,
 ) -> _DetectionCaller:
-    """Bundle the BYOK header and the caller's boundary for the detection handler.
+    """Bundle the BYOK header and the caller's boundary and vault for the detection handler.
 
     The header is carried unvalidated: it is resolved only once the route knows
-    it is going to dial, so a vault-bound caller or an entry with nothing new to
-    offer never needs a key.
+    it is going to dial, so an entry with nothing new to offer never needs a key.
     """
-    return _DetectionCaller(api_key=x_llm_api_key, boundary=boundary)
+    return _DetectionCaller(api_key=x_llm_api_key, boundary=boundary, vault_client=vault_client)
+
+
+async def _standalone_vault_check(
+    session: AsyncSession, caller: _DetectionCaller, inputs: DetectionInputs
+) -> _CompletionCheck | None:
+    """The check a vault-bound caller's own vault can run, or ``None`` when it cannot (#4159).
+
+    ``None`` for a vault that is away, does not offer the check, or writes only
+    with a writer's key it was not given.
+    """
+    vault = caller.vault_client
+    vault_key = await vault_provider_key(session, vault, caller.boundary, caller.api_key)
+    await session.commit()
+    if vault_key is None and (await vault.handshake()).refuses_keyless_inference():
+        return None
+    if not isinstance(vault, ChecksCompletions) or not vault.offers_completion_checks():
+        return None
+    return _CompletionCheck(inputs=inputs, client=vault, vault_key=vault_key)
+
+
+async def _standalone_check(
+    session: AsyncSession, caller: _DetectionCaller, inputs: DetectionInputs
+) -> _CompletionCheck | None:
+    """The check this caller's one allowed source can run, or ``None`` when it cannot (#3061)."""
+    if caller.boundary is ReflectionBoundary.VAULT_BOUND:
+        return await _standalone_vault_check(session, caller, inputs)
+    # Taken through the refusing constructor, so losing the branch above would
+    # refuse here rather than dial.
+    llm = require_app_provider_llm(caller.boundary, resolve_chat_api_key(caller.api_key))
+    return _CompletionCheck(inputs=inputs, client=caller.vault_client, app_llm=llm)
 
 
 @router.post("/{entry_id}/suggestions/detect", response_model=CompletionDetectionResponse)
@@ -2752,18 +2923,17 @@ async def detect_entry_suggestions(
 ) -> CompletionDetectionResponse:
     """Check an entry for completed habits independently of literary resonance.
 
-    This route is intentionally uncharged and never calls Creek: a short body or
-    a literary-reflection refusal must not prevent the writer from receiving a
-    habit/practice offer. Intimate entries keep their privacy floor and never
-    leave the process. Provider failures remain best-effort, with ``checked``
-    telling the client whether an empty result really means "no match".
+    This route is intentionally uncharged: a short body or a literary-reflection
+    refusal must not prevent the writer from receiving a habit/practice offer.
+    Intimate entries keep their privacy floor and never leave the process.
+    Failures remain best-effort, with ``checked`` telling the client whether an
+    empty result really means "no match".
 
     The INTIMATE check here is only the cheap fast path: the authoritative
     floor is re-read under the account hold, just before the dial (#3008).
 
-    A vault-bound caller answers ``checked: false`` before any candidate is
-    read: a vault has no detection capability, and the app provider is not
-    theirs to be sent to (#3061).
+    A vault-bound caller is answered by their own vault or not at all (#3061): one
+    that cannot check completions answers ``checked: false`` (#4159).
     """
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
@@ -2775,9 +2945,6 @@ async def detect_entry_suggestions(
     _sanitize_message(entry.message)
     if not admits_egress(entry.classification):
         return CompletionDetectionResponse(items=[], checked=False)
-    if caller.boundary is ReflectionBoundary.VAULT_BOUND:
-        await session.commit()
-        return CompletionDetectionResponse(items=[], checked=False)
 
     inputs = await _detection_inputs(session, entry=entry)
     if not inputs.candidates:
@@ -2787,13 +2954,19 @@ async def detect_entry_suggestions(
         await session.commit()
         return CompletionDetectionResponse(items=[], checked=True)
     require_external_ai_available()
-    await require_ai_payer(session, current_user, caller.api_key)
-    return await _detect_fresh_suggestions(
+    check = await _standalone_check(session, caller, inputs)
+    if check is None:
+        return CompletionDetectionResponse(items=[], checked=False)
+    # Uncharged, but refused when neither the writer's key nor credits could pay
+    # whichever source ``check`` holds.
+    await require_ai_payer(
         session,
-        entry=entry,
-        inputs=inputs,
-        caller=caller,
+        current_user,
+        caller.api_key,
+        app_provider=check.app_llm is not None,
+        vault_spends_key=check.vault_key is not None,
     )
+    return await _detect_fresh_suggestions(session, entry=entry, check=check)
 
 
 async def _load_user_suggestion(
@@ -2888,6 +3061,20 @@ def _resolve_accept_day(suggestion: CompletionSuggestion, user_tz: str) -> date:
 _ACCEPT_HABIT_OPERATION_PREFIX = "accept-suggestion:goal:"
 
 
+async def _accept_without_logging(
+    session: AsyncSession, suggestion: CompletionSuggestion, ctx: CheckInContext
+) -> AcceptSuggestionResponse:
+    """Flip a habit card whose habit this entry has already logged, writing no units."""
+    suggestion.status = SuggestionStatus.ACCEPTED
+    suggestion.accepted_at = datetime.now(UTC)
+    suggestion.logged_on = today_in_tz(ctx.user_timezone)
+    session.add(suggestion)
+    await session.commit()
+    await session.refresh(suggestion)
+    check_in = await current_check_in(session, ctx, suggestion.logged_on)
+    return AcceptSuggestionResponse(suggestion=_suggestion_response(suggestion), check_in=check_in)
+
+
 async def _accept_pending_habit(
     session: AsyncSession,
     suggestion: CompletionSuggestion,
@@ -2912,6 +3099,9 @@ async def _accept_pending_habit(
     """
     goal, habit = await _resolve_suggestion_goal(session, suggestion, current_user)
     ctx = CheckInContext(goal=goal, habit=habit, user_id=current_user, user_timezone=user_tz)
+    if await practice_card_marked_habit(session, suggestion, goal.habit_id):
+        # The practice's own card already logged this habit for this entry (#4161).
+        return await _accept_without_logging(session, suggestion, ctx)
     logged_on = _resolve_accept_day(suggestion, user_tz)
     # Nothing of this request is staged yet, and nothing may be: a replayed
     # claim rolls the session back before returning, which would discard it.
@@ -2975,19 +3165,29 @@ async def _accept_pending_practice(
     planning is not access: attesting a real session via the journal is gated
     by the same timezone-aware stage-unlock check the session endpoint applies,
     so a suggestion for a locked stage is rejected (403) before any write.
+
+    A practice linked to a habit logs that habit once too (#4161).
     """
     user_practice, practice = await _resolve_suggestion_practice(session, suggestion, current_user)
+    minutes = _attested_duration(practice, user_practice)
     progress = await get_user_progress(session, current_user)
     if not is_stage_unlocked(user_practice.stage_number, progress, tz=user_tz):
         raise forbidden("stage_locked")
+    # The habit log commits, and a replayed claim rolls back, so it runs before
+    # anything of this request is staged and nothing loaded is read after it.
+    user_practice_id, mode = cast("int", user_practice.id), practice.mode
     key = f"accept-suggestion:practice:{suggestion.id}"
+    await log_attested_sitting(
+        session, AttestedSitting(suggestion, user_practice, minutes, user_tz)
+    )
+    await session.refresh(suggestion)
     if await recorded_session_id(session, current_user, key) is None:
         practice_session = PracticeSession(
             user_id=current_user,
-            user_practice_id=cast("int", user_practice.id),
-            duration_minutes=_attested_duration(practice, user_practice),
-            mode=practice.mode,
-            mode_metadata={"attested_via": "journal", "mode": practice.mode},
+            user_practice_id=user_practice_id,
+            duration_minutes=minutes,
+            mode=mode,
+            mode_metadata={"attested_via": "journal", "mode": mode},
             completed=True,
         )
         session.add(practice_session)
@@ -3457,7 +3657,11 @@ async def _mirror_cached_essay(
         voice_draft_privacy.hold(session, cast("int", entry.id)),
     ):
         await ensure_account_live(session, entry.user_id)
-        if await withdrawal_refusal(session, entry) is not None:
+        # Read before the re-check below, whose commit releases the connection.
+        await session.refresh(cached)
+        # A page this letter was shown may have gone meanwhile, and the letter
+        # with it (#4179): a removed letter is never mirrored.
+        if await withdrawal_refusal(session, entry) is not None or cached.essay != essay:
             return cached
         await mirror_recorded_voice_draft(
             session,
@@ -3503,9 +3707,16 @@ async def _cache_vault_letter(
     await session.commit()
     charge = EssayCharge(spent=spent, key=GenerationKey.for_spend(spent))
 
-    async def keep(letter: str) -> None:
+    async def keep(letter: str, answer: VaultLetterAnswer) -> bool:
+        # Both staged beside the letter, so keep_letter's one commit holds all (#3778).
+        if not await record_quotable_sources(session, note, answer.shown_entry_ids):
+            # Nothing is staged: this only lets go of the pages the check held.
+            await session.commit()
+            return False
+        stamp_letter_surfaces(note, answer.surfaces)
         outcome = await keep_letter(session, note, letter, VAULT_RECEIPT, charge)
         log_settled_essay(note, charge, summarize_usage(()), outcome)
+        return True
 
     async def refund() -> None:
         trace = _FailedGeneration(GenerationFeature.ESSAY, charge.key, (), ESSAY_ATTEMPTS)
@@ -3571,9 +3782,12 @@ async def _cache_essay(
     durable. A transient provider error maps to 502; a spent balance maps to its
     own permanent status, checked first because it subclasses the generic type.
 
-    The prior letters are fetched *above* that commit, while the pooled
-    connection is still held: they are a read the dial depends on, and the
-    commit is what releases the connection before it. ``note.user_id`` is the
+    What the letter is read beside (:func:`services.letter_reading.read_for_letter`)
+    is gathered *above* that commit, while the pooled connection is still held: it
+    is a read the dial depends on, and the commit is what releases the connection
+    before it. The journal pages among it are recorded in the commit that keeps
+    the letter, and the caller's account hold orders both against deleting one or
+    making it Intimate (#4179). ``note.user_id`` is the
     owner ``expand_marginalia_essay`` already authorized this row against, and
     ``_prior_letters_query`` re-asserts ownership on the parent entry besides.
 
@@ -3584,8 +3798,13 @@ async def _cache_essay(
     missing check upstream, and it lands before anything is staged -- a 500
     with nothing charged, never a dial.
     """
-    prior_letters = await _prior_letter_essays(
-        session, user_id=note.user_id, exclude_entry_id=note.journal_entry_id
+    reading = await read_for_letter(
+        session,
+        note,
+        body,
+        prior_letters=await _prior_letter_essays(
+            session, user_id=note.user_id, exclude_entry_id=note.journal_entry_id
+        ),
     )
     byok_key = resolve_chat_api_key(api_key)
     llm = require_app_provider_llm(boundary, byok_key)
@@ -3599,8 +3818,10 @@ async def _cache_essay(
     charge = EssayCharge(spent=spent, key=GenerationKey.for_spend(spent))
     settled = False
     try:
-        essay = await _dial_essay(llm, note, body, prior_letters)
-        await _settle_essay(session, note, essay, llm, charge)
+        essay = await dial_letter(llm, note, body, reading.context)
+        if essay is not None:
+            await record_letter_sources(session, note, reading.entry_ids)
+        await settle_letter(session, note, essay, llm, charge)
         settled = True
     finally:
         if not settled:
@@ -3629,83 +3850,12 @@ async def _cache_essay(
             extra={
                 "user_id": note.user_id,
                 "id": note.id,
-                "prior_draft_count": len(prior_letters),
+                "prior_draft_count": len(reading.context.prior_letters),
+                "earlier_page_count": len(reading.context.passages),
+                "careful": reading.context.careful,
             },
         )
     return note
-
-
-async def _dial_essay(
-    llm: BotmasonResonanceLLM,
-    note: Marginalia,
-    body: str,
-    prior_letters: list[str],
-) -> str | None:
-    """Ask the provider for the letter, mapping its failures to HTTP errors.
-
-    Raises before anything is staged, so the caller's ``finally`` refunds the
-    charge; ``None`` is the domain's "not a letter" verdict.
-    """
-    try:
-        return await generate_essay(
-            llm=llm,
-            body=body,
-            note=MarginaliaAnchored(
-                kind=note.kind,
-                anchor_start=note.anchor_start,
-                anchor_end=note.anchor_end,
-                anchor_text=note.anchor_text,
-                note=note.note,
-            ),
-            prior_drafts=prior_letters,
-        )
-    except LLMCreditExhaustedError as exc:
-        raise credit_exhausted_error(exc) from exc
-    except LLMProviderError as exc:
-        raise bad_gateway("llm_provider_error") from exc
-
-
-async def _settle_essay(
-    session: AsyncSession,
-    note: Marginalia,
-    essay: str | None,
-    llm: BotmasonResonanceLLM,
-    charge: EssayCharge,
-) -> None:
-    """Meter the call, then cache the letter or refund the non-letter; commit.
-
-    Metered either way: the call happened and its tokens were spent, so a
-    refused completion still owes the ledger a row. Stub responses are skipped
-    inside ``record_llm_usage`` (zero real tokens), as they always were. The
-    refund for a non-letter is staged beside that row and committed with it --
-    a rollback here would erase our only record of what the provider charged.
-    """
-    usage = await record_llm_usage(
-        session,
-        user_id=note.user_id,
-        journal_entry_id=note.journal_entry_id,
-        responses=llm.usage,
-        generation=charge.key,
-    )
-    if essay is None:
-        refund = None
-        if charge.spent is not None:
-            refund = await refund_one_message(
-                session, note.user_id, charge.spent, reason=REASON_REFUND_NO_ESSAY
-            )
-        await session.commit()
-        log_committed_refund(refund)
-        log_settled_essay(note, charge, usage, GenerationOutcome.REFUSED)
-        # Counted, never quoted: the refused text is the prompt (or something
-        # else unpublishable), and logging it would leak exactly what the
-        # refusal exists to withhold.
-        logger.warning(
-            "marginalia_essay_refused",
-            extra={"user_id": note.user_id, "id": note.id},
-        )
-        return
-    outcome = await keep_letter(session, note, essay, receipt_since(llm.usage), charge)
-    log_settled_essay(note, charge, usage, outcome)
 
 
 @router.post("/{entry_id}/erase-locally", response_model=JournalErasureReceipt)

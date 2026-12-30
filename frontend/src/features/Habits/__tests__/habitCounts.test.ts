@@ -1,8 +1,9 @@
 /* eslint-env jest */
-import { jest, afterEach, describe, it, expect } from '@jest/globals';
+import { jest, afterEach, beforeEach, describe, it, expect } from '@jest/globals';
 
 import { countDoneToday, unlockedHabits } from '../habitCounts';
-import type { Habit } from '../Habits.types';
+import type { Goal, Habit } from '../Habits.types';
+import { logHabitUnits } from '../HabitUtils';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -78,6 +79,84 @@ describe('countDoneToday', () => {
 
 afterEach(() => {
   jest.useRealTimers();
+});
+
+const ladder = (targets: [number, number, number], shared: Partial<Goal> = {}): Goal[] =>
+  (['low', 'clear', 'stretch'] as const).map((tier, i) => ({
+    id: i + 1,
+    title: tier,
+    tier,
+    target: targets[i]!,
+    target_unit: 'g',
+    frequency: 1,
+    frequency_unit: 'per_day',
+    is_additive: true,
+    ...shared,
+  }));
+
+describe('countDoneToday holds a day to the habit goals', () => {
+  // A Thursday, so earlier days of the same ISO week exist.
+  const NOW = new Date('2026-07-02T12:00:00Z');
+  const TODAY = '2026-07-02';
+  const EARLIER_THIS_WEEK = '2026-06-30';
+  const LAST_WEEK = '2026-06-26';
+
+  const logged = (goals: Goal[], ...amounts: ReadonlyArray<readonly [string, number]>): Habit =>
+    makeHabit({
+      goals,
+      completions: amounts.map(([day, units], i) => ({
+        id: `c${i}`,
+        timestamp: new Date(`${day}T10:00:00Z`),
+        local_day: day,
+        completed_units: units,
+      })),
+    });
+
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW);
+  });
+
+  const DAILY = ladder([100, 135, 150]);
+  const WEEKLY = ladder([1, 1, 1], { frequency: 3, frequency_unit: 'per_week' });
+  const DAILY_LIMIT = ladder([3, 2, 1], { is_additive: false });
+  const WEEKLY_LIMIT = ladder([3, 2, 1], { is_additive: false, frequency_unit: 'per_week' });
+
+  it.each<[string, Habit, number]>([
+    ['some logged, short of Low Grit', logged(DAILY, [TODAY, 37]), 0],
+    ['just short of Low Grit', logged(DAILY, [TODAY, 99.5]), 0],
+    ['exactly Low Grit', logged(DAILY, [TODAY, 100]), 1],
+    ['several logs that reach Low Grit together', logged(DAILY, [TODAY, 37], [TODAY, 63]), 1],
+    ['taken back below Low Grit', logged(DAILY, [TODAY, 100], [TODAY, -1]), 0],
+    ['enough only with yesterday', logged(DAILY, [TODAY, 37], ['2026-07-01', 100]), 0],
+    ['no low tier: held to Clear', logged(DAILY.slice(1), [TODAY, 100]), 0],
+    [
+      'two low tiers: the easier one',
+      logged([...DAILY, { ...DAILY[0]!, target: 30 }], [TODAY, 37]),
+      1,
+    ],
+    ['one full session of a week not yet met', logged(WEEKLY, [TODAY, 1]), 1],
+    ['part of a session of a week not yet met', logged(WEEKLY, [TODAY, 0.5]), 0],
+    [
+      'part of a session that completes the week',
+      logged(WEEKLY, [EARLIER_THIS_WEEK, 2.5], [TODAY, 0.5]),
+      1,
+    ],
+    ['a met week with nothing today', logged(WEEKLY, [EARLIER_THIS_WEEK, 3]), 0],
+    ['a met week that is over', logged(WEEKLY, [LAST_WEEK, 3], [TODAY, 0.5]), 0],
+    ['a limit, within Low Grit', logged(DAILY_LIMIT, [TODAY, 3]), 1],
+    ['a limit, gone over', logged(DAILY_LIMIT, [TODAY, 4]), 0],
+    ['a limit with nothing logged', logged(DAILY_LIMIT), 0],
+    ['a weekly limit, within it', logged(WEEKLY_LIMIT, [EARLIER_THIS_WEEK, 2], [TODAY, 1]), 1],
+    ['a weekly limit, gone over', logged(WEEKLY_LIMIT, [EARLIER_THIS_WEEK, 3], [TODAY, 1]), 0],
+  ])('%s', (_case, habit, expected) => {
+    expect(countDoneToday([habit], 'UTC')).toBe(expected);
+  });
+
+  it('holds an amount logged in the app to the same goals', () => {
+    const partly = logHabitUnits(makeHabit({ goals: DAILY }), 37, NOW, 'UTC');
+    expect(countDoneToday([partly], 'UTC')).toBe(0);
+    expect(countDoneToday([logHabitUnits(partly, 63, NOW, 'UTC')], 'UTC')).toBe(1);
+  });
 });
 
 describe('unlockedHabits', () => {

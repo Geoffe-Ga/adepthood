@@ -9,7 +9,9 @@ import {
   STAGE_ORDER,
   brightenColor,
   colors,
+  contentColumn,
   contentLayout,
+  dialogColumn,
   journalLayout,
   mixColors,
   radius,
@@ -319,6 +321,13 @@ describe('design tokens', () => {
         journalLayout.pageMaxWidth + journalLayout.marginColumnWidth,
       );
       expect(contentLayout.maxWidth).toBe(900);
+    });
+  });
+
+  describe('contentColumn and dialogColumn', () => {
+    it('fill a phone, then stop at the shared cap and centre on a laptop', () => {
+      expect(contentColumn).toEqual({ width: '100%', maxWidth: 900, alignSelf: 'center' });
+      expect(dialogColumn).toEqual({ width: '100%', maxWidth: 680, alignSelf: 'center' });
     });
   });
 

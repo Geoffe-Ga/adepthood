@@ -2,7 +2,7 @@
 id: yellow-15
 stage: 7
 chapter: 15
-order: 15
+order: 16
 slug: the-long-game-what-happens-after-a-year
 title: "The Long Game: What Happens After a Year"
 content_type: chapter

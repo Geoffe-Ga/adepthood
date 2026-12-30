@@ -161,3 +161,20 @@ async def test_relationship_wiring(db_session: AsyncSession) -> None:
     await db_session.refresh(loaded_prefs, ["user"])
     assert loaded_prefs.user is not None
     assert loaded_prefs.user.id == user_id
+
+
+@pytest.mark.asyncio
+async def test_screen_flags_default_true_on_create(db_session: AsyncSession) -> None:
+    """Journal, Prompts and Map (#4017) default to on, like the four rings."""
+    user_id = await _user(db_session, "screens@example.com")
+    db_session.add(UserDepthPreferences(user_id=user_id))
+    await db_session.commit()
+
+    row = (
+        await db_session.execute(
+            select(UserDepthPreferences).where(col(UserDepthPreferences.user_id) == user_id)
+        )
+    ).scalar_one()
+    assert row.enable_journal is True
+    assert row.enable_prompts is True
+    assert row.enable_map is True

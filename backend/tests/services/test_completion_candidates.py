@@ -36,7 +36,12 @@ async def _user(session: AsyncSession, email: str = "cand@example.com") -> int:
 
 
 async def _habit(
-    session: AsyncSession, user_id: int, name: str, *, tiers: tuple[str, ...]
+    session: AsyncSession,
+    user_id: int,
+    name: str,
+    *,
+    tiers: tuple[str, ...],
+    revealed: bool = True,
 ) -> Habit:
     """Create a habit ``name`` with one goal per tier in ``tiers`` (in order)."""
     habit = Habit(
@@ -46,6 +51,7 @@ async def _habit(
         energy_cost=1,
         energy_return=2,
         user_id=user_id,
+        revealed=revealed,
     )
     session.add(habit)
     await session.commit()
@@ -174,6 +180,44 @@ async def test_caps_at_max_candidates_and_warns(
     assert len(candidates) == MAX_CANDIDATES
     assert [c.index for c in candidates] == list(range(MAX_CANDIDATES))
     assert any("truncated" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_the_budget_covers_a_full_set_of_habits_and_practices(
+    db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Thirty habits and a practice are all offered, none cut (#4162)."""
+    user_id = await _user(db_session)
+    names = [f"H{i:03d}" for i in range(30)]
+    for name in names:
+        await _habit(db_session, user_id, name, tiers=("clear",))
+    await _active_practice(db_session, user_id, "Morning sit")
+
+    with caplog.at_level(logging.WARNING):
+        candidates = await gather_candidates(db_session, user_id, include_practices=True)
+
+    assert [c.name for c in candidates] == [*names, "Morning sit"]
+    assert not any("truncated" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_locked_habits_are_the_first_to_go_when_the_budget_is_spent(
+    db_session: AsyncSession,
+) -> None:
+    """A locked habit is still offered, but never at the cost of an open one or a practice."""
+    user_id = await _user(db_session)
+    await _habit(db_session, user_id, "Locked", tiers=("clear",), revealed=False)
+    for i in range(MAX_CANDIDATES - 2):
+        await _habit(db_session, user_id, f"H{i:03d}", tiers=("clear",))
+
+    with_room = await gather_candidates(db_session, user_id)
+    assert with_room[-1].name == "Locked"
+    await _habit(db_session, user_id, "Last open", tiers=("clear",))
+    await _active_practice(db_session, user_id, "Morning sit")
+    spent = await gather_candidates(db_session, user_id, include_practices=True)
+
+    assert [c.name for c in spent[-2:]] == ["Last open", "Morning sit"]
+    assert [c.index for c in spent] == list(range(MAX_CANDIDATES))
 
 
 async def _active_practice(session: AsyncSession, user_id: int, name: str) -> int:

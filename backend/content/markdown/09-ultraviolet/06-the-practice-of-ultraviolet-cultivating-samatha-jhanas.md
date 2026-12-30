@@ -34,6 +34,17 @@ The traditional progression is:
 
 **Fifth-Eighth Jhanas** (The Formless Realms): These are even subtler. Infinite space, infinite consciousness, nothingness, and neither-perception-nor-non-perception. We won't detail them here, because they're advanced territory that requires retreat practice and often a teacher.
 
+Before you sit, check where you are on the wave. A mind that's flying needs a sit that settles it. A mind that's low needs one that opens it up or keeps it company. A mind in the middle can go either way:
+
+| When elevated | When contracted | When neutral |
+| --- | --- | --- |
+| Samatha practice focused on tranquility | Open senses meditation | Blissy Meditation |
+| Walking meditation | Metta | Noting-style Vipassana |
+| Yoga | Lying down | Systematic approaches |
+| Somatic meditation | Self-compassion | Balance between Samatha and Vipassana |
+
+On the days the jhanas aren't going to happen, this is how you still sit.
+
 **How to Practice (45+ minutes):**
 
 **1. Establish Samatha (First 20 min)**

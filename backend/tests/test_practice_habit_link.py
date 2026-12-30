@@ -18,9 +18,11 @@ from http import HTTPStatus
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
+from sqlmodel import col, select, update
 
 from domain.habit_links import linked_habit_ids
+from models.goal import Goal
+from models.habit import Habit
 from models.practice import Practice
 from models.stage_progress import StageProgress
 from models.user_practice import UserPractice
@@ -367,3 +369,77 @@ async def test_deleting_the_habit_clears_the_practice_link(
     detail = await async_client.get(f"/user-practices/{linked}", headers=headers)
     assert detail.status_code == HTTPStatus.OK
     assert detail.json()[_LINK_KEY] is None
+
+
+# ---------------------------------------------------------------------------
+# Choosing a practice again keeps its link (#4161)
+# ---------------------------------------------------------------------------
+
+
+async def _choose(client: AsyncClient, headers: dict[str, str], practice_id: int) -> dict[str, int]:
+    """Select ``practice_id`` for stage 1 and return the new selection."""
+    resp = await client.post(
+        "/user-practices/",
+        json={"practice_id": practice_id, "stage_number": 1},
+        headers=headers,
+    )
+    assert resp.status_code == HTTPStatus.CREATED, resp.text
+    selection: dict[str, int] = resp.json()
+    return selection
+
+
+async def _linked_then_replaced(
+    client: AsyncClient, db_session: AsyncSession
+) -> tuple[dict[str, str], int, int]:
+    """Link a practice, switch to another, and return (headers, practice_id, habit_id)."""
+    headers, user_id = await _signup(client, "again")
+    selection_id = await _user_practice(client, db_session, headers, user_id)
+    habit_id = await _habit(client, headers, "Morning sit")
+    linked = await client.patch(
+        _link_url(selection_id), json={_LINK_KEY: habit_id}, headers=headers
+    )
+    assert linked.status_code == HTTPStatus.OK, linked.text
+    other = Practice(**_PRACTICE_FIELDS, name="Breathwork")
+    db_session.add(other)
+    await db_session.commit()
+    await db_session.refresh(other)
+    assert other.id is not None
+    assert (await _choose(client, headers, other.id))[_LINK_KEY] is None
+    return headers, int(linked.json()["practice_id"]), habit_id
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_practice_again_keeps_its_habit(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, practice_id, habit_id = await _linked_then_replaced(async_client, db_session)
+
+    assert (await _choose(async_client, headers, practice_id))[_LINK_KEY] == habit_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["archived", "deleted", "unmeasured", "unlinked"])
+async def test_a_link_that_no_longer_holds_is_not_carried(
+    async_client: AsyncClient, db_session: AsyncSession, change: str
+) -> None:
+    headers, practice_id, habit_id = await _linked_then_replaced(async_client, db_session)
+    if change == "deleted":
+        gone = await async_client.delete(f"/habits/{habit_id}", headers=headers)
+        assert gone.is_success, gone.text
+    elif change == "archived":
+        habit = await db_session.get(Habit, habit_id)
+        assert habit is not None
+        habit.archived_at = datetime.now(UTC)
+    elif change == "unmeasured":
+        await db_session.execute(
+            update(Goal).where(col(Goal.habit_id) == habit_id).values(target_unit="ounces")
+        )
+    else:
+        await db_session.execute(
+            update(UserPractice)
+            .where(col(UserPractice.practice_id) == practice_id)
+            .values(habit_id=None)
+        )
+    await db_session.commit()
+
+    assert (await _choose(async_client, headers, practice_id))[_LINK_KEY] is None

@@ -123,7 +123,9 @@ class RecordingClassifyVaultClient(NoPipelineVaultDouble):
         assert self._classification is not None
         return self._classification
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Unused on the classify path; raises if a test calls it by mistake."""
         raise NotImplementedError((body, tier_ceiling))
 

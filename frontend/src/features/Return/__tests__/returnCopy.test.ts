@@ -5,15 +5,17 @@ import {
   RETURN_COMPLETE_HEADING,
   RETURN_COPY_ENTRIES,
   RETURN_OFFER_BODY,
-  RETURN_LETGO_HEADING,
-  RETURN_LETGO_BODY,
-  RETURN_LETGO_RELEASE,
-  RETURN_LETGO_RELEASE_A11Y,
-  RETURN_LETGO_SKIP,
-  RETURN_LETGO_SKIP_A11Y,
-  RETURN_LETGO_EMPTY,
-  RETURN_LETGO_ERROR,
-  buildReturnLetGoHabitA11y,
+  RETURN_TRIAGE_HEADING,
+  RETURN_TRIAGE_BODY,
+  RETURN_TRIAGE_DONE,
+  RETURN_TRIAGE_DEFER,
+  RETURN_TRIAGE_EMPTY,
+  RETURN_TRIAGE_LOAD_ERROR,
+  RETURN_TRIAGE_SAVE_ERROR,
+  RETURN_TRIAGE_LEGEND,
+  RETURN_RESCORE_BODY,
+  buildReturnRescoreWaiting,
+  buildReturnTriageChoiceA11y,
   RETURN_RECOMMIT_HEADING,
   RETURN_RECOMMIT_BODY,
   RETURN_RECOMMIT_ACTION,
@@ -27,6 +29,18 @@ import {
   RETURN_DISMISS_ERROR,
   RETURN_START_ERROR,
   buildReturnConfirmWeekLine,
+  RETURN_COMPLETE_BODY,
+  RETURN_RELAUNCH,
+  RETURN_RELAUNCH_A11Y,
+  RETURN_RELAUNCH_BODY,
+  RETURN_RELAUNCH_CANCEL,
+  RETURN_RELAUNCH_CANCEL_A11Y,
+  RETURN_RELAUNCH_CONFIRM,
+  RETURN_RELAUNCH_CONFIRM_A11Y,
+  RETURN_RELAUNCH_ERROR,
+  RETURN_RELAUNCH_GUARANTEE,
+  RETURN_RELAUNCH_HEADING,
+  RETURN_RELAUNCH_SCRIM_A11Y,
 } from '../returnCopy';
 
 import { ranksOrShames } from '@/features/Map/__tests__/copyIntentRule';
@@ -53,22 +67,25 @@ describe('returnCopy — balance-not-altitude intent rule', () => {
 
 describe('returnCopy — let-go and re-commit additions', () => {
   const newStaticEntries: readonly string[] = [
-    RETURN_LETGO_HEADING,
-    RETURN_LETGO_BODY,
-    RETURN_LETGO_RELEASE,
-    RETURN_LETGO_RELEASE_A11Y,
-    RETURN_LETGO_SKIP,
-    RETURN_LETGO_SKIP_A11Y,
-    RETURN_LETGO_EMPTY,
-    RETURN_LETGO_ERROR,
+    RETURN_TRIAGE_HEADING,
+    RETURN_TRIAGE_BODY,
+    RETURN_TRIAGE_DONE,
+    RETURN_TRIAGE_DEFER,
+    RETURN_TRIAGE_EMPTY,
+    RETURN_TRIAGE_LOAD_ERROR,
+    RETURN_TRIAGE_SAVE_ERROR,
     RETURN_RECOMMIT_HEADING,
     RETURN_RECOMMIT_BODY,
     RETURN_RECOMMIT_ACTION,
   ];
 
   it('the load-error line is distinct from the empty-state line', () => {
-    expect(RETURN_LETGO_ERROR).not.toBe(RETURN_LETGO_EMPTY);
-    expect(ranksOrShames(RETURN_LETGO_ERROR)).toBe(false);
+    expect(RETURN_TRIAGE_LOAD_ERROR).not.toBe(RETURN_TRIAGE_EMPTY);
+    expect(ranksOrShames(RETURN_TRIAGE_LOAD_ERROR)).toBe(false);
+  });
+
+  it('the save-error line says nothing changed (#3953)', () => {
+    expect(RETURN_TRIAGE_SAVE_ERROR).toMatch(/nothing has changed/i);
   });
 
   it('every new let-go and re-commit string is appended to RETURN_COPY_ENTRIES', () => {
@@ -88,15 +105,29 @@ describe('returnCopy — let-go and re-commit additions', () => {
     }
   });
 
-  it('the let-go body frames releasing as tending the foundation, not failing', () => {
-    expect(RETURN_LETGO_BODY).toMatch(/tend|foundation|rest|pause/i);
+  it('the triage body frames the choice as tending the foundation, not failing', () => {
+    expect(RETURN_TRIAGE_BODY).toMatch(/tend|foundation/i);
   });
 
-  it('the per-habit let-go selection label names the habit and stays warm', () => {
-    const label = buildReturnLetGoHabitA11y('Morning pages');
-    expect(label).toContain('Morning pages');
-    expect(ranksOrShames(label)).toBe(false);
-    expect(label).not.toMatch(/fail(ed|ure)?/i);
+  it('the legend says letting go keeps the history (soft archive, #3953)', () => {
+    expect(RETURN_TRIAGE_LEGEND).toMatch(/history stays/i);
+    expect(RETURN_TRIAGE_LEGEND).toMatch(/program reaches it again/i);
+  });
+
+  it.each(['keep', 'lock', 'letGo', 'rescore'] as const)(
+    'the %s choice label names the habit and stays warm',
+    (choice) => {
+      const label = buildReturnTriageChoiceA11y('Morning pages', choice);
+      expect(label).toContain('Morning pages');
+      expect(ranksOrShames(label)).toBe(false);
+      expect(label).not.toMatch(/fail(ed|ure)?/i);
+    },
+  );
+
+  it('the re-weigh notice counts one habit and many in plain words', () => {
+    expect(buildReturnRescoreWaiting(1)).toMatch(/^One habit is/);
+    expect(buildReturnRescoreWaiting(3)).toMatch(/^3 habits are/);
+    expect(ranksOrShames(RETURN_RESCORE_BODY)).toBe(false);
   });
 
   it('the per-habit re-commit label names the habit and offers to take it up again', () => {
@@ -156,5 +187,52 @@ describe('returnCopy — the Return confirmation informs without pressing', () =
     expect(RETURN_DISMISS_ERROR).toMatch(/set aside/i);
     expect(ranksOrShames(RETURN_START_ERROR)).toBe(false);
     expect(ranksOrShames(RETURN_DISMISS_ERROR)).toBe(false);
+  });
+});
+
+describe('returnCopy — begin again at Beige (#3952)', () => {
+  const relaunchEntries: readonly string[] = [
+    RETURN_RELAUNCH,
+    RETURN_RELAUNCH_A11Y,
+    RETURN_RELAUNCH_HEADING,
+    RETURN_RELAUNCH_BODY,
+    RETURN_RELAUNCH_GUARANTEE,
+    RETURN_RELAUNCH_CONFIRM,
+    RETURN_RELAUNCH_CONFIRM_A11Y,
+    RETURN_RELAUNCH_CANCEL,
+    RETURN_RELAUNCH_CANCEL_A11Y,
+    RETURN_RELAUNCH_SCRIM_A11Y,
+    RETURN_RELAUNCH_ERROR,
+  ];
+
+  it('gathers every relaunch string for the sweep', () => {
+    for (const entry of relaunchEntries) {
+      expect(RETURN_COPY_ENTRIES).toContain(entry);
+    }
+  });
+
+  it('names Beige on the affordance and the question', () => {
+    expect(RETURN_RELAUNCH).toMatch(/Beige/);
+    expect(RETURN_RELAUNCH_HEADING).toMatch(/Beige/);
+  });
+
+  it('says the relaunch stays in this cycle and starts today', () => {
+    expect(RETURN_RELAUNCH_BODY).toMatch(/same cycle/i);
+    expect(RETURN_RELAUNCH_BODY).toMatch(/today/i);
+  });
+
+  it('promises readings, habits and journal are kept', () => {
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/reading/i);
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/habit/i);
+    expect(RETURN_RELAUNCH_GUARANTEE).toMatch(/journal/i);
+  });
+
+  it('says a failed relaunch changed nothing', () => {
+    expect(RETURN_RELAUNCH_ERROR).toMatch(/nothing has changed/i);
+  });
+
+  it('the completion body offers both ways on, beginning again or setting it down', () => {
+    expect(RETURN_COMPLETE_BODY).toMatch(/begin again/i);
+    expect(RETURN_COMPLETE_BODY).toMatch(/set .*down/i);
   });
 });

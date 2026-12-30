@@ -14,7 +14,7 @@ import { SPACING, editorialType, journalLayout, touchTarget } from '@/design/tok
 import type {
   CueKind,
   EngineDeps,
-  IntervalBellTone,
+  BellSound,
   IntervalHandle,
 } from '@/features/Practice/engine/types';
 import { MS_PER_MINUTE } from '@/features/Practice/engine/types';
@@ -33,7 +33,7 @@ const T0 = 1_700_000_000_000;
 
 type SetIntervalFn = (cb: () => void, ms: number) => IntervalHandle;
 type ClearIntervalFn = (handle: IntervalHandle) => void;
-type PlayFn = (kind: CueKind, tone?: IntervalBellTone) => void;
+type PlayFn = (kind: CueKind, tone?: BellSound) => void;
 type CueFn = (kind: CueKind) => void;
 
 function makeDeps() {

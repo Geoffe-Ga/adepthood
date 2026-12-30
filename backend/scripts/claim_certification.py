@@ -1,11 +1,11 @@
 """Validate per-claim certification records and gate which ledger claims may be published.
 
-Issue #3076 (B24) holds every public privacy/product claim C01-C24 to one rule:
+Issue #3076 (B24) holds every public privacy/product claim C01-C29 to one rule:
 a claim may be *published* only while an independent, signed, unexpired
 certification record backs it. Three files meet here:
 
 * ``docs/legal/claim-ledger.json`` -- each claim's exact sentence, its digest,
-  its audit status, the B-item gates it depends on, and ``withheld`` or
+  its audit status, the gates it depends on, and ``withheld`` or
   ``published``;
 * ``backend/src/privacy/claim_coverage.json`` -- what the forbidden-effect
   tests prove (#3158). A certificate may not contradict it: a claim whose
@@ -82,7 +82,9 @@ MAX_EVIDENCE_AGE_DAYS: Final = 30
 NON_RUNNING_MARKERS: Final = "xfail or skip or skipif"
 
 _FIRST_CLAIM: Final = 1
-_LAST_CLAIM: Final = 24
+#: C01-C24 are the #3076 audit's claims; C25-C29 are the managed-vault
+#: safeguards of epic #3885, each withheld until it ships (#3890).
+_LAST_CLAIM: Final = 29
 #: Every claim of the ledger, exactly once, in order.
 CLAIM_IDS: Final[tuple[str, ...]] = tuple(f"C{n:02d}" for n in range(_FIRST_CLAIM, _LAST_CLAIM + 1))
 
@@ -170,7 +172,11 @@ _SHA_RE: Final = re.compile(r"^[0-9a-f]{40}$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DATE_RE: Final = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _LOGIN_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?$")
-_GATE_RE: Final = re.compile(r"^B[0-9]{2}$")
+#: A gate is a B-item of the 2026-10-05 privacy audit (``B01``-``B24``) or a
+#: repo-qualified issue (``adepthood#3887``, ``creek-vault#2214``): the
+#: managed-vault safeguards are gated on epic #3885's sub-issues, which span
+#: both repositories and carry no B-number (#3890).
+_GATE_RE: Final = re.compile(r"^(?:B[0-9]{2}|(?:adepthood|creek-vault)#[1-9][0-9]*)$")
 _REF_PATTERNS: Final[Mapping[str, re.Pattern[str]]] = {
     "pytest": re.compile(
         r"^backend/tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
@@ -822,6 +828,11 @@ def validate_record(
 # ── The ledger and the publish gate ───────────────────────────────────────────
 
 
+def is_gate_item(value: object) -> bool:
+    """Whether ``value`` names a gate: a B-item or a repo-qualified issue."""
+    return _matches(value, _GATE_RE)
+
+
 _LEDGER_CLAIM_SHAPE: Final = _object(
     {
         "id": _one_of(CLAIM_IDS),
@@ -876,7 +887,7 @@ def _unknown(ids: Sequence[object], where: str) -> list[str]:
 
 
 def _totality(ids: Sequence[object], where: str) -> list[str]:
-    """Every claim C01-C24 exactly once, and nothing else. Never echoes a value."""
+    """Every claim C01-C29 exactly once, and nothing else. Never echoes a value."""
     return [*_missing(ids, where), *_repeated(ids, where), *_unknown(ids, where)]
 
 
@@ -901,6 +912,69 @@ def _ledger_claims(ledger: object) -> tuple[list[LedgerClaim], list[str]]:
 def ledger_problems(ledger: object) -> tuple[str, ...]:
     """Everything wrong with the ledger on its own: shape, totality, digests."""
     return tuple(_ledger_claims(ledger)[1])
+
+
+# ── Withheld sentences stay off public surfaces ──────────────────────────────
+
+#: The public documents a reader is pointed to. The app's shipped source under
+#: ``frontend/src`` is swept with them.
+PUBLIC_DOCUMENTS: Final = (
+    "docs/your-data.md",
+    "docs/legal/privacy-policy.md",
+    "docs/legal/terms-of-service.md",
+)
+_APP_SOURCE: Final = "frontend/src"
+_APP_SUFFIXES: Final = frozenset({".ts", ".tsx"})
+#: Directories under ``frontend/src`` that never ship to a reader.
+_UNSHIPPED_DIRS: Final = frozenset({"__tests__", "__mocks__", "testing"})
+#: ``'a ' + 'b'`` in source reads as ``a b`` on screen.
+_CONCATENATION: Final = re.compile(r"""['"`]\s*\+\s*['"`]""")
+_STRAIGHT_QUOTES: Final = str.maketrans(
+    {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}
+)
+
+
+def _as_read(text: str) -> str:
+    """Text as a reader meets it: concatenations joined, quotes straight, lines unwrapped."""
+    joined = _CONCATENATION.sub("", text.translate(_STRAIGHT_QUOTES))
+    return " ".join(joined.split()).casefold()
+
+
+def _ships(path: Path, source: Path) -> bool:
+    """Whether a file under ``frontend/src`` is app code a reader can be shown."""
+    unshipped = _UNSHIPPED_DIRS.intersection(path.relative_to(source).parts)
+    return path.suffix in _APP_SUFFIXES and ".test." not in path.name and not unshipped
+
+
+def public_surfaces(root: Path = REPO_ROOT) -> dict[str, str]:
+    """``{repo-relative path: text}`` of every surface a withheld sentence may not reach."""
+    source = root / _APP_SOURCE
+    app = sorted(path for path in source.rglob("*") if path.is_file() and _ships(path, source))
+    paths = [*app, *(root / document for document in PUBLIC_DOCUMENTS)]
+    return {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in paths}
+
+
+def withheld_sentence_problems(ledger: object, surfaces: Mapping[str, str]) -> tuple[str, ...]:
+    """Every withheld claim whose sentence a public surface shows, or nothing (#3890).
+
+    A sentence is matched as a reader would see it, whatever the line breaks,
+    string concatenation or quote style of the file that carries it. Its final
+    full stop is not required, so a sentence that runs on into a list still
+    counts.
+    """
+    items = _items(ledger, "claims")
+    if items is None:
+        return ("the ledger is malformed",)
+    read = {path: _as_read(text) for path, text in sorted(surfaces.items())}
+    withheld = [
+        claim for claim in filter(None, map(parse_ledger_claim, items)) if claim.status == WITHHELD
+    ]
+    return tuple(
+        f"{claim.id} is withheld but {path} shows it"
+        for claim in withheld
+        for path, text in read.items()
+        if _as_read(claim.sentence).rstrip(".") in text
+    )
 
 
 def _record_id(record: object) -> object:

@@ -42,7 +42,6 @@ from models.user import User
 from routers.journal import _persist_detected_suggestions as persist_detected_suggestions
 from services import marginalia as marginalia_service
 from services.botmason import STUB_MODEL_NAME, LLMResponse
-from services.marginalia import BotmasonResonanceLLM
 
 pytestmark = pytest.mark.integration
 
@@ -286,7 +285,7 @@ async def test_two_overlapping_persists_still_write_one_offer(
                 entry_id=entry_id,
                 user_id=user_id,
                 hits=hits,
-                llm=BotmasonResonanceLLM(None),
+                usage=(),
             )
             return len(answered.items)
 

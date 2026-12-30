@@ -15,6 +15,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { BELL_LABELS, resolveBellSound } from '../engine/bells';
 import { CARD_MEDITATION_CUSTOM_DECK_ID, type ModeConfig } from '../engine/types';
 
 import { type PracticeItem, practices, userPractices } from '@/api';
@@ -504,9 +505,11 @@ const modeBadgeLabel = (mode: string | null | undefined): string =>
 
 interface DetailHeaderProps {
   practice: PracticeItem;
+  /** Overrides the "Stage N" badge for a practice that belongs to no stage. */
+  placeLabel?: string;
 }
 
-const DetailHeader = ({ practice }: DetailHeaderProps): React.JSX.Element => (
+const DetailHeader = ({ practice, placeLabel }: DetailHeaderProps): React.JSX.Element => (
   <View style={styles.headerBlock}>
     <Text style={styles.eyebrow}>PRACTICE</Text>
     <Text style={styles.heading} accessibilityRole="header" testID="practice-detail-name">
@@ -514,7 +517,10 @@ const DetailHeader = ({ practice }: DetailHeaderProps): React.JSX.Element => (
     </Text>
     <View style={styles.metaRow}>
       <BadgeChip label={modeBadgeLabel(practice.mode)} testID="practice-detail-mode-badge" />
-      <BadgeChip label={`Stage ${practice.stage_number}`} testID="practice-detail-stage-badge" />
+      <BadgeChip
+        label={placeLabel ?? `Stage ${practice.stage_number}`}
+        testID="practice-detail-stage-badge"
+      />
       <BadgeChip
         label={formatDuration(practice.default_duration_minutes)}
         testID="practice-detail-duration-badge"
@@ -541,6 +547,18 @@ const DetailBody = ({ practice }: DetailBodyProps): React.JSX.Element => (
     )}
     {practice.mode_config && <ConfigSummary config={practice.mode_config} />}
   </View>
+);
+
+/**
+ * A practice's header and body — name, badges, description, instructions and
+ * configuration — without the catalog's actions. The Return's week (#3973)
+ * shows its practice through this, so it reads exactly as any practice does.
+ */
+export const PracticeSummary = ({ practice, placeLabel }: DetailHeaderProps): React.JSX.Element => (
+  <>
+    <DetailHeader practice={practice} placeLabel={placeLabel} />
+    <DetailBody practice={practice} />
+  </>
 );
 
 interface BodySectionProps {
@@ -593,12 +611,12 @@ const SUMMARIZERS: {
         ? `${c.cue_offsets_minutes.length} custom cues`
         : `every ${c.interval_minutes ?? 5} min`
     }`,
-    `Tone: ${c.bell_tone}`,
+    `Bell: ${BELL_LABELS[resolveBellSound(c.bell_tone, 'interval')]}`,
   ],
   random_interval_bell: (c) => [
     `Duration: ${c.duration_minutes} min`,
     `Interval: ${c.min_interval_seconds}-${c.max_interval_seconds}s`,
-    `Tone: ${c.bell_tone}`,
+    `Bell: ${BELL_LABELS[resolveBellSound(c.bell_tone, 'interval')]}`,
   ],
   rep_counter: (c) => [`Target: ${c.target_reps} ${c.unit_label}`],
   sense_grounding: (c) => [`${c.prompts.length} prompts across the senses`],

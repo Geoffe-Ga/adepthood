@@ -27,8 +27,10 @@ import {
   saveUserTimezone,
 } from '@/storage/authStorage';
 import { clearCheckInReplayState } from '@/storage/checkInReplayState';
+import { clearCachedDepthPreferences } from '@/storage/depthPreferencesStorage';
 import { readDeviceOwner, stampDeviceOwner } from '@/storage/deviceOwnerStamp';
 import { clearFeedbackDraft } from '@/storage/feedbackDraftStorage';
+import { clearHabitGoblinQueue } from '@/storage/habitGoblinQueueStorage';
 import { clearDroppedCheckIns, clearHabits, clearPendingCheckIns } from '@/storage/habitStorage';
 import { clearLlmApiKey } from '@/storage/llmKeyStorage';
 import { clearAllNotificationData } from '@/storage/notificationStorage';
@@ -305,6 +307,7 @@ async function wipeUserState(): Promise<void> {
   const clears: Array<[string, Promise<void>]> = [
     ['habits', clearHabits()],
     ['pending check-ins', clearPendingCheckIns()],
+    ['Habit Goblin offline queue', clearHabitGoblinQueue()],
     ['dropped check-ins', clearDroppedCheckIns()],
     // #2473: the queue head's retry record names one of this user's check-ins.
     ['check-in replay state', clearCheckInReplayState()],
@@ -315,6 +318,8 @@ async function wipeUserState(): Promise<void> {
     ['cached timezone', clearUserTimezone()],
     // #2898: an unsent beta report is this user's writing; it leaves with them.
     ['feedback draft', clearFeedbackDraft()],
+    // #4047 follow-up: the device copy of which screens this account keeps.
+    ['depth preferences', clearCachedDepthPreferences()],
   ];
   // Run the clears concurrently — they target independent AsyncStorage keys —
   // but surface every failure via ``allSettled`` so one dead key doesn't

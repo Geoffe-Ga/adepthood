@@ -46,22 +46,18 @@ from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from observability import configure_logging, remove_app_log_handlers_for_tests
 from routers.auth import get_current_user
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import HttpCreekVaultClient
 from services.creek_vault_pipeline import VaultPipelineTrigger
+from tests.support.tick_vault import settle_on_a_wall_clock
 
 _HOST = "127.0.0.1"
 _API_KEY = "live-boundary-key"  # pragma: allowlist secret
 _PASSWORD = "correct-horse-battery-staple-42"  # pragma: allowlist secret
 _CLASSIFICATION_SECONDS = 10.2
-# The foreground stage clock the converging journey runs under, and how long its
-# peers hold each accepted classification's 202. The hold spans two whole clocks
-# on purpose (#2933): the budget is armed before the submit is sent and the hold
-# starts only once Creek has created the job, so the clock always expires inside
-# a submit that was already accepted, on every runner, rather than only on a slow
-# one.
-_FOREGROUND_BUDGET_SECONDS = 0.5
-_ACCEPTED_ANSWER_HOLD_SECONDS = _FOREGROUND_BUDGET_SECONDS * 2
+# How long the converging journey's peers hold each accepted classification's
+# 202 once Creek has created the job (#2933): the request that submitted it must
+# wait out the answer rather than lose the job, and classify exactly once.
+_ACCEPTED_ANSWER_HOLD_SECONDS = 1.0
 _JOURNAL_TEXT = "We are caring, sharing, and building momentum together."
 _DOCUMENT_TEXT = "Community, equality, empathy, inclusion, and collaboration are kindling."
 # The loggers ``uvicorn.Config.configure_logging`` sets a level or propagation on.
@@ -424,19 +420,26 @@ async def _submit_writes_while_jobs_continue(
     return responses
 
 
+def _import_body(filename: str, text: str) -> dict[str, str]:
+    """A ``POST /corpus/import`` body carrying ``text`` as a personal document."""
+    return {
+        "filename": filename,
+        "content_base64": base64.b64encode(text.encode()).decode(),
+        "classification": "personal",
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
+async def test_a_late_imported_fragment_gets_a_serial_follow_up_over_live_http(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A second HTTP write missed by Creek's snapshot is classified by one follow-up."""
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", 0.5)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_INITIAL_SECONDS", 0.005)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 0.02)
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", 0.001)
+    """A second HTTP write missed by Creek's snapshot is classified by one follow-up.
+
+    Driven by two document imports: since #3859 a journal save starts no
+    pipeline stage, so the import is the write that still climbs the ladder.
+    """
     classification_release = asyncio.Event()
     peer = _SlowCreekPeer(classification_release=classification_release)
 
@@ -458,28 +461,28 @@ async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
                 assert current_user == ids[email]
                 return vault
 
+            async def _vault_of(_session: AsyncSession, _user_id: int) -> CreekVaultPipelineClient:
+                return vault
+
             app.dependency_overrides[get_creek_vault_client] = _vault_for_user
             try:
                 first = await client.post(
-                    "/journal/",
-                    json={"message": _JOURNAL_TEXT, "classification": "personal"},
-                    headers=headers,
+                    "/corpus/import", json=_import_body("first.md", _JOURNAL_TEXT), headers=headers
                 )
-                assert first.status_code == HTTPStatus.CREATED
+                assert first.status_code == HTTPStatus.ACCEPTED
                 assert len(peer.classification_requests) == 1
                 assert len(peer.fragments) == 1
 
                 second = await client.post(
-                    "/journal/",
-                    json={"message": _DOCUMENT_TEXT, "classification": "personal"},
+                    "/corpus/import",
+                    json=_import_body("second.md", _DOCUMENT_TEXT),
                     headers=headers,
                 )
-                assert second.status_code == HTTPStatus.CREATED
+                assert second.status_code == HTTPStatus.ACCEPTED
                 classification_release.set()
-                await pipeline.wait_for_vault_pipeline_tasks()
+                await settle_on_a_wall_clock(concurrent_session_factory, _vault_of)
             finally:
                 app.dependency_overrides.pop(get_creek_vault_client, None)
-                await pipeline.close_vault_pipeline_tasks()
 
     assert len(peer.classification_requests) == 2
     assert peer.maximum_active_classifications == 1
@@ -491,29 +494,28 @@ async def test_a_late_journal_fragment_gets_a_serial_follow_up_over_live_http(
     assert [(row.stage, row.fragments_seen) for row in rows] == [
         ("classify", 1),
         ("classify", 2),
-        ("temporal", 2),
+        ("embeddings", 2),
+        ("eddies", 2),
+        ("threads", 2),
     ]
-    assert rows[0].follow_up_trigger == VaultPipelineTrigger.JOURNAL_WRITE.value
+    assert rows[0].follow_up_trigger == VaultPipelineTrigger.DOCUMENT_IMPORT.value
     assert {row.outcome for row in rows} == {VaultPipelineOutcome.COMPLETED}
 
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_slow_creek_jobs_converge_journal_and_import_over_live_http(
+async def test_slow_creek_jobs_converge_an_import_while_a_journal_save_starts_none(
     concurrent_async_client: httpx.AsyncClient,  # noqa: ARG001 - provisions the live app DB
     concurrent_session_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both writes answer before their real ten-second jobs land, then converge.
+    """Both writes answer at once; the import's real ten-second job lands later.
 
-    Each peer answers its accepted classification only after the foreground
-    clock has expired, so both journeys cross the #2933 window every run: a
-    clock that cancelled the submit would lose the job and classify twice.
+    The import's peer holds its accepted classification's answer for a second,
+    so the request waits inside a submit Creek already accepted every run
+    (#2933): a request that gave up on it would lose the job and classify twice.
+    The tick then follows the real ten-second job to its end (#3994). The
+    journal save beside it replicates and asks its vault for no pass (#3859).
     """
-    monkeypatch.setattr(pipeline, "_JOURNAL_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_DEEP_RUN_BUDGET_SECONDS", _FOREGROUND_BUDGET_SECONDS)
-    monkeypatch.setattr(pipeline, "_LEAST_WORTH_STARTING_SECONDS", 0.05)
-    monkeypatch.setattr(pipeline, "_JOB_POLL_MAX_SECONDS", 1.0)
     journal_peer = _SlowCreekPeer(accepted_answer_hold=_ACCEPTED_ANSWER_HOLD_SECONDS)
     import_peer = _SlowCreekPeer(accepted_answer_hold=_ACCEPTED_ANSWER_HOLD_SECONDS)
 
@@ -542,6 +544,9 @@ async def test_slow_creek_jobs_converge_journal_and_import_over_live_http(
             ) -> CreekVaultPipelineClient:
                 return clients[current_user]
 
+            async def _vault_of(_session: AsyncSession, user_id: int) -> CreekVaultPipelineClient:
+                return clients[user_id]
+
             app.dependency_overrides[get_creek_vault_client] = _vault_for_user
             try:
                 journal_response, import_response = await _submit_writes_while_jobs_continue(
@@ -549,39 +554,37 @@ async def test_slow_creek_jobs_converge_journal_and_import_over_live_http(
                     (journal_headers, import_headers),
                     (journal_peer, import_peer),
                 )
-                await pipeline.wait_for_vault_pipeline_tasks()
+                await settle_on_a_wall_clock(concurrent_session_factory, _vault_of)
             finally:
                 app.dependency_overrides.pop(get_creek_vault_client, None)
-                await pipeline.close_vault_pipeline_tasks()
 
     assert journal_response.status_code == HTTPStatus.CREATED
     assert import_response.status_code == HTTPStatus.ACCEPTED
-    assert journal_peer.classification_elapsed is not None
+    # A journal save starts no pipeline stage (#3859): its vault is only written.
+    assert journal_peer.classification_elapsed is None
+    assert journal_peer.classification_requests == []
+    assert journal_peer.link_methods == []
     assert import_peer.classification_elapsed is not None
-    assert journal_peer.classification_elapsed > 10
     assert import_peer.classification_elapsed > 10
-    assert journal_peer.classification_requests == [{"method": "llm"}]
     assert import_peer.classification_requests == [{"method": "llm"}]
-    assert journal_peer.link_methods == ["temporal"]
-    assert import_peer.link_methods == ["temporal", "embeddings", "eddies", "threads"]
+    assert import_peer.link_methods == ["embeddings", "eddies", "threads"]
 
     journal_fragment = next(iter(journal_peer.fragments.values()))
     import_fragment = next(iter(import_peer.fragments.values()))
     assert journal_fragment.tier == "open"
     assert import_fragment.tier == "personal"
-    assert journal_fragment.labels == {
+    assert journal_fragment.labels == {}
+    assert import_fragment.labels == {
         "frequency.primary": "F6",
         "wavelength.phase": "rising",
     }
-    assert import_fragment.labels == journal_fragment.labels
 
     rows = await _pipeline_rows(concurrent_session_factory, set(clients))
     journal_rows = [row for row in rows if row.user_id == ids[journal_email]]
     import_rows = [row for row in rows if row.user_id == ids[import_email]]
-    assert [row.stage for row in journal_rows] == ["classify", "temporal"]
+    assert journal_rows == []
     assert [row.stage for row in import_rows] == [
         "classify",
-        "temporal",
         "embeddings",
         "eddies",
         "threads",

@@ -10,9 +10,11 @@
 import { stages as stagesApi } from '../../../api';
 import type { Stage } from '../../../api';
 import { formatApiError } from '../../../api/errorMessages';
-import { STAGE_COLORS, STAGE_ORDER } from '../../../design/tokens';
+import { resolveStageColor } from '../../../design/tokens';
 import { FULLY_COMPLETE } from '../../../domain/stageProgression';
+import { stageColorName } from '../../../store/stageColorName';
 import { useStageStore } from '../../../store/useStageStore';
+import { adoptProgramCalendar } from '../../Program/adoptProgramCalendar';
 import { STAGE_COUNT } from '../stageData';
 import type { StageData } from '../stageData';
 
@@ -29,6 +31,17 @@ export const MAP_LOAD_FAILED_MESSAGE = "The map didn't come through this time.";
 /** The same, for a fresh cycle that could not be opened. */
 export const BEGIN_AGAIN_FAILED_MESSAGE = "Beginning again didn't go through this time.";
 
+const HTTP_CONFLICT = 409;
+
+/**
+ * The server's 409 ``cycle_not_complete`` to a begin-again: read structurally
+ * off ``status`` and ``detail``, the shape ``formatApiError`` reads too.
+ */
+const isPassAlreadyBegun = (err: unknown): boolean => {
+  const { status, detail } = (err ?? {}) as { status?: unknown; detail?: unknown };
+  return status === HTTP_CONFLICT && detail === 'cycle_not_complete';
+};
+
 /**
  * Clamp a backend-supplied progress fraction into ``[0, 1]`` (BUG-FE-MAP-003).
  * NaN / Infinity / missing values resolve to 0; values above 1 are
@@ -43,7 +56,9 @@ export const clampProgress = (raw: number | null | undefined): number => {
 
 /** Convert a backend Stage response into a frontend StageData with layout. */
 export const toStageData = (apiStage: Stage): StageData => {
-  const colorName = STAGE_ORDER[apiStage.stage_number - 1] ?? 'Beige';
+  // #2666: the served row's own colour, its position's offline name only
+  // when the row leaves it blank; an unknown name lands on the neutral token.
+  const colorName = stageColorName(apiStage.stage_number, apiStage.spiral_dynamics_color);
   return {
     id: apiStage.id,
     title: apiStage.title,
@@ -53,7 +68,7 @@ export const toStageData = (apiStage: Stage): StageData => {
     // missing values to 0.  Without this guard a bad payload renders
     // as "NaN%" or overflows the progress bar (width: 110%).
     progress: clampProgress(apiStage.progress),
-    color: STAGE_COLORS[colorName] ?? '#888',
+    color: resolveStageColor(colorName),
     isUnlocked: apiStage.is_unlocked,
     category: apiStage.category,
     aspect: apiStage.aspect,
@@ -64,6 +79,8 @@ export const toStageData = (apiStage: Stage): StageData => {
     freeWillDescription: apiStage.free_will_description,
     overviewUrl: apiStage.overview_url,
     manifestations: apiStage.manifestations ?? [],
+    mode: apiStage.mode ?? null,
+    chord: apiStage.chord ?? [],
   };
 };
 
@@ -113,17 +130,25 @@ const isStale = (generation: number): boolean =>
  *
  * A failure here must never break the stage list, so it is swallowed and the
  * values already in the store stand.
+ *
+ * ``tz`` is the account zone to count the anchor's day in, or null to leave the
+ * day alone. Only begin-again passes one (#3702): it is the one load that
+ * follows the server resetting ``program_started_at``, and no reconcile runs
+ * again this session to bring the new day. Every other load passes null, so an
+ * ordinary Map visit never overwrites a first pick still held offline -- the
+ * day comes from the session reconcile and the PUT echo (#3097).
  */
 const seedFromProgramCalendar = async (
   token: string | undefined,
   generation: number,
+  tz: string | null,
 ): Promise<void> => {
   try {
     const calendar = await stagesApi.programCalendar(token);
     if (isStale(generation)) return;
-    const store = useStageStore.getState();
-    store.setCurrentStage(calendar.current_stage);
-    store.setCycleNumber(calendar.cycle_number);
+    // Through the one adopter, so the start-date picker's window and lock stay
+    // in step with the stage this seed writes.
+    adoptProgramCalendar(calendar, tz);
   } catch {
     // Non-fatal: cold-start seeding is best-effort; keep the current values.
   }
@@ -133,8 +158,9 @@ export const stageService = {
   /**
    * Fetch the stage list, map to StageData, and write it into the store. On
    * failure, leaves existing state in place and records an error message.
+   * ``tz`` adopts the anchor's day too; only begin-again supplies it (#3702).
    */
-  loadStages: async (token?: string): Promise<void> => {
+  loadStages: async (token?: string, tz: string | null = null): Promise<void> => {
     const store = useStageStore.getState();
     const generation = store.beginLoad();
     store.setLoading(true);
@@ -159,7 +185,7 @@ export const stageService = {
     }
     // Awaited before the load settles so the first painted grid already carries
     // the server's stage, rather than flashing a stale one.
-    await seedFromProgramCalendar(token, generation);
+    await seedFromProgramCalendar(token, generation, tz);
     if (isStale(generation)) return;
     useStageStore.getState().setLoading(false);
   },
@@ -169,8 +195,14 @@ export const stageService = {
    * stages so state resets from server truth. Mirrors `loadStages`'s
    * error handling — a failed begin-again POST routes to `useStageStore.error`
    * rather than rejecting unhandled, since the call site discards the promise.
+   *
+   * ``tz`` is the account zone. The server restarts ``program_started_at`` now,
+   * so the reload adopts the new cycle's start day in that zone (#3702) --
+   * without it the Map, Course and habit reveal went on counting from the old
+   * cycle's day until the next session's reconcile. A failed or overtaken
+   * begin-again returns before the reload, so it never moves the day.
    */
-  beginAgain: async (token?: string): Promise<void> => {
+  beginAgain: async (token?: string, tz: string | null = null): Promise<void> => {
     const generation = useStageStore.getState().beginLoad();
     try {
       const record = await stagesApi.beginAgain(token);
@@ -178,11 +210,38 @@ export const stageService = {
       useStageStore.getState().setCycleNumber(record.cycle_number);
     } catch (err) {
       if (isStale(generation)) return;
+      // A pass the person set ahead has already begun (#3728): there is no
+      // finished cycle to loop, and nothing failed. Re-read so the Map shows
+      // that pass and the begin-again prompt it overtook goes away.
+      if (isPassAlreadyBegun(err)) {
+        await stageService.loadStages(token, tz);
+        return;
+      }
       reportDiagnostic('map_begin_again_failed');
       const message = formatApiError(err, { fallback: BEGIN_AGAIN_FAILED_MESSAGE });
       useStageStore.getState().setError(message);
       return;
     }
-    await stageService.loadStages(token);
+    await stageService.loadStages(token, tz);
+  },
+
+  /**
+   * Restart the program at Beige of this cycle, today (#3954), then reload the
+   * stages in the account zone so every surface counts from the new start day.
+   *
+   * Unlike ``beginAgain`` this REJECTS on a refused restart: its caller is a
+   * confirm that stays open with its own error, so the failure belongs there,
+   * not on the Map's banner. Nothing local moves before the server agrees, and
+   * once it has, a failed re-read never rejects.
+   */
+  restartProgram: async (token: string, tz: string | null): Promise<void> => {
+    const record = await stagesApi.restart(token);
+    useStageStore.getState().setCycleNumber(record.cycle_number);
+    try {
+      await stageService.loadStages(token, tz);
+    } catch {
+      // The restart is already committed, so a failed re-read must not tell
+      // the person nothing changed; the next Map or Course read catches up.
+    }
   },
 };

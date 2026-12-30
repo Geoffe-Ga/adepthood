@@ -69,26 +69,60 @@ interface ReviewAnswer {
   dismissed: boolean;
 }
 
+/**
+ * Orders answers against the writer's own choices. ``count`` moves with each
+ * choice, and ``scopeKey`` names the review that choice was about: a due lookup
+ * that started earlier is stale for that review, but not for another one that
+ * came due meanwhile (#3487).
+ */
+interface ReviewRevision {
+  count: number;
+  scopeKey: string | null;
+}
+
+/**
+ * Whether a finished lookup may replace the answer on screen. A choice made
+ * while it was in flight outranks what it says about the same review (and an
+ * empty answer, which cannot tell "nothing due" from a failed read); a
+ * different review is news the choice was never about. Adopting that one moves
+ * the revision on, so the older choice's save cannot put its review back.
+ */
+function admitLookup(
+  revision: RefObject<ReviewRevision>,
+  startedAt: number,
+  review: DueReview | null,
+): boolean {
+  const scopeKey = review?.scope.scope_key ?? null;
+  const { count, scopeKey: chosenKey } = revision.current;
+  const isAnotherReview = scopeKey !== null && scopeKey !== chosenKey;
+  if (isAnotherReview) {
+    revision.current = { count: count + 1, scopeKey };
+    return true;
+  }
+  return startedAt === count;
+}
+
 function useReviewChoices(
   current: ReviewAnswer | null,
   epoch: number,
   isCurrent: () => boolean,
   setAnswer: Dispatch<SetStateAction<ReviewAnswer | null>>,
-  revision: RefObject<number>,
+  revision: RefObject<ReviewRevision>,
 ) {
   const change = useCallback(
     async (dismissed: boolean) => {
       const review = current?.review;
       if (review == null || !isCurrent()) return;
-      revision.current += 1;
-      const startedAt = revision.current;
+      const startedAt = revision.current.count + 1;
+      revision.current = { count: startedAt, scopeKey: review.scope.scope_key };
       // A decline is immediate; a restore is shown only once it is durable.
       if (dismissed) setAnswer({ epoch, review, dismissed: true });
       try {
         await saveReflectionDismissed(review.scope.scope_key, dismissed);
-        if (isCurrent() && startedAt === revision.current) setAnswer({ epoch, review, dismissed });
+        if (isCurrent() && startedAt === revision.current.count)
+          setAnswer({ epoch, review, dismissed });
       } catch {
-        if (isCurrent() && startedAt === revision.current) setAnswer(current);
+        if (isCurrent() && startedAt === revision.current.count) setAnswer(current);
       }
     },
     [current, epoch, isCurrent, setAnswer, revision],
@@ -114,7 +148,7 @@ export function useDueReview() {
   // Auth adopts the namespace before committing its token to React.
   const credentialOwner = token ? parseUserId(decodeJwtPayload(token)?.sub) : null;
   const authenticated = owner !== null && credentialOwner === owner;
-  const revision = useRef(0);
+  const revision = useRef<ReviewRevision>({ count: 0, scopeKey: null });
   const [answer, setAnswer] = useState<ReviewAnswer | null>(null);
   const current = authenticated && answer?.epoch === epoch ? answer : null;
   const status: DueReviewStatus = current === null ? 'loading' : 'settled';
@@ -123,9 +157,10 @@ export function useDueReview() {
     useCallback(() => {
       if (!authenticated || token === null) return;
       let active = true;
-      const startedAt = revision.current;
+      const startedAt = revision.current.count;
       void resolveDueReview(isCurrent, token).then((resolved) => {
-        if (!active || !isCurrent() || startedAt !== revision.current) return;
+        if (!active || !isCurrent()) return;
+        if (!admitLookup(revision, startedAt, resolved?.review ?? null)) return;
         setAnswer({
           epoch,
           review: resolved?.review ?? null,

@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, jest } from '@jest/globals';
 import { act } from '@testing-library/react-native';
 
 import type { Stage, StageProgressRecord } from '../../../../api';
+import { STAGE_COLORS, STAGE_ORDER, colors } from '../../../../design/tokens';
+import type { useProgramStore as ProgramStore } from '../../../../store/useProgramStore';
 import {
   BEGIN_AGAIN_FAILED_MESSAGE,
   MAP_LOAD_FAILED_MESSAGE,
@@ -16,10 +18,14 @@ interface ProgramCalendarPayload {
   calendar_week: number;
   current_stage: number;
   cycle_number: number;
+  program_start_window?: { earliest: string; latest: string } | null;
 }
 
 const mockList = jest.fn() as jest.MockedFunction<(_token?: string) => Promise<Stage[]>>;
 const mockBeginAgainClient = jest.fn() as jest.MockedFunction<() => Promise<StageProgressRecord>>;
+const mockRestartClient = jest.fn() as jest.MockedFunction<
+  (_token?: string) => Promise<StageProgressRecord>
+>;
 const mockProgramCalendar = jest.fn() as jest.MockedFunction<
   (_token?: string) => Promise<ProgramCalendarPayload>
 >;
@@ -27,6 +33,7 @@ jest.mock('../../../../api', () => ({
   stages: {
     listAll: (...args: [string?]) => mockList(...args),
     beginAgain: () => mockBeginAgainClient(),
+    restart: (...args: [string?]) => mockRestartClient(...args),
     programCalendar: (...args: [string?]) => mockProgramCalendar(...args),
   },
 }));
@@ -41,7 +48,7 @@ function makeApiStage(stageNumber: number, overrides: Partial<Stage> = {}): Stag
     overview_url: '',
     category: 'Test',
     aspect: 'Aspect',
-    spiral_dynamics_color: 'Beige',
+    spiral_dynamics_color: STAGE_ORDER[stageNumber - 1] ?? 'Beige',
     growing_up_stage: 'Growing',
     divine_gender_polarity: 'Polarity',
     relationship_to_free_will: 'Free Will',
@@ -57,6 +64,7 @@ describe('stageService', () => {
     jest.resetModules();
     mockList.mockReset();
     mockBeginAgainClient.mockReset();
+    mockRestartClient.mockReset();
     mockProgramCalendar.mockReset();
     mockProgramCalendar.mockResolvedValue({
       program_started_at: null,
@@ -616,6 +624,64 @@ describe('stageService', () => {
     });
   });
 
+  describe('toStageData mode and chord mapping', () => {
+    const neitherBoth = {
+      name: 'Be (Neither/Both)',
+      description: 'Holds the healthy expression of all the other Modes.',
+      holds_all_modes: true,
+    };
+    const chord = [{ phase: 'Rising', notes: [{ stage_number: 1, name: 'Commitment' }] }];
+
+    it('maps mode and chord through unchanged', () => {
+      const { toStageData } = require('../stageService');
+      const result = toStageData(makeApiStage(10, { mode: neitherBoth, chord }));
+
+      expect(result.mode).toEqual(neitherBoth);
+      expect(result.chord).toEqual(chord);
+    });
+
+    it('defaults mode to null and chord to [] when the payload omits them', () => {
+      const { toStageData } = require('../stageService');
+      const result = toStageData(makeApiStage(1));
+
+      expect(result.mode).toBeNull();
+      expect(result.chord).toEqual([]);
+    });
+  });
+
+  describe('toStageData colour (#2666)', () => {
+    it('colours a stage from its served spiral_dynamics_color', () => {
+      const { toStageData } = require('../stageService');
+      // Stage 1 served as Teal: the offline fallback would say Beige, so only
+      // a colour read from the served row lands on the Teal swatch.
+      const result = toStageData(makeApiStage(1, { spiral_dynamics_color: 'Teal' }));
+
+      expect(STAGE_ORDER[0]).not.toBe('Teal');
+      expect(result.color).toBe(STAGE_COLORS.Teal);
+    });
+
+    it('resolves the legacy Turquoise alias to the Teal swatch', () => {
+      const { toStageData } = require('../stageService');
+      const result = toStageData(makeApiStage(8, { spiral_dynamics_color: 'Turquoise' }));
+
+      expect(result.color).toBe(STAGE_COLORS.Teal);
+    });
+
+    it('falls back to the stage position when the served colour is blank', () => {
+      const { toStageData } = require('../stageService');
+      const result = toStageData(makeApiStage(2, { spiral_dynamics_color: '' }));
+
+      expect(result.color).toBe(STAGE_COLORS.Purple);
+    });
+
+    it('takes the neutral token for a served colour the palette does not know', () => {
+      const { toStageData } = require('../stageService');
+      const result = toStageData(makeApiStage(2, { spiral_dynamics_color: 'Chartreuse' }));
+
+      expect(result.color).toBe(colors.neutral);
+    });
+  });
+
   describe('beginAgain action', () => {
     function makeProgressRecord(cycleNumber: number): StageProgressRecord {
       return {
@@ -692,6 +758,242 @@ describe('stageService', () => {
       // Failure short-circuits: no reload and no cycle bump from a bad response.
       expect(mockList).not.toHaveBeenCalled();
       expect(state.cycleNumber).toBe(1);
+    });
+
+    it('a begin-again a pass that has already begun overtook reloads the Map rather than failing (#3728)', async () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      // The server's 409: the pending pass's day came, so this is no finished cycle.
+      const overtaken = Object.assign(new Error('Request failed with status 409'), {
+        status: 409,
+        detail: 'cycle_not_complete',
+      });
+      mockBeginAgainClient.mockRejectedValueOnce(overtaken);
+      mockList.mockResolvedValue([]);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+
+      await act(async () => {
+        await expect(stageService.beginAgain()).resolves.toBeUndefined();
+      });
+
+      // Nothing failed: the person is at the start of the pass they set ahead.
+      // The Map re-reads, so the stale begin-again prompt gives way to that pass,
+      // instead of a "couldn't refresh" banner that would blame the connection.
+      expect(useStageStore.getState().error).toBeNull();
+      expect(mockList).toHaveBeenCalledTimes(1);
+      expect(consoleError).not.toHaveBeenCalledWith('map_begin_again_failed');
+      consoleError.mockRestore();
+    });
+  });
+
+  describe('restartProgram (#3954)', () => {
+    const record: StageProgressRecord = {
+      id: 1,
+      user_id: 42,
+      current_stage: 1,
+      completed_stages: [],
+      cycle_number: 1,
+    };
+
+    it('restarts with the token, then re-reads the stages', async () => {
+      mockRestartClient.mockResolvedValueOnce(record);
+      mockList.mockResolvedValueOnce([makeApiStage(1)]);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+
+      await act(async () => {
+        await stageService.restartProgram('tok', 'Pacific/Kiritimati');
+      });
+
+      expect(mockRestartClient).toHaveBeenCalledWith('tok');
+      expect(mockList).toHaveBeenCalledWith('tok');
+      expect(useStageStore.getState().cycleNumber).toBe(1);
+    });
+
+    it('a restart the server took still resolves when the re-read fails', async () => {
+      mockRestartClient.mockResolvedValueOnce(record);
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+      const reread = jest
+        .spyOn(stageService, 'loadStages')
+        .mockRejectedValueOnce(new Error('network blip'));
+
+      await act(async () => {
+        await expect(stageService.restartProgram('tok', null)).resolves.toBeUndefined();
+      });
+
+      expect(reread).toHaveBeenCalledWith('tok', null);
+      expect(useStageStore.getState().cycleNumber).toBe(1);
+      reread.mockRestore();
+    });
+
+    it('a refused restart rejects for its caller and re-reads nothing', async () => {
+      mockRestartClient.mockRejectedValueOnce(new Error('boom'));
+      const { stageService } = require('../stageService');
+
+      await act(async () => {
+        await expect(stageService.restartProgram('tok', null)).rejects.toThrow('boom');
+      });
+
+      expect(mockList).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("begin-again re-anchors the start day in the account's zone (#3702)", () => {
+    const ACCOUNT_ZONE = 'America/Los_Angeles';
+    // 03:00 UTC on 2026-11-09 is 19:00 PST on 2026-11-08: the zone decides the day.
+    const NEW_CYCLE_STARTED_AT = '2026-11-09T03:00:00Z';
+    const NEW_CYCLE_DAY_IN_ZONE = '2026-11-08';
+    const PRIOR_CYCLE_DAY = '2026-01-05';
+    const SECOND_CYCLE = 2;
+
+    const secondCycleCalendar = (): ProgramCalendarPayload => ({
+      program_started_at: NEW_CYCLE_STARTED_AT,
+      calendar_stage: 1,
+      calendar_week: 1,
+      current_stage: 1,
+      cycle_number: SECOND_CYCLE,
+      program_start_window: null,
+    });
+
+    const progressRecord = (): StageProgressRecord => ({
+      id: 1,
+      user_id: 42,
+      current_stage: 1,
+      completed_stages: [],
+      cycle_number: SECOND_CYCLE,
+    });
+
+    /** The program store, from the module registry this test's service resolves. */
+    const programStore = () =>
+      (require('../../../../store/useProgramStore') as { useProgramStore: typeof ProgramStore })
+        .useProgramStore;
+
+    /** Hold the first cycle's anchor, as the session reconcile left it. */
+    const holdPriorCycleDay = (): void => {
+      act(() =>
+        programStore().getState().adoptServerProgramStart({
+          day: PRIOR_CYCLE_DAY,
+          window: null,
+          locked: false,
+        }),
+      );
+    };
+
+    const flush = () => new Promise<void>((done) => setImmediate(done));
+
+    it("adopts the new cycle's start day right after begin-again", async () => {
+      mockBeginAgainClient.mockResolvedValueOnce(progressRecord());
+      mockList.mockResolvedValueOnce([makeApiStage(1)]);
+      mockProgramCalendar.mockResolvedValueOnce(secondCycleCalendar());
+      const { stageService } = require('../stageService');
+      holdPriorCycleDay();
+
+      await act(async () => {
+        await stageService.beginAgain(undefined, ACCOUNT_ZONE);
+      });
+
+      const program = programStore().getState();
+      expect(program.programStartDay).toBe(NEW_CYCLE_DAY_IN_ZONE);
+      expect(program.programStartLocked).toBe(true);
+      // The UTC date is a day later, so the zone is what put the day here.
+      expect(NEW_CYCLE_STARTED_AT.slice(0, 10)).not.toBe(NEW_CYCLE_DAY_IN_ZONE);
+    });
+
+    it('a plain loadStages leaves the anchor day alone', async () => {
+      // Every other load passes no zone, so a first pick still held offline is
+      // never overwritten by an ordinary Map visit.
+      mockList.mockResolvedValueOnce([makeApiStage(1)]);
+      mockProgramCalendar.mockResolvedValueOnce(secondCycleCalendar());
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+      holdPriorCycleDay();
+
+      await act(async () => {
+        await stageService.loadStages();
+      });
+
+      const program = programStore().getState();
+      expect(program.programStartDay).toBe(PRIOR_CYCLE_DAY);
+      expect(program.programStartLocked).toBe(true);
+      expect(useStageStore.getState().cycleNumber).toBe(SECOND_CYCLE);
+    });
+
+    it('a failed begin-again does not move the anchor day', async () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      mockBeginAgainClient.mockRejectedValueOnce(new Error('boom'));
+      mockProgramCalendar.mockResolvedValue(secondCycleCalendar());
+      const { stageService } = require('../stageService');
+      holdPriorCycleDay();
+
+      await act(async () => {
+        await stageService.beginAgain(undefined, ACCOUNT_ZONE);
+      });
+
+      expect(mockProgramCalendar).not.toHaveBeenCalled();
+      expect(programStore().getState().programStartDay).toBe(PRIOR_CYCLE_DAY);
+      expect(consoleError).toHaveBeenCalledWith('map_begin_again_failed');
+      consoleError.mockRestore();
+    });
+
+    it('a begin-again answered after a sign-out does not move the anchor day', async () => {
+      let answer: (_record: StageProgressRecord) => void = () => {};
+      mockBeginAgainClient.mockReturnValueOnce(
+        new Promise<StageProgressRecord>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      mockList.mockResolvedValue([makeApiStage(1)]);
+      mockProgramCalendar.mockResolvedValue(secondCycleCalendar());
+      const { stageService } = require('../stageService');
+      const { useStageStore } = require('../../../../store/useStageStore');
+      holdPriorCycleDay();
+
+      let again: Promise<void> = Promise.resolve();
+      act(() => {
+        again = stageService.beginAgain(undefined, ACCOUNT_ZONE);
+      });
+      act(() => {
+        useStageStore.getState().reset();
+      });
+      await act(async () => {
+        answer(progressRecord());
+        await again;
+      });
+
+      expect(mockProgramCalendar).not.toHaveBeenCalled();
+      expect(programStore().getState().programStartDay).toBe(PRIOR_CYCLE_DAY);
+    });
+
+    it("a begin-again reload overtaken by a newer load does not adopt its stale calendar's day", async () => {
+      let answerCalendar: (_calendar: ProgramCalendarPayload) => void = () => {};
+      mockBeginAgainClient.mockResolvedValueOnce(progressRecord());
+      mockList.mockResolvedValue([makeApiStage(1)]);
+      mockProgramCalendar
+        .mockReturnValueOnce(
+          new Promise<ProgramCalendarPayload>((resolve) => {
+            answerCalendar = resolve;
+          }),
+        )
+        .mockResolvedValueOnce(secondCycleCalendar());
+      const { stageService } = require('../stageService');
+      holdPriorCycleDay();
+
+      let again: Promise<void> = Promise.resolve();
+      await act(async () => {
+        again = stageService.beginAgain(undefined, ACCOUNT_ZONE);
+        await flush();
+      });
+      expect(mockProgramCalendar).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await stageService.loadStages();
+      });
+      await act(async () => {
+        answerCalendar(secondCycleCalendar());
+        await again;
+      });
+
+      expect(programStore().getState().programStartDay).toBe(PRIOR_CYCLE_DAY);
     });
   });
 });

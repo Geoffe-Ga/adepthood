@@ -26,7 +26,6 @@
  *   - Inject the expo-haptics and expo-audio adapters so ritual cues emit
  *     tactile feedback and audible bells.
  */
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import React, {
   forwardRef,
   useCallback,
@@ -69,6 +68,7 @@ import type {
   TarotConfig,
 } from '@/features/Practice/engine/types';
 import { MS_PER_MINUTE } from '@/features/Practice/engine/types';
+import { useKeepAwakeWhileRunning } from '@/features/Practice/engine/useKeepAwakeWhileRunning';
 import { useRitualEngine } from '@/features/Practice/engine/useRitualEngine';
 import {
   useSaveSessionMutation,
@@ -87,8 +87,6 @@ import SenseGroundingView from '@/features/Practice/views/SenseGroundingView';
 import { SessionSurfaceProvider, UMBER_SURFACE } from '@/features/Practice/views/sessionSurface';
 import TalliedGroundingView from '@/features/Practice/views/TalliedGroundingView';
 import TarotMeditationView from '@/features/Practice/views/TarotMeditationView';
-
-const KEEP_AWAKE_TAG = 'ritual-engine';
 
 /**
  * Non-blocking notice shown when the bells cannot play on this device (the
@@ -384,25 +382,6 @@ function useTarotCardIndex(props: ActiveRitualSessionProps): number {
         : 0,
     [props.effectiveConfig.mode, props.userPractice.start_date, props.userTimezone],
   );
-}
-
-function useKeepAwakeWhileRunning(status: RitualState['status']): void {
-  // Pair `activateKeepAwakeAsync` with `deactivateKeepAwake` so the device
-  // is only kept awake while the engine is actively running. A bare
-  // unconditional `useKeepAwake()` would hold the wake-lock for the entire
-  // active session — including the idle window before tap-Start and the
-  // post-complete insight modal — which would drain the battery for users
-  // who walk away from the screen after setting up a practice.
-  useEffect(() => {
-    if (status !== 'running') return undefined;
-    void activateKeepAwakeAsync(KEEP_AWAKE_TAG);
-    return () => {
-      // `deactivateKeepAwake` returns a Promise on native but a useEffect
-      // cleanup must return `void`; fire-and-forget is correct here — the
-      // OS settles the wake-lock at its own pace.
-      void deactivateKeepAwake(KEEP_AWAKE_TAG);
-    };
-  }, [status]);
 }
 
 interface CompletionWindow {

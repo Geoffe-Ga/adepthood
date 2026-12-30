@@ -49,6 +49,11 @@ async def _recorded_spend(
     return result.scalars().first()
 
 
+async def operation_spent(session: AsyncSession, user_id: int, raw_key: str) -> bool:
+    """True when ``raw_key`` already carried one of ``user_id``'s check-ins."""
+    return await _recorded_spend(session, user_id, _hash_key(user_id, raw_key)) is not None
+
+
 def _require_matching_intent(
     recorded: GoalCompletionSpend,
     intent: GoalCompletionIntent,

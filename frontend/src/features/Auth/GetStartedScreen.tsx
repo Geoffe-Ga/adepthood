@@ -1,16 +1,19 @@
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text } from 'react-native';
 
 import { authStyles as styles } from './auth.styles';
 import { AuthBrandBand } from './AuthBrandBand';
 import { AuthScreenContainer } from './AuthScreenContainer';
 
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { CalloutBand } from '@/components/layout/CalloutBand';
 import { GUMROAD_PRODUCT_URL } from '@/config';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 
-const TITLE = 'Choose your depth';
+const TITLE = 'Your words. Your way forward.';
+const INTRO =
+  'A private journal to hear yourself clearly. Explore practices, discover patterns, and grow at your own pace. You choose your depth.';
 
 // Gift economy first, price never. Nothing here should read as urgency,
 // scarcity, or a favour owed — the invitation has to be genuinely declinable.
@@ -50,6 +53,7 @@ export default function GetStartedScreen({ navigation }: Props): React.JSX.Eleme
     <AuthScreenContainer testID="get-started">
       <AuthBrandBand />
       <Text style={styles.title}>{TITLE}</Text>
+      <Text style={styles.lead}>{INTRO}</Text>
       <Text style={styles.lead}>{LEAD}</Text>
       <Text style={styles.body}>{BODY}</Text>
       <CalloutBand label={BUY_LABEL} onPress={handleBuy} testID="get-started-buy" />
@@ -60,15 +64,14 @@ export default function GetStartedScreen({ navigation }: Props): React.JSX.Eleme
         style={styles.ctaSpacing}
         testID="get-started-have-key"
       />
-      <TouchableOpacity
+      <AppLink
         accessibilityLabel="Go to log-in screen"
-        accessibilityRole="link"
         onPress={() => navigation.navigate('Login')}
       >
         <Text style={styles.link}>
           Already have an account? <Text style={styles.linkBold}>Log In</Text>
         </Text>
-      </TouchableOpacity>
+      </AppLink>
     </AuthScreenContainer>
   );
 }

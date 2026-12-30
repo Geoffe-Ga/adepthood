@@ -22,6 +22,8 @@ The Clear Light infographics show this beautifully. They map:
 
 - **The Practice Itself**: The final infographic shows the practice cycle moving through the Wavelength with the teaching **"Obstacles ARE the Path."** This is the culmination. Every phase—even the difficult ones—is sacred. Every obstacle is an opportunity. Every descent is a teacher.
 
+Influence gets three chapters of its own, starting with the next one: [the top and the bottom](./25-influence-vibing-in-ecstasy-and-wallowing-in-agony.md), [what lifts you](./26-influence-raising-the-vibe.md), and [what drops you](./27-influence-dropping-the-vibe.md).
+
 At Clear Light, you've internalized Chögyam Trungpa's teachings:
 - **"When things are going well, don't relax."** (Rising/Peaking) Stay present. Don't get seduced by success.
 - **"When things are going poorly, don't panic."** (Diminishing/Bottoming Out) Stay grounded. Don't collapse into despair.

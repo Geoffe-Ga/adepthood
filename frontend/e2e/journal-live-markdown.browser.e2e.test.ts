@@ -1,6 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { backendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
+import { body, selection, selectRange } from './markdownFieldBrowserSupport';
 
 /**
  * Live Markdown editing, end to end: keyboard typing and shortcuts in the real
@@ -25,26 +26,6 @@ const COLOR_SCHEMES = ['light', 'dark'] as const;
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 /** The writing caret token (accent.strong, #8f4a28) as a computed colour. */
 const CARET_RGB = 'rgb(143, 74, 40)';
-
-const body = (page: Page): Locator => page.getByTestId('journal-body-input');
-
-async function selection(field: Locator): Promise<[number, number]> {
-  return field.evaluate((element) => {
-    const area = element as HTMLTextAreaElement;
-    return [area.selectionStart, area.selectionEnd];
-  });
-}
-
-async function selectRange(field: Locator, start: number, end: number): Promise<void> {
-  await field.evaluate(
-    (element, [from, to]) => {
-      const area = element as HTMLTextAreaElement;
-      area.focus();
-      area.setSelectionRange(from!, to!);
-    },
-    [start, end],
-  );
-}
 
 /** Consecutive animation frames a glyph must hold still before it is measured. */
 const SETTLED_FRAMES = 2;
@@ -361,11 +342,17 @@ test('the live mirror stays in register with the real textarea at every width an
   // The block dialect (#3251): a heading's faux bold, a two-digit ordinal and a
   // task checkbox must each leave every later glyph exactly under the caret.
   const blocks = '## Tuesday heading\n10. walked far\n- [x] called Sam\n---';
-  const text = `Open **bold words** and _soft italics_ and <u>under words</u>.\n${wrapped}\n> a quote\n- item\n  - nested\n${blocks}\n${filler}\nTail **bold** end`;
+  const marks =
+    'then ~~struck~~ ==washed== `coded` and [linked words](https://example.org/a) #tagged';
+  const text = `Open **bold words** and _soft italics_ and <u>under words</u>.\n${marks}\n${wrapped}\n> a quote\n- item\n  - nested\n${blocks}\n${filler}\nTail **bold** end`;
   const probes = [
     text.indexOf('bold words') + 2,
     text.indexOf('soft italics') + 1,
     text.indexOf('under words') + 3,
+    // Past every inline mark on its line: any drift in one of them shows here (#3253).
+    text.indexOf('coded') + 3,
+    text.indexOf('linked words') + 7,
+    text.indexOf('#tagged') + 4,
     text.indexOf('a quote'),
     text.indexOf('nested') + 2,
     text.indexOf('Tuesday heading') + 9,

@@ -30,10 +30,9 @@ from domain.streaks import (
 from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from services.streaks import (
-    PendingCompletion,
     compute_habit_streak,
+    day_floor,
     period_cadence_for_goals,
-    period_streak_before_and_after,
     subtractive_context_for_goals,
 )
 
@@ -102,7 +101,7 @@ def test_parity_fixture_through_the_list_streak_owner(
     cadence = period_cadence_for_goals(goals, start)
     completions = _completions(case)
 
-    streak = compute_habit_streak(completions, tz, subtractive, cadence)
+    streak = compute_habit_streak(completions, tz, subtractive, cadence, day_floor(goals))
 
     assert streak == case["expected"]["current"]
 
@@ -119,8 +118,8 @@ def test_no_goals_have_no_period_cadence() -> None:
     assert period_cadence_for_goals([], date(2026, 1, 1)) is None
 
 
-def test_period_target_is_the_clear_tier_target_times_frequency() -> None:
-    """The clear tier's ``target * frequency`` is what a period must reach."""
+def test_additive_period_target_is_the_low_grit_tier_target_times_frequency() -> None:
+    """An additive period is kept by reaching the Low Grit floor, not the clear tier."""
     case = {
         **_case("weekly additive: two met"),
         "targets": {"low": 1, "clear": 2, "stretch": 3},
@@ -128,8 +127,105 @@ def test_period_target_is_the_clear_tier_target_times_frequency() -> None:
     }
     cadence = period_cadence_for_goals(_goals(case), date(2026, 1, 1))
     assert cadence == PeriodCadence(
-        unit="per_week", period_target=6, start_date=date(2026, 1, 1), subtractive=False
+        unit="per_week", period_target=3, start_date=date(2026, 1, 1), subtractive=False
     )
+
+
+def test_additive_period_target_uses_the_low_tiers_own_frequency() -> None:
+    """A ladder of 1x / 3x / 5x a week is kept by one session, not three."""
+    goals = _goals(_case("weekly additive: two met"))
+    for goal, frequency in zip(goals, (1, 3, 5), strict=True):
+        goal.target = 1
+        goal.frequency = frequency
+    cadence = period_cadence_for_goals(goals, date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.period_target == 1
+
+
+def test_additive_low_tier_on_another_cadence_falls_back_to_the_clear_tier() -> None:
+    """A low tier counted per day cannot set a weekly floor; the clear tier does."""
+    goals = _goals({**_case("weekly additive: two met"), "frequency": 3})
+    low = next(g for g in goals if g.tier == "low")
+    low.frequency_unit = "per_day"
+    clear = next(g for g in goals if g.tier == "clear")
+    cadence = period_cadence_for_goals(goals, date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.unit == "per_week"
+    assert cadence.period_target == clear.target * clear.frequency
+
+
+def test_subtractive_period_target_is_the_low_grit_limit() -> None:
+    """A subtractive period is kept by staying within the Low Grit limit, not clear."""
+    case = _case("weekly subtractive: abstention weeks count")
+    cadence = period_cadence_for_goals(_goals(case), date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.period_target == case["targets"]["low"] * case["frequency"]
+
+
+def test_duplicate_low_tiers_pick_the_most_forgiving_floor() -> None:
+    """Two low rows never make the run depend on row order: the easier one wins."""
+    additive = _goals(_case("weekly additive: a week that meets only Low Grit"))
+    additive.append(additive[0].model_copy(update={"id": 9, "target": 0.5}))
+    cadence = period_cadence_for_goals(additive, date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.period_target == 0.5
+
+    subtractive = _goals(_case("weekly subtractive: abstention weeks count"))
+    subtractive.append(subtractive[0].model_copy(update={"id": 9, "target": 6}))
+    ctx = subtractive_context_for_goals(subtractive, date(2026, 1, 1))
+    assert ctx is not None
+    assert ctx.threshold == 6
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["loaded first", "loaded last"])
+def test_duplicate_daily_low_tiers_rank_by_the_raw_target(order: int) -> None:
+    """A day is held to ``target``, so frequency must not pick the row (#3690).
+
+    ``4 x 2`` beats ``6 x 1`` as a period amount, yet a day compares the raw
+    target, where 6 is the more forgiving limit.
+    """
+    goals = _goals(_case("daily subtractive keeps"))
+    low, rest = goals[0], goals[1:]
+    looser = low.model_copy(update={"id": 8, "target": 6, "frequency": 1})
+    stricter = low.model_copy(update={"id": 9, "target": 4, "frequency": 2})
+    ctx = subtractive_context_for_goals([*[looser, stricter][::order], *rest], date(2026, 1, 1))
+    assert ctx is not None
+    assert ctx.threshold == 6
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["loaded first", "loaded last"])
+def test_duplicate_weekly_low_tiers_rank_by_target_times_frequency(order: int) -> None:
+    """A week is held to ``target * frequency``, so that product picks the row (#3690)."""
+    goals = _goals(_case("weekly subtractive: abstention weeks count"))
+    low, rest = goals[0], goals[1:]
+    stricter = low.model_copy(update={"id": 8, "target": 6, "frequency": 1})
+    looser = low.model_copy(update={"id": 9, "target": 4, "frequency": 2})
+    cadence = period_cadence_for_goals([*[stricter, looser][::order], *rest], date(2026, 1, 1))
+    assert cadence is not None
+    assert cadence.period_target == 8
+
+
+def test_daily_subtractive_threshold_is_the_low_grit_limit() -> None:
+    """A daily abstention run survives any day kept within the Low Grit limit."""
+    case = _case("daily subtractive keeps")
+    ctx = subtractive_context_for_goals(_goals(case), date(2026, 1, 1))
+    assert ctx is not None
+    assert ctx.threshold == case["targets"]["low"]
+
+
+@pytest.mark.parametrize(
+    ("kept_tiers", "expected_tier"),
+    [(("clear", "stretch"), "clear"), (("stretch",), "stretch")],
+)
+def test_subtractive_threshold_falls_back_without_a_low_tier(
+    kept_tiers: tuple[str, ...], expected_tier: str
+) -> None:
+    """Without a low tier the clear limit, then the first non-additive goal, decides."""
+    case = _case("daily subtractive keeps")
+    goals = [g for g in _goals(case) if g.tier in kept_tiers]
+    ctx = subtractive_context_for_goals(goals, date(2026, 1, 1))
+    assert ctx is not None
+    assert ctx.threshold == case["targets"][expected_tier]
 
 
 def test_period_cadence_falls_back_to_the_first_goal_without_a_clear_tier() -> None:
@@ -146,7 +242,7 @@ def test_period_cadence_falls_back_to_the_first_goal_without_a_clear_tier() -> N
 
 def test_daily_owner_is_unchanged_for_daily_habits(monkeypatch: pytest.MonkeyPatch) -> None:
     """A daily habit's streak is exactly the day-based owner's answer."""
-    case = _case("daily additive")
+    case = _case("daily additive keeps")
     today = date.fromisoformat(case["today"])
     _freeze_today(monkeypatch, today, case["timezone"])
     days = sorted({date.fromisoformat(day) for day, _ in case["completions"]}, reverse=True)
@@ -219,11 +315,10 @@ def test_streak_before_and_after_folds_the_pending_completion(
         GoalCompletion(goal_id=2, user_id=1, local_day=date(2026, 3, 10), completed_units=1)
     )
 
-    before, after = period_streak_before_and_after(
-        completions,
-        case["timezone"],
-        cadence,
-        PendingCompletion(date(2026, 3, 11), 1.0),
+    before = compute_habit_streak(completions, case["timezone"], cadence=cadence)
+    completions.append(
+        GoalCompletion(goal_id=2, user_id=1, local_day=date(2026, 3, 11), completed_units=1)
     )
+    after = compute_habit_streak(completions, case["timezone"], cadence=cadence)
 
     assert (before, after) == (2, 3)

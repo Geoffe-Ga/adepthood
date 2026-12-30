@@ -9,6 +9,8 @@ describe('app type system (Candle & Ink, #800)', () => {
       expect(fonts.serif.length).toBeGreaterThan(0);
       expect(typeof fonts.sans).toBe('string');
       expect(fonts.sans.length).toBeGreaterThan(0);
+      expect(typeof fonts.mono).toBe('string');
+      expect(fonts.mono.length).toBeGreaterThan(0);
     });
 
     it('shares its serif with the journal editorialType (single source)', () => {

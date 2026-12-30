@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { backendUrl, bearer, frontendUrl, signUp } from './journalHabitsBrowserSupport';
-import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending, ownerWallet } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 // A routed read can still be awaiting `route.fetch()` when the test ends, and
 // that fetch then rejects with "Test ended" outside any test (#3481). Unroute
@@ -31,9 +33,9 @@ const PAGE_BODY = 'The willow bent all night and did not break. I woke grateful 
 /** A well-formed lane key; the lane vault never calls a vendor, so it is never used. */
 const OWN_KEY = 'sk-ant-api03-lane3437managedVAULTownKEYzz'; // pragma: allowlist secret
 /** The receipt's payment route, after the pass. */
-const LABEL = 'Paid by your own Anthropic key, through your vault';
+const LABEL = 'Paid by your own Anthropic key, through your Corpus';
 /** The price line, before anything runs: future tense, naming the hop. */
-const EXPLAINER = 'Your vault will write this reading with your own Anthropic key.';
+const EXPLAINER = 'Your Corpus will write this reading with your own Anthropic key.';
 const ARTIFACTS =
   process.env.MANAGED_VAULT_KEY_ARTIFACTS ?? join(__dirname, 'artifacts', 'managed-vault-own-key');
 
@@ -64,12 +66,6 @@ async function setAdvertised(page: Page, advertised: boolean): Promise<void> {
     headers: bearer(lane().vaultApiKey),
   });
   expect(response.status()).toBe(200);
-}
-
-function wallet(): { monthly_messages_used: number; offering_balance: number } {
-  return JSON.parse(
-    runBackendModule('tests.e2e.wallet_audit', ['show', '--email', lane().vaultOwnerEmail]),
-  );
 }
 
 async function loginVaultOwner(page: Page): Promise<string> {
@@ -156,14 +152,14 @@ for (const width of [390, 1280]) {
     await page.getByTestId('api-key-input').fill(OWN_KEY);
     await page.getByTestId('save-key-button').click();
     await expect(page.getByTestId('stored-key-card')).toBeVisible();
-    const disclosure = page.getByText(/With a managed vault, those features pass it on/u);
+    const disclosure = page.getByText(/With managed storage, those features pass it on/u);
     await expect(disclosure).toBeVisible();
     await fits(disclosure);
     await frame(page, `settings-disclosure-${width}`, disclosure);
 
     await setAdvertised(page, true);
     const id = await writeFinishedPage(page, token);
-    const before = wallet();
+    const before = ownerWallet();
     const keyedBefore = (await keyedRequests(page)).length;
 
     await page.goto(`${frontendUrl()}/journal`);
@@ -207,7 +203,7 @@ for (const width of [390, 1280]) {
     await fits(payer);
     await frame(page, `receipt-${width}-200-percent`, payer);
 
-    expect(wallet()).toMatchObject({
+    expect(ownerWallet()).toMatchObject({
       monthly_messages_used: before.monthly_messages_used,
       offering_balance: before.offering_balance,
     });

@@ -35,6 +35,13 @@ You get two files, and a third if you use a Creek Vault.
 
 Entries you deleted are in neither of the first two files.
 
+If this deployment connects an independent Habit Goblin, the JSON file also
+contains its owner-scoped authoritative snapshot under `authoritative_habits`:
+habits, cadence and lifecycle history, events, reviews, and reminders. Its
+`complete` field is `true` only when that service answered. If it is asleep or
+unreachable, the rest of the archive still downloads, but this section says
+`"complete": false` and names `service_unavailable`; try again for a whole copy.
+
 Your entries are stored encrypted, and the export decrypts them. What you get
 is what you wrote, not what the database holds. Anyone who gets hold of the
 file can read it, which is the point and also the caution: it is a plaintext
@@ -82,8 +89,9 @@ for a whole copy. Nothing of what the file contains is logged — only that an
 export ran, and how many items it carried.
 
 An ordinary managed
-Fly vault is provider-managed and operator-readable, not confidential compute:
-Fly and privileged Adepthood or Creek operators can access its stored bytes.
+Fly vault is provider-managed and operator-readable: Fly and privileged
+Adepthood or Creek operators can access its stored bytes ([Operator access to
+a managed vault](#operator-access-to-a-managed-vault) says more).
 If the vault's own deployment allows it a cloud model (its
 `CREEK_CLOUD_CONSENT` setting), what it holds of yours also goes to that
 model's provider, under the vault's configuration rather than Adepthood's. The
@@ -92,12 +100,26 @@ anything of yours: Railway, which hosts Adepthood's server and database and
 holds its backups; the language-model provider; your vault, Fly for a managed one, and the vault's
 model provider; Gumroad; Sentry; the email relay (Resend, or the deployment's
 own mail server); and Google or Apple if you sign in with one.
+If the deployment connects a Habit Goblin, that independently deployed service
+also receives the habit records and structured Habit interactions you submit.
+If you linked a Workshop account and turned on **Habit Goblin** under it in
+Settings, the Workshop's Habit Goblin can read your habits and what you logged,
+and record completions, and the AI chat app you use it from sees them. Turning
+the switch off or unlinking stops both.
 
-A vault and what your reflections draw on are two separate choices. Each
-reflection reads a few passages of your own writing: from your writing sorted
-by Aspect, once you have said yes under **Settings → What reflections draw on**
-and something has been sorted, and otherwise from your most recent entries. An Intimate entry is never sorted and
-never sent. Connecting or creating a vault does not turn sorting on. Two things
+A reflection needs AI. Without a vault, it needs your own AI key; with neither,
+the app asks for a key and writes nothing in its place. Each reflection reads a
+few passages of your own writing: from your writing sorted by Aspect, once you
+have said yes under **Settings → What reflections draw on** and something has
+been sorted, and otherwise from your most recent entries. Your entries are
+sorted only in your vault, the storage where your Corpus is kept; Adepthood's own
+server sends no entry to a language model to be sorted. So without a vault,
+saying yes sends nothing anywhere and sorts nothing, and your answer is kept
+for when you have one. With a vault, saying yes means each entry you finish
+is sorted there, and lets **Sort the rest of your writing** send it the entries
+it does not have yet; with the switch off, your vault keeps your entries and is
+asked to sort none of them. An Intimate entry is
+never sorted and never sent. Two things
 do change while a vault is connected: a vault that can answer reflections
 itself may answer them from its own copy, and documents you bring in have
 somewhere to go. A document goes to your vault or nowhere: without a vault
@@ -109,6 +131,24 @@ The server notes the date, your account id, and how many records went — for a
 vault export, how many documents and fragments and whether it was complete — and
 nothing else. Not a line of what the archive said. The same rule as the
 deletion receipt, for the same reason.
+
+## Operator access to a managed vault
+
+The people who run managed storage can technically read what is stored in it.
+For a managed vault on Fly, they are Fly, and anyone with enough access at
+Adepthood or at Creek (the software behind it). It is not hidden from them.
+A managed vault keeps your writing readable so that it can sort what you send
+it on its own, while you are away; that is why this is so.
+
+Work to make that access rare, deliberate and visible to you is under way.
+Each safeguard against that access is named here only once it has shipped
+and been independently checked; none has been yet. Until then, read this
+section as the whole of what is promised.
+
+Whatever is added here, it will not make reading your vault impossible. If
+you need storage that nobody else runs, you can run your own vault and
+connect it instead ([Running your own vault](#running-your-own-vault)
+below).
 
 ## Running your own vault
 
@@ -270,6 +310,10 @@ account-scoped teardown request before the local account is erased. Adepthood
 then keeps a content-free receipt and retries until Creek confirms the billable
 allocation is deleted. The receipt never preserves a vault credential or any
 writing.
+
+How long Fly keeps copies of a managed vault's storage after it is deleted
+(its volume snapshots) is not settled yet. Until it is, assume such a copy
+can outlast the vault for a while, and no number of days is promised here.
 
 For a vault you connected manually, Adepthood has no allocation handle and
 cannot run an account-wide purge. Run `creek purge` against that vault to erase

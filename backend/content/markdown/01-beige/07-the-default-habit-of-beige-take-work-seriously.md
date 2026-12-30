@@ -27,8 +27,8 @@ This is a waste. A terrible waste.
 A better attitude would be to find ways to use work as a learning experience for your human incarnation.
 
 > You’re in soul school, take the curriculum!
-
-~ Ram Dass
+>
+> ~ Ram Dass
 
 Maybe you have a little free time to listen to audiobooks or self-improvement podcasts, and that could be great. Take advantage!
 

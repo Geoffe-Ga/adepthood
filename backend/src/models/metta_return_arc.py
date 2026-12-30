@@ -61,3 +61,14 @@ class MettaReturnArc(SQLModel, table=True):
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    # The habit triage asked on entering the Return (#3953): when the person
+    # answered it, or said "not now". Stored on the arc so no device asks the
+    # same arc twice; a fresh arc asks again.
+    triage_answered_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    triage_deferred_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )

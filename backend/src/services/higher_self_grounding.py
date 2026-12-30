@@ -124,11 +124,16 @@ class Grounding:
     ``fragment_ids`` is empty on the fallback path — the recency window returns
     journal entries, which are not fragments — so it is an attribution of the
     corpus path specifically rather than a general identifier list.
+
+    ``entry_ids`` names, body for body, the journal page each one came from, so
+    a letter that recalls a page can go when the page does (#4179). ``None`` for
+    a fragment that came from somewhere else, such as an upload.
     """
 
     bodies: tuple[str, ...]
     source: GroundingSource
     fragment_ids: tuple[int, ...]
+    entry_ids: tuple[int | None, ...] = ()
 
 
 async def _current_frequency(session: AsyncSession, user_id: int) -> Frequency | None:
@@ -266,6 +271,7 @@ async def _corpus_grounding(
         ),
         source=GroundingSource.CORPUS,
         fragment_ids=tuple(fragment_ids),
+        entry_ids=tuple(sources.get(fragment_id) for fragment_id in fragment_ids),
     )
 
 
@@ -285,6 +291,7 @@ async def _window_grounding(
         bodies=tuple(bodies[entry_id] for entry_id, _ in window),
         source=GroundingSource.RECENT_ENTRIES,
         fragment_ids=(),
+        entry_ids=tuple(entry_id for entry_id, _ in window),
     )
 
 

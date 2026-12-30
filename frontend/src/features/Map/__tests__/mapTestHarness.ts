@@ -1,5 +1,6 @@
 /* eslint-env jest */
 /* global jest */
+import { STAGE_ORDER } from '../../../design/tokens';
 import { FULLY_COMPLETE } from '../../../domain/stageProgression';
 import type { StageData } from '../stageData';
 
@@ -63,13 +64,17 @@ export function mockMakeStage(stageNumber: number, overrides: Partial<StageData>
     isUnlocked: stageNumber <= 2,
     category: 'Test',
     aspect: 'Aspect',
-    spiralDynamicsColor: 'Beige',
+    // The stage's real colour, so a served-first reader of this fixture says
+    // what a seeded server would (#2666).
+    spiralDynamicsColor: STAGE_ORDER[stageNumber - 1] ?? 'Beige',
     growingUpStage: 'Growing',
     // Stage-specific modal metadata; the lens pill itself shows the stage title + subtitle.
     divineGenderPolarity: stageNumber % 2 === 0 ? 'Divine Feminine' : 'Divine Masculine',
     relationshipToFreeWill: 'Free Will',
     freeWillDescription: `Free will at stage ${stageNumber}.`,
     overviewUrl: '',
+    mode: null,
+    chord: [],
     manifestations: defaultManifestations(),
     ...overrides,
   };
@@ -254,6 +259,15 @@ export function mockProgramProgressionModule() {
     useDerivedCurrentWeek: (fallback: number) => mockMapState.derivedWeek ?? fallback,
     useDaysUntilStage: () => mockMapState.daysUntilStage,
   };
+}
+
+/**
+ * ``@/context/AuthContext`` — a settled account zone. The Map's begin-again
+ * reads it (#3702), and ``useAuth`` throws outside an ``AuthProvider``, which
+ * none of the MapScreen suites mount.
+ */
+export function mockAuthContextModule() {
+  return { useAuth: () => ({ userTimezone: 'UTC', userTimezoneReady: true }) };
 }
 
 /** ``services/stageService`` — spies plus the shared unlock/end-of-cycle logic. */

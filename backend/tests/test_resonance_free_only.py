@@ -15,6 +15,13 @@ with ``?free_only=true``, which admits nothing that could charge or dial:
 | ordinary entry, empty wallet             | 402 ``insufficient_offerings``        |
 | ordinary entry, funded wallet            | 409 ``resonance_payment_unconfirmed`` |
 | ordinary entry, a key the provider takes | 409, and the key pays nothing         |
+| intimate entry, app provider, no key     | 200 private message, nothing dialled  |
+| distressed entry, app provider, no key   | 200 care surface, no reflection       |
+| ordinary entry, app provider, no key     | 402 ``llm_key_required``              |
+
+The last three are a writer with no key on the app's own provider (#3427), whose
+funded wallet buys nothing there: the client asks for the free exits before it
+shows the key-required note.
 
 Every row also asserts the wallet and its audit trail did not move and that no
 vault or provider was reached.
@@ -40,7 +47,12 @@ from main import app
 from models.journal_entry import JournalClassification
 from models.llm_usage_log import LLMUsageLog
 from models.wallet_audit import WalletAudit
-from services.generation_access import CREDITS_OR_KEY_REQUIRED, RESONANCE_PAYMENT_UNCONFIRMED
+from services.botmason import STUB_SEAM_ENV_VAR
+from services.generation_access import (
+    CREDITS_OR_KEY_REQUIRED,
+    KEY_REQUIRED,
+    RESONANCE_PAYMENT_UNCONFIRMED,
+)
 from services.reflection_boundary import ReflectionBoundary
 from services.resonance_care import INTIMATE_PRIVATE_MESSAGE
 from tests.incident.test_privacy_suspension import (
@@ -75,6 +87,12 @@ def _bind_to_answering_vault() -> ReflectingVaultClient:
     app.dependency_overrides[get_creek_vault_client] = lambda: vault
     app.dependency_overrides[get_reflection_boundary] = lambda: ReflectionBoundary.VAULT_BOUND
     return vault
+
+
+def _arm_the_app_provider_without_the_stub(monkeypatch: pytest.MonkeyPatch) -> TransportStub:
+    """A real deployment's app provider: no stub seam, so only a writer's own key can pay."""
+    monkeypatch.delenv(STUB_SEAM_ENV_VAR, raising=False)
+    return arm_anthropic(monkeypatch)
 
 
 def _empty_the_wallet(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,6 +250,68 @@ async def test_a_key_the_app_provider_would_take_pays_for_nothing_under_free_onl
 
     assert status == HTTPStatus.CONFLICT, body
     assert body == {"detail": RESONANCE_PAYMENT_UNCONFIRMED}
+    assert provider.request_count == 0
+    await ledger.assert_unchanged()
+
+
+@pytest.mark.asyncio
+async def test_a_keyless_app_provider_writer_gets_the_intimate_entrys_privacy_message(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No key is no reason to withhold the privacy floor's own answer (#3427)."""
+    provider = _arm_the_app_provider_without_the_stub(monkeypatch)
+    headers, user_id, _ = await signup(async_client, "free_only_keyless_intimate")
+    entry_id = await seed_entry(
+        db_session, user_id, body=_BODY, classification=JournalClassification.INTIMATE
+    )
+    ledger = _Ledger(db_session, user_id)
+    await ledger.snapshot()
+
+    status, body = await _ask(async_client, headers, entry_id)
+
+    assert status == HTTPStatus.OK, body
+    assert body["private"] is True
+    assert body["private_message"] == INTIMATE_PRIVATE_MESSAGE
+    assert provider.request_count == 0
+    await ledger.assert_unchanged()
+
+
+@pytest.mark.asyncio
+async def test_a_keyless_app_provider_writer_in_distress_gets_care(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Care depends on no key, and no model is asked for a reflection (#3427)."""
+    provider = _arm_the_app_provider_without_the_stub(monkeypatch)
+    headers, user_id, _ = await signup(async_client, "free_only_keyless_care")
+    entry_id = await seed_entry(db_session, user_id, body=_DISTRESS_BODY)
+    ledger = _Ledger(db_session, user_id)
+    await ledger.snapshot()
+
+    status, body = await _ask(async_client, headers, entry_id)
+
+    assert status == HTTPStatus.OK, body
+    assert body["care"] is not None
+    assert body["marginalia"] == []
+    assert body["private"] is False
+    assert provider.request_count == 0
+    await ledger.assert_unchanged()
+
+
+@pytest.mark.asyncio
+async def test_a_keyless_app_provider_writers_ordinary_entry_is_refused_for_a_key(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal the client answers with its key-required note; no generation is admitted."""
+    provider = _arm_the_app_provider_without_the_stub(monkeypatch)
+    headers, user_id, _ = await signup(async_client, "free_only_keyless_ordinary")
+    entry_id = await seed_entry(db_session, user_id, body=_BODY)
+    ledger = _Ledger(db_session, user_id)
+    await ledger.snapshot()
+
+    status, body = await _ask(async_client, headers, entry_id)
+
+    assert status == HTTPStatus.PAYMENT_REQUIRED, body
+    assert body == {"detail": KEY_REQUIRED}
     assert provider.request_count == 0
     await ledger.assert_unchanged()
 

@@ -2,7 +2,7 @@
 
 ``list_stages`` used to call ``compute_stage_progress`` once per stage — an
 N-by-M round-trip that scaled with course length on the most-visited screen.
-``compute_stage_progress_batch`` collapses that to three grouped queries
+``compute_stage_progress_batch`` collapses that to a fixed set of queries
 regardless of stage count. These tests pin the query budget and prove the
 batched values are identical to the per-stage loop they replace.
 """
@@ -38,9 +38,9 @@ from models.practice_session import PracticeSession
 from models.stage_content import StageContent
 from models.user_practice import UserPractice
 
-# The batch must issue exactly three grouped queries (habits, practice, course)
+# The batch must issue exactly four queries (habits, practice, metta sits, course)
 # no matter how many stages are requested.
-_MAX_BATCH_QUERIES = 3
+_MAX_BATCH_QUERIES = 4
 _USER_ID = 1
 
 
@@ -224,10 +224,10 @@ async def _seed_varied_stages(session: AsyncSession, stage_numbers: list[int]) -
 
 
 @pytest.mark.asyncio
-async def test_batch_issues_at_most_three_queries(
+async def test_batch_issues_at_most_four_queries(
     isolated_session: tuple[AsyncSession, AsyncEngine],
 ) -> None:
-    """The batch must run ≤3 SELECTs for many stages (no N+1)."""
+    """The batch must run ≤4 SELECTs for many stages (no N+1)."""
     session, engine = isolated_session
     stages = [1, 2, 3, 4, 5]
     await _seed_varied_stages(session, stages)

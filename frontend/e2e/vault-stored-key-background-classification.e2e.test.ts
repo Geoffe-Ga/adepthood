@@ -7,7 +7,7 @@ import { readLaneState } from './laneState';
 
 import {
   auth,
-  journal,
+  corpus,
   resetLlmApiKey,
   setLlmApiKeyGetter,
   setTokenGetter,
@@ -86,6 +86,20 @@ function run(command: 'queue' | 'show'): Run {
   return JSON.parse(runBackendModule(HELPER, [command, '--email', lane().vaultOwnerEmail])) as Run;
 }
 
+/**
+ * Import one page as a document. Since #3859 a journal save starts no pipeline
+ * stage, so a document import is the write that still admits a queued
+ * whole-corpus classification -- the pass this journey owns.
+ */
+async function importPage(message: string): Promise<void> {
+  const imported = await corpus.importDocument({
+    filename: `${createHash('sha256').update(message, 'utf8').digest('hex').slice(0, 12)}.md`,
+    contentBase64: Buffer.from(message).toString('base64'),
+    classification: 'personal',
+  });
+  expect(imported.stored).toBe(true);
+}
+
 async function until(done: (state: Run) => boolean, what: string): Promise<Run> {
   const deadline = Date.now() + SETTLE_MS;
   while (Date.now() < deadline) {
@@ -97,10 +111,12 @@ async function until(done: (state: Run) => boolean, what: string): Promise<Run> 
 }
 
 /**
- * Save one page while the vault sheds the classification it would admit, then
+ * Import one page while the vault sheds the classification it would admit, then
  * wait for adepthood's detached retry to land it.
  *
- * The request answers first: `journal.create` has resolved before anything is
+ * A document import rather than a journal save: since #3859 a save starts no
+ * pipeline stage, and the import still admits the queued whole-corpus pass.
+ * The request answers first: the import has resolved before anything is
  * awaited here. The retry is the continuation's own -- `attempt_count` 2 is
  * written only by its bounded retry, on a task started in a keyless context --
  * so whatever key that submit carries came from nowhere but the server's
@@ -110,8 +126,7 @@ async function saveThroughShedAdmission(message: string): Promise<Pass> {
   const before = await ledger();
   const queued = run('queue');
   await control('refuse-next-classification');
-  const entry = await journal.create({ message, classification: 'personal' });
-  expect(entry.id).toBeGreaterThan(0);
+  await importPage(message);
   const landed = await until((state) => state.outcome === 'completed', 'completed');
   expect(landed).toMatchObject({ run_id: queued.run_id, attempt_count: ADMISSIONS_PER_PASS });
   const after = await ledger();

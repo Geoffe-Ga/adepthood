@@ -39,9 +39,6 @@
     "scheme": "adepthood",
     "slug": "adepthood",
     "userInterfaceStyle": "light",
-    "version": "1.0.0",
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "version": "1.0.0"
   }
 }

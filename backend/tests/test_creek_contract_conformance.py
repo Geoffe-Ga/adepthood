@@ -97,10 +97,10 @@ from domain.creek_vault import (
 )
 from scripts.creek_contract_drift import BUNDLE_ROOT, EXIT_DRIFT, verify_local
 from services.creek_vault_client import (
-    _CAPABILITY_BY_WIRE_NAME,
     HandshakeDegradeReason,
     HttpCreekVaultClient,
 )
+from services.creek_vault_handshake_parse import _CAPABILITY_BY_WIRE_NAME
 from tests.creek_bundle_facts import (
     BUNDLE_NAME,
     CAPABILITY_COUNT,
@@ -696,7 +696,7 @@ def test_state_status_table_matches_the_manifest() -> None:
 
 
 def test_capability_translation_table_matches_the_manifest() -> None:
-    """The translation table covers the base bundle and the pinned 0.25 and 0.27 extensions.
+    """The table covers the base bundle and the pinned 0.25-0.66 extensions, 0.45 voice included.
 
     Not some of them, and not some plus whatever the client invented: the set is
     read off the manifest, so a capability Creek publishes and the client cannot
@@ -704,7 +704,15 @@ def test_capability_translation_table_matches_the_manifest() -> None:
     injectivity half matters just as much -- two wire names collapsing onto one
     member would make ``supports`` answer for a capability nobody advertised.
     """
-    extensions = {"reading-recommendations", "export"}
+    extensions = {
+        "reading-recommendations",
+        "export",
+        "voice-profiles",
+        "praxis",
+        "access-log",
+        "upload-bundle",
+        "completion-checks",
+    }
     assert frozenset(_CAPABILITY_BY_CREEK_NAME) == _CAPABILITIES | extensions
     assert len(frozenset(_CAPABILITY_BY_CREEK_NAME.values())) == CAPABILITY_COUNT + len(extensions)
 
@@ -1020,7 +1028,7 @@ async def test_journal_withdraw_success_states_confirm_content_free_absence(
     recorder = _Recorder(withdraw_payload=published)
     client = await _handshaken(vault_clients, recorder)
 
-    result = await client.withdraw_journal_entry(_ENTRY_ID)
+    result = await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
     assert result == VaultJournalWithdrawResult(withdrawn=True)
     assert recorder.calls[-1] == f"DELETE {_JOURNAL_ENTRIES_PATH}{_ENTRY_ID}"
@@ -1050,7 +1058,7 @@ async def test_journal_withdraw_error_states_raise_their_classified_failure(
     client = await _handshaken(vault_clients, recorder)
 
     with pytest.raises(expected):
-        await client.withdraw_journal_entry(_ENTRY_ID)
+        await client.withdraw_journal_entry(_ENTRY_ID, 1)
 
 
 @pytest.mark.asyncio
@@ -1089,6 +1097,7 @@ async def test_upload_empty_cell_is_an_unchanged_resend(vault_clients: ClientFac
 
     result = await client.upload(_upload_request())
 
+    assert isinstance(result, VaultUploadResult)
     assert result.stored is True
     assert result.action is VaultIngestAction.UNCHANGED
     assert result.vault_ref == str(published["fragment_id"])

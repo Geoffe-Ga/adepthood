@@ -1,6 +1,7 @@
 /** Journal home: headline progress, writing controls, search and saved pages. */
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { NotebookPen } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, SectionList, Text, TouchableOpacity, View } from 'react-native';
 import type { SectionListData, SectionListRenderItemInfo } from 'react-native';
@@ -10,8 +11,8 @@ import { deleteEntryLabel } from './deleteEntryCopy';
 import DeleteEntryDialog from './DeleteEntryDialog';
 import { excerpt } from './excerpt';
 import { JournalScreenDrawer } from './JournalDrawer';
-import JournalHero from './JournalHero';
 import styles from './JournalShelf.styles';
+import JournalShowcase from './JournalShowcase';
 import { usePressScale } from './motion';
 import { formatDate, groupByRecency, MONTH_DAYS, type ShelfSection } from './recency';
 import SearchBar from './SearchBar';
@@ -30,6 +31,7 @@ import { BottomFade } from '@/components/layout/BottomFade';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import type { RootStackParamList } from '@/navigation/RootStack';
+import { useScreenEnabled } from '@/navigation/useScreenFlags';
 import { MS_PER_DAY } from '@/utils/dateUtils';
 
 const SEARCH_MIN_LENGTH = 3;
@@ -261,9 +263,9 @@ function ShelfEmpty({
   }
   return (
     <EmptyState
-      glyph="📖"
+      icon={NotebookPen}
       title="Your journal is empty"
-      body="Start your first page. With corpus sorting enabled, every eligible page not marked Intimate joins your private corpus, whether new or already written. Higher Self may draw a few passages from it for a reflection."
+      body="Start your first page. With Corpus sorting enabled, every eligible page not marked Intimate joins your private Corpus, whether new or already written. Your Simulated Higher Self Voice may draw a few passages from it for a reflection."
       cta={
         <View style={styles.emptyCtaGroup}>
           <Button label="Start a page" onPress={onNew} testID="journal-empty-cta" />
@@ -304,19 +306,23 @@ function ShelfTopMatter({
   resultCount,
 }: TopMatterProps): React.JSX.Element {
   const door = notificationsDoor(useNotificationCount());
+  // The Prompts door closes with the Prompts screen (#4017).
+  const promptsShown = useScreenEnabled('enable_prompts');
   return (
     <View>
       {notices}
-      <JournalHero />
+      <JournalShowcase />
       <StatTileRow />
       <View style={styles.actionRow}>
-        <Button
-          label={door.label}
-          variant="tertiary"
-          onPress={nav.openNotifications}
-          accessibilityLabel={door.accessibilityLabel}
-          testID="journal-notifications-open"
-        />
+        {promptsShown ? (
+          <Button
+            label={door.label}
+            variant="tertiary"
+            onPress={nav.openNotifications}
+            accessibilityLabel={door.accessibilityLabel}
+            testID="journal-notifications-open"
+          />
+        ) : null}
         <Button label="New entry" onPress={nav.newEntry} testID="journal-new-entry" />
       </View>
       <View style={styles.searchRow}>
@@ -332,6 +338,7 @@ interface ShelfNav {
   openPhotograph: () => void;
   openWithPrompt: () => void;
   openCorpus: (_destination: CorpusDestination) => void;
+  openVaultDashboard: () => void;
   openVoiceDrafts: () => void;
   openPromotedQuotes: () => void;
   openNotifications: () => void;
@@ -349,6 +356,7 @@ function useShelfNavigation(navigation: ShelfNavigation): ShelfNav {
     (destination: CorpusDestination) => navigation.navigate(destination),
     [navigation],
   );
+  const openVaultDashboard = useCallback(() => navigation.navigate('VaultDashboard'), [navigation]);
   const openVoiceDrafts = useCallback(() => navigation.navigate('VoiceDrafts'), [navigation]);
   const openPromotedQuotes = useCallback(() => navigation.navigate('PromotedQuotes'), [navigation]);
   const openNotifications = useCallback(
@@ -365,6 +373,7 @@ function useShelfNavigation(navigation: ShelfNavigation): ShelfNav {
     openPhotograph,
     openWithPrompt,
     openCorpus,
+    openVaultDashboard,
     openVoiceDrafts,
     openPromotedQuotes,
     openNotifications,
@@ -385,6 +394,7 @@ interface ShelfDrawer {
   onNewEntry: () => void;
   onPhotograph: () => void;
   onOpenCorpus: (_destination: CorpusDestination) => void;
+  onOpenVaultDashboard: () => void;
   onOpenVoiceDrafts: () => void;
   onOpenPromotedQuotes: () => void;
 }
@@ -408,6 +418,10 @@ function useShelfDrawer(nav: ShelfNav): ShelfDrawer {
     nav.openPhotograph();
     drawer.close();
   }, [nav, drawer]);
+  const onOpenVaultDashboard = useCallback(() => {
+    nav.openVaultDashboard();
+    drawer.close();
+  }, [nav, drawer]);
   const onOpenVoiceDrafts = useCallback(() => {
     nav.openVoiceDrafts();
     drawer.close();
@@ -422,6 +436,7 @@ function useShelfDrawer(nav: ShelfNav): ShelfDrawer {
     onNewEntry,
     onPhotograph,
     onOpenCorpus: nav.openCorpus,
+    onOpenVaultDashboard,
     onOpenVoiceDrafts,
     onOpenPromotedQuotes,
   };
@@ -576,6 +591,7 @@ function JournalShelfScreen(): React.JSX.Element {
         onNewEntry={shelfDrawer.onNewEntry}
         onPhotograph={shelfDrawer.onPhotograph}
         onOpenCorpus={shelfDrawer.onOpenCorpus}
+        onOpenVaultDashboard={shelfDrawer.onOpenVaultDashboard}
         onOpenVoiceDrafts={shelfDrawer.onOpenVoiceDrafts}
         onOpenPromotedQuotes={shelfDrawer.onOpenPromotedQuotes}
       />

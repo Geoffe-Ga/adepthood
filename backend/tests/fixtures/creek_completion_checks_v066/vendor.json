@@ -1,0 +1,16 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "4e299ee561015629945356b748f96d3bf8a9d95c",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.66.0",
+  "files": {
+    "examples/capabilities/success.json": "55f069ab2593025c94e7d4d7942eda21dfba02d3622e03efd01188fa7205ca6d",
+    "examples/completion-checks/empty.json": "852366202dd852fcb67d287a2f2b04ac8a57c9388ac3342a6c16d7bee04f9e1b",
+    "examples/completion-checks/refusal.json": "20cca2c6aea9487c88b52f934c15ba8c7b1f9b2c636e58f4b89ca814e4a9f6a4",
+    "examples/completion-checks/success.json": "20f9c5874660616025bf5de3c186fb414ebc0c48d1633040df85d0c4fdc88d03",
+    "examples/completion-checks/unavailable-service.json": "5320cdfbb38c2397874c74f2feb4be9e7fef87767aae24cb66f9380333e750d7",
+    "manifest.json": "618a3baece12ce3ea11cb7b42544b762f1661f87e04a7c1ba66f271873949657",
+    "schemas/CompletionCheckRequest.schema.json": "c44d3d9d2525ff9046f4b6d01c849d20f684ebe79147a373e114e9218a20d9fb",
+    "schemas/CompletionCheckResponse.schema.json": "d49b58943076d5edc15ce78471a46297879cd5a3c46668194a00e1c3fa5d1e4b"
+  }
+}

@@ -2,7 +2,7 @@
 id: clearlight-23
 stage: 10
 chapter: 23
-order: 23
+order: 26
 slug: teaching-as-practice-becoming-a-holder-of-space
 title: "Teaching as Practice: Becoming a Holder of Space"
 content_type: chapter

@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from typing import Annotated, Final
 from urllib.parse import urlparse
 
@@ -54,6 +55,8 @@ from rate_limit import declared_limit_retry_after, limiter, rate_limit_exceeded_
 from request_host import ALLOWED_HOSTS_ENV_VAR, allowed_hosts, unusable_host_entries
 from routers.admin import router as admin_router
 from routers.admin_feedback import router as admin_feedback_router
+from routers.admin_vault_operator_grants import router as admin_vault_operator_grants_router
+from routers.agent_habits import router as agent_habits_router
 from routers.auth import router as auth_router
 from routers.botmason import router as botmason_router
 from routers.corpus import router as corpus_router
@@ -67,10 +70,12 @@ from routers.goal_groups import router as goal_groups_router
 from routers.goal_groups import seed_goal_group_templates
 from routers.goals import router as goals_router
 from routers.gumroad import router as gumroad_router
+from routers.habit_goblin import router as habit_goblin_router
 from routers.habits import router as habits_router
 from routers.invitations import router as invitations_router
 from routers.journal import router as journal_router
 from routers.metta_return import router as metta_return_router
+from routers.metta_return_triage import router as metta_return_triage_router
 from routers.oauth import router as oauth_router
 from routers.oauth_tokens import router as oauth_tokens_router
 from routers.practice_recipes import router as practice_recipes_router
@@ -87,16 +92,27 @@ from routers.transcription import router as transcription_router
 from routers.ui_flags import router as ui_flags_router
 from routers.user_practices import router as user_practices_router
 from routers.users import router as users_router
+from routers.vault_access_log import router as vault_access_log_router
 from routers.vault_activation import router as vault_activation_router
 from routers.vault_agents import router as vault_agents_router
 from routers.vault_config import router as vault_config_router
+from routers.vault_operator_grants import router as vault_operator_grants_router
+from routers.vault_pipeline import router as vault_pipeline_router
+from routers.vault_praxis import router as vault_praxis_router
 from routers.vault_provisioning_internal import router as vault_provisioning_internal_router
+from routers.workshop_link import router as workshop_link_router
 from seed_content import seed_content
 from seed_practice_recipes import seed_practice_recipes
 from seed_practices import seed_practices
 from seed_stages import seed_stages
 from sentry import init_error_monitoring, shutdown_error_monitoring
-from services import app_links, email, journal_encryption
+from services import (
+    app_links,
+    clerk_sessions,
+    email,
+    journal_encryption,
+    workshop_assertions,
+)
 from services.account_egress_barrier import load_egress_barrier_rollout, rollout_for
 from services.botmason import STUB_SEAM_ENV_VAR, get_provider, stub_seam_armed
 from services.content_repository import (
@@ -119,10 +135,14 @@ from services.creek_vault_client import (
     unusable_creek_vault_url,
 )
 from services.creek_vault_pipeline import (
-    close_vault_pipeline_tasks,
+    VAULT_PIPELINE_UNOWNED_GRACE,
     resume_vault_pipeline_runs,
 )
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
+from services.habit_goblin_client import close_habit_goblin_http_pool
+from services.journal_vault_landing_recovery import resume_journal_vault_landings
+from services.journal_vault_resend import resend_owed_journal_entries
+from services.journal_vault_write import close_deferred_journal_writes
 from services.journal_withdrawal_note import resume_detached_withdrawal_notes
 from services.managed_vault_rollout import (
     ManagedVaultRolloutState,
@@ -130,6 +150,14 @@ from services.managed_vault_rollout import (
 )
 from services.privacy_suspension import log_suspension_state
 from services.restore_suppression import assert_restore_reapplied
+from services.runtime_lane import in_explicit_test_lane
+from services.staged_uploads import settle_staged_uploads
+from services.upload_run_sweep import finish_quiet_upload_runs
+from services.vault_access_due import record_contacts
+from services.vault_access_ingest import ingest_vault_access_logs
+from services.vault_bulk_import_run import close_bulk_import_tasks, resume_bulk_import_runs
+from services.vault_operator_grants import GrantMailer, advance_operator_grants
+from services.vault_pass_tick import run_vault_pass_ticks
 
 logger = logging.getLogger(__name__)
 
@@ -179,15 +207,77 @@ async def _recover_provisioning_until_shutdown() -> None:
             ),
             "voice draft withdrawal recovery could not read its durable state",
         )
+        # A dialled journal ingest whose continuation a shutdown cancelled
+        # (#3918 review): reconciled here, after its settle window.
+        await _recover_step(
+            resume_journal_vault_landings(async_session_factory, resolve_creek_vault_client),
+            "journal vault landing recovery could not read its durable state",
+        )
         await _recover_step(
             resume_detached_withdrawal_notes(async_session_factory, detached_vaults()),
             "detached withdrawal note recovery could not read its durable state",
+        )
+        # A vault pass whose task died while this process lived is taken back
+        # here too (#3864), not only at the next process start. Connection
+        # setup errors are not consistently wrapped by SQLAlchemy (an async
+        # driver can surface OSError directly), and the durable rows stay
+        # attempted for the next tick either way.
+        # It is handed to the vault pass tick, due now, and advanced from its
+        # row from there (#3879); nothing here dials a vault.
+        await _recover_step(
+            resume_vault_pipeline_runs(
+                async_session_factory,
+                unowned_grace=VAULT_PIPELINE_UNOWNED_GRACE,
+            ),
+            "creek vault pipeline recovery could not read its run log",
         )
         # A sort whose driver died (a deploy, a crash) goes stale and is
         # finished here, without anybody pressing Sort again.
         await _recover_step(
             resume_corpus_sort_runs(async_session_factory, resolve_creek_vault_client),
             "corpus sort recovery could not read its durable state",
+        )
+        # Likewise a bulk upload's vault pass (#3773): a stale run is carried
+        # on, and a batch queued behind a finished one gets its turn.
+        await _recover_step(
+            resume_bulk_import_runs(async_session_factory, resolve_creek_vault_client),
+            "bulk import recovery could not read its durable state",
+        )
+        # An upload run whose client went away before pressing (a closed tab,
+        # a reload) gets the same one pass once it has gone quiet (#3810).
+        await _recover_step(
+            finish_quiet_upload_runs(async_session_factory, resolve_creek_vault_client),
+            "upload run sweep could not read its durable state",
+        )
+        # An upload a busy vault staged (#4006) is followed to its job's end
+        # here, and its receipt written once it lands.
+        await _recover_step(
+            settle_staged_uploads(async_session_factory, resolve_creek_vault_client),
+            "staged upload settlement could not read its durable state",
+        )
+        # A journal entry whose vault copy is missing or holds older text --
+        # a send or an edit's re-send that did not land -- is re-sent here, a
+        # small batch per account, with nobody pressing Sort (#3881).
+        await _recover_step(
+            resend_owed_journal_entries(async_session_factory, resolve_creek_vault_client),
+            "journal vault re-send could not read its durable state",
+        )
+        # A vault's access log is copied into the app's append-only table,
+        # chain-checked (#3886), only once something has reached that vault: a
+        # vault nobody is using is never dialled, so it can sleep (#4151).
+        await _recover_step(
+            ingest_vault_access_logs(async_session_factory, resolve_creek_vault_client),
+            "vault access log copy could not read its durable state",
+        )
+        # An operator's request opens 24 hours after it was made unless its
+        # owner answered, and an open grant ends at its end time (#3887).
+        await _recover_step(
+            advance_operator_grants(
+                async_session_factory,
+                GrantMailer(sender=email.get_email_sender()),
+                clock=lambda: datetime.now(UTC),
+            ),
+            "operator grant clock could not read its durable state",
         )
         await asyncio.sleep(_PROVISIONING_RECOVERY_INTERVAL_SECONDS)
 
@@ -653,12 +743,6 @@ def validate_app_base_url_config() -> None:
     raise RuntimeError(_unusable_web_origin_message(origin))
 
 
-#: The only ``ENV`` values an armed stub seam may boot under, and only when set
-#: explicitly: a laptop and the end-to-end lane. Everything else is, or may be,
-#: in front of people.
-_STUB_SEAM_ENVIRONMENTS = frozenset({"development", "e2e"})
-
-
 def validate_stub_seam_config() -> None:
     """Refuse a deployed boot while the canned-stub test seam is armed (#3096).
 
@@ -668,24 +752,12 @@ def validate_stub_seam_config() -> None:
     way to reach it; a deployed process with that armed would hand canned text
     to real people, which is exactly what #3096 forbids.
 
-    Fails closed: an armed seam boots only with ``ENV`` set *explicitly* to
-    ``development`` or ``e2e`` -- an unset ``ENV`` cannot tell a laptop from an
-    unlabelled host -- and only off-platform: any of
-    :data:`~services.journal_encryption.PLATFORM_ENVIRONMENT_NAME_ENV_VARS` or
-    :data:`~services.journal_encryption.PLATFORM_MARKER_ENV_VARS` present, whatever
-    its value, means a deploy (production, staging or a preview), so it refuses.
+    Fails closed: an armed seam boots only where
+    :func:`services.runtime_lane.in_explicit_test_lane` holds.
     """
     if not stub_seam_armed():
         return
-    environment = os.getenv("ENV", "").strip().lower()
-    on_a_platform = any(
-        os.getenv(name, "").strip()
-        for name in (
-            *journal_encryption.PLATFORM_ENVIRONMENT_NAME_ENV_VARS,
-            *journal_encryption.PLATFORM_MARKER_ENV_VARS,
-        )
-    )
-    if environment in _STUB_SEAM_ENVIRONMENTS and not on_a_platform:
+    if in_explicit_test_lane():
         return
     msg = (
         f"{STUB_SEAM_ENV_VAR} is armed, which lets the canned BotMason stub answer "
@@ -695,6 +767,62 @@ def validate_stub_seam_config() -> None:
         "model answers them (ADR 0009 phase (a))."
     )
     raise RuntimeError(msg)
+
+
+def validate_clerk_sessions_config() -> None:
+    """Refuse a deployed boot that trusts the stand-in Clerk issuer; warn about a typo.
+
+    :data:`~services.clerk_sessions.CLERK_ISSUER_URL_ENV_VAR` names whose word is
+    taken for who a person is (ADR 0016). The test lanes point it at a loopback
+    stand-in that signs whatever it is asked to, so a deployment that trusted one
+    would let anybody be anybody: that never goes live.
+
+    Any other unusable value only warns. Workshop sessions are optional and
+    nobody needs one to sign in, so a typo leaves them off rather than taking
+    down the sign-in people use. The value is never logged: a URL can carry a
+    credential in its userinfo.
+    """
+    _refuse_a_stand_in_issuer(
+        clerk_sessions.CLERK_ISSUER_URL_ENV_VAR,
+        clerk_sessions.issuer_problem(),
+        event="clerk_issuer_unusable",
+        leaves_off="Workshop sessions",
+    )
+
+
+def validate_workshop_assertions_config() -> None:
+    """Refuse a deployed boot that trusts the stand-in account service; warn about a typo.
+
+    The same rule as :func:`validate_clerk_sessions_config`, for the issuer whose
+    notes let Habit Goblin act for a person (ADR 0017).
+    """
+    _refuse_a_stand_in_issuer(
+        workshop_assertions.WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR,
+        workshop_assertions.account_service_problem(),
+        event="workshop_assertion_issuer_unusable",
+        leaves_off="Habit Goblin's use of habits",
+    )
+
+
+def _refuse_a_stand_in_issuer(
+    variable: str, problem: clerk_sessions.IssuerProblem | None, *, event: str, leaves_off: str
+) -> None:
+    """Raise for a loopback stand-in a deployment names; warn for any other bad value."""
+    if problem is None:
+        return
+    if problem is clerk_sessions.IssuerProblem.STAND_IN_OUTSIDE_TEST_LANE:
+        msg = (
+            f"{variable} names a plain-http loopback issuer, which only the test lanes' "
+            f"stand-in is. Set it to the real https issuer, or unset it to leave "
+            f"{leaves_off} off."
+        )
+        raise RuntimeError(msg)
+    logger.warning(
+        "%s variable=%s expected=an https origin with no path or trailing slash; %s stays off",
+        event,
+        variable,
+        leaves_off,
+    )
 
 
 def validate_llm_base_url_config() -> None:
@@ -1146,6 +1274,11 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # Last of the refusals, so each earlier one still names its own problem.
     validate_stub_seam_config()
 
+    # Whose word is taken for who a person is: a deployment that trusts the test
+    # lanes' stand-in issuer never goes live, and a typo only leaves the feature off.
+    validate_clerk_sessions_config()
+    validate_workshop_assertions_config()
+
     # A model import proves what this process expects, not what its database
     # actually contains. Refuse before seeding and before the lifespan yields so
     # a stale checkout fails at boot with the Alembic remedy instead of serving
@@ -1181,35 +1314,47 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # them across workers.
     _log_egress_barrier_rollout()
 
-    try:
-        await resume_vault_pipeline_runs(async_session_factory, resolve_creek_vault_client)
-    except (OSError, RuntimeError, SQLAlchemyError):
-        # Recovery is best-effort. Connection setup errors are not consistently
-        # wrapped by SQLAlchemy (an async driver can surface OSError directly),
-        # and the durable rows remain attempted for the next healthy lifespan.
-        # Refusing all traffic here would therefore make the recovery mechanism
-        # less reliable rather than more. Cancellation remains unsuppressed
-        # because asyncio.CancelledError is a BaseException.
-        logger.warning("creek vault pipeline recovery could not read its run log")
-
+    # Vault pass recovery is no longer awaited here (#3864): it is the recovery
+    # loop's first step, so it still runs at startup but cannot hold the boot
+    # behind one vault handshake per resumable pass.
     provisioning_recovery = asyncio.create_task(
         _recover_provisioning_until_shutdown(),
         name="creek-provisioning-recovery",
     )
+    # Every vault pass still going is advanced from its durable row, one step a
+    # tick, by whichever worker reaches it (#3879): a deploy cancels nothing a
+    # pass depends on.
+    vault_pass_ticks = asyncio.create_task(
+        run_vault_pass_ticks(async_session_factory, resolve_creek_vault_client),
+        name="creek-vault-pass-tick",
+    )
 
     yield
 
-    provisioning_recovery.cancel()
-    with suppress(asyncio.CancelledError):
-        await provisioning_recovery
+    for loop in (provisioning_recovery, vault_pass_ticks):
+        loop.cancel()
+        with suppress(asyncio.CancelledError):
+            await loop
 
-    # A cancelled continuation keeps its durable ``attempted`` row and job id;
-    # the next lifespan resumes it before traffic. Stop those coroutines before
-    # closing the shared HTTP pool they use.
-    await close_vault_pipeline_tasks()
-    # Sort drivers too: cancelled rather than failed, so their rows stay
+    # A vault pass holds nothing in this process: a step cancelled with the tick
+    # above keeps its durable row, and the next tick in any worker carries on
+    # from it (#3994). Sort drivers are cancelled rather than failed, so their rows stay
     # running and the next lifespan's recovery loop resumes them.
     await close_corpus_sort_tasks()
+    await close_bulk_import_tasks()
+    # A journal save's off-request replication (#3856): cancelled, and the entry
+    # stays saved. A continuation still waiting on an ingest the save had
+    # dialled does not cancel that dial, and Creek may apply it after a later
+    # withdrawal (#3905); the entry's durable landing stamp, written before the
+    # dial, is what the next recovery loop reconciles -- withdrawn again if the
+    # entry is Intimate or deleted by then, sent again if it is still owed.
+    await close_deferred_journal_writes()
+    # After everything that dials a vault has stopped: the contacts this worker
+    # noted since its last tick, so another worker takes the copies they owe.
+    await _recover_step(
+        record_contacts(async_session_factory),
+        "vault contacts could not be recorded at shutdown",
+    )
 
     # The pooled Creek Vault connection must not outlive the app: closing it on
     # shutdown releases its sockets deterministically instead of leaving an open
@@ -1217,6 +1362,7 @@ async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     # vault was ever contacted, since the pool builds lazily.
     await close_creek_vault_http_pool()
     await close_creek_provisioning_http_pool()
+    await close_habit_goblin_http_pool()
 
     # Switching off the SDK's default integrations also switched off its atexit
     # flush, so the queue has to be drained here -- otherwise the report for the
@@ -1315,6 +1461,7 @@ app.add_middleware(ForwardedProtoMiddleware)
 app.include_router(admin_router)
 app.include_router(admin_feedback_router)
 app.include_router(auth_router)
+app.include_router(workshop_link_router)
 app.include_router(botmason_router)
 app.include_router(course_router)
 app.include_router(practices_router)
@@ -1325,6 +1472,8 @@ app.include_router(user_practices_router)
 app.include_router(practice_sessions_router)
 app.include_router(progress_router)
 app.include_router(habits_router)
+app.include_router(habit_goblin_router)
+app.include_router(agent_habits_router)
 app.include_router(journal_router)
 app.include_router(transcription_router)
 app.include_router(reflections_router)
@@ -1342,8 +1491,14 @@ app.include_router(depth_preferences_router)
 app.include_router(ui_flags_router)
 app.include_router(invitations_router)
 app.include_router(metta_return_router)
+app.include_router(metta_return_triage_router)
 app.include_router(vault_config_router)
 app.include_router(vault_agents_router)
+app.include_router(vault_pipeline_router)
+app.include_router(vault_praxis_router)
+app.include_router(vault_access_log_router)
+app.include_router(vault_operator_grants_router)
+app.include_router(admin_vault_operator_grants_router)
 app.include_router(vault_activation_router)
 app.include_router(vault_provisioning_internal_router)
 app.include_router(corpus_router)

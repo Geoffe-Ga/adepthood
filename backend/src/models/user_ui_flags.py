@@ -33,6 +33,18 @@ class UserUiFlags(SQLModel, table=True):
         sa_column=Column(Boolean(), nullable=False, server_default=_DISABLED_SERVER_DEFAULT),
     )
     """Whether the user has seen the welcome flow."""
+    screen_chooser_pending: bool = Field(
+        default=False,
+        sa_column=Column(Boolean(), nullable=False, server_default=_DISABLED_SERVER_DEFAULT),
+    )
+    """Whether the user is still owed the one-time screen chooser (#4017).
+
+    The chooser lives inside the first-run welcome, so a new account meets it
+    there and this stays ``False``. The migration that added it set it for
+    accounts that had already seen the welcome before the chooser existed and
+    had not yet chosen; the client offers them the chooser once on its own and
+    clears this when they choose or skip.
+    """
     energy_scaffolding_archived: bool = Field(
         default=False,
         sa_column=Column(Boolean(), nullable=False, server_default=_DISABLED_SERVER_DEFAULT),

@@ -17,6 +17,7 @@ import {
 import React from 'react';
 import { View } from 'react-native';
 
+import type { ReturnWeek } from '@/api';
 import { DrawerItem } from '@/components/drawer';
 import { accent } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
@@ -107,6 +108,34 @@ function usePracticeRows({
   }
   rows.push(create);
   return rows;
+}
+
+/**
+ * The drawer body while a Return plays in the player (#3973): its week's
+ * practice details, and nothing that would change or log the person's own
+ * practice, which waits untouched until the arc ends.
+ */
+export function ReturnPracticeDrawer({
+  week,
+  onClose,
+}: {
+  week: ReturnWeek;
+  onClose: () => void;
+}): React.JSX.Element {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  return (
+    <View>
+      <DrawerItem
+        testID="practice-drawer-details"
+        label="Practice details"
+        icon={<Info size={ICON_SIZE} color={accent.primary} />}
+        onPress={() => {
+          navigation.navigate('ReturnPracticeDetail', { week });
+          onClose();
+        }}
+      />
+    </View>
+  );
 }
 
 /** The Practice header-drawer body: state-conditioned action rows. */

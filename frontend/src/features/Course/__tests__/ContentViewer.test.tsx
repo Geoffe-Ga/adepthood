@@ -145,7 +145,7 @@ describe('ContentViewer', () => {
       expect(onMarkRead).toHaveBeenCalledTimes(1);
       // Scoped: the transient toast also says "✓ Read", so query within the
       // center done state rather than the whole tree.
-      expect(within(getByTestId('mark-read-button')).getByText('✓ Read')).toBeTruthy();
+      expect(within(getByTestId('mark-read-button')).getByText('Read')).toBeTruthy();
     });
   });
 
@@ -169,7 +169,7 @@ describe('ContentViewer', () => {
     await waitFor(() => {
       expect(courseApi.markRead).toHaveBeenCalledWith(1);
       expect(onMarkRead).toHaveBeenCalledTimes(1);
-      expect(within(getByTestId('mark-read-button')).getByText('✓ Read')).toBeTruthy();
+      expect(within(getByTestId('mark-read-button')).getByText('Read')).toBeTruthy();
     });
   });
 
@@ -206,7 +206,7 @@ describe('ContentViewer', () => {
       <ContentViewer item={item} onBack={onBack} onMarkRead={onMarkRead} nav={makeNav()} />,
     );
     await readToTheEnd(findByTestId);
-    expect(within(getByTestId('mark-read-button')).getByText('✓ Read')).toBeTruthy();
+    expect(within(getByTestId('mark-read-button')).getByText('Read')).toBeTruthy();
     // The toast celebrates the mark-read moment; a pre-read chapter shows none.
     expect(queryByTestId('read-toast')).toBeNull();
   });
@@ -237,7 +237,7 @@ describe('ContentViewer', () => {
     expect(getByTestId('reflect-button')).toBeTruthy();
     expect(getByText('Reflect in Journal')).toBeTruthy();
     // Reflect occupies the center slot; the quiet done label yields to it.
-    expect(queryByText('✓ Read')).toBeNull();
+    expect(queryByText('Read')).toBeNull();
   });
 
   it('shows the reflect button after marking content as read', async () => {
@@ -477,7 +477,7 @@ describe('ContentViewer', () => {
       fireEvent.press(getByTestId('mark-read-button'));
     });
     await waitFor(() => {
-      expect(within(getByTestId('mark-read-button')).getByText('✓ Read')).toBeTruthy();
+      expect(within(getByTestId('mark-read-button')).getByText('Read')).toBeTruthy();
     });
 
     // Next → keeps ContentViewer mounted and swaps in an unread chapter two.
@@ -493,7 +493,7 @@ describe('ContentViewer', () => {
     await waitFor(() => {
       expect(getByText('Mark as Read')).toBeTruthy();
     });
-    expect(queryByText('✓ Read')).toBeNull();
+    expect(queryByText('Read')).toBeNull();
     const markReadButton = getByTestId('mark-read-button');
     expect(markReadButton.props.accessibilityState?.disabled ?? false).toBe(false);
   });
@@ -515,7 +515,7 @@ describe('ContentViewer', () => {
     await readToTheEnd(findByTestId);
 
     await waitFor(() => {
-      expect(within(getByTestId('mark-read-button')).getByText('✓ Read')).toBeTruthy();
+      expect(within(getByTestId('mark-read-button')).getByText('Read')).toBeTruthy();
     });
     expect(queryByText('Mark as Read')).toBeNull();
   });
@@ -558,7 +558,7 @@ describe('ContentViewer', () => {
     await waitFor(() => {
       expect(getByText('Mark as Read')).toBeTruthy();
     });
-    expect(queryByText('✓ Read')).toBeNull();
+    expect(queryByText('Read')).toBeNull();
     // Nor may the late resolution pop a toast over the wrong chapter.
     expect(queryByTestId('read-toast')).toBeNull();
     const markReadButton = getByTestId('mark-read-button');
@@ -735,7 +735,7 @@ describe('ContentViewer', () => {
       });
 
       const toast = getByTestId('read-toast');
-      expect(within(toast).getByText('✓ Read')).toBeTruthy();
+      expect(within(toast).getByText('Read')).toBeTruthy();
 
       await act(async () => {
         jest.advanceTimersByTime(TOAST_SETTLE_MS);

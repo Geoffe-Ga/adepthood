@@ -20,17 +20,12 @@ import NotificationCenterScreen from '../features/Journal/NotificationCenterScre
 import MapScreen from '../features/Map/MapScreen';
 import PracticeScreen from '../features/Practice/PracticeScreen';
 
-import { NAV_DESTINATIONS, type NavDestination } from './destinations';
+import { landingDestination, visibleDestinations, type NavDestination } from './destinations';
 import type { RootStackParamList } from './RootStack';
+import { useScreenFlags } from './useScreenFlags';
 
 import { useAuth } from '@/context/AuthContext';
-import {
-  load,
-  selectEnableCourse,
-  selectEnableHabits,
-  selectEnablePractices,
-  useDepthPreferencesStore,
-} from '@/store/useDepthPreferencesStore';
+import { load } from '@/store/useDepthPreferencesStore';
 
 export type RootTabParamList = {
   Habits:
@@ -114,50 +109,46 @@ const SCREEN_COMPONENT_BY_NAME: Readonly<
   Map: MapTab,
 };
 
-/** Which depth-ring flag each optional route depends on, keyed for the enable map. */
-type RingKey = 'habits' | 'practices' | 'course';
-
-/** Route name of the always-present home the redirect falls back to. */
-const REDIRECT_TARGET = 'Journal' as const;
-
-/** Ring flag that governs each ring route, for the focus-redirect lookup. */
-const RING_FLAG_BY_ROUTE: Readonly<Record<string, RingKey>> = {
-  Habits: 'habits',
-  Practice: 'practices',
-  Course: 'course',
-};
-
-/** Live snapshot of the three ring flags, keyed to match the registry rings. */
-type RingEnabledMap = Record<RingKey, boolean>;
-
-/**
- * Subscribe to the three ring toggles and derive the visible destination list
- * from ``NAV_DESTINATIONS``, dropping any ring-gated route whose flag is off.
- * The registry fixes the order ``[Journal, Habits, Practice, Course, Map]``.
- * Reactive: a store flip re-renders the caller with the route added or removed.
- */
-const useVisibleDestinations = (): {
+/** What the shell shows: the visible destinations and the one it lands on. */
+interface VisibleDestinations {
   destinations: ReadonlyArray<NavDestination>;
-  enabled: RingEnabledMap;
-} => {
-  const enabled: RingEnabledMap = {
-    habits: useDepthPreferencesStore(selectEnableHabits),
-    practices: useDepthPreferencesStore(selectEnablePractices),
-    course: useDepthPreferencesStore(selectEnableCourse),
-  };
+  landing: keyof RootTabParamList;
+}
 
-  const destinations = NAV_DESTINATIONS.filter(
-    (destination) => destination.ring === undefined || enabled[destination.ring],
-  );
+/**
+ * The destinations whose screen is on, in ``NAV_DESTINATIONS`` order, and the
+ * one the app lands on -- the Journal home unless it was turned off, else the
+ * first screen still shown (#4017). Reactive: a store flip re-renders the
+ * caller with the route added or removed. Memoised on the six flags so the
+ * tab-bar render callback keeps its identity while nothing changes.
+ */
+const useVisibleDestinations = (): VisibleDestinations => {
+  const {
+    enable_journal: journal,
+    enable_prompts: prompts,
+    enable_habits: habits,
+    enable_practices: practices,
+    enable_course: course,
+    enable_map: map,
+  } = useScreenFlags();
 
-  return { destinations, enabled };
+  return React.useMemo(() => {
+    const flags = {
+      enable_journal: journal,
+      enable_prompts: prompts,
+      enable_habits: habits,
+      enable_practices: practices,
+      enable_course: course,
+      enable_map: map,
+    };
+    return { destinations: visibleDestinations(flags), landing: landingDestination(flags) };
+  }, [journal, prompts, habits, practices, course, map]);
 };
 
 /**
- * When the focused tab is a ring whose flag just flipped off, redirect focus to
- * the always-present Journal so its screen — removed in the same store-driven
- * render — is never left as the active route. Depends on the live flags so the
- * effect re-runs the instant a ring is disabled.
+ * When the focused tab's screen has just been turned off, move focus to the
+ * first destination still shown, so a removed screen is never left as the
+ * active route -- including the Journal home itself (#4017).
  *
  * Reads the focused route and navigation from the tab navigator's own ``tabBar``
  * props — this hook runs INSIDE ``Tab.Navigator``, so ``props.navigation`` is the
@@ -165,29 +156,28 @@ const useVisibleDestinations = (): {
  * hook is needed. Placing it at the ``BottomTabs`` top level would read the parent
  * stack instead, or throw when no navigator sits above.
  */
-const useRingRedirect = (props: BottomTabBarProps, enabled: RingEnabledMap): void => {
+const useHiddenScreenRedirect = (props: BottomTabBarProps, visible: VisibleDestinations): void => {
   const focusedRouteName = props.state.routes[props.state.index]?.name;
   const { navigation } = props;
-  const { habits, practices, course } = enabled;
+  const { destinations, landing } = visible;
+  const focusedIsShown = destinations.some((destination) => destination.name === focusedRouteName);
 
   React.useEffect(() => {
-    const ringKey = focusedRouteName ? RING_FLAG_BY_ROUTE[focusedRouteName] : undefined;
-    const flags: RingEnabledMap = { habits, practices, course };
-    if (ringKey && !flags[ringKey]) {
-      navigation.navigate(REDIRECT_TARGET);
+    if (focusedRouteName && !focusedIsShown) {
+      navigation.navigate(landing);
     }
-  }, [focusedRouteName, habits, practices, course, navigation]);
+  }, [focusedRouteName, focusedIsShown, landing, navigation]);
 };
 
 /**
- * Ring focus-redirect host, mounted via ``Tab.Navigator``'s ``tabBar`` prop so it
- * lives inside the navigator and can read the focused route from ``props.state``.
+ * Redirect host, mounted via ``Tab.Navigator``'s ``tabBar`` prop so it lives
+ * inside the navigator and can read the focused route from ``props.state``.
  * Renders nothing — the drawer is primary navigation, so no bar is drawn and no
  * bar height is reserved — while the redirect effect stays mounted.
  */
-const RingAwareTabBar = (props: BottomTabBarProps & { enabled: RingEnabledMap }): null => {
-  const { enabled, ...tabBarProps } = props;
-  useRingRedirect(tabBarProps, enabled);
+const ScreenAwareTabBar = (props: BottomTabBarProps & { visible: VisibleDestinations }): null => {
+  const { visible, ...tabBarProps } = props;
+  useHiddenScreenRedirect(tabBarProps, visible);
   return null;
 };
 
@@ -234,7 +224,7 @@ const TabHeaderRight = ({ onSettings, onFeedback }: TabHeaderRightProps): React.
  */
 const BottomTabs = (): React.JSX.Element => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { destinations, enabled } = useVisibleDestinations();
+  const visible = useVisibleDestinations();
 
   useLoadDepthPreferences();
 
@@ -254,13 +244,13 @@ const BottomTabs = (): React.JSX.Element => {
   );
 
   const renderTabBar = React.useCallback(
-    (props: BottomTabBarProps) => <RingAwareTabBar {...props} enabled={enabled} />,
-    [enabled],
+    (props: BottomTabBarProps) => <ScreenAwareTabBar {...props} visible={visible} />,
+    [visible],
   );
 
   return (
     <Tab.Navigator
-      initialRouteName={REDIRECT_TARGET}
+      initialRouteName={visible.landing}
       tabBar={renderTabBar}
       screenOptions={{
         headerRight: renderHeaderRight,
@@ -269,7 +259,7 @@ const BottomTabs = (): React.JSX.Element => {
         headerRightContainerStyle: styles.headerActions,
       }}
     >
-      {destinations.map(({ name }) => (
+      {visible.destinations.map(({ name }) => (
         <Tab.Screen key={name} name={name} component={SCREEN_COMPONENT_BY_NAME[name]} />
       ))}
     </Tab.Navigator>

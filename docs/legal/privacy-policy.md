@@ -139,6 +139,25 @@ takes with it the copy in the corpus described below, so nothing you have
 deleted goes on being read back to you. "Deleting one page" further down
 says how far that reaches and what is left behind.
 
+## Operator access to a managed vault
+
+The people who run managed storage can technically read what is stored in it.
+For a managed vault on Fly, they are Fly, and anyone with enough access at
+Adepthood or at Creek (the software behind it). It is not hidden from them.
+A managed vault keeps your writing readable so that it can sort what you send
+it on its own, while you are away; that is why this is so.
+
+Work to make that access rare, deliberate and visible to you is under way.
+Each safeguard against that access is named here only once it has shipped
+and been independently checked; none has been yet. Until then, read this
+section as the whole of what is promised.
+
+Whatever is added here, it will not make reading your vault impossible. If
+you need storage that nobody else runs, you can run your own vault and
+connect it instead. Adepthood's server still holds the
+address and key of a vault you run, as "If you connect your own vault or
+activate a managed one" above says.
+
 ## The three tiers, and what each one means
 
 Every entry carries a tier you choose: **Public**, **Personal**, or
@@ -208,21 +227,25 @@ any language model, and turning off "Documents you bring in" deletes them.
 
 Turning it on has three consequences worth knowing before you do.
 
-The first is that **each entry is sent once to the language-model provider
-to be sorted** — one call per entry you write, and one more if you go back
-and change its wording or its tier. That call reads the entry and answers
-with which of the ten frequencies it speaks in; the answer, and your text,
-are then stored in the corpus. Nothing else in Adepthood does this, so with
-the switch off no entry of yours is ever sent anywhere at save time.
+The first is that **your entries are sorted only in your Creek Vault**, the
+storage where the app keeps your Corpus, managed or one you connected.
+Adepthood's own server sorts nothing: it never sends an entry to a language
+model to be sorted. So without a vault, turning the switch on sends nothing
+anywhere and sorts nothing; your decision is kept, dated, for when you have
+one. With a vault, sorting is the vault's work: each non-Intimate entry you
+save is sent to it to be kept, and, only while this switch is on, each one you
+finish is sorted there into the ten frequencies by the model your vault uses
+(see "Your Creek Vault's model provider" below). With the switch off, your
+vault keeps your entries and is asked to sort none of them. Nothing else in
+Adepthood sorts your writing.
 
-The second is that **it reaches back over what you have already written.**
-The switch is permission for your journal, not only for the part of it you
-have not written yet, so entries that were already there are sorted on the
-same terms as a new one — one call each, and never an Intimate entry, and
-never an entry you have deleted. This happens while you wait, and it is
-bounded: a long journal is sorted as far as one request can reasonably go,
-and whatever is past that is simply left unsorted rather than sent
-somewhere later.
+The second is that, **with a vault, it reaches back over what you have
+already written.** The switch is permission for your journal, not only for
+the part of it you have not written yet, so with it on, "Sort the rest of
+your writing" sends your vault the entries it does not have yet: ones saved
+before it was connected, or whose save never reached it. Never an Intimate
+entry, and never an entry you have deleted. Without a vault there is nothing
+for it to send, and nothing is sent.
 
 The third is that **turning it back off deletes what it collected.** The
 corpus copies of your writing are removed, not merely hidden, and the
@@ -243,17 +266,16 @@ service, no tracking SDK, and no data broker anywhere in this app.
 receives: the body of a non-Intimate entry when you ask for a reflection or
 an essay, up to three other pieces of your own non-Intimate writing as
 context — passages chosen out of the corpus of your own writing, or your
-recent entries while that corpus is empty — **at most two** of the
+recent entries while that corpus is empty, and for an essay the days you
+wrote them — **at most two** of the
 reflections it has already written you, which quote and paraphrase the
 entries they were written about, sent back only so that the same thing is
 not said to you twice and never as a voice to imitate; never one written
 about an Intimate entry, and never one about an entry you have deleted —
 the photograph of a
-handwritten page when you ask for it to be transcribed, and, **only if you
-have turned the corpus on**, the body of each non-Intimate entry once as it
-is saved — and once for each non-Intimate entry that was already in your
-journal on the day you turned it on — so that it can be sorted into the ten
-frequencies. It never receives an Intimate entry, and Adepthood does not
+handwritten page when you ask for it to be transcribed, and nothing
+to be sorted: Adepthood never sends it an entry for sorting, which happens
+only in your Creek Vault. It never receives an Intimate entry, and Adepthood does not
 send it a document you bring in.
 
 Your key is kept on your device, and how it travels depends on the feature.
@@ -270,9 +292,10 @@ one copy described in the next paragraph, the key is used for that one call
 and is never persisted, logged or returned by Adepthood.
 
 With a managed vault, **Adepthood keeps one encrypted copy of your key** so
-that your vault can keep sorting what you write after you close the app. The
-copy is made only when your key is passed on to your vault for that
-sorting, and it is used for nothing else: not for resonance notes, letters or
+that your vault can keep sorting what you write, and learning your voice from
+it, after you close the app. The copy is made only when your key is passed on
+to your vault for that sorting, and it is used for that sorting and for
+learning your voice, and for nothing else: not for resonance notes, letters or
 completion checks, which still use the key your device sends with each
 request. It is encrypted with the operator's key, like your writing, so it is
 protected against a stolen disk and **not against the operator: Adepthood can
@@ -284,7 +307,10 @@ your provider turns the key down, and with your account.
 **Your Creek Vault**, only if one is configured. A vault is a corpus of
 your own writing on infrastructure the operator arranges, reached over
 ordinary HTTPS. It receives non-Intimate entry bodies as they are written,
-and non-Intimate documents you upload. Every request declares a tier
+and non-Intimate documents you upload. When you ask for a reflection on a
+non-Intimate entry, it also receives the names and units of the habits and
+practices you track, so that it can say which of them the entry says you did.
+Every request declares a tier
 ceiling, so the vault is told what it is allowed to do with what it was
 sent.
 
@@ -294,9 +320,10 @@ Each connection or allocation is **bound to one named account**: no other
 account can read or write through it, so nobody's writing reaches somebody
 else's corpus. An ordinary Fly vault activated by Adepthood is
 **provider-managed and operator-readable**: Fly and privileged Adepthood or
-Creek operators can access its stored bytes and restart it without you. It is
-not confidential compute, there is no user-held recovery key, and Intimate
-journal entries are never replicated to it. Finally, deleting or re-marking a
+Creek operators can access its stored bytes and restart it without you
+("Operator access to a managed vault" below says more). There is no
+user-held recovery key, and Intimate journal entries are never replicated to
+it. Finally, deleting or re-marking a
 mirrored journal page withdraws its content-free stable identity before
 Adepthood reports completion. Deleting an account requests teardown of the
 managed vault Adepthood created for you; a vault you connected yourself still
@@ -306,9 +333,18 @@ requires its owner to perform any account-wide purge.
 **Your Creek Vault's model provider**, only if the vault's own deployment
 allows it to use a cloud model (its `CREEK_CLOUD_CONSENT` setting). A vault
 sorts and reflects on what it is sent. When it is allowed a cloud model for
-that work, what it holds of yours — non-Intimate entries and documents — goes
-to that model's provider under the vault's configuration, not Adepthood's.
+that work, what it holds of yours — non-Intimate entries and documents — and
+those habit and practice names go to that model's provider under the vault's
+configuration, not Adepthood's.
 Which provider that is depends on how the vault is set up.
+
+**Your Habit Goblin**, only if one is configured. It is the independently
+deployed service that owns your habit names, lifecycle state, observations,
+structured reviews and reminders. Adepthood sends those records to it over
+HTTPS when you use Habit controls, together with a short-lived owner token
+derived by Adepthood so the service can keep one account's records separate
+from another's. Private review prose is not kept in Adepthood's unencrypted
+offline queue.
 
 **Railway**, the platform the server and its database run on. Everything the
 database holds is on Railway's machines, and so is the key the server
@@ -365,6 +401,25 @@ your address and nothing else.
 between you and that company, under its own terms, and Adepthood receives the
 signed token it issues. To check that token, the server fetches the
 company's published keys; that request carries nothing about you.
+
+**Your Workshop account (Clerk)**, only if the deployment turns Workshop
+accounts on and you use yours with Adepthood. Clerk is the service that signs
+people in to the Creekmasons Workshop. Signing in happens on the Workshop's own
+page, and Adepthood receives the signed token that proves it. To check that
+token, the server fetches Clerk's published keys; that request carries nothing
+about you. When you link the account in Settings, Clerk hands Adepthood a
+one-time code, and the server gives that code back to Clerk to learn which
+Workshop account it stands for. It carries nothing else about you.
+
+If you turn on **Habit Goblin** in Settings, the Creekmasons Workshop's own
+Habit Goblin can read the habits on your list, their goals and what you logged,
+and record completions for you. It shows them in the AI chat app you connected
+it to, so that app's provider receives them too, under its own terms. Habit
+Goblin does not keep a copy. It is off until you turn it on, and turning it off,
+or unlinking the account, stops it at the next request. Your journal is never
+part of it. To check that a request is really for you, the server fetches the
+Workshop account service's published keys; that request carries nothing about
+you.
 
 **An agent you connect to your vault**, if you approve one. An agent such as
 Claude Code or a ChatGPT connector asks through Adepthood, and you decide on
@@ -497,10 +552,14 @@ touching anything else about your account. The shelf asks once, and then
 that page leaves your journal: it is gone from every list, and from
 everything a reflection is allowed to read.
 
-Two things about that are worth stating exactly. **The copy in the corpus
+Three things about that are worth stating exactly. **The copy in the corpus
 goes with it** — if the entry had been sorted, its fragments are removed in
 the same moment, so writing you deleted stops being sent to a language
-model as context for what you write next. And **the row is not taken out of
+model as context for what you write next. **A letter that was shown the page
+goes too**: a letter remembers with you, in its own words, so each one keeps a
+record of which of your pages it was shown, and deleting one of those pages, or
+making it Intimate, removes the letter. The margin note stays, and you can ask
+for a new letter. And **the row is not taken out of
 the database when you confirm**: it is marked deleted and kept out of every
 read path, which is what keeps the record of model calls made against it
 from pointing at nothing, and it is cleared when you delete your account.

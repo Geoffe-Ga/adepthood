@@ -60,6 +60,7 @@ _REFLECTION_FIELDS = (
     "routed_tier",
     "related_praxis",
     "related_eddies",
+    "related_threads",
     "inference_source",
 )
 
@@ -169,18 +170,22 @@ def test_tier_ceiling_keys_match_journal_classification_enum() -> None:
 class TestCreekCapability:
     """Fifteen capability members, thirteen with published wire names."""
 
-    def test_has_fifteen_members(self) -> None:
-        """Exactly fifteen capabilities are defined.
+    def test_has_twenty_members(self) -> None:
+        """Exactly twenty capabilities are defined.
 
-        Thirteen of them are Creek's published wire names
-        (``reading-recommendations`` joined at 0.25, ``export`` at 0.27);
+        Eighteen of them are Creek's published wire names
+        (``reading-recommendations`` joined at 0.25, ``export`` at 0.27,
+        ``voice-profiles`` at 0.45, ``praxis`` at 0.49, ``access-log`` at 0.53,
+        ``upload-bundle`` at 0.58, ``completion-checks`` at 0.66);
         ``SAVE`` and ``CLASSIFY`` are adepthood-side concepts Creek does not
         advertise. The count is easy to misread: this enum held
         seven members while Creek published five, and later held nine while
         Creek published seven. The count is deliberately independent of the
         published capability count.
         """
-        assert len(CreekCapability) == 15
+        assert len(CreekCapability) == 20
+        assert CreekCapability.COMPLETION_CHECKS.value == "creek.completion_checks"
+        assert CreekCapability.VOICE_PROFILES.value == "creek.voice_profiles"
         assert CreekCapability.READING_RECOMMENDATIONS.value == "creek.reading_recommendations"
         assert CreekCapability.EXPORT.value == "creek.export"
 
@@ -240,6 +245,7 @@ class TestRatifiedWireVocabularies:
             "not_found",
             "unavailable",
             "rate_limited",
+            "unsupported_source",
         ]
 
     def test_ingest_actions_are_the_three_upsert_outcomes(self) -> None:

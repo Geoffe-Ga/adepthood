@@ -543,6 +543,14 @@ _NEVER_RECLAIMED = float("-inf")
 _QUICK_LOG_PATH = "/goal_completions/"
 _QUICK_LOG_BURST_LIMIT = "180/minute"
 
+# Habit Goblin calls these for everybody who uses it, from its one address (ADR
+# 0017), and asks the first of them on every tool call. The ambient floor would
+# have those people use up each other's allowance. Each route also declares a
+# budget per account (``routers/agent_habits.py``), and the per-client ceiling
+# still bounds the address. Recording is on a path per habit and needs no entry.
+_HABIT_GOBLIN_ACCESS_BURST_LIMIT = "600/minute"
+_HABIT_GOBLIN_READ_BURST_LIMIT = "300/minute"
+
 # Paths whose legitimate interaction is burstier than the ambient default, with
 # the floor each is measured against instead. Exact paths only, no patterns: a
 # pattern is a place for a mistake to fail open, and this table exists to be
@@ -551,6 +559,9 @@ _QUICK_LOG_BURST_LIMIT = "180/minute"
 # wider than an entry.
 _PATH_BURST_FLOORS: dict[str, RateLimitItem] = {
     _QUICK_LOG_PATH: parse(_QUICK_LOG_BURST_LIMIT),
+    "/agents/habits/access": parse(_HABIT_GOBLIN_ACCESS_BURST_LIMIT),
+    "/agents/habits/today": parse(_HABIT_GOBLIN_READ_BURST_LIMIT),
+    "/agents/habits/days": parse(_HABIT_GOBLIN_READ_BURST_LIMIT),
 }
 
 

@@ -21,11 +21,21 @@ export interface TimerHabitLogService extends Pick<HabitManager, 'prepareLogUnit
 /** A failed attempt's context, with the habit unit its amount was measured in. */
 export interface PreparedPracticeHabitLog {
   ctx: LogUnitContext;
-  unit: PracticeHabitLogInput['habit']['unit'];
+  unit: PracticeHabitLogOptions['habit']['unit'];
 }
-export interface PracticeHabitLogInput {
-  session: PracticeSessionResponse;
-  payload: PracticeSessionCreate;
+/** When a sitting began and ended, both ISO instants. */
+export interface SittingWindow {
+  started_at: string;
+  ended_at: string;
+}
+/**
+ * What the server confirmed: one of the person's own sessions, or a Return sit.
+ * A sit is noted on the arc and has no practice session of its own (#4158).
+ */
+export type ConfirmedSitting =
+  | { session: PracticeSessionResponse; payload: PracticeSessionCreate; sit?: undefined }
+  | { sit: SittingWindow; session?: undefined; payload?: undefined };
+export interface PracticeHabitLogOptions {
   /** Resolve a currently eligible server-backed timer habit before calling. */
   habit: { id: number; name: string; unit: 'minutes' | 'sessions' };
   timezone: string;
@@ -39,10 +49,13 @@ export interface PracticeHabitLogInput {
   /** Receives the failed attempt's context and unit; a retry hands it back as ``prepared``. */
   onFailed?: (_prepared: PreparedPracticeHabitLog) => void;
 }
+export type PracticeHabitLogInput = PracticeHabitLogOptions & ConfirmedSitting;
 
-function admitted({ session, payload, isCurrent }: PracticeHabitLogInput): boolean {
+function admitted(input: PracticeHabitLogInput): boolean {
+  if (!input.isCurrent()) return false;
+  if (input.sit) return true;
+  const { session, payload } = input;
   return (
-    isCurrent() &&
     session.completed === true &&
     payload.completed === true &&
     session.id > 0 &&
@@ -52,18 +65,19 @@ function admitted({ session, payload, isCurrent }: PracticeHabitLogInput): boole
 /** A prepared amount is only true for the habit, and the unit, it was measured for. */
 function reusable(
   prepared: PreparedPracticeHabitLog,
-  habit: PracticeHabitLogInput['habit'],
+  habit: PracticeHabitLogOptions['habit'],
 ): LogUnitContext | null {
   return prepared.ctx.habitId === habit.id && prepared.unit === habit.unit ? prepared.ctx : null;
 }
 function prepare(input: PracticeHabitLogInput): LogUnitContext | null {
-  const { payload, habit, manager } = input;
+  const { habit, manager } = input;
   if (!admitted(input)) return null;
   if (input.prepared) return reusable(input.prepared, habit);
-  const elapsed = Date.parse(payload.ended_at) - Date.parse(payload.started_at);
+  const sat = input.sit ?? input.payload;
+  const elapsed = Date.parse(sat.ended_at) - Date.parse(sat.started_at);
   const amount = practiceHabitAmount(habit.unit, elapsed);
   if (amount === null) return null;
-  const ctx = manager.prepareLogUnit(habit.id, amount, input.timezone, new Date(payload.ended_at));
+  const ctx = manager.prepareLogUnit(habit.id, amount, input.timezone, new Date(sat.ended_at));
   if (!ctx || ctx.serverGoalId === null || ctx.isDemoSeed) return null;
   return ctx;
 }

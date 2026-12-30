@@ -154,13 +154,20 @@ const sizeUnder = (root: ReactTestInstance, testID: string): number => {
   return size;
 };
 
+/** The drawn size of a lucide icon, found by its test ID. */
+const iconSizeOf = (root: ReactTestInstance, testID: string): number => {
+  const [icon] = root.findAllByProps({ testID });
+  if (icon === undefined) throw new Error(`no ${testID}`);
+  return (icon.props as { size: number }).size;
+};
+
 /** Every role's size, read back off the rendered grid. */
 const roleSizes = (root: ReactTestInstance) => ({
   name: sizeOfText(root, (text) => text === 'Water'),
   streak: sizeOfText(root, (text) => text.includes('RUN')),
   icon: sizeUnder(root, 'habit-icon'),
   tooltip: sizeUnder(root, 'tooltip-clear'),
-  lockGlyph: sizeOfText(root, (text) => text === '🔒'),
+  lockGlyph: iconSizeOf(root, 'habit-lock-glyph'),
   lockedName: sizeOfText(root, (text) => text === LOCKED_NAME),
   lockedSubtitle: sizeUnder(root, 'unlock-label'),
   prev: sizeUnder(root, 'pagination-prev'),
@@ -171,9 +178,10 @@ const roleSizes = (root: ReactTestInstance) => ({
 const PHONE = { width: 390, height: 844 } as const;
 const DESKTOP = { width: 1280, height: 720 } as const;
 const SHORT_PHONE = { width: 390, height: 640 } as const;
-// Name, streak, icon, tooltip, lock glyph, locked name, locked subtitle, Prev,
-// the Stages label and Next: every text node the grid sizes.
-const GRID_SIZED_TEXT_COUNT = 10;
+// Name, streak, icon, tooltip, locked name, locked subtitle, Prev, the Stages
+// label and Next: every text node the grid sizes. (The padlock is a drawn
+// icon, sized from the same ramp; roleSizes reads it.)
+const GRID_SIZED_TEXT_COUNT = 9;
 
 describe('Habits grid type ramp (#2961)', () => {
   it.each([

@@ -88,6 +88,10 @@ function collectCaptionUsageIds(): string[] {
 const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'components/care/CareResourceCard.tsx::resourceWhat',
   'components/drawer/DrawerSearch.tsx::resultCount',
+  // Audited: the headings a table's cells carry on a phone. A table is read,
+  // never pressed.
+  'features/Course/ChapterTable.tsx::eyebrow',
+  'features/Course/ChapterTable.tsx::label',
   // Audited (#2964): a chapter card's subtitle and the intro card's label sit
   // inside a pressable card whose whole surface is the tap target (its title is
   // at INTERACTIVE_TEXT_MIN); neither is itself pressable.
@@ -151,6 +155,9 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   // card; the tap target is the whole card, as with the stale caption.
   'features/Journal/MarginNote.tsx::sourceCaption',
   'features/Journal/MarginNote.tsx::staleCaption',
+  // Audited: where a margin note's past words are from is read, never tapped;
+  // its own button's label uses editorialType.action.
+  'features/Journal/PastNoteQuote.tsx::from',
   // The stale-quote row's caption is metadata beside the snapshot text; the
   // tap target is the whole row (touchTarget.minimum), as with MarginNote.
   'features/Journal/StaleQuoteNotes.tsx::staleCaption',
@@ -196,6 +203,9 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   // Audited (#3062): the letter's recorded-source line under the letter text.
   // Static metadata, never pressed.
   'features/Journal/ResonanceEssayModal.tsx::source',
+  // Audited (#3778): the quiet "In your own voice" line under an own-voice
+  // letter. An attribution, never pressed.
+  'features/Journal/ResonanceEssayModal.tsx::voice',
   // Audited: the one line under "Which habit?" (#2861) saying what choosing a
   // habit does. Static text above the rows, never pressed — every row in the
   // picker is an OfferAction, which takes editorialType.action.
@@ -218,6 +228,10 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   // A date in the letter's modal header; the close control beside it is the
   // tappable thing and carries the action face.
   'features/Journal/VoiceDraftsShelf.styles.ts::letterDate',
+  // Audited (#3878): the eyebrow over the import notices, read and never
+  // itself tapped. Like the voice band below, its tap targets are the CTA, at
+  // editorialType.action, and the ReflectionDismiss control.
+  'features/Journal/ImportNoticeStack.tsx::label',
   // Audited: the eyebrow naming what the band is about, read and never
   // itself tapped. The band's two tap targets are the CTA, which sits at
   // editorialType.action, and the ReflectionDismiss control — matching the
@@ -252,6 +266,11 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'features/Practice/configurator/forms/CardMeditationForm.tsx::photoNote',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::sectionTitle',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::summaryCount',
+  // Audited (#4017): the gain line under each screen toggle and the
+  // last-screen explanation are plain Text, read, never tapped; the tap
+  // target is the switch itself.
+  'features/Depth/ScreenToggleGroups.tsx::gain',
+  'features/Depth/ScreenToggleGroups.tsx::locked',
   'features/Practice/configurator/forms/CardMeditationForm.tsx::summaryDescription',
   'features/Practice/configurator/forms/IntervalBellForm.tsx::subLabel',
   'features/Practice/screens/CreatePracticeWizard.tsx::entryCardSubtitle',
@@ -259,7 +278,10 @@ const AUDITED_NON_INTERACTIVE_CAPTIONS = [
   'features/Practice/screens/CreatePracticeWizard.tsx::indicatorStep',
   'features/Practice/screens/CreatePracticeWizard.tsx::noticeText',
   'features/Practice/screens/PracticeDetailScreen.tsx::eyebrow',
-  'features/Return/MettaSessionModal.tsx::weekTitle',
+  // Audited (#3973): the captions over "Send metta to" and the phrases in the
+  // Return's player are plain Text, read, never tapped; its two tap targets
+  // (try noting again, Done) sit at editorialType.action.
+  'features/Return/ReturnPracticePlayer.tsx::label',
   'features/Settings/SupportCareScreen.tsx::limits',
   'features/Welcome/Welcome.styles.ts::eyebrow',
   'features/Welcome/Welcome.styles.ts::note',

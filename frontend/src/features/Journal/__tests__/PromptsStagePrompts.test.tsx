@@ -61,6 +61,9 @@ jest.mock('@/api', () => ({
   },
 }));
 
+// Support access reads its own list (#3887); its suite is SupportAccessNotice.test.tsx.
+jest.mock('../SupportAccessNotice', () => ({ __esModule: true, default: () => null }));
+
 jest.mock('@react-navigation/native', () => {
   const react = jest.requireActual('react') as {
     useEffect: (_cb: () => undefined | (() => void), _deps: unknown[]) => void;
@@ -76,9 +79,10 @@ jest.mock('@react-navigation/native', () => {
 // The Notification Center's count reads five sources of its own; it has its
 // own suite, so the shelf's suites pin only the number it shows.
 let mockNotificationCount = 0;
+// The import notices read their own route; this screen's tests are not about them (#3878).
+jest.mock('../ImportNoticeStack', () => ({ __esModule: true, default: () => null }));
 jest.mock('../useNotificationCount', () => ({
   useNotificationCount: () => mockNotificationCount,
-  useFocusRefreshKey: () => 0,
 }));
 
 jest.mock('../SearchBar', () => {

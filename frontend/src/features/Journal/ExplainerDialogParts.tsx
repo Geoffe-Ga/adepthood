@@ -8,11 +8,13 @@
  * gesture, and a reader who wants the note to keep appearing does nothing to
  * keep it. Stating that shape once keeps the two from drifting apart.
  */
+import { Check } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { PAYER_CHANGED_NOTICE } from './resonanceExplainerCopy';
 
+import { decorativeHidden } from '@/components/a11yHidden';
 import {
   BORDER_RADIUS,
   colors,
@@ -21,6 +23,13 @@ import {
   spacing,
   touchTarget,
 } from '@/design/tokens';
+
+/** Side of the tick box, in dp: the same square whether or not it is ticked. */
+const CHECKBOX_SIZE = spacing(2.5);
+/** The tick, inset from the box's border. */
+const CHECKBOX_TICK_SIZE = spacing(2);
+/** Stroke of the tick: firm enough to read at this size. */
+const CHECKBOX_TICK_STROKE = 2.5;
 
 /** Faded, not hidden: an arm that cannot act yet still says what it would do. */
 const DISABLED_ARM_OPACITY = 0.45;
@@ -73,7 +82,16 @@ export function DontShowAgainCheckbox({
       accessibilityLabel={accessibilityLabel}
       testID={testID}
     >
-      <Text style={explainerStyles.checkboxMark}>{checked ? '✓' : ' '}</Text>
+      <View style={explainerStyles.checkboxMark} testID={`${testID}-box`}>
+        {checked ? (
+          <Check
+            {...decorativeHidden()}
+            color={colors.paper.ink}
+            size={CHECKBOX_TICK_SIZE}
+            strokeWidth={CHECKBOX_TICK_STROKE}
+          />
+        ) : null}
+      </View>
       <Text style={explainerStyles.checkboxLabel}>{label}</Text>
     </TouchableOpacity>
   );
@@ -160,10 +178,10 @@ export const explainerStyles = StyleSheet.create({
     marginTop: spacing(1),
   },
   checkboxMark: {
-    ...editorialType.action,
-    color: colors.paper.ink,
-    minWidth: spacing(2.5),
-    textAlign: 'center',
+    width: CHECKBOX_SIZE,
+    height: CHECKBOX_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.paper.inkSoft,
     borderRadius: BORDER_RADIUS.sm,

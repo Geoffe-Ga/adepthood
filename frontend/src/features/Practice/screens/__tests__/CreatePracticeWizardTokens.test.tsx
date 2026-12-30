@@ -4,10 +4,10 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
 import type { PracticeItem, UserPractice } from '@/api';
-import { accent, surface } from '@/design/tokens';
+import { accent, contentColumn, surface } from '@/design/tokens';
 import type { ModeConfig } from '@/features/Practice/engine/types';
 
 // Mirror the safe-area mock from the main wizard test so the canvas node is identical between both files.
@@ -100,6 +100,12 @@ describe('Candle & Ink token guard — wizard canvas (create-practice-wizard)', 
   beforeEach(() => {
     mockPracticesCreate.mockReset();
     mockUserPracticesCreate.mockReset();
+  });
+
+  it('holds the form to the shared reading margin', () => {
+    const { view } = renderScreen();
+    const form = view.UNSAFE_getByType(ScrollView);
+    expect(StyleSheet.flatten(form.props.contentContainerStyle)).toMatchObject(contentColumn);
   });
 
   it('wizard canvas resolves to surface.canvas', () => {

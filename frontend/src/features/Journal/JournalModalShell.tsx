@@ -7,7 +7,7 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
-import { BORDER_RADIUS, SPACING, colors } from '@/design/tokens';
+import { dialogColumn, BORDER_RADIUS, SPACING, colors } from '@/design/tokens';
 
 export interface JournalModalShellProps {
   visible: boolean;
@@ -63,6 +63,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xl,
   },
   card: {
+    ...dialogColumn,
     padding: SPACING.xl,
     borderRadius: BORDER_RADIUS.lg,
     backgroundColor: colors.paper.background,

@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react-native';
 import React from 'react';
 
@@ -11,6 +11,8 @@ import React from 'react';
  * new reader) or the other (flashing it at someone who turned it off).
  */
 import { usePromoteExplainer } from '../usePromoteExplainer';
+
+import { setActiveUser } from '@/storage/userScope';
 
 const mockLoad = jest.fn<() => Promise<boolean>>();
 const mockSave = jest.fn<(_value: boolean) => Promise<void>>();
@@ -98,6 +100,51 @@ describe('usePromoteExplainer — a press before the stored flag has loaded wait
     unmount();
     await settle(true);
 
+    expect(startSelecting).not.toHaveBeenCalled();
+  });
+});
+
+describe('usePromoteExplainer — a press belongs to the account that made it (#3320)', () => {
+  afterEach(() => {
+    act(() => setActiveUser(null));
+  });
+
+  it.each([
+    { after: 'B signs in', owners: [2] },
+    { after: 'B and then A again sign in', owners: [2, 1] },
+  ])('drops a held press when $after, whatever the old read says', async ({ owners }) => {
+    for (const stored of [false, true]) {
+      act(() => setActiveUser(1));
+      const settleOld = holdRead();
+      const { result, startSelecting, unmount } = renderGate();
+      act(() => result.current.onPress());
+      // The next account's own read stays out, so only the old one can land.
+      holdRead();
+      act(() => {
+        for (const owner of owners) setActiveUser(owner);
+      });
+      await act(async () => settleOld(stored));
+
+      expect(result.current.visible).toBe(false);
+      expect(startSelecting).not.toHaveBeenCalled();
+      expect(mockSave).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it('lets the next account press for itself once its own read lands', async () => {
+    act(() => setActiveUser(1));
+    const settleOld = holdRead();
+    const { result, startSelecting } = renderGate();
+    act(() => result.current.onPress());
+    const settleNew = holdRead();
+    act(() => setActiveUser(2));
+    await act(async () => settleOld(true));
+
+    act(() => result.current.onPress());
+    await act(async () => settleNew(false));
+
+    expect(result.current.visible).toBe(true);
     expect(startSelecting).not.toHaveBeenCalled();
   });
 });

@@ -236,6 +236,82 @@ a pixel, no button leaves the viewport's width, and buttons side by side have
 tops within 2px. Rules (a) to (e) themselves need judgement: they are the
 reviewer's pass over those screenshots, screen by screen.
 
+## Naming (epic #3802)
+
+The app has its own names for things, and a person using it meets only those.
+"Creek" and "Creek Vault" are internal names for the software behind a
+person's body of writing; nobody using the app was told them, so no screen,
+error message, placeholder or accessibility label says them, apart from the
+three custody disclosures below.
+
+| Internal                                                         | In the app                       |
+| ---------------------------------------------------------------- | -------------------------------- |
+| Creek, Creek Vault, your Creek vault                             | your Corpus                      |
+| vault, your vault (the writer's body of sorted writing)          | your Corpus                      |
+| vault, your vault (where that writing is kept or runs)           | where your Corpus is kept        |
+| the Higher Self, when naming what writes reflections and letters | your Simulated Higher Self Voice |
+| Code identifiers, route names, test IDs, API fields, logs        | unchanged                        |
+
+- **Corpus** is a proper noun and takes a capital; "your" stays lowercase
+  mid-sentence.
+- **"Corpus" always means the writing** (#3827): a person's body of sorted
+  writing, and what that body does with writing. It is never the thing that is
+  connected, set up, managed, reached, updated, replaced or deleted. A
+  sentence about that says where the Corpus is kept or runs, or that nothing
+  is connected to keep it, so somebody with nothing connected is never told
+  both that a page joined their Corpus and that they have no Corpus.
+  - The writing, or the Corpus acting on it, says "your Corpus": "In your
+    Corpus. It will show up in reflections from here on.", "fills as your
+    Corpus learns how you write", "Readings your Corpus writes use BotMason
+    credits".
+  - The place says where it is kept: "Nothing is connected to keep your
+    Corpus", "Where your Corpus is kept didn't answer", "Copy it again from
+    where your Corpus runs".
+  - Where the place needs a noun of its own it is plain "storage", never a
+    second product name: "managed storage" (Adepthood sets it up), "storage
+    you run yourself", "the storage you disconnected", "the storage that keeps
+    your Corpus". A button that follows a sentence already naming the place
+    drops the noun: "Reconnect". An update is asked of "the software behind
+    your Corpus".
+- **Simulated Higher Self Voice** is said in full the first time a screen
+  names what writes reflections and letters, and may shorten to "your Higher
+  Self Voice" after that. "Higher Self" never stands alone as its name.
+- Phrases that describe the writing rather than name the writer stay as they
+  are: "in your own voice", "drafts in your voice".
+- A sentence is rewritten to read naturally, not word-swapped. Where the
+  internal name was only the doer of a verb, the doer is often better left
+  out: "What Creek has done" is "What has been done with your Corpus", and
+  "Creek doesn't fill this one on its own" is "This one doesn't fill on its
+  own".
+- **The one exception: custody disclosures name Creek** (#3828, owner decision
+  2026-11-26). A sentence that says who can read managed storage names every
+  party rather than describing one of them, so three sentences say "Creek",
+  each with a short gloss where it is said: "Creek (the software behind it)".
+  They are the custody notice and the readiness line on the activation screen,
+  and the offer under "Where your writing lives" in Settings. The disclosure
+  keeps its three parties apart: "a hosting company called Fly" holds the
+  keys, "the people who run Adepthood" operate the app, and Creek is the
+  software behind the storage. "Hosting" is Fly's word alone. No other string
+  says "Creek".
+- The two kinds are "managed storage" (Adepthood sets it up) and "storage you
+  run yourself". The screen that sets up the first is titled "Set up managed
+  storage"; its stack title, hidden heading and consent button read one
+  constant, `VAULT_ACTIVATION_TITLE` (#3824).
+
+`src/__tests__/wiring/userFacingNaming.test.ts` holds this table's forbidden
+words against every string and JSX text under `src`, and with them the forms
+that make a Corpus a place: an article, "this", "that", "no", "managed",
+"connected" or a connecting verb straight before the word. Its `NAMING_RULES` table takes
+a forbidden word, the directories it is forbidden in, and an allowlist with a
+reason per entry. Each word is one rule over all of `src`. "Creek" survives in
+the three custody sentences above, each allowlisted with the reason "custody
+disclosure names every party (owner decision 2026-11-26)", and a test pins the
+list so a fourth entry fails. "vault" survives in
+two strings, both allowlisted there with their reasons: the name of the export
+file a person downloads (`adepthood-vault-<date>.json`, which the server and
+`docs/your-data.md` spell the same way) and the anchor of a docs link that is
+opened, never shown.
+
 ## Constraints (carried from the epic)
 
 - **No proprietary fonts** — both serif and sans are free/system stacks

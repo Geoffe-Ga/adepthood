@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
+import { Feather, Flower2, NotebookPen } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -10,13 +11,12 @@ import { surface } from '@/design/tokens';
 
 describe('EmptyState', () => {
   it('renders the glyph, a header-role title, and the body', () => {
-    const { getByText, getByRole } = render(
-      <EmptyState glyph="🧘" title="Nothing yet" body="Add your first one." />,
+    const { getByText, getByRole, UNSAFE_getByType } = render(
+      <EmptyState icon={Flower2} title="Nothing yet" body="Add your first one." />,
     );
-    // The glyph is decorative and hidden from accessibility.
-    expect(getByText('🧘', { includeHiddenElements: true })).toBeTruthy();
-    // On the web too, where only aria-hidden reaches the DOM (#3009).
-    expect(getByText('🧘', { includeHiddenElements: true }).props['aria-hidden']).toBe(true);
+    // The glyph is a drawn icon, decorative and hidden from accessibility --
+    // on the web too, where only aria-hidden reaches the DOM (#3009).
+    expect(UNSAFE_getByType(Flower2).props['aria-hidden']).toBe(true);
     expect(getByText('Add your first one.')).toBeTruthy();
     expect(getByRole('header').props.children).toBe('Nothing yet');
   });
@@ -25,7 +25,7 @@ describe('EmptyState', () => {
     const onPress = jest.fn();
     const { getByTestId } = render(
       <EmptyState
-        glyph="📓"
+        icon={NotebookPen}
         title="Empty"
         body="None."
         cta={<Button label="Add" onPress={onPress} testID="empty-cta" />}
@@ -37,7 +37,7 @@ describe('EmptyState', () => {
 
   it('merges a style override (e.g. safe-area insets) onto the container', () => {
     const { getByTestId } = render(
-      <EmptyState glyph="x" title="t" body="b" style={{ paddingTop: 47 }} testID="es" />,
+      <EmptyState icon={Feather} title="t" body="b" style={{ paddingTop: 47 }} testID="es" />,
     );
     expect(getByTestId('es')).toHaveStyle({ paddingTop: 47 });
   });
@@ -46,7 +46,7 @@ describe('EmptyState', () => {
   // four full-screen consumers depend on; the inline half pins the compact variant.
   it('default mode keeps full-screen centered opaque container (characterization)', () => {
     const { getByTestId } = render(
-      <EmptyState glyph="🧘" title="Full" body="Screen." testID="es-default" />,
+      <EmptyState icon={Flower2} title="Full" body="Screen." testID="es-default" />,
     );
     const flat = StyleSheet.flatten(
       getByTestId('es-default').props.style as Parameters<typeof StyleSheet.flatten>[0],
@@ -59,7 +59,7 @@ describe('EmptyState', () => {
 
   it('inline mode uses flex:0, flex-start alignment, and transparent background', () => {
     const { getByTestId } = render(
-      <EmptyState glyph="🪶" title="Inline" body="Footer." inline testID="es-inline" />,
+      <EmptyState icon={Feather} title="Inline" body="Footer." inline testID="es-inline" />,
     );
     const flat = StyleSheet.flatten(
       getByTestId('es-inline').props.style as Parameters<typeof StyleSheet.flatten>[0],

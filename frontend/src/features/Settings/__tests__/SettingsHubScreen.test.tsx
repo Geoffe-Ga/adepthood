@@ -8,6 +8,13 @@ const mockNavigate = jest.fn();
 const mockLogout = jest.fn(() => Promise.resolve());
 const mockOpenExternalUrl = jest.fn((_url: string) => Promise.resolve(true));
 
+// The Return's switch owns its state through ``useReturnMode`` and is pinned in
+// ``ReturnModeRow.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('@/features/Settings/ReturnModeRow', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
 }));
@@ -151,6 +158,25 @@ describe('SettingsHubScreen', () => {
     const { getByText } = render(<SettingsHubScreen />);
 
     expect(getByText(BYOK_HUB_DISCLOSURE)).toBeTruthy();
+  });
+
+  test('tapping the program start date row navigates to ProgramStartSettings (#3097)', () => {
+    const { getByTestId } = render(<SettingsHubScreen />);
+
+    fireEvent.press(getByTestId('settings-row-program-start'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('ProgramStartSettings');
+  });
+
+  test('offers Restart the program to everyone, beside the program start date (#3954)', () => {
+    const { getByTestId } = render(<SettingsHubScreen />);
+
+    const account = getByTestId('settings-group-account');
+    expect(within(account).getByTestId('settings-row-restart')).toBeTruthy();
+    fireEvent.press(getByTestId('settings-row-restart'));
+
+    expect(getByTestId('restart-program-confirm-card')).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   test('tapping the time zone row navigates to TimezoneSettings', () => {
@@ -336,7 +362,7 @@ describe('SettingsHubScreen — vault row', () => {
   // so a break in the copy module cannot take this file's other suites with it.
   const VAULT_ROW_LABEL = 'Where your writing lives';
   const VAULT_ROW_DESCRIPTION =
-    'Sorting lets reflections reach beyond your last few entries. Saying yes to sorting is a separate choice from an optional copy of what you write, kept in a vault Adepthood manages or one you run. The app is complete without either.';
+    'Sorting lets reflections reach beyond your last few entries. Saying yes to sorting is a separate choice from an optional copy of what you write, kept in storage Adepthood manages or storage you run. The app is complete without either.';
 
   test('renders the vault row first in the Your writing group, before the way in', () => {
     const { getByTestId } = render(<SettingsHubScreen />);
@@ -716,11 +742,12 @@ describe('SettingsHubScreen — the sorting switches under Your writing', () => 
     expect(queryByTestId('corpus-consent-note-import')).toBeNull();
   });
 
-  test('the sorting lead states the send, the Intimate guarantee, and the default', () => {
+  test('the sorting lead states where sorting happens, the Intimate guarantee, and the default', () => {
     const { getByTestId } = render(<SettingsHubScreen />);
     const lead = getByTestId('settings-corpus-sorting-lead').props.children as string;
 
-    expect(lead).toMatch(/sent once/);
+    expect(lead).toMatch(/only where your Corpus is kept/);
+    expect(lead).not.toMatch(/language-model provider/);
     expect(lead).toMatch(/Intimate never/);
     expect(lead).toMatch(/Off unless you turn it on/);
   });
@@ -810,8 +837,8 @@ describe('SettingsHubScreen — sort the rest of your writing', () => {
 
 describe('SettingsHubScreen — the Digital Sangha door', () => {
   const SANGHA_URL = 'https://discord.gg/hub-test-sangha';
-  /** Habits, Practices and Course: depths whose destinations ship in every build. */
-  const ALWAYS_OFFERED_SWITCHES = 3;
+  /** The six screens (#4017), whose destinations ship in every build. */
+  const ALWAYS_OFFERED_SWITCHES = 6;
   /** Those three plus the Sangha, once its door exists. */
   const ALL_SWITCHES = ALWAYS_OFFERED_SWITCHES + 1;
 

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Final
+from uuid import UUID
 
 from domain.corpus_import import CorpusImportStatus
 from domain.creek_vault import CreekVaultClient, VaultUploadStatus
@@ -67,11 +68,24 @@ class VaultImportResult:
     :class:`~domain.creek_vault.VaultUploadStatus` unwrapped and unrenamed: the
     vault's own vocabulary reaches the caller as the vault said it, because a
     second set of words for one outcome is a second thing to keep true.
+
+    ``retry_after_seconds`` is the wait a ``vault_busy`` (#3770) or
+    ``vault_unresponsive`` (#3852) answer names, and ``None`` for every other
+    status.
+
+    ``stored_as`` is the sibling filename a ``keep_both`` upload landed under
+    when it differs from the one sent (#3869), and ``None`` otherwise.
+
+    ``job_id`` is the job a ``staged`` upload (#4006) settles through, kept on
+    a pending row and never answered to the device.
     """
 
     status: VaultUploadStatus
     vault_ref: str | None
     tags: tuple[str, ...]
+    retry_after_seconds: int | None = None
+    stored_as: str | None = None
+    job_id: UUID | None = None
 
     @property
     def stored(self) -> bool:
@@ -136,7 +150,14 @@ async def _to_vault(client: CreekVaultClient, document: UploadedDocument) -> Vau
     router to answer (see :func:`~services.creek_vault_upload.store_upload`).
     """
     outcome = await store_upload(client, document)
-    return VaultImportResult(status=outcome.status, vault_ref=outcome.vault_ref, tags=outcome.tags)
+    return VaultImportResult(
+        status=outcome.status,
+        vault_ref=outcome.vault_ref,
+        tags=outcome.tags,
+        retry_after_seconds=outcome.retry_after_seconds,
+        stored_as=outcome.stored_as,
+        job_id=outcome.job_id,
+    )
 
 
 async def import_document(

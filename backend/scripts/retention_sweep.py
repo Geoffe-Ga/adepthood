@@ -45,7 +45,7 @@ from typing import Final
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from database import DATABASE_URL
-from observability import configure_logging
+from observability import configure_cli_logging
 from services.retention_sweep import SWEEPS, StoreOutcome, StoreSweep, run_sweeps
 
 EXIT_CLEAN: Final = 0
@@ -132,8 +132,8 @@ async def run(argv: Sequence[str] | None = None, *, sweeps: Sequence[StoreSweep]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Configure content-free logging, run the sweep, and return its exit code."""
-    configure_logging()
+    """Make output content-free, run the sweep, and return its exit code."""
+    configure_cli_logging()
     return asyncio.run(_run_and_dispose(argv))
 
 

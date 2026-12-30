@@ -10,9 +10,18 @@ const REQUESTER_FILE = process.env.FAKE_CREEK_REQUESTER_AUTH_FILE;
 const HANDOFF_FILE = process.env.FAKE_CREEK_HANDOFF_AUTH_FILE;
 const CALLBACK_FILE = process.env.FAKE_CREEK_CALLBACK_FILE;
 const CLIENT_VAULT_URL = 'https://1.1.1.1';
+/**
+ * An allocation whose address resolves nowhere: `.invalid` is reserved by RFC
+ * 2606, so every resolver answers it the same way, with or without egress. The
+ * public address above is dialled for real, so what a handshake against it
+ * finds depends on the runner's network; against this one it does not.
+ */
+const UNRESOLVABLE_VAULT_URL = 'https://managed-vault.adepthood.invalid';
 const CLIENT_CREDENTIAL = 'e2e-provisioned-vault-credential'; // pragma: allowlist secret
 const jobs = new Map();
 let activationCount = 0;
+/** Armed by `POST /__lane/unresolvable-next-handoff`; spent by the handoff it changes. */
+let unresolvableHandoffArmed = false;
 
 function requiredFile(path, name) {
   if (!path) throw new Error(`${name} is unset`);
@@ -58,6 +67,13 @@ async function readJson(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+/** The address the next allocation is handed over at. */
+function nextVaultUrl() {
+  if (!unresolvableHandoffArmed) return CLIENT_VAULT_URL;
+  unresolvableHandoffArmed = false;
+  return UNRESOLVABLE_VAULT_URL;
+}
+
 async function deliverHandoff(job) {
   const callbackBase = requiredFile(CALLBACK_FILE, 'FAKE_CREEK_CALLBACK_FILE');
   const response = await fetch(`${callbackBase}/internal/vault-provisioning/completions`, {
@@ -69,7 +85,7 @@ async function deliverHandoff(job) {
     body: JSON.stringify({
       job_id: job.jobId,
       consumer_identity: job.consumerIdentity,
-      vault_url: CLIENT_VAULT_URL,
+      vault_url: nextVaultUrl(),
       consumer_credential: CLIENT_CREDENTIAL,
     }),
   });
@@ -126,6 +142,11 @@ const server = createServer((request, response) => {
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
     if (request.method === 'POST' && pathname === '/control/v1/activations') {
       await activate(request, response);
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/__lane/unresolvable-next-handoff') {
+      unresolvableHandoffArmed = true;
+      send(response, 200, { status: 'ok' });
       return;
     }
     if (pathname.startsWith('/control/v1/jobs/')) {

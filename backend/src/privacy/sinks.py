@@ -103,11 +103,13 @@ class SinkId(enum.StrEnum):
     CREEK_VAULT_DEPLOYMENT = "net.creek_vault_deployment"
     CREEK_PROVISIONING = "net.creek_provisioning"
     CREEK_DOWNSTREAM_MODEL = "net.creek_downstream_model"
+    HABIT_GOBLIN = "net.habit_goblin"
     GUMROAD = "net.gumroad"
     RESEND = "net.resend"
     SMTP_RELAY = "net.smtp_relay"
     GOOGLE_IDENTITY = "net.google_identity"
     APPLE_IDENTITY = "net.apple_identity"
+    WORKSHOP_IDENTITY = "net.workshop_identity"
     HOSTING_PLATFORM = "net.hosting_platform"
     FLY = "net.fly"
     CONNECTED_AGENT = "net.connected_agent"
@@ -152,13 +154,16 @@ class SinkId(enum.StrEnum):
     JOURNAL_VAULT_TAGS = "db.journalentry.vault_tags"
     MARGINALIA_ANCHOR = "db.marginalia.anchor_text"
     MARGINALIA_ESSAY = "db.marginalia.essay"
+    MARGINALIA_ESSAY_RELATED = "db.marginalia.essay_related"
     MARGINALIA_NOTE = "db.marginalia.note"
+    MARGINALIA_PAST_NOTE = "db.marginalia.past_note"
     PRACTICE_SESSION_INSIGHT = "db.practicesession.insight"
     PRACTICE_SESSION_REFLECTION = "db.practicesession.reflection"
     PROMOTED_QUOTE_ANCHOR = "db.promotedquote.anchor_text"
     PROMPT_RESPONSE = "db.promptresponse.response"
     VAULT_CONNECTION = "db.uservaultconfig.api_key"
     VAULT_CLASSIFICATION_KEY = "db.vaultclassificationkey.api_key"
+    VAULT_OPERATOR_GRANT_NOTE = "db.vaultoperatorgrantnote.note"
     # Queues
     VAULT_PIPELINE_RUNS = "queue.vault_pipeline_runs"
 
@@ -270,11 +275,15 @@ _ROWS: Final[tuple[Sink, ...]] = (
         EGRESS_TIERS,
         _recipient(RecipientId.CREEK_DOWNSTREAM_MODEL),
     ),
+    # Habit names, observations, reviews and reminders are not journal-tiered
+    # content, but they still cross the primary process boundary.
+    _outside(SinkId.HABIT_GOBLIN, _NET, NO_TIERS, _recipient(RecipientId.HABIT_GOBLIN)),
     _outside(SinkId.GUMROAD, _NET, NO_TIERS, _recipient(RecipientId.GUMROAD)),
     _outside(SinkId.RESEND, _NET, NO_TIERS, _recipient(RecipientId.RESEND), _EMAIL_RELAY),
     _outside(SinkId.SMTP_RELAY, _NET, NO_TIERS, _recipient(RecipientId.SMTP_RELAY), _EMAIL_RELAY),
     _outside(SinkId.GOOGLE_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.GOOGLE_IDENTITY)),
     _outside(SinkId.APPLE_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.APPLE_IDENTITY)),
+    _outside(SinkId.WORKSHOP_IDENTITY, _NET, NO_TIERS, _recipient(RecipientId.WORKSHOP_IDENTITY)),
     # The host of the server and its database *is* the primary boundary.
     _inside(SinkId.HOSTING_PLATFORM, _NET, ALL_TIERS, _recipient(RecipientId.HOSTING_PLATFORM)),
     _outside(SinkId.FLY, _NET, EGRESS_TIERS, _recipient(RecipientId.FLY)),
@@ -365,7 +374,11 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _encrypted(SinkId.JOURNAL_VAULT_TAGS, EGRESS_TIERS),
     _encrypted(SinkId.MARGINALIA_ANCHOR, EGRESS_TIERS),
     _encrypted(SinkId.MARGINALIA_ESSAY, EGRESS_TIERS),
+    # A vault letter's related pages (#3778): only an entry a vault may see.
+    _encrypted(SinkId.MARGINALIA_ESSAY_RELATED, EGRESS_TIERS),
     _encrypted(SinkId.MARGINALIA_NOTE, EGRESS_TIERS),
+    # The past note a vault reflection draws on: never one above the entry.
+    _encrypted(SinkId.MARGINALIA_PAST_NOTE, EGRESS_TIERS),
     _encrypted(SinkId.PRACTICE_SESSION_INSIGHT, ALL_TIERS),
     _encrypted(SinkId.PRACTICE_SESSION_REFLECTION, ALL_TIERS),
     _encrypted(SinkId.PROMOTED_QUOTE_ANCHOR, ALL_TIERS),
@@ -373,13 +386,17 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _encrypted(SinkId.VAULT_CONNECTION, NO_TIERS),
     # A writer's own provider key, stored for background classification (R1-1).
     _encrypted(SinkId.VAULT_CLASSIFICATION_KEY, NO_TIERS),
-    # The durable pipeline-run rows both detached doors replay. Content-free rows.
+    # An operator's note to the writer on a request to read their vault (#3887).
+    _encrypted(SinkId.VAULT_OPERATOR_GRANT_NOTE, NO_TIERS),
+    # The durable pipeline-run rows the vault pass tick advances -- including a
+    # bulk upload's pass, which the recovery loop resumes into the same rows (#3773).
+    # Content-free rows.
     _inside(
         SinkId.VAULT_PIPELINE_RUNS,
         SinkKind.QUEUE,
         NO_TIERS,
-        SourceRef(Inventory.DETACHED_EGRESS, "the detached ontologization ladder"),
-        SourceRef(Inventory.DETACHED_EGRESS, "the boot-time resume of durable pipeline runs"),
+        SourceRef(Inventory.DETACHED_EGRESS, "the vault pass tick over durable pipeline runs"),
+        SourceRef(Inventory.DETACHED_EGRESS, "the recovery-loop resume of bulk upload passes"),
     ),
 )
 

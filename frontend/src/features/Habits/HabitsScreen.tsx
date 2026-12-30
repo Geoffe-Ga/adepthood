@@ -2,19 +2,30 @@
 
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import React, { useCallback, useMemo } from 'react';
-import { ActivityIndicator, FlatList, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../design/ThemeContext';
 import { spacing } from '../../design/tokens';
 import useResponsive from '../../design/useResponsive';
+import { detectDeviceTimezone } from '../../utils/dateUtils';
+import { PassBeginsNotice } from '../Program/PassBeginsNotice';
 
 import AddHabitModal from './components/AddHabitModal';
 import DroppedCheckInNotice from './components/DroppedCheckInNotice';
 import EnergyHandoffNotice from './components/EnergyHandoffNotice';
 import GoalModal from './components/GoalModal';
 import HabitEmojiPicker from './components/HabitEmojiPicker';
+import { HabitGoblinAuthoritativePanel } from './components/HabitGoblinAuthoritativePanel';
+import { HabitGoblinSyncNotice } from './components/HabitGoblinSyncNotice';
 import HabitsDrawer from './components/HabitsDrawer';
 import { HabitsEmptyState } from './components/HabitsEmptyState';
 import HabitSettingsModal from './components/HabitSettingsModal';
@@ -42,6 +53,7 @@ import { HabitStorySheet } from './story/HabitStorySheet';
 
 import { DrawerNavSection, ScreenDrawer, useScreenDrawer } from '@/components/drawer';
 import { ContentContainer } from '@/components/layout/ContentContainer';
+import ReturnHabitsMoments from '@/features/Return/ReturnHabitsMoments';
 import type { RootTabParamList } from '@/navigation/BottomTabs';
 
 /** Habits per page — the ceiling that fills the screen 1-up on mobile and 2x5 on landscape/desktop. */
@@ -145,6 +157,7 @@ const HabitWriteModals = ({
       onClose={() => modals.close('onboarding')}
       onSaveHabits={actions.onboardingSave}
       existingHabits={habits}
+      userTimezone={userTimezone}
     />
     <AddHabitModal
       visible={modals.addHabit}
@@ -510,6 +523,8 @@ interface HabitsContentProps {
   /** Stage bounds for the current lap's empty state; omitted on the first-run page. */
   emptyStageStart?: number;
   emptyStageEnd?: number;
+  /** The account zone the next-pass notice counts days in (#3728); device zone when absent. */
+  userTimezone?: string;
 }
 
 interface HabitsBodyProps {
@@ -542,7 +557,7 @@ const HabitsBody = ({
     {showEmpty && (
       <HabitsEmptyState onAdd={onAddHabit} stageStart={emptyStageStart} stageEnd={emptyStageEnd} />
     )}
-    {!showEmpty && (
+    {!showEmpty && habits.length > 0 && (
       <HabitList
         habits={habits}
         columns={columns}
@@ -567,6 +582,16 @@ const HabitsBody = ({
   </>
 );
 
+const ZeroHabitScroller = ({ children }: { children: React.ReactNode }) => (
+  <ScrollView
+    style={styles.zeroHabitScroll}
+    contentContainerStyle={styles.zeroHabitScrollContent}
+    testID="habits-zero-state-scroll"
+  >
+    {children}
+  </ScrollView>
+);
+
 export const HabitsContent = ({
   habits,
   loading,
@@ -579,14 +604,22 @@ export const HabitsContent = ({
   pagination,
   emptyStageStart,
   emptyStageEnd,
+  userTimezone = detectDeviceTimezone(),
 }: HabitsContentProps) => {
   // First-run guidance; suppressed during loading/error (audit-ux-07).
   const showEmpty = !loading && !error && habits.length === 0;
-  return (
+  const content = (
     <>
       {error && <ErrorBanner error={error} onRetry={onRetry} />}
       {/* Self-suppressing: renders nothing unless a queued check-in was lost. */}
       <DroppedCheckInNotice />
+      {/* Self-suppressing: replays and surfaces authoritative-service writes. */}
+      <HabitGoblinSyncNotice />
+      <HabitGoblinAuthoritativePanel />
+      {/* Self-suppressing: renders nothing unless a pass waits to begin (#3728). */}
+      {/* Inset by the list's padding plus a tile's own margin (half a gutter
+          each), so it hangs from the tiles' edge. */}
+      <PassBeginsNotice tz={userTimezone} inset={gridGutter} />
       {loading && <LoadingSpinner />}
       {!loading && (
         <HabitsBody
@@ -603,6 +636,14 @@ export const HabitsContent = ({
       )}
     </>
   );
+  // The authoritative panel and first-run guidance can exceed the bounded
+  // screen at 200% zoom. Keep that zero-habit composition in one real scroller
+  // so its CTA remains above (and reachable past) the in-flow Energy footer.
+  // Populated pages retain their FlatList as the sole scroll owner.
+  if (!loading && habits.length === 0) {
+    return <ZeroHabitScroller>{content}</ZeroHabitScroller>;
+  }
+  return content;
 };
 
 /**
@@ -718,6 +759,7 @@ const HabitsContentSection = ({
     pagination={paginationProps}
     emptyStageStart={state.emptyStageStart}
     emptyStageEnd={state.emptyStageEnd}
+    userTimezone={state.userTimezone}
   />
 );
 
@@ -799,6 +841,30 @@ const CourseEnergyHandoffNotice = ({
   />
 );
 
+/** The Return's habit triage and re-weigh (#3953), re-read whenever this tab regains focus. */
+const HabitsReturnMoments = ({
+  state,
+  navigation,
+}: {
+  state: ReturnType<typeof useHabitsScreenState>;
+  navigation: BottomTabScreenProps<RootTabParamList, 'Habits'>['navigation'] | undefined;
+}) => {
+  const addFocusListener = useCallback(
+    (listener: () => void) => navigation?.addListener('focus', listener) ?? (() => undefined),
+    [navigation],
+  );
+  const { actions, modals } = state;
+  return (
+    <ReturnHabitsMoments
+      habits={state.habits}
+      onUpdateHabit={actions.updateHabit}
+      onOpenReorder={() => modals.open('reorder')}
+      onHabitsChanged={() => void actions.loadHabits()}
+      addFocusListener={addFocusListener}
+    />
+  );
+};
+
 const HabitsScreen = ({
   route,
   navigation,
@@ -816,6 +882,7 @@ const HabitsScreen = ({
     <SafeAreaView style={[styles.container, { padding: spacing(isLG || isXL ? 2 : 1, scale) }]}>
       <ContentContainer fill>
         <CourseEnergyHandoffNotice handoff={energyHandoff} state={state} />
+        <HabitsReturnMoments state={state} navigation={navigation} />
         <HabitsContentSection
           state={state}
           columns={columns}

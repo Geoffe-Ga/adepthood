@@ -7,9 +7,11 @@
  * glides the magnifier lens to that stage, opens its detail modal, and closes the
  * drawer.
  */
+import { Lock } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 
+import { decorativeHidden } from '../../components/a11yHidden';
 import { SPACING, accent, ink, radius, surface, touchTarget, type } from '../../design/tokens';
 import { useDaysUntilStage } from '../../store/useProgramProgression';
 
@@ -21,8 +23,8 @@ import { STAGE_COUNT, type StageData } from './stageData';
 import { drawerStageLabel } from './stageLegend';
 import { stageArrowLabel, stageCategory, stageFallbackName } from './stageVocabulary';
 
-/** Glyph shown on a locked stage row. */
-const LOCKED_GLYPH = '🔒';
+/** Side of the padlock on a locked stage row, in dp. */
+const LOCK_ICON_SIZE = 16;
 
 /** Diameter of the current-stage marker dot in dp. */
 const MARKER_SIZE = 10;
@@ -107,7 +109,14 @@ const LegendRow = ({
       {selected ? (
         <View testID={`map-drawer-current-${stageNumber}`} style={styles.currentMarker} />
       ) : null}
-      {locked ? <Text style={styles.lockGlyph}>{LOCKED_GLYPH}</Text> : null}
+      {locked ? (
+        <Lock
+          {...decorativeHidden()}
+          color={ink.muted}
+          size={LOCK_ICON_SIZE}
+          testID={`map-drawer-lock-${display.stageNumber}`}
+        />
+      ) : null}
     </TouchableOpacity>
   );
 };
@@ -211,8 +220,5 @@ const styles = StyleSheet.create({
     height: MARKER_SIZE,
     borderRadius: MARKER_SIZE / 2,
     backgroundColor: accent.primary,
-  },
-  lockGlyph: {
-    color: ink.muted,
   },
 });

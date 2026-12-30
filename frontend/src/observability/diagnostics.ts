@@ -66,6 +66,9 @@ const STORAGE_CATEGORIES = [
   'pagination_visibility',
   'writing_habit_link',
   'corpus_sweep_offer',
+  'access_log_head',
+  'upload_run_marker',
+  'depth_preferences',
   'unknown',
 ] as const;
 

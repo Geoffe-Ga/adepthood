@@ -1,6 +1,6 @@
 /* eslint-env jest */
 // #3660: both places a reader meets a Resonance Letter -- the essay modal
-// over the page it answered, and the Voice drafts shelf's letter -- offer
+// over the page it answered, and the Reflections shelf's letter -- offer
 // "Promote a quote" under a real letter, and only under one. Promoting keeps
 // the card open and shows the shared notice in it.
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';

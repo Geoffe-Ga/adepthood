@@ -1,11 +1,13 @@
+import { Check, ChevronRight } from 'lucide-react-native';
 import React from 'react';
 import { ActivityIndicator, FlatList, Text, TouchableOpacity, View } from 'react-native';
 
-import styles from './Course.styles';
+import styles, { CARD_STATUS_ICON } from './Course.styles';
 import RetryButton from './RetryButton';
 import type { EnergyHandoffStatus } from './useEnergyScaffoldingHandoff';
 
 import type { CourseProgress, SiteResource } from '@/api';
+import { decorativeHidden } from '@/components/a11yHidden';
 import { ShowcaseCard } from '@/components/layout/ShowcaseCard';
 
 /** A failed read leaves progress unknown, so the copy claims nothing about it (#3344). */
@@ -30,6 +32,7 @@ function ResourceCard({
   resource: SiteResource;
   onSelect: Props['onSelect'];
 }) {
+  const StatusIcon = resource.is_read ? Check : ChevronRight;
   return (
     <TouchableOpacity
       testID={`start-here-resource-${resource.slug}`}
@@ -43,7 +46,7 @@ function ResourceCard({
         <Text style={styles.contentCardSubtitle}>{resource.description}</Text>
       </View>
       <View style={styles.contentCardStatus}>
-        <Text style={styles.contentCardStatusText}>{resource.is_read ? '✓' : '›'}</Text>
+        <StatusIcon {...decorativeHidden()} {...CARD_STATUS_ICON} />
       </View>
     </TouchableOpacity>
   );

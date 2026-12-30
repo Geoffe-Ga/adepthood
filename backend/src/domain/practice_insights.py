@@ -1,7 +1,7 @@
-"""Pure-Python rollup over a user's recent :class:`PracticeSession` rows.
+"""Pure-Python rollup over a user's recent sittings.
 
-The router fetches the last 60 days of the user's sessions in a single
-query and hands them to :func:`build_insights`.  Keeping the aggregator
+The router fetches the last 60 days of the user's sessions and Return metta
+sits and hands them to :func:`build_insights`.  Keeping the aggregator
 DB-free keeps it cheap to test (no fixtures), and forces the SQL layer
 to stay a thin "select by user and date window".
 
@@ -17,10 +17,35 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from typing import Protocol
 
 from domain.dates import ensure_aware, to_user_date, today_in_tz
-from models.practice_session import PracticeSession
+
+
+class PracticeSit(Protocol):
+    """What a rollup reads of one sitting, whichever table recorded it.
+
+    ``PracticeSession`` rows satisfy it as they are;
+    :class:`domain.metta_sits.MettaSit` does for a Return sit (#4157).
+    """
+
+    @property
+    def timestamp(self) -> datetime:
+        """When the sitting ended."""
+
+    @property
+    def duration_minutes(self) -> float:
+        """How long it lasted."""
+
+    @property
+    def mode(self) -> str:
+        """The practice mode it was sat in."""
+
+    @property
+    def insight(self) -> str | None:
+        """The takeaway written at its end, if any."""
+
 
 # Weekly cadence the spec defines as "meeting the practice goal" (≥ 4 sessions
 # in the user's local calendar week).
@@ -82,7 +107,7 @@ def local_week_starts(today: date, *, history_weeks: int) -> list[date]:
 
 
 def _bucket_by_week(
-    sessions: Iterable[PracticeSession],
+    sessions: Iterable[PracticeSit],
     *,
     tz: str | None,
 ) -> Counter[date]:
@@ -118,7 +143,7 @@ def _streak_weeks(
     return streak
 
 
-def _is_in_30d_window(session: PracticeSession, today: date, tz: str | None) -> bool:
+def _is_in_30d_window(session: PracticeSit, today: date, tz: str | None) -> bool:
     """``True`` if the session's local date is within the rolling 30-day window.
 
     Strict lower bound so the span is exactly ``ROLLING_30D_WINDOW_DAYS`` distinct
@@ -129,7 +154,7 @@ def _is_in_30d_window(session: PracticeSession, today: date, tz: str | None) -> 
 
 
 def _rolling_30d_stats(
-    sessions: Iterable[PracticeSession],
+    sessions: Iterable[PracticeSit],
     today: date,
     tz: str | None,
 ) -> tuple[float, float | None, dict[str, int]]:
@@ -153,7 +178,7 @@ def _rolling_30d_stats(
     return total, average, dict(per_mode)
 
 
-def _last_insight(sessions: Iterable[PracticeSession]) -> str | None:
+def _last_insight(sessions: Iterable[PracticeSit]) -> str | None:
     """Most recent non-null ``insight`` across all the user's sessions.
 
     ``sessions`` is assumed unsorted; we scan and pick the maximum
@@ -175,7 +200,7 @@ def _last_insight(sessions: Iterable[PracticeSession]) -> str | None:
 
 
 def build_insights(
-    sessions: Iterable[PracticeSession],
+    sessions: Iterable[PracticeSit],
     *,
     tz: str | None,
 ) -> PracticeInsights:

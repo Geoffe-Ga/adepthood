@@ -82,24 +82,32 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Depends, Request, status
+from fastapi import Depends, Path, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_session
 from dependencies.creek_vault import (
     OnboardingVault,
+    PressVault,
     get_creek_vault_client,
     get_onboarding_vault,
+    get_press_vault,
     resolve_reflection_boundary,
 )
 from dependencies.document_payload import guard_document_payload
 from domain.corpus_import import ImportDestination
-from domain.creek_vault import CreekVaultPipelineClient
+from domain.creek_vault import CreekVaultPipelineClient, VaultUploadStatus
 from domain.dates import ensure_aware
+from domain.vault_upload_conflict import UploadOnConflict
 from error_responses import build_router
 from errors import payload_too_large
 from models.corpus_fragment import CorpusSource
 from models.corpus_sort_run import CorpusSortRun, SortLane, SortRunState, SortStopReason
+from models.vault_bulk_import_run import (
+    BulkImportRunState,
+    BulkImportStopReason,
+    VaultBulkImportRun,
+)
 from rate_limit import limiter
 from rate_limit_keys import per_user_rate_limit_key
 from routers.auth import get_current_user
@@ -115,9 +123,31 @@ from schemas.corpus import (
     CorpusSweepResponse,
 )
 from schemas.corpus_import import CORPUS_IMPORT_MESSAGES, DocumentImportResponse
-from schemas.journal_upload import UPLOAD_MESSAGES, UPLOAD_RATE_LIMIT, UploadDocumentRequest
+from schemas.corpus_import_bundle import (
+    BUNDLE_ANSWERED_MESSAGE,
+    UploadBundleMemberResponse,
+    UploadBundleRequest,
+    UploadBundleResponse,
+)
+from schemas.corpus_import_complete import (
+    BulkImportCompleteRequest,
+    BulkImportCompleteResponse,
+    BulkImportNoticeDismissRequest,
+    BulkImportNoticeListResponse,
+    BulkImportNoticeResponse,
+    BulkImportRunResponse,
+)
+from schemas.journal_upload import (
+    MAX_UPLOAD_RUN_LENGTH,
+    MIN_UPLOAD_RUN_LENGTH,
+    UPLOAD_MESSAGES,
+    UPLOAD_RATE_LIMIT,
+    UPLOAD_RUN_PATTERN,
+    UploadDocumentRequest,
+)
 from schemas.voice_readiness import VOICE_READINESS_MESSAGES, VoiceReadinessResponse
 from services.account_egress_barrier import ensure_account_live, hold_account
+from services.bulk_import_notice import dismiss_notices, waiting_notices
 from services.corpus_backfill import backfill_after_consent
 from services.corpus_consent import (
     ConsentState,
@@ -130,12 +160,24 @@ from services.corpus_import import (
     VaultImportResult,
     import_document,
 )
+from services.corpus_import_bundle import (
+    BundledDocuments,
+    BundleImportResult,
+    VaultBundleImportResult,
+    import_bundle,
+)
 from services.corpus_invitation import InvitationOffer, dismiss_invitation, load_invitation
 from services.corpus_sort_run import count_unsorted, latest_run, start_or_join
-from services.creek_vault_pipeline import VaultPipelineTrigger, drive_vault_pipeline
+from services.creek_vault_pipeline import VaultPipelineTrigger, pipeline_pass_in_flight
 from services.creek_vault_relay import forwarding_provider_key
 from services.creek_vault_upload import FolderSource, UploadedDocument
 from services.creek_vault_upload_limits import ManagedUploadTooLargeError
+from services.staged_uploads import record_staged_upload
+from services.upload_receipts import record_bundle_receipts, record_upload_receipt
+from services.vault_bulk_import_run import BulkImportPress
+from services.vault_bulk_import_run import find_run as find_bulk_import_run
+from services.vault_bulk_import_run import start_or_join as start_or_join_bulk_import
+from services.vault_pass_start import drive_vault_pipeline
 from services.voice_readiness import VoiceReadiness, load_voice_readiness
 
 router = build_router(
@@ -425,7 +467,9 @@ async def put_corpus_invitation(
     return _invitation_response(offer)
 
 
-def _vault_response(result: VaultImportResult) -> DocumentImportResponse:
+def _vault_response(
+    result: VaultImportResult, *, pass_running: bool = False
+) -> DocumentImportResponse:
     """Render a vault answer, in the vault path's own shipped copy.
 
     The sentence is not rewritten for this surface: it is the vault's own
@@ -438,6 +482,9 @@ def _vault_response(result: VaultImportResult) -> DocumentImportResponse:
         vault_status=result.status,
         vault_ref=result.vault_ref,
         tags=list(result.tags),
+        retry_after_seconds=result.retry_after_seconds,
+        stored_as=result.stored_as,
+        vault_pass_running=pass_running,
         message=UPLOAD_MESSAGES[result.status],
     )
 
@@ -458,7 +505,9 @@ def _corpus_response(result: CorpusImportResult) -> DocumentImportResponse:
     )
 
 
-def _to_import_response(result: DocumentImportResult) -> DocumentImportResponse:
+def _to_import_response(
+    result: DocumentImportResult, *, pass_running: bool = False
+) -> DocumentImportResponse:
     """Render whichever of the two answers this import produced.
 
     Dispatched on the result's own type rather than on a nullable field, so the
@@ -466,7 +515,7 @@ def _to_import_response(result: DocumentImportResult) -> DocumentImportResponse:
     unhandled.
     """
     if isinstance(result, VaultImportResult):
-        return _vault_response(result)
+        return _vault_response(result, pass_running=pass_running)
     return _corpus_response(result)
 
 
@@ -481,6 +530,15 @@ def _folder_source(payload: UploadDocumentRequest) -> FolderSource | None:
     return FolderSource(
         namespace=payload.source_namespace, relative_path=payload.source_relative_path
     )
+
+
+def _drives_inline(payload: UploadDocumentRequest, result: DocumentImportResult) -> bool:
+    """Whether this import drives the vault pass itself, inside its own request.
+
+    Only a stored document sent on its own: a document of an upload run leaves
+    the pass to the run's one press of ``/import/complete`` (#3773).
+    """
+    return payload.upload_run is None and isinstance(result, VaultImportResult) and result.stored
 
 
 @router.post(
@@ -522,33 +580,42 @@ async def import_corpus_document(
     the layer that can tell the two answers apart without asking anything twice:
     the import's result *type* already says whether a vault was reached, so a
     ``vault_required`` answer never consults a vault the account does not have.
-    Bounded and synchronous, like everything else on this route: the pass stands
-    down inside its own per-stage intervals, starts no stage it cannot afford,
-    and never raises.
+    The route starts the pass and does not wait on it (#3994): it submits the
+    first rung the import made due and returns, and the vault pass tick carries
+    the rest. It stands down inside each stage's own interval and never raises.
 
     The optional ``X-LLM-API-Key`` is relayed to the vault only for that pass's
     classification call, and only when the vault advertised the key's vendor
     (#3437); the upload itself never carries it.
+
+    A document sent as part of an upload run (``upload_run`` set) drives no pass
+    here at all (#3773): it costs one handshake for the run and one upload, and
+    the run's single pass is pressed once the run drains, at
+    ``POST /import/complete``.
     """
     guard_document_payload(payload.content_base64)
+    document = UploadedDocument(
+        owner_user_id=user_id,
+        filename=payload.filename,
+        content_base64=payload.content_base64,
+        classification=payload.classification,
+        created_at=datetime.now(UTC),
+        source=_folder_source(payload),
+        run_id=payload.upload_run,
+        on_conflict=payload.on_conflict or UploadOnConflict.REPLACE,
+    )
     async with hold_account(session, user_id):
         await ensure_account_live(session, user_id)
         try:
-            result = await import_document(
-                vault.client,
-                UploadedDocument(
-                    owner_user_id=user_id,
-                    filename=payload.filename,
-                    content_base64=payload.content_base64,
-                    classification=payload.classification,
-                    created_at=datetime.now(UTC),
-                    source=_folder_source(payload),
-                ),
-            )
+            result = await import_document(vault.client, document)
         except ManagedUploadTooLargeError:
             raise payload_too_large("managed_document_too_large") from None
+        record_upload_receipt(session, document, result)
+        # A staged upload (#4006) is pending, not landed: its row is followed
+        # to its job's end, and the receipt is written then.
+        record_staged_upload(session, document, result)
         await session.commit()
-        if isinstance(result, VaultImportResult) and result.stored:
+        if _drives_inline(payload, result):
             with forwarding_provider_key(vault.relay_key):
                 await drive_vault_pipeline(
                     session,
@@ -556,4 +623,237 @@ async def import_corpus_document(
                     user_id=user_id,
                     trigger=VaultPipelineTrigger.DOCUMENT_IMPORT,
                 )
-    return _to_import_response(result)
+        # Read after the commit and after the pass's first step, from this
+        # account's own rows: a Seed run that learns a pass is going slows down
+        # rather than fighting it (#3855), and a pass this import started is
+        # going when the reply says so (#3994).
+        pass_running = isinstance(result, VaultImportResult) and await pipeline_pass_in_flight(
+            session, user_id
+        )
+    return _to_import_response(result, pass_running=pass_running)
+
+
+def _bundle_response(
+    result: BundleImportResult, *, pass_running: bool = False
+) -> UploadBundleResponse:
+    """Render a bundle's answer: the bundle-level fields, then one row per member.
+
+    A bundle-level status other than ``accepted`` reuses the lone upload's
+    sentence for it, and each member's row then carries no status of its own.
+    """
+    if not isinstance(result, VaultBundleImportResult):
+        return UploadBundleResponse(
+            destination=ImportDestination.CORPUS,
+            corpus_status=result.status,
+            message=CORPUS_IMPORT_MESSAGES[result.status],
+            members=[],
+        )
+    answered = result.status is VaultUploadStatus.ACCEPTED
+    return UploadBundleResponse(
+        destination=ImportDestination.VAULT,
+        vault_status=result.status,
+        retry_after_seconds=result.retry_after_seconds,
+        vault_pass_running=pass_running,
+        message=BUNDLE_ANSWERED_MESSAGE if answered else UPLOAD_MESSAGES[result.status],
+        members=[
+            UploadBundleMemberResponse(
+                relative_path=member.relative_path,
+                stored=member.stored,
+                vault_status=member.status,
+                vault_ref=member.vault_ref,
+            )
+            for member in result.members
+        ],
+    )
+
+
+@router.post(
+    "/import/bundle",
+    response_model=UploadBundleResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit(UPLOAD_RATE_LIMIT)
+async def import_corpus_bundle(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    payload: UploadBundleRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    vault: Annotated[OnboardingVault, Depends(get_onboarding_vault)],
+) -> UploadBundleResponse:
+    """Take one ZIP of a folder's documents to this account's vault, member by member (#3884).
+
+    Everything ``POST /import`` does around the vault call, it does here, in the
+    same order: the payload guard first for every caller, then the account
+    barrier, then the call, then one receipt per member the vault settled, all
+    in one commit. A managed bundle over the replay ceiling is refused ``413
+    managed_document_too_large`` before transmission, unless the operator has
+    suspended vault sends, in which case the suspension wins. An account with no
+    vault is answered ``vault_required``.
+
+    The backend never opens the ZIP. Each member is addressed by the id a lone
+    upload of it would carry, so the vault files it exactly as one, and a
+    vault that cannot take bundles is sent nothing and answered
+    ``capability_unsupported``, so the device falls back to one file per
+    request.
+
+    A bundle is always part of an upload run, so this route drives no pass: the
+    run's one pass is pressed at ``POST /import/complete``.
+    """
+    guard_document_payload(payload.content_base64)
+    bundle = BundledDocuments(
+        owner_user_id=user_id,
+        content_base64=payload.content_base64,
+        classification=payload.classification,
+        created_at=datetime.now(UTC),
+        namespace=payload.source_namespace,
+        relative_paths=tuple(payload.members),
+        run_id=payload.upload_run,
+    )
+    async with hold_account(session, user_id):
+        await ensure_account_live(session, user_id)
+        try:
+            result = await import_bundle(vault.client, bundle)
+        except ManagedUploadTooLargeError:
+            raise payload_too_large("managed_document_too_large") from None
+        record_bundle_receipts(session, bundle, result)
+        await session.commit()
+        pass_running = isinstance(
+            result, VaultBundleImportResult
+        ) and await pipeline_pass_in_flight(session, user_id)
+    return _bundle_response(result, pass_running=pass_running)
+
+
+def _bulk_run_response(run: VaultBulkImportRun | None) -> BulkImportRunResponse | None:
+    """Project a bulk run row onto its DTO: the batch, the closed vocabulary, instants."""
+    if run is None:
+        return None
+    return BulkImportRunResponse(
+        batch_id=run.batch_id,
+        state=BulkImportRunState(run.state),
+        stop_reason=None if run.stop_reason is None else BulkImportStopReason(run.stop_reason),
+        landed=run.landed,
+        pass_settled=run.pass_settled,
+        started_at=ensure_aware(run.started_at),
+        finished_at=None if run.finished_at is None else ensure_aware(run.finished_at),
+    )
+
+
+@router.post(
+    "/import/complete",
+    response_model=BulkImportCompleteResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit(CONSENT_RATE_LIMIT, key_func=per_user_rate_limit_key)
+async def complete_corpus_import(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    payload: BulkImportCompleteRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    vault: Annotated[PressVault, Depends(get_press_vault)],
+) -> BulkImportCompleteResponse:
+    """Weave a drained bulk upload into the vault's ontology, once, in the background.
+
+    The client presses this when its upload queue drains with at least one
+    document landed, naming the run's ``upload_run`` id as ``batch_id``. The run
+    is recorded and the request returns a 202 with it; a background driver
+    (:mod:`services.vault_bulk_import_run`) hands one full ``bulk_import`` pass
+    to the durable pipeline -- classification (with Creek's Praxis pages), then
+    embeddings, eddies and threads, past every stage's window -- and
+    then starts or joins the corpus sweep.
+
+    Pressing again joins the batch's run, so the press is idempotent; a
+    different batch pressed while one runs is queued behind it, so at most one
+    runs per account, across workers. ``batch_id`` names no row: the lookup is
+    scoped to the caller's own account, so there is no other account's run to
+    reach. A vault that cannot be reached is a ``stopped`` run, not an error.
+
+    The optional ``X-LLM-API-Key`` is the owner's own key, sent only when they
+    agreed to it for this upload (#3815). A press that starts the run spends it
+    here, inside this request: the classification job is admitted with it and
+    only the job's id is recorded. It never rides into the background (#3437),
+    is never retained, and is never on the run's row or in a log; the driver
+    that follows only polls. Creek takes a key on classification only today --
+    the linkers join once it advertises keyed links
+    (Geoffe-Ga/Creek-Vault#2154). An over-long header is a 422, as on the
+    reading routes. Rate-limited per account at
+    :data:`schemas.corpus.CONSENT_RATE_LIMIT`, because each press may cost a
+    whole clustering pass.
+    """
+    press = BulkImportPress(
+        user_id=user_id,
+        batch_id=payload.batch_id,
+        landed=payload.landed,
+        relay_key=vault.relay_key,
+    )
+    run = await start_or_join_bulk_import(session, press, vault.client)
+    return BulkImportCompleteResponse(run=_bulk_run_response(run))
+
+
+@router.get("/import/complete/{batch_id}", response_model=BulkImportCompleteResponse)
+async def get_corpus_import_completion(
+    batch_id: Annotated[
+        str,
+        Path(
+            min_length=MIN_UPLOAD_RUN_LENGTH,
+            max_length=MAX_UPLOAD_RUN_LENGTH,
+            pattern=UPLOAD_RUN_PATTERN,
+        ),
+    ],
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> BulkImportCompleteResponse:
+    """Report one batch's vault pass, as the client polls it while it settles.
+
+    Never a 404: a batch this account never pressed -- including one another
+    account minted -- answers ``run: null``, the most common answer before the
+    press lands rather than a missing resource. One indexed read, no commit, no
+    provider call, so unrated like ``GET /sweep``.
+    """
+    run = await find_bulk_import_run(session, user_id, batch_id)
+    await session.commit()
+    return BulkImportCompleteResponse(run=_bulk_run_response(run))
+
+
+@router.get("/import/notices", response_model=BulkImportNoticeListResponse)
+async def list_corpus_import_notices(
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> BulkImportNoticeListResponse:
+    """The notices finished upload runs left for this account, not yet set aside (#3878).
+
+    A run leaves one when it ends, whether or not any app was open, so the
+    writer who closed the app after uploading learns here that the Corpus has
+    worked through what they sent, or stopped short. Counts and dates only.
+    One indexed read, no commit, no provider call, so unrated like the poll.
+    """
+    notices = await waiting_notices(session, user_id)
+    await session.commit()
+    return BulkImportNoticeListResponse(
+        notices=[
+            BulkImportNoticeResponse(
+                batch_id=notice.batch_id,
+                outcome=notice.outcome,
+                landed=notice.landed,
+                sent_at=notice.sent_at,
+                finished_at=notice.finished_at,
+            )
+            for notice in notices
+        ]
+    )
+
+
+@router.post("/import/notices/dismiss", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_corpus_import_notices(
+    payload: BulkImportNoticeDismissRequest,
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """Set aside this account's import notices left at or before ``through`` (#3878).
+
+    The writer sets aside what Prompts showed them, so a run that ended after
+    the screen read its list keeps its notice. Scoped to the caller's account
+    alone and naming no notice by id, so it cannot reach another account's. A
+    repeat, or a dismissal with nothing waiting, is the same ``204``.
+    """
+    await dismiss_notices(session, user_id, payload.through)
+    await session.commit()

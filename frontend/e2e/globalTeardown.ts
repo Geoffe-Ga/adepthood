@@ -50,7 +50,7 @@ const wait = (ms: number): Promise<void> =>
   });
 
 /** SIGTERM the group, escalating to SIGKILL if it outstays the grace period. */
-async function stopServer(pid: number): Promise<void> {
+export async function stopServer(pid: number): Promise<void> {
   if (pid <= 0) return;
   signalGroup(pid, 'SIGTERM');
   const deadline = Date.now() + SIGTERM_GRACE_MS;
@@ -83,12 +83,14 @@ export default async function globalTeardown(): Promise<void> {
   if (state === null) return;
   try {
     await stopServer(state.pid);
+    await stopServer(state.habitGoblinPid);
     await stopServer(state.creekPid);
     await stopServer(state.providerPid);
     await stopServer(state.vaultPid);
     dropDatabase(state);
   } finally {
     rmSync(state.credentialDir, { recursive: true, force: true });
+    rmSync(state.habitGoblinDir, { recursive: true, force: true });
     // The captured mail is plaintext reset links, so it does not outlive the
     // run that needed it -- and it never outlives the tokens, which the dropped
     // database took with it a line above.

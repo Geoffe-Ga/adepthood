@@ -47,7 +47,11 @@ export interface QuickLaunchInput {
   /** The catalogue row behind the active selection, or ``null`` when unresolved. */
   readonly practice: { readonly name: string; readonly default_duration_minutes: number } | null;
   /** The writer's open selection for the stage on view, or ``null``. */
-  readonly activeUserPractice: { readonly id: number; readonly stage_number: number } | null;
+  readonly activeUserPractice: {
+    readonly id: number;
+    readonly stage_number: number;
+    readonly habit_id?: number | null;
+  } | null;
   /** The config the player actually drives — the per-user override first. */
   readonly effectiveConfig: ModeConfig | null;
   /** How far the writer's own programme has opened, whatever stage is on view. */
@@ -63,6 +67,8 @@ export interface WritingQuickLaunch {
    * the stage is not open to the writer yet and nothing can be counted.
    */
   readonly userPracticeId: number | null;
+  /** The habit the selection is linked to, when the session is counted on it (#4161). */
+  readonly linkedHabitId?: number;
 }
 
 /**
@@ -114,8 +120,11 @@ export function planQuickLaunch({
   if (practice === null || activeUserPractice === null) return null;
   if (practice.name !== JOURNALING_PRACTICE_NAME) return null;
   const opened = openedStage >= activeUserPractice.stage_number;
+  const linkedHabitId = activeUserPractice.habit_id;
   return {
     minutes: launchMinutes(effectiveConfig, practice.default_duration_minutes),
     userPracticeId: opened ? activeUserPractice.id : null,
+    // A session the practice does not count yet marks nothing off either.
+    ...(opened && linkedHabitId != null ? { linkedHabitId } : {}),
   };
 }

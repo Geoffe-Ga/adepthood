@@ -22,6 +22,9 @@ from domain.habit_links import (
     assert_units_allowed_if_linked,
     clear_practice_habit_links,
 )
+from domain.habit_unlock_log import LockChange, record_lock_changes
+from domain.pass_rescaffold import settle_pending_pass
+from domain.stage_progress import get_user_progress
 from domain.ui_flags import clear_writing_habit_links
 from error_responses import build_router
 from errors import conflict, forbidden, not_found, unprocessable
@@ -30,6 +33,7 @@ from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from models.goal_log_event import GoalLogEvent
 from models.habit import Habit
+from models.habit_unlock_event import UnlockSource
 from routers.auth import get_current_user
 from schemas import Page, PaginationParams, build_page
 from schemas.goal import Goal as GoalSchema
@@ -43,7 +47,9 @@ from services.checkin import lock_habit_for_completion_mutation
 from services.habit_auto_reveal import reconcile_habit_auto_reveals
 from services.habit_story import read_habit_story
 from services.streaks import (
+    completions_by_habit,
     compute_habit_streak,
+    day_floor,
     period_cadence_for_goals,
     subtractive_context_for_goals,
 )
@@ -129,6 +135,23 @@ def _recent_completions_cutoff() -> datetime:
     return datetime.now(UTC) - timedelta(days=_COMPLETIONS_WINDOW_DAYS)
 
 
+#: What a habit payload carries that is not a column of the habit row.
+_NOT_HABIT_COLUMNS = {"goals", "offer_again"}
+
+
+def _settle_auto_reveal(habit: Habit, payload: HabitCreate) -> None:
+    """Give the one-shot auto-reveal back, or consume it, as ``payload`` asks.
+
+    Energy Scaffolding re-locks a habit in order to offer it again on its new
+    day (#4079), and says so with ``offer_again``. Every other change of the
+    lock is the person's own decision and consumes the invitation.
+    """
+    if payload.offer_again and not payload.revealed and not payload.is_carryover:
+        habit.auto_revealed_at = None
+        return
+    _consume_auto_reveal_on_manual_change(habit, payload)
+
+
 def _consume_auto_reveal_on_manual_change(habit: Habit, payload: HabitCreate) -> None:
     """Record a regular habit's explicit lock-state decision exactly once."""
     if payload.revealed == habit.revealed:
@@ -170,40 +193,25 @@ def _populate_streak(habit: Habit, completions: list[GoalCompletion], user_timez
     Deliberately not computed from the embedded (transport-windowed)
     rows: the streak is the program's primary motivational KPI, and a
     chain longer than the window would silently clip. Callers fetch the
-    history via :func:`_streak_completions_by_habit` — server-side only,
+    history via :func:`services.streaks.completions_by_habit` — server-side only,
     so the response payload stays bounded.
     """
     subtractive = subtractive_context_for_goals(habit.goals, habit.start_date)
     cadence = period_cadence_for_goals(habit.goals, habit.start_date)
-    habit.streak = compute_habit_streak(completions, user_timezone, subtractive, cadence)
+    habit.streak = compute_habit_streak(
+        completions, user_timezone, subtractive, cadence, day_floor(habit.goals)
+    )
 
 
 async def _populate_streaks_for(
     session: AsyncSession, habits: list[Habit], current_user: int, user_tz: str
 ) -> None:
     """Set streaks for a page of habits from ONE full-history query (issue #294)."""
-    history = await _streak_completions_by_habit(
+    history = await completions_by_habit(
         session, [h.id for h in habits if h.id is not None], current_user
     )
     for habit in habits:
         _populate_streak(habit, history.get(habit.id or -1, []), user_tz)
-
-
-async def _streak_completions_by_habit(
-    session: AsyncSession, habit_ids: list[int], user_id: int
-) -> dict[int, list[GoalCompletion]]:
-    """Full-history completions grouped by habit, for streak math only."""
-    if not habit_ids:
-        return {}
-    result = await session.execute(
-        select(Goal.habit_id, GoalCompletion)
-        .join(Goal, col(GoalCompletion.goal_id) == col(Goal.id))
-        .where(col(Goal.habit_id).in_(habit_ids), GoalCompletion.user_id == user_id)
-    )
-    by_habit: dict[int, list[GoalCompletion]] = {habit_id: [] for habit_id in habit_ids}
-    for habit_id, completion in result.all():
-        by_habit[habit_id].append(completion)
-    return by_habit
 
 
 def _build_goals(habit_id: int, habit_name: str, spec: HabitGoalsCreate) -> list[Goal]:
@@ -234,11 +242,16 @@ async def _ensure_under_quota(session: AsyncSession, current_user: int) -> None:
 
 
 async def _ensure_unique_name(session: AsyncSession, current_user: int, name: str) -> None:
-    """Raise 409 if the caller already owns a habit with the same normalized name."""
+    """Raise 409 if the caller already owns a live habit with the same normalized name.
+
+    A let-go (archived) habit frees its name (#3953), matching the partial unique
+    index underneath.
+    """
     candidate_name = name.lower()
     duplicate = await session.scalar(
         select(Habit.id).where(
             Habit.user_id == current_user,
+            col(Habit.archived_at).is_(None),
             func.lower(func.trim(Habit.name)) == candidate_name,
         )
     )
@@ -246,10 +259,33 @@ async def _ensure_unique_name(session: AsyncSession, current_user: int, name: st
         raise conflict("duplicate_habit_name")
 
 
+async def _settle_before_logging(
+    session: AsyncSession, user_id: int, user_tz: str, *, will_log: bool
+) -> None:
+    """Open a pending pass whose day has come, before a write logs a lock change.
+
+    The unlock log tags each event with the live pass, so a write on or after
+    the pending day must close the old pass first or its event is stranded in
+    a pass that has already ended (issue #3725). Settling commits, so it runs
+    before the caller mutates or adds anything. An account with no progress
+    row has no pass to settle and is not provisioned one here. A write that
+    will log nothing (``will_log`` false) skips even the read.
+    """
+    if not will_log:
+        return
+    progress = await get_user_progress(session, user_id)
+    if progress is not None:
+        await settle_pending_pass(session, progress, tz=user_tz)
+
+
 async def _persist_habit_with_goals(
-    session: AsyncSession, habit: Habit, goals: HabitGoalsCreate
+    session: AsyncSession, habit: Habit, goals: HabitGoalsCreate, user_tz: str
 ) -> int:
-    """Insert the habit + its three tier goals in a single savepoint."""
+    """Insert the habit + its three tier goals in a single savepoint.
+
+    A program habit created unlocked logs that unlock in the same savepoint
+    (#3724): its creation is its first unlock.
+    """
     try:
         async with session.begin_nested():
             session.add(habit)
@@ -259,6 +295,13 @@ async def _persist_habit_with_goals(
                 raise RuntimeError(msg)
             for goal in _build_goals(habit.id, habit.name, goals):
                 session.add(goal)
+            if habit.revealed:
+                await record_lock_changes(
+                    session,
+                    habit.user_id,
+                    [habit],
+                    LockChange(UnlockSource.CREATED_UNLOCKED, datetime.now(UTC), user_tz),
+                )
             new_id = habit.id
         await session.commit()
     except IntegrityError as exc:
@@ -309,7 +352,7 @@ def _new_habit(payload: HabitCreate, current_user: int) -> Habit:
     consumed at birth -- exactly as a manual unlock would consume it -- and a
     later manual re-lock stays a real choice.
     """
-    habit = Habit(user_id=current_user, **payload.model_dump(exclude={"goals"}))
+    habit = Habit(user_id=current_user, **payload.model_dump(exclude=_NOT_HABIT_COLUMNS))
     if payload.goals is not None and payload.revealed and not payload.is_carryover:
         habit.auto_revealed_at = datetime.now(UTC)
     return habit
@@ -331,10 +374,13 @@ async def create_habit(
     """
     canonical_payload = payload.model_copy(update={"name": _sanitize_habit_name(payload.name)})
     goals = _goals_for_create(canonical_payload)
+    await _settle_before_logging(
+        session, current_user, user_tz, will_log=canonical_payload.revealed
+    )
     await _ensure_under_quota(session, current_user)
     await _ensure_unique_name(session, current_user, canonical_payload.name)
     habit = _new_habit(canonical_payload, current_user)
-    new_id = await _persist_habit_with_goals(session, habit, goals)
+    new_id = await _persist_habit_with_goals(session, habit, goals, user_tz)
     refreshed = await _refetch_with_goals(session, new_id, current_user)
     # Recompute the streak like the list/detail paths so POST mirrors GET instead
     # of returning the model default (0); a subtractive habit can already have a
@@ -370,7 +416,8 @@ async def list_habits(
     # Eager-load goals + completions; dropping this triggers MissingGreenlet downstream.
     query = (
         select(Habit)
-        .where(Habit.user_id == current_user)
+        # A let-go habit (#3953) is archived: kept for Stats, gone from the list.
+        .where(Habit.user_id == current_user, col(Habit.archived_at).is_(None))
         .options(habit_with_recent_completions(_recent_completions_cutoff(), current_user))
         # See _get_habit_with_completions: keep the windowed view authoritative
         # even when an unwindowed loader ran earlier on this session.
@@ -407,19 +454,37 @@ async def update_habit(
     current_user: Annotated[int, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
     habit: Annotated[Habit, Depends(require_owned_habit)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
 ) -> Habit:
-    """Replace a habit; 422 invisible name or a goals block, 409 on rename collision."""
+    """Replace a habit; 422 invisible name or a goals block, 409 on rename collision.
+
+    A change of ``revealed`` on a program habit appends to the unlock log (#3724).
+    A locked program habit sent with ``offer_again`` opens by itself on its new
+    day even if it was unlocked before (#4079); any other lock holds.
+    """
     if payload.goals is not None:
         # Goals are create-only; silently dropping them would read as success.
         raise unprocessable("habit_goals_create_only")
     canonical_payload = payload.model_copy(update={"name": _sanitize_habit_name(payload.name)})
+    lock_changed = canonical_payload.revealed != habit.revealed
+    await _settle_before_logging(session, current_user, user_tz, will_log=lock_changed)
     # A manual accept or decline consumes the same one-shot invitation. Without
     # this, an early unlock followed by a re-lock would reopen at eligibility.
-    _consume_auto_reveal_on_manual_change(habit, canonical_payload)
-    for key, value in canonical_payload.model_dump(exclude={"goals"}).items():
+    # A habit laid again by scaffolding is the exception: its invitation returns.
+    _settle_auto_reveal(habit, canonical_payload)
+    for key, value in canonical_payload.model_dump(exclude=_NOT_HABIT_COLUMNS).items():
         setattr(habit, key, value)
     session.add(habit)
     try:
+        if lock_changed:
+            # Every flip is logged (#3724), in this commit, at the habit's
+            # program number after this request's own move.
+            await record_lock_changes(
+                session,
+                current_user,
+                [habit],
+                LockChange(UnlockSource.MANUAL, datetime.now(UTC), user_tz),
+            )
         await session.commit()
     except IntegrityError as exc:
         # The unique index on (user_id, lower(trim(name))) catches a

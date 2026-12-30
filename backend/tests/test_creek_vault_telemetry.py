@@ -45,6 +45,8 @@ from domain.creek_vault import (
     VaultIngestRequest,
     VaultTierCeiling,
 )
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
+from domain.vault_upload_conflict import CreekVaultDocumentExistsError
 from observability import NO_TRACE, SUPPRESS_TRACE_CORRELATION, TraceIdLogFilter, trace_id_var
 from scripts.creek_contract_drift import BUNDLE_ROOT
 from services.creek_vault_client import (
@@ -337,6 +339,9 @@ def test_outcome_wire_values_are_stable() -> None:
         "vault_capability_unsupported",
         "vault_refused",
         "vault_escalated",
+        "vault_key_rejected",
+        "vault_superseded",
+        "vault_name_conflict",
     ]
 
 
@@ -365,6 +370,16 @@ def test_a_timed_out_call_is_still_an_unavailable_error() -> None:
             CreekVaultCareEscalationError(),
             VaultTelemetryOutcome.ESCALATED,
             id="care_escalation",
+        ),
+        pytest.param(
+            CreekVaultStaleRevisionError("superseded"),
+            VaultTelemetryOutcome.SUPERSEDED,
+            id="stale_revision_superseded",
+        ),
+        pytest.param(
+            CreekVaultDocumentExistsError("exists"),
+            VaultTelemetryOutcome.NAME_CONFLICT,
+            id="document_exists_name_conflict",
         ),
         pytest.param(
             CreekVaultAuthError("denied"),
@@ -533,6 +548,9 @@ _SEVERITY_BY_OUTCOME: Mapping[VaultTelemetryOutcome, int] = {
     VaultTelemetryOutcome.CONTRACT_FAILURE: logging.WARNING,
     VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED: logging.WARNING,
     VaultTelemetryOutcome.REFUSED: logging.WARNING,
+    VaultTelemetryOutcome.KEY_REJECTED: logging.WARNING,
+    VaultTelemetryOutcome.SUPERSEDED: logging.INFO,
+    VaultTelemetryOutcome.NAME_CONFLICT: logging.INFO,
 }
 
 

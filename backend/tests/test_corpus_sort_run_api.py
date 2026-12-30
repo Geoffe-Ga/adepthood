@@ -23,19 +23,28 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, func, select
 
 from dependencies.creek_vault import get_creek_vault_client
+from domain.creek_vault import (
+    CreekVaultContractError,
+    CreekVaultUnavailableError,
+    VaultErrorCode,
+    VaultIngestRequest,
+    VaultIngestResult,
+)
 from domain.frequencies import Frequency
+from errors import service_unavailable
 from main import app
 from models.corpus_fragment import CorpusFragment, CorpusSource
 from models.corpus_sort_run import CorpusSortRun, SortLane, SortRunState, SortStopReason
@@ -43,10 +52,13 @@ from models.corpus_sweep import CorpusSweep
 from models.journal_entry import JournalEntry
 from services import corpus_backfill, corpus_sort_run, corpus_vault_sort, journal_vault_write
 from services import frequency_classification as fc
+from services.account_egress_barrier import account_egress_barrier
 from services.corpus_consent import set_consent
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_telemetry import VaultTelemetryOutcome
 from services.user_vault_config import store_vault_config
+from services.voice_draft_privacy import EGRESS_ORDERING_UNAVAILABLE
+from tests.support.barrier_arrivals import BARRIER_ARRIVAL_TIMEOUT_SECONDS, BarrierArrivals
 from tests.test_corpus_sweep_vault_bound import _DownVault
 from tests.test_journal_vault_write import SequencedVaultClient
 
@@ -313,21 +325,48 @@ async def test_a_press_without_consent_records_a_stopped_run_and_offers_nothing(
 
 @pytest.mark.asyncio
 async def test_withdrawing_consent_mid_run_stops_it(
-    async_client: AsyncClient, db_session: AsyncSession, held: _Classifier
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    held: _Classifier,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A revocation waits for the entry in flight, and the run stops at the next one."""
-    headers, user_id = await _signup(async_client, "sort-run-revoke")
-    await _consent(db_session, user_id)
-    await _entries(db_session, user_id, _SMALL_BACKLOG)
+    """A revocation waits for the entry in flight, and the run stops at the next one.
 
-    await _press(async_client, headers)
+    Two things make this a race test rather than a race, and both are needed.
+
+    *A connection per session.* The shared ``async_client`` serves every session
+    off one SQLite connection, so the driver handing its session back to the
+    pool rolled that connection back -- discarding the revocation the route had
+    flushed but not yet committed -- and the run, reading the grant still
+    standing, completed. Production sessions never share a transaction.
+
+    *The revocation provably queued before the held entry is released.*
+    Releasing on a bare ``create_task`` let a loaded runner finish the whole
+    backlog before the revocation was even scheduled (#2986).
+    """
+    arrivals = BarrierArrivals.install(monkeypatch, account_egress_barrier)
+    headers, user_id = await _signup(concurrent_async_client, "sort-run-revoke")
+    async with concurrent_session_factory() as session:
+        await _consent(session, user_id)
+        await _entries(session, user_id, _SMALL_BACKLOG)
+
+    await _press(concurrent_async_client, headers)
     await held.first_started.wait()
-    revoke = asyncio.create_task(
-        async_client.put("/corpus/consent/journal", json={"granted": False}, headers=headers)
+    revoke = arrivals.start(
+        "revocation",
+        concurrent_async_client.put(
+            "/corpus/consent/journal", json={"granted": False}, headers=headers
+        ),
     )
-    held.release.set()
+    try:
+        revocation_queued = await arrivals.arrived(
+            "revocation", within_seconds=BARRIER_ARRIVAL_TIMEOUT_SECONDS
+        )
+    finally:
+        held.release.set()
+    assert revocation_queued, "the revocation never reached the account barrier"
     assert (await revoke).status_code == HTTPStatus.OK
-    run = _run_of(await _settled(async_client, headers))
+    run = _run_of(await _settled(concurrent_async_client, headers))
 
     assert run["state"] == SortRunState.STOPPED.value
     assert run["stop_reason"] == SortStopReason.CONSENT_WITHDRAWN.value
@@ -434,27 +473,135 @@ async def test_a_vault_that_sheds_for_a_moment_is_waited_out(
     assert len(shedding.ingest_calls) == _SMALL_BACKLOG
 
 
+class _ShedsSends(SequencedVaultClient):
+    """A vault that answers every handshake and sheds some ingests, as Creek's edge does.
+
+    ``sheds`` is asked about each ingest by its 1-based call number; a ``True``
+    refuses that call with ``503 temporarily_unavailable``, the answer Creek
+    publishes as clearing with backoff.
+    """
+
+    def __init__(self, sheds: Callable[[int], bool]) -> None:
+        """Keep the rule that decides which ingests are shed."""
+        super().__init__()
+        self._sheds = sheds
+
+    async def ingest(self, request: VaultIngestRequest, /) -> VaultIngestResult:
+        """Shed this call if the rule says so, else store it as the parent does."""
+        if self._sheds(len(self.ingest_calls) + 1):
+            self.ingest_calls.append(request)
+            raise CreekVaultUnavailableError(
+                "creek vault call failed: creek.journal",
+                code=VaultErrorCode.TEMPORARILY_UNAVAILABLE,
+            )
+        return await super().ingest(request)
+
+
+async def _vault_sort(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    vault: SequencedVaultClient,
+    username: str,
+) -> dict[str, object]:
+    """Press Sort for a vault-bound account with a small backlog; the settled view."""
+    app.dependency_overrides[get_creek_vault_client] = lambda: vault
+    headers, user_id = await _signup(async_client, username)
+    await store_vault_config(
+        db_session, user_id, vault_url=_VAULT_URL, api_key=_VAULT_KEY, provisioned=True
+    )
+    await _consent(db_session, user_id)
+    await _entries(db_session, user_id, _SMALL_BACKLOG)
+    await _press(async_client, headers)
+    return await _settled(async_client, headers)
+
+
+@pytest.mark.asyncio
+async def test_a_send_the_vault_sheds_is_sent_again_until_it_lands(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The reported failure: every run left the writing whose send was shed unsorted.
+
+    Creek's edge refused some ingests with ``503 temporarily_unavailable`` even
+    when they came one at a time, interleaved with ones it took. The run moved
+    past each refused send, so it ended with those entries still pending, and
+    the next press did the same to what was left. Here every entry's first send
+    is shed and its second lands.
+    """
+    shedding = _ShedsSends(lambda call: call % 2 == 1)
+
+    settled = await _vault_sort(async_client, db_session, shedding, "sort-run-send-shed")
+
+    run = _run_of(settled)
+    assert run["state"] == SortRunState.COMPLETED.value
+    assert run["entries_sorted"] == _SMALL_BACKLOG
+    assert settled["entries_pending"] == 0
+    assert len(shedding.ingest_calls) == 2 * _SMALL_BACKLOG
+
+
+@pytest.mark.asyncio
+async def test_a_vault_that_sheds_every_send_stops_the_run(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A shed that outlasts the whole ladder is a vault that cannot take writing now.
+
+    Moving on to the next entry would spend the same half minute on each of
+    them in turn, so the run stops and says the vault could not be reached.
+    """
+    shedding = _ShedsSends(lambda _call: True)
+
+    settled = await _vault_sort(async_client, db_session, shedding, "sort-run-send-shed-on")
+
+    run = _run_of(settled)
+    assert run["state"] == SortRunState.STOPPED.value
+    assert run["stop_reason"] == SortStopReason.VAULT_UNAVAILABLE.value
+    assert run["entries_sorted"] == 0
+    assert settled["entries_pending"] == _SMALL_BACKLOG
+    assert len(shedding.ingest_calls) == 1 + len(corpus_sort_run.VAULT_RETRY_DELAYS_SECONDS)
+
+
+@pytest.mark.asyncio
+async def test_a_send_the_vault_refuses_is_not_sent_again(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Only a passing refusal is retried: one about the request answers the same every time."""
+    refusing = SequencedVaultClient(
+        ingest_error=CreekVaultContractError(
+            "creek vault rejected the request", code=VaultErrorCode.INVALID_REQUEST
+        )
+    )
+
+    settled = await _vault_sort(async_client, db_session, refusing, "sort-run-send-refused")
+
+    run = _run_of(settled)
+    assert run["state"] == SortRunState.COMPLETED.value
+    assert run["entries_sorted"] == 0
+    assert settled["entries_pending"] == _SMALL_BACKLOG
+    assert len(refusing.ingest_calls) == _SMALL_BACKLOG
+
+
 @pytest.mark.asyncio
 async def test_a_vault_sort_nudges_the_pipeline_once_after_sending_everything(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No classification polling races the sends; one nudge classifies all of them.
 
-    Each journal save nudges the vault pipeline, and that nudge spawns a
+    A journal save used to nudge the vault pipeline, and that nudge spawned a
     background classification task on the same client. During a sort that task
     ran beside the next send and pushed the vault over its concurrency limit, so
-    a sort sends without the per-write nudge and nudges once when it is done.
+    a sort sends with no per-write classification and nudges once when it is done.
     """
-    per_write: list[int] = []
+    per_write: list[object] = []
     at_the_end: list[int] = []
 
-    async def counting_write(*_args: object, user_id: int, **_kwargs: object) -> None:
-        per_write.append(user_id)
+    async def counting_write(*args: object, **_kwargs: object) -> None:
+        per_write.append(args)
 
     async def counting_end(*_args: object, user_id: int, **_kwargs: object) -> None:
         at_the_end.append(user_id)
 
-    monkeypatch.setattr(journal_vault_write, "drive_vault_pipeline", counting_write)
+    # Since #3859 a send's only classification would be a Finish's scoped pass,
+    # and a sort's send is never a Finish.
+    monkeypatch.setattr(journal_vault_write, "classify_finished_entry", counting_write)
     monkeypatch.setattr(corpus_vault_sort, "drive_vault_pipeline", counting_end)
     vault = SequencedVaultClient()
     app.dependency_overrides[get_creek_vault_client] = lambda: vault
@@ -598,3 +745,74 @@ async def test_one_account_never_sees_or_joins_anothers_run(
     assert theirs_before == {"entries_pending": 0, "run": None}
     assert theirs["id"] != mine["id"]
     assert theirs["stop_reason"] == SortStopReason.NO_CONSENT.value
+
+
+@pytest.mark.asyncio
+async def test_a_barrier_that_cannot_order_ends_the_run_with_a_trace(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#3675: a 503 from the account barrier ends the run, logged against it.
+
+    The barrier refuses to egress unordered when its lock connection will not
+    open. The driver used to swallow that alongside the account-gone 401 and
+    leave the row running, to be reclaimed and refused again every few minutes
+    for ever, with nothing naming the run. Now the run fails, so the screen
+    stops waiting and recovery has nothing to retry, and one ids-only line says
+    which run met the refusal.
+    """
+
+    async def unordered(*_args: object, **_kwargs: object) -> None:
+        raise service_unavailable(EGRESS_ORDERING_UNAVAILABLE)
+
+    monkeypatch.setattr(corpus_backfill, "offer_entry", unordered)
+    caplog.set_level(logging.INFO)
+    headers, user_id = await _signup(async_client, "sort-run-unordered")
+    await _consent(db_session, user_id)
+    await _entries(db_session, user_id, _SMALL_BACKLOG)
+
+    await _press(async_client, headers)
+    run = _run_of(await _settled(async_client, headers))
+
+    assert run["state"] == SortRunState.FAILED.value
+    refusals = [
+        record
+        for record in caplog.records
+        if record.getMessage() == corpus_sort_run.ORDERING_REFUSED_EVENT
+    ]
+    assert [(r.__dict__["run_id"], r.__dict__["user_id"]) for r in refusals] == [
+        (run["id"], user_id)
+    ]
+    assert all(_SENTINEL not in str(record.__dict__) for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_an_account_erased_mid_run_ends_the_driver_quietly(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The barrier's 401 means the account is gone, and its run row with it: no trace to leave.
+
+    Told apart from the 503 above so only a refusal that leaves a live run
+    behind fails it; an erased account's driver simply stops.
+    """
+
+    async def erased(*_args: object, **_kwargs: object) -> None:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail="unauthorized")
+
+    monkeypatch.setattr(corpus_backfill, "offer_entry", erased)
+    caplog.set_level(logging.INFO)
+    headers, user_id = await _signup(async_client, "sort-run-erased")
+    await _consent(db_session, user_id)
+    await _entries(db_session, user_id, _SMALL_BACKLOG)
+
+    await _press(async_client, headers)
+    run = _run_of(await _settled(async_client, headers))
+
+    assert run["state"] == SortRunState.RUNNING.value
+    quiet = {corpus_sort_run.ORDERING_REFUSED_EVENT, corpus_sort_run.FAULT_EVENT}
+    assert not [record for record in caplog.records if record.getMessage() in quiet]

@@ -2,9 +2,9 @@
 
 ADR 0009's "Amendment 2026-11-01": an **un-enrolled** account's BYOK key may be
 kept server-decryptable, encrypted at rest, so the vault classification that
-runs after the request that carried it -- the detached continuation, a bounded
-retry, restart recovery, a save from a device that sent no key -- still runs on
-the writer's own key instead of falling to the rules floor. An enrolled account
+runs after the request that carried it -- the vault pass tick, a bounded retry,
+restart recovery, a save from a device that sent no key -- still runs on
+the writer's own key instead of failing for want of a model. An enrolled account
 keeps its key user-held; nobody can enrol yet (enforced CSP plus SRI has not
 shipped), and :func:`retire_on_enrolment` is what enrolment must call.
 
@@ -14,8 +14,9 @@ The lifecycle, every rule of which is here:
   a vault whose handshake advertises that vendor (``request_key_providers``),
   and only while at-rest encryption is configured -- a key is never written in
   plaintext. A different key replaces the stored copy on the spot.
-* **Read** only by the pipeline's classification submit, for the account whose
-  run it is, when the request itself carries no key.
+* **Read** only by the pipeline's classification and voice submits
+  (:data:`KEYED_STAGES`; voice by ADR 0009's amendment of 2026-12-22), for the
+  account whose run it is, when the request itself carries no key.
 * **Deleted** when the writer removes or replaces the key on their device
   (``DELETE /user/vault-classification-key``), when they disconnect their vault,
   when the vendor rejects it (Creek contract 0.26 ``request_key_rejected``), at
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import AbstractContextManager, nullcontext
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import Text, type_coerce
 from sqlalchemy.exc import SQLAlchemyError
@@ -52,13 +53,18 @@ from services.creek_vault_relay import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from domain.creek_vault import CreekVaultPipelineClient
+    from domain.creek_vault import CreekVaultClient
 
 _LOGGER = logging.getLogger(__name__)
 
+#: The pipeline stages that spend the writer's own key: classification (R1-1),
+#: and the voice pass, which Creek judges with a relayed key from contract 0.50
+#: (ADR 0009, amendment 2026-12-22). Every linker spends none.
+KEYED_STAGES: Final = frozenset({VaultPipelineStage.CLASSIFY, VaultPipelineStage.VOICE})
+
 
 async def retain_forwarded_key(
-    session: AsyncSession, client: CreekVaultPipelineClient, user_id: int
+    session: AsyncSession, client: CreekVaultClient, user_id: int
 ) -> None:
     """Store or replace the key this request relays, when the vault will spend it.
 
@@ -143,21 +149,22 @@ async def stored_classification_key(session: AsyncSession, user_id: int) -> Vaul
 
 async def classification_submit_key(
     session: AsyncSession,
-    client: CreekVaultPipelineClient,
+    client: CreekVaultClient,
     user_id: int,
     stage: VaultPipelineStage,
 ) -> VaultProviderKey | None:
-    """The stored key a classification submit relays when its request carries none.
+    """The stored key a classification or voice submit relays when its request carries none.
 
-    The pipeline's one admission point asks this before every send. A request
+    The pipeline's one admission point asks this before every send, and so does
+    a journal Finish's scoped pass (#3859). A request
     that relays the writer's key keeps relaying it, and retains it for later
-    (:func:`retain_forwarded_key`). Any other classification submit -- a
-    keyless save, a detached retry, a queued successor, restart recovery --
-    reads the account's own stored copy, keyed on the run's ``user_id``. The
-    read is committed before the send so no pooled connection rides it. Every
-    other stage spends no key.
+    (:func:`retain_forwarded_key`). Any other keyed submit -- a keyless save, a
+    detached retry, a queued successor, restart recovery -- reads the account's
+    own stored copy, keyed on the run's ``user_id``. The read is committed
+    before the send so no pooled connection rides it. Every stage outside
+    :data:`KEYED_STAGES` spends no key.
     """
-    if stage is not VaultPipelineStage.CLASSIFY:
+    if stage not in KEYED_STAGES:
         return None
     if has_forwarded_provider_key():
         await retain_forwarded_key(session, client, user_id)
@@ -192,6 +199,9 @@ async def forget_if_rejected(
     Creek contract 0.26's ``request_key_rejected`` is final (#3600): the run
     lands ``failed`` and is not re-admitted. The same refusal would meet every
     later background submit, so the copy goes with it and is never spent again.
+    No other reason forgets it: Creek 0.29's ``busy`` means the pass never got
+    the vault's lock, let alone reached the vendor, and is retried with the
+    same copy.
     """
     if failure_code is VaultJobFailureCode.REQUEST_KEY_REJECTED:
         await stage_forget(session, user_id)

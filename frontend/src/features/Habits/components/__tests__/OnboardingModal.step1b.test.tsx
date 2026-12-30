@@ -69,7 +69,7 @@ describe('OnboardingModal step 1 extra interactions', () => {
     expect(getByTestId('habit-count')).toHaveTextContent('1 / 10');
 
     const chip = getByTestId('habit-chip');
-    fireEvent.press(within(chip).getByText('×'));
+    fireEvent.press(within(chip).getByRole('button', { name: 'Remove Yoga' }));
 
     expect(queryByTestId('habit-chip')).toBeNull();
     expect(getByTestId('habit-count')).toHaveTextContent('0 / 10');

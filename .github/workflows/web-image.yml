@@ -1,0 +1,66 @@
+name: Web Image
+
+# Builds the image Railway deploys and asks it for pages. Every other frontend
+# job runs the bundle without nginx, so a base image or nginx.conf change was
+# first exercised by the production build. Paths are the image's own inputs that
+# those jobs cannot judge; ordinary app changes do not pay for a second bundle.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/Dockerfile"
+      - "frontend/Dockerfile.dockerignore"
+      - "frontend/nginx.conf"
+      - "frontend/web-hardening/**"
+      - "frontend/package-lock.json"
+      - "frontend/patches/**"
+      - "scripts/frontend/web-image-smoke.sh"
+      - ".github/workflows/web-image.yml"
+  pull_request:
+    paths:
+      - "frontend/Dockerfile"
+      - "frontend/Dockerfile.dockerignore"
+      - "frontend/nginx.conf"
+      - "frontend/web-hardening/**"
+      - "frontend/package-lock.json"
+      - "frontend/patches/**"
+      - "scripts/frontend/web-image-smoke.sh"
+      - ".github/workflows/web-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Baked into the bundle and the policy, never contacted. csp.js refuses to
+  # render without an https API origin.
+  API_ORIGIN: "https://api.example.com"
+
+jobs:
+  web-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Build the image as Railway does
+        run: >-
+          docker build --pull -f frontend/Dockerfile
+          --build-arg EXPO_PUBLIC_API_BASE_URL="$API_ORIGIN"
+          -t adepthood-web:ci .
+
+      - name: Start it
+        run: |
+          docker run --rm adepthood-web:ci nginx -v
+          docker run -d --name web -p 8080:80 adepthood-web:ci
+          curl -sS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/
+
+      - name: Ask it for pages
+        run: ./scripts/frontend/web-image-smoke.sh http://127.0.0.1:8080 "$API_ORIGIN"
+
+      - name: Show nginx's log
+        if: failure()
+        run: docker logs web

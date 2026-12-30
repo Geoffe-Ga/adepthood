@@ -65,6 +65,9 @@ from domain.creek_vault import (
     CreekVaultUnavailableError,
     VaultErrorCode,
 )
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
+from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_upload_conflict import CreekVaultDocumentExistsError
 from observability import SUPPRESS_TRACE_CORRELATION
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,7 +83,7 @@ VAULT_OUTCOME_EVENT = "creek vault outcome"
 class VaultTelemetryOutcome(enum.StrEnum):
     """How one attempt at one vault capability ended.
 
-    Twelve members rather than "worked" and "did not", because the failures have
+    Fourteen members rather than "worked" and "did not", because the failures have
     different owners and different remedies: ``UNAVAILABLE`` is infrastructure to
     restore, ``TIMEOUT`` is a vault that is up and too slow, ``AUTH_FAILED`` is a
     credential to rotate, ``INCOMPATIBLE_VERSION`` is two pins to align,
@@ -91,7 +94,15 @@ class VaultTelemetryOutcome(enum.StrEnum):
     deployment exercising its choice not to have a vault -- and
     ``ESCALATED`` is not a failure either: it is Creek's care guard answering a
     person in acute distress, which is a successful outcome that happens to
-    arrive as an exception.
+    arrive as an exception. ``KEY_REJECTED`` is the writer's own relayed
+    provider key refused by its vendor (contract 0.28): a key for the writer to
+    replace, which no restore, retry or pin change on either side can cure.
+    ``SUPERSEDED`` is a journal write Creek 0.52 refused ``stale_revision``
+    because a later write or a withdrawal of the entry came first (#3917): the
+    ordering doing its job, logged at INFO. ``NAME_CONFLICT`` is an upload Creek
+    0.57 refused ``document_exists`` because it asked not to replace a different
+    document held under its name (#3869): a question for the writer, not a
+    fault, and logged at INFO too.
 
     ``FALLBACK_NOT_OWNER`` is the twelfth, and it sits next to
     ``FALLBACK_UNCONFIGURED`` because it is the other half of the same sentence
@@ -123,6 +134,9 @@ class VaultTelemetryOutcome(enum.StrEnum):
     CAPABILITY_UNSUPPORTED = "vault_capability_unsupported"
     REFUSED = "vault_refused"
     ESCALATED = "vault_escalated"
+    KEY_REJECTED = "vault_key_rejected"
+    SUPERSEDED = "vault_superseded"
+    NAME_CONFLICT = "vault_name_conflict"
 
 
 class VaultCallTimedOutError(CreekVaultUnavailableError):
@@ -140,6 +154,19 @@ class VaultCallTimedOutError(CreekVaultUnavailableError):
 
     It carries no state of its own: the message is the same static,
     capability-named string the unavailable path already raises with.
+    """
+
+
+class VaultCallDroppedError(CreekVaultUnavailableError):
+    """A call left adepthood and its connection failed before any answer came back.
+
+    The upload path's sibling of :class:`VaultCallTimedOutError` (#3852). Both are
+    silence rather than an answer: a refused or reset connection, a socket
+    error. Neither says what the vault did, so the upload service can treat both
+    as a wait and resend an idempotent document, where an answered 5xx keeps
+    degrading. A subclass for the same reason the timeout is one: every existing
+    ``except CreekVaultUnavailableError`` still catches it, and telemetry still
+    counts it as unavailable through the wide type.
     """
 
 
@@ -178,6 +205,9 @@ _OUTCOME_BY_ERROR_TYPE: tuple[tuple[type[BaseException], VaultTelemetryOutcome],
     (CreekVaultRateLimitedError, VaultTelemetryOutcome.RATE_LIMITED),
     (CreekVaultCareEscalationError, VaultTelemetryOutcome.ESCALATED),
     (CreekVaultAuthError, VaultTelemetryOutcome.AUTH_FAILED),
+    (CreekVaultRequestKeyRejectedError, VaultTelemetryOutcome.KEY_REJECTED),
+    (CreekVaultStaleRevisionError, VaultTelemetryOutcome.SUPERSEDED),
+    (CreekVaultDocumentExistsError, VaultTelemetryOutcome.NAME_CONFLICT),
     (CreekVaultPayloadError, VaultTelemetryOutcome.SCHEMA_FAILURE),
     (CreekCapabilityUnsupportedError, VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED),
 )
@@ -216,6 +246,10 @@ _SEVERITY_BY_OUTCOME: Mapping[VaultTelemetryOutcome, int] = {
     VaultTelemetryOutcome.FALLBACK_UNCONFIGURED: logging.DEBUG,
     VaultTelemetryOutcome.FALLBACK_NOT_OWNER: logging.DEBUG,
     VaultTelemetryOutcome.SUCCESS: logging.INFO,
+    # A journal write a later revision superseded (#3917): the ordering working.
+    VaultTelemetryOutcome.SUPERSEDED: logging.INFO,
+    # An upload that asked not to replace a different document (#3869): a question.
+    VaultTelemetryOutcome.NAME_CONFLICT: logging.INFO,
     VaultTelemetryOutcome.ESCALATED: logging.DEBUG,
 }
 

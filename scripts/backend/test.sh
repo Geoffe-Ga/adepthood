@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # scripts/test.sh - Run tests with Pytest
 # Usage: ./scripts/test.sh [--unit|--integration|--e2e|--all] [--coverage]
-#                          [--reuse-verified-unit] [--verbose] [--help] [PATH...]
+#                          [--reuse-verified-unit] [--skip-unaffected-push]
+#                          [--shard K/N]
+#                          [--verbose] [--help] [PATH...]
 
 set -euo pipefail
 
@@ -52,18 +54,26 @@ readonly RECEIPT_HIT_EXIT_CODE=0
 # full SQLite pass would have run that the receipt does not already prove.
 readonly REMAINDER_MARKER_EXPRESSION="integration or e2e"
 
+# The only paths a push may be made of for --skip-unaffected-push to skip the
+# suite: an allowlist, so anything new or unforeseen runs it. Backend CI does not
+# start for these either (test_pre_push_receipt_reuse.py holds the two together).
+readonly UNAFFECTING_PATH_PREFIXES=("frontend/src/" "frontend/e2e/")
+readonly MAIN_BRANCH="main"
+
 TEST_TYPE="unit"
 COVERAGE=false
 COVERAGE_DATA=false
 REUSE_VERIFIED_UNIT=false
 REUSING_UNIT_VERDICT=false
+SKIP_UNAFFECTED_PUSH=false
+SHARD=""
 VERBOSE=false
 TARGETS=()
 LOCK_HELD=false
 STEAL_MUTEX_HELD=false
 
-# Whole-suite runs are distributed across cores with pytest-xdist. Measured on
-# a 4-core box: 15m58s serial -> 4m07s at -n auto, identical coverage (#2076).
+# Whole-suite runs are distributed across cores with pytest-xdist: 16,300 tests
+# under coverage in about 10 minutes on a 4-core box (December 2026).
 # ``--dist loadfile`` keeps every test in a file on one worker, which is what
 # the module-scoped async DB fixtures in backend/conftest.py assume.
 # Overridable so a constrained runner can pin a smaller number.
@@ -99,6 +109,19 @@ while [[ $# -gt 0 ]]; do
         --reuse-verified-unit)
             REUSE_VERIFIED_UNIT=true
             shift
+            ;;
+        --skip-unaffected-push)
+            SKIP_UNAFFECTED_PUSH=true
+            shift
+            ;;
+        --shard)
+            SHARD="${2:-}"
+            if ! [[ "$SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
+                || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+                echo "Error: --shard needs K/N with 1 <= K <= N, got: '$SHARD'" >&2
+                exit "$USAGE_EXIT_CODE"
+            fi
+            shift 2
             ;;
         --verbose)
             VERBOSE=true
@@ -141,6 +164,16 @@ OPTIONS:
                     proved, and run only the remainder: integration/e2e-marked
                     tests outside tests/integration, then tests/integration.
                     Anything else runs the full --all --coverage suite.
+    --skip-unaffected-push
+                    Only with --all --coverage (the pre-push hook). Run nothing
+                    when every file the pushed branch itself changes, compared
+                    with where it left the remote's main, is under
+                    frontend/src/ or frontend/e2e/. Anything else, including
+                    not being able to tell, runs the suite.
+    --shard K/N     Only with --all --coverage-data (Backend CI). Run the Kth of
+                    N slices of the test files, so N machines run the whole
+                    suite between them. The caller combines their coverage data
+                    and applies the threshold (coverage.sh --report-only).
     --verbose       Show detailed output
     --help          Display this help message
 
@@ -363,13 +396,55 @@ unit_verdict_is_reusable() {
     return 0
 }
 
+path_cannot_affect_suite() {
+    local path=$1 prefix
+    for prefix in "${UNAFFECTING_PATH_PREFIXES[@]}"; do
+        case "$path" in
+            "$prefix"*) return 0 ;;
+            *) ;;
+        esac
+    done
+    return 1
+}
+
+push_cannot_affect_suite() {
+    # pre-commit selects hooks from every file between the branch's last pushed
+    # commit and the new one. After main is merged in, that range holds main's
+    # backend files, so a screen-only branch used to run this whole suite against
+    # a backend byte-identical to main's. What the branch adds to main is the
+    # honest question, and the merge base answers it.
+    #
+    # A stale remote-tracking main only moves the merge base back, which lists
+    # more files, never fewer. Every refusal returns 1: run the suite.
+    [ -n "${PRE_COMMIT_TO_REF:-}" ] || return 1
+    local main_ref="refs/remotes/${PRE_COMMIT_REMOTE_NAME:-origin}/$MAIN_BRANCH"
+    local base="" changed="" path
+    if ! base="$(git -C "$TREE_ROOT" merge-base "$main_ref" "$PRE_COMMIT_TO_REF" 2> /dev/null)"; then
+        echo "Cannot tell where this branch left $main_ref; running the suite."
+        return 1
+    fi
+    # --no-renames lists both sides of a move, so a file leaving backend/ counts.
+    # A path git has to quote starts with a quote mark and so matches no prefix.
+    if ! changed="$(git -C "$TREE_ROOT" diff --name-only --no-renames \
+        "$base" "$PRE_COMMIT_TO_REF" -- 2> /dev/null)"; then
+        echo "Cannot list what this branch changes; running the suite."
+        return 1
+    fi
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        path_cannot_affect_suite "$path" || return 1
+    done <<< "$changed"
+    echo "Skipping the backend suite: compared with $main_ref, this branch changes"
+    echo "only files under ${UNAFFECTING_PATH_PREFIXES[*]}, so the backend is main's own."
+    return 0
+}
+
 trap release_held_locks EXIT INT TERM
 
-if $REUSE_VERIFIED_UNIT \
+if { $REUSE_VERIFIED_UNIT || $SKIP_UNAFFECTED_PUSH; } \
     && { [ "$TEST_TYPE" != "all" ] || ! $COVERAGE || $COVERAGE_DATA || [ ${#TARGETS[@]} -gt 0 ]; }; then
-    echo "Error: --reuse-verified-unit applies only to the whole-suite --all --coverage run." >&2
-    echo "It stands in for exactly the unit selection and threshold check-all proves, and" >&2
-    echo "that is the only run that contains them." >&2
+    echo "Error: --reuse-verified-unit and --skip-unaffected-push apply only to the" >&2
+    echo "whole-suite --all --coverage run, the one the pre-push hook makes." >&2
     exit "$USAGE_EXIT_CODE"
 fi
 
@@ -381,12 +456,43 @@ if [ ${#TARGETS[@]} -gt 0 ] && { $COVERAGE || $COVERAGE_DATA; }; then
     exit "$USAGE_EXIT_CODE"
 fi
 
+if [ -n "$SHARD" ] \
+    && { [ "$TEST_TYPE" != "all" ] || ! $COVERAGE_DATA || $COVERAGE || [ ${#TARGETS[@]} -gt 0 ]; }; then
+    echo "Error: --shard applies only to the whole-suite --all --coverage-data run." >&2
+    echo "A slice measures a slice of the coverage, so no threshold can apply to it." >&2
+    exit "$USAGE_EXIT_CODE"
+fi
+
+if $SKIP_UNAFFECTED_PUSH && push_cannot_affect_suite; then
+    exit 0
+fi
+
 cd "$PROJECT_ROOT"
 
 # Set verbosity
 if $VERBOSE; then
     set -x
 fi
+
+select_shard_files() {
+    # Every Nth file of the sorted list, so each file is in exactly one slice and
+    # a new one lands in a slice without anybody assigning it. Whole files, never
+    # tests: --dist loadfile keeps a file's module-scoped fixtures together.
+    local index=${SHARD%/*} count=${SHARD#*/} position=0 file
+    PYTEST_TARGETS=()
+    while IFS= read -r file; do
+        if [ $((position % count + 1)) -eq "$index" ]; then
+            PYTEST_TARGETS+=("$file")
+        fi
+        position=$((position + 1))
+    done < <(find tests \( -name 'test_*.py' -o -name '*_test.py' \) \
+        -not -path 'tests/integration/*' | LC_ALL=C sort)
+    if [ ${#PYTEST_TARGETS[@]} -eq 0 ]; then
+        echo "Error: slice $SHARD holds no test files; use fewer slices." >&2
+        exit "$USAGE_EXIT_CODE"
+    fi
+    echo "Slice $SHARD: ${#PYTEST_TARGETS[@]} of $position test files"
+}
 
 # Build pytest arguments. A targeted run inherits none of the whole-suite argv:
 # xdist would shard one file across workers whose module-scoped database
@@ -421,6 +527,9 @@ else
             SQLITE_ARGS=("${PYTEST_ARGS[@]}" --ignore=tests/integration)
             ;;
     esac
+    if [ -n "$SHARD" ]; then
+        select_shard_files
+    fi
     # Decided under the lock, so no check-all in this tree is mid-run while the
     # receipt is read.
     if $REUSE_VERIFIED_UNIT && unit_verdict_is_reusable; then
@@ -512,6 +621,12 @@ elif [ "$TEST_TYPE" = "all" ] && [ ${#TARGETS[@]} -eq 0 ]; then
         SQLITE_ARGS+=(--cov --cov-branch --cov-report= --cov-fail-under=0)
     fi
     run_pytest "${SQLITE_ARGS[@]}" "${PYTEST_TARGETS[@]}"
+
+    # tests/integration stays one process, so it belongs to the first slice.
+    if [ -n "$SHARD" ] && [ "${SHARD%/*}" -ne 1 ]; then
+        echo "✓ Tests passed"
+        exit 0
+    fi
 
     POSTGRES_ARGS=("${PYTEST_ARGS[@]}")
     if $COVERAGE || $COVERAGE_DATA; then

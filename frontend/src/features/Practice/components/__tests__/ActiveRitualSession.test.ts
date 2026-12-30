@@ -17,7 +17,7 @@ const randomBellConfig: RandomIntervalBellConfig = {
   duration_minutes: 20,
   min_interval_seconds: 30,
   max_interval_seconds: 180,
-  bell_tone: 'bowl',
+  bell_tone: 'tibetan_bell',
 };
 
 describe('card_meditation metadata harvest', () => {

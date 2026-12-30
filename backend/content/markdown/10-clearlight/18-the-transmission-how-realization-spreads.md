@@ -2,7 +2,7 @@
 id: clearlight-18
 stage: 10
 chapter: 18
-order: 18
+order: 21
 slug: the-transmission-how-realization-spreads
 title: "The Transmission: How Realization Spreads"
 content_type: chapter

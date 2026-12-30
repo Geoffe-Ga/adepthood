@@ -12,7 +12,7 @@ import { settle } from '@/testing/asyncSettle';
  * Whether the vault's sorting is finished, said on the vault it is about (#3577).
  *
  * The sentence is the server's: the screen renders `classification_message`
- * verbatim and writes none of its own, so a rules-only or partial sort reads as
+ * verbatim and writes none of its own, so a partial sort reads as
  * "not finished" in exactly the words the server chose. A finished sort, or no
  * sort yet, renders nothing at all -- no badge, no count, no button.
  */
@@ -24,11 +24,21 @@ jest.mock('@/api', () => {
   return {
     ...actual,
     vault: {
+      operatorGrants: jest.fn(() => Promise.resolve([])),
       connection: jest.fn(),
       connect: jest.fn(),
       disconnect: jest.fn(),
       agents: jest.fn(() => Promise.resolve([])),
-      agentActivity: jest.fn(() => Promise.resolve({ status: 'ok', rows: [] })),
+      accessLog: jest.fn(() =>
+        Promise.resolve({
+          status: 'ok',
+          vault: 'v'.repeat(64),
+          rows: [],
+          next_before: null,
+          chain_broken_at: null,
+          check: null,
+        }),
+      ),
       revokeAgent: jest.fn(),
     },
     vaultActivation: { status: jest.fn() },

@@ -172,7 +172,7 @@ def test_effective_config_interval_bell_override_round_trip() -> None:
         "mode": "interval_bell",
         "duration_minutes": 30,
         "interval_minutes": 5,
-        "bell_tone": "bowl",
+        "bell_tone": "tibetan_bell",
     }
     practice = _practice("interval_bell", catalog_cfg)
     override = {**catalog_cfg, "interval_minutes": None, "cue_offsets_minutes": [5, 10, 20]}

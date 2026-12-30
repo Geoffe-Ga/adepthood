@@ -12,6 +12,9 @@ jest.mock('../../api', () => ({
         enable_practices: true,
         enable_course: true,
         enable_sangha: true,
+        enable_journal: true,
+        enable_prompts: true,
+        enable_map: true,
       }),
     ),
     update: jest.fn(() =>
@@ -20,6 +23,9 @@ jest.mock('../../api', () => ({
         enable_practices: true,
         enable_course: true,
         enable_sangha: true,
+        enable_journal: true,
+        enable_prompts: true,
+        enable_map: true,
       }),
     ),
   },
@@ -41,6 +47,9 @@ const ALL_ON = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 describe('useDepthPreferencesStore', () => {
@@ -71,6 +80,9 @@ describe('useDepthPreferencesStore', () => {
       enable_practices: false,
       enable_course: true,
       enable_sangha: false,
+      enable_journal: true,
+      enable_prompts: true,
+      enable_map: true,
     };
     mockApi.depthPreferences.get.mockResolvedValueOnce(serverResponse);
 
@@ -104,6 +116,9 @@ describe('useDepthPreferencesStore', () => {
       enable_practices: true,
       enable_course: false,
       enable_sangha: true,
+      enable_journal: true,
+      enable_prompts: true,
+      enable_map: true,
     };
     mockApi.depthPreferences.update.mockResolvedValueOnce(serverFull);
 
@@ -190,6 +205,9 @@ describe('useDepthPreferencesStore', () => {
         enable_practices: false,
         enable_course: false,
         enable_sangha: false,
+        enable_journal: true,
+        enable_prompts: true,
+        enable_map: true,
       });
     });
 
@@ -219,6 +237,9 @@ describe('useDepthPreferencesStore', () => {
         enable_practices: false,
         enable_course: true,
         enable_sangha: false,
+        enable_journal: true,
+        enable_prompts: true,
+        enable_map: true,
       });
     });
 
@@ -400,4 +421,89 @@ it('rejects an old read after account A returns through B even without a store r
   pending.resolve({ ...ALL_ON, enable_habits: false });
   await read;
   expect(store.getState().enable_habits).toBe(true);
+});
+
+describe('useDepthPreferencesStore screen flags (#4017)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    act(() => {
+      useDepthPreferencesStore.getState().reset();
+    });
+  });
+
+  it('starts with Journal, Prompts and Map on', () => {
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    const state = useDepthPreferencesStore.getState();
+
+    expect(state.enable_journal).toBe(true);
+    expect(state.enable_prompts).toBe(true);
+    expect(state.enable_map).toBe(true);
+  });
+
+  it('load() stores the screen flags the server returns', async () => {
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    mockApi.depthPreferences.get.mockResolvedValueOnce({
+      ...ALL_ON,
+      enable_journal: false,
+      enable_map: false,
+    });
+
+    await act(async () => {
+      await useDepthPreferencesStore.getState().load('tok');
+    });
+
+    const state = useDepthPreferencesStore.getState();
+    expect(state.enable_journal).toBe(false);
+    expect(state.enable_prompts).toBe(true);
+    expect(state.enable_map).toBe(false);
+  });
+
+  it('update() publishes a confirmed screen flag and leaves the others', async () => {
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    mockApi.depthPreferences.update.mockResolvedValueOnce({ ...ALL_ON, enable_prompts: false });
+
+    await act(async () => {
+      await useDepthPreferencesStore.getState().update({ enable_prompts: false }, 'tok');
+    });
+
+    const state = useDepthPreferencesStore.getState();
+    expect(state.enable_prompts).toBe(false);
+    expect(state.enable_journal).toBe(true);
+    expect(state.enable_map).toBe(true);
+  });
+
+  it('a refused update (e.g. the last screen) leaves every flag as it was', async () => {
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    mockApi.depthPreferences.update.mockRejectedValueOnce(new Error('422'));
+
+    await act(async () => {
+      await useDepthPreferencesStore.getState().update({ enable_journal: false }, 'tok');
+    });
+
+    expect(useDepthPreferencesStore.getState().enable_journal).toBe(true);
+  });
+
+  it('reset() turns the screen flags back on', async () => {
+    const { useDepthPreferencesStore } = require('../useDepthPreferencesStore');
+    mockApi.depthPreferences.update.mockResolvedValueOnce({ ...ALL_ON, enable_map: false });
+    await act(async () => {
+      await useDepthPreferencesStore.getState().update({ enable_map: false }, 'tok');
+    });
+
+    act(() => {
+      useDepthPreferencesStore.getState().reset();
+    });
+
+    expect(useDepthPreferencesStore.getState().enable_map).toBe(true);
+  });
+
+  it('exposes a selector for each screen flag', () => {
+    const store = require('../useDepthPreferencesStore');
+    const state = { ...ALL_ON, enable_journal: false, enable_prompts: false, enable_map: false };
+
+    expect(store.selectEnableJournal(state)).toBe(false);
+    expect(store.selectEnablePrompts(state)).toBe(false);
+    expect(store.selectEnableMap(state)).toBe(false);
+  });
 });

@@ -1,0 +1,14 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "39e66b383e61687bb993bf2494b2babcd3d7ce64",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.59.0",
+  "files": {
+    "examples/capabilities/success.json": "8d486fc01dadd8e510023e9d342649cb11ced0b833d1f5b1110dcaf5055aef9f",
+    "manifest.json": "4bec654bb5a10b71651d55a7412d3d818f4251d13178595fecb57c28c538e2c3",
+    "retry-policy.json": "7db3966e56c858d2bef831be5e9a5cd4d9c08a6a0df93ca67c67baa32ff8c6f2",
+    "schemas/JobStatusResponse.schema.json": "6ee1f537c488d7f9518d7c8c63f6110b0e996b7f5a5d1f14f13782e48b2e4799",
+    "schemas/UploadAcceptedResponse.schema.json": "6d634a238a82dd0bf91e1ab72c3d53b28b5782b4302b1f7185af799f71809529",
+    "schemas/UploadStagedResponse.schema.json": "affaf53d91bfa7669f2474b7f2b0c2122e30db4b6f4f53c0f1ff8937b64b20ac"
+  }
+}

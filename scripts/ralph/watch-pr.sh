@@ -43,7 +43,7 @@ readonly DEFAULT_TIMEOUT_SECONDS=1800
 readonly MAX_QUIET_ERRORS=3
 
 # The pr-ready.sh tokens that mean "still in flight — keep waiting". Every other
-# token (ready, ready-comments, ready-unreviewed, behind, ci-failed, changes-requested, optout)
+# token (ready, ready-comments, ready-unreviewed, behind, ci-failed, review-failed, changes-requested, optout)
 # is terminal for the watch: the orchestrator has something to act on RIGHT NOW.
 # changes-requested — a fresh CHANGES_REQUESTED verdict — is DELIBERATELY outside this set
 # (upstream report Creek-Vault#1097): a lane whose review wants changes needs the

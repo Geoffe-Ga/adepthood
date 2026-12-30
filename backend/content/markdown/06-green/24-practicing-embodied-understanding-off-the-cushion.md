@@ -2,7 +2,7 @@
 id: green-24
 stage: 6
 chapter: 24
-order: 24
+order: 28
 slug: practicing-embodied-understanding-off-the-cushion
 title: "Practicing Embodied Understanding Off the Cushion"
 content_type: chapter
@@ -40,6 +40,14 @@ Excuse yourself if you need to. Go somewhere private. Place your hand on the pla
 
 This is shadow work in real time. You're not suppressing the emotion or intellectualizing it. You're *completing* it. And when you return to the conversation, you'll be clearer.
 
+**In Community: Retire First, Then Sit Down**
+
+You're about to walk into a gathering—the group from Green's core task, a dinner, a group chat that has become a place. The old pattern is to arrive *on*: ready to be the funny one, the intense one, the one who knows. The Green practice is to arrive off-duty.
+
+Retire first. Twenty minutes before you go, put down whatever is stressing your life: close the laptop, take the walk, let your hands do something simple. Then, once you're there, pick one of the three old jobs—entertain, titillate, educate—and don't take it tonight. Sit alongside people rather than in front of them. Let a silence happen. Notice the pull to fill it, and notice what the pull is protecting.
+
+Afterward, ask the Boring Test question: *was there a moment I could have been boring here, and was that okay?* If yes, that's Belonging, and you don't need to make it a project. If not, that's information—about the room, or about the fee you charge yourself—and you can look at either with curiosity. The first time may feel like nothing happened. That's about right. Belonging often feels less like arrival and more like being a little less tired.
+
 **In Community: Offering and Receiving Feedback**
 
 The circle has conflict. Someone's behavior is affecting others. The Green practice is to address it with compassion *and* clarity.
@@ -50,13 +58,19 @@ And when someone offers *you* feedback, you receive it. You don't defend. You sa
 
 This is collaborative feeling. You're navigating the relational field together, honoring both individual experience and collective impact.
 
-**Recognizing Spiritual Bypassing**
+**When There's No Lesson: Staying With Pain**
 
 You're about to say, "Everything happens for a reason," to someone in crisis. Stop. Ask yourself: Am I saying this to help them, or to avoid feeling uncomfortable with their pain?
 
-The Green practice is to *stay* with discomfort. To not rush to meaning-making. To let the grief, the rage, the confusion be what it is.
+The Green practice is to *stay* with discomfort. To not rush to meaning-making. To let the grief, the rage, the confusion be what it is. (Rushing to the lesson is a form of spiritual bypassing, and Ultraviolet has a chapter on it.)
 
 Sometimes the most spiritual thing you can do is admit, "This sucks. I don't know why. I'm here with you."
+
+**Recognizing Shadow Glorification**
+
+A friend tells you something good. A promotion, a new love, a month of feeling well. You notice an urge to ask what they're avoiding. Stop. Ask yourself: Am I looking after them, or have I started to distrust anything bright?
+
+The same thing can happen in the circle, when the person with the hardest story is the only one anybody listens to. The Green practice is to make room for that story *and* for the person who's doing fine. Everybody at the table gets to be a whole person, including you.
 
 **The Core Principle:**
 

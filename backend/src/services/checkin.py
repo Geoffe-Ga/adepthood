@@ -42,16 +42,13 @@ from services.goal_completion_idempotency import (
     claim_goal_completion_operation,
 )
 from services.streaks import (
-    PendingCompletion,
     PeriodCadence,
-    StreakScope,
     SubtractiveContext,
     check_milestones,
-    compute_consecutive_streak,
+    completions_by_habit,
     compute_habit_streak,
-    compute_streak_before_and_after,
+    day_floor,
     period_cadence_for_goals,
-    period_streak_before_and_after,
     subtractive_context_for_goals,
 )
 
@@ -66,6 +63,20 @@ _WINDOW_REFUSALS: dict[DayWindow, str] = {
     "future": "completion_date_in_future",
     "too_old": "completion_date_too_old",
 }
+
+
+@dataclass(frozen=True)
+class _StreakRules:
+    """How one habit's streak is counted, read from its whole goal ladder."""
+
+    # Subtractive-habit context: a no-log day on an "abstain from sugar" habit
+    # is success, not a chain break. ``None`` selects the additive code path.
+    subtractive: SubtractiveContext | None
+    # Weekly / monthly cadence: the streak counts met periods instead of days
+    # (#2819). ``None`` keeps the day streak.
+    cadence: PeriodCadence | None
+    # The amount an additive day has to reach to count: Low Grit.
+    floor: float
 
 
 @dataclass(frozen=True)
@@ -87,14 +98,8 @@ class _CheckInJob:
     # Explicit completion time for a backfilled past day; ``None`` lets the
     # ``GoalCompletion`` model default (``datetime.now(UTC)``) stand.
     timestamp: datetime | None
-    # Subtractive-habit context for the streak computation: a no-log day
-    # on an "abstain from sugar" habit is success, not a chain break.
-    # ``None`` selects the additive code path.
-    subtractive: SubtractiveContext | None
+    rules: _StreakRules
     source: GoalLogSource
-    # Weekly / monthly cadence: the streak counts met periods over the whole
-    # habit's history instead of days (#2819). ``None`` keeps the day streak.
-    cadence: PeriodCadence | None = None
     # Stamped onto a row this job creates; see :attr:`CheckInCommand.via_timer`.
     via_timer: bool = False
 
@@ -108,8 +113,7 @@ class _ResponseScope:
     user_id: int
     user_timezone: str
     day: date
-    subtractive: SubtractiveContext | None
-    cadence: PeriodCadence | None = None
+    rules: _StreakRules
 
 
 async def _completion_on_day(
@@ -195,47 +199,25 @@ async def _habit_day_completions(
     return list(result.scalars().all())
 
 
-async def _habit_completions(
-    session: AsyncSession, habit_id: int, user_id: int
+async def _habit_history(
+    session: AsyncSession, source: _CheckInJob | _ResponseScope
 ) -> list[GoalCompletion]:
-    """Load the habit's every-tier completion history for one user."""
-    result = await session.execute(
-        select(GoalCompletion)
-        .join(Goal, col(Goal.id) == col(GoalCompletion.goal_id))
-        .where(
-            Goal.habit_id == habit_id,
-            GoalCompletion.user_id == user_id,
-        )
+    """The habit's every-tier completion history, the one ``GET /habits`` reads."""
+    history = await completions_by_habit(session, [source.habit_id], source.user_id)
+    return history[source.habit_id]
+
+
+def _streak_of(completions: list[GoalCompletion], source: _CheckInJob | _ResponseScope) -> int:
+    """The habit's streak over ``completions``, as the habit list counts it."""
+    rules = source.rules
+    return compute_habit_streak(
+        completions, source.user_timezone, rules.subtractive, rules.cadence, rules.floor
     )
-    return list(result.scalars().all())
 
 
 async def _habit_streak(session: AsyncSession, source: _CheckInJob | _ResponseScope) -> int:
     """Compute the streak from every tier, matching the habit reload path."""
-    return compute_habit_streak(
-        await _habit_completions(session, source.habit_id, source.user_id),
-        source.user_timezone,
-        source.subtractive,
-        source.cadence,
-    )
-
-
-async def _scope_streak(session: AsyncSession, scope: _ResponseScope) -> int:
-    """Current streak for a response that writes nothing.
-
-    A day-cadence habit keeps the per-goal day streak these responses have
-    always reported; a weekly / monthly one reads the habit-wide period streak
-    so the check-in agrees with ``GET /habits``.
-    """
-    if scope.cadence is not None:
-        return await _habit_streak(session, scope)
-    return await compute_consecutive_streak(
-        session,
-        scope.goal_id,
-        scope.user_id,
-        scope.user_timezone,
-        scope.subtractive,
-    )
+    return _streak_of(await _habit_history(session, source), source)
 
 
 async def _idempotent_already_logged_response(
@@ -243,7 +225,7 @@ async def _idempotent_already_logged_response(
     scope: _ResponseScope,
 ) -> CheckInResult:
     """Build the ``already_logged_today`` response shape used by both fast + race paths."""
-    streak = await _scope_streak(session, scope)
+    streak = await _habit_streak(session, scope)
     return CheckInResult(
         streak=streak,
         milestones=[],
@@ -252,13 +234,11 @@ async def _idempotent_already_logged_response(
     )
 
 
-async def _streak_contexts_for_habit(
-    session: AsyncSession, habit: Habit
-) -> tuple[SubtractiveContext | None, PeriodCadence | None]:
-    """Build the habit's subtractive-streak context and period cadence.
+async def _streak_rules_for_habit(session: AsyncSession, habit: Habit) -> _StreakRules:
+    """Build the habit's polarity, period cadence and daily floor.
 
     The parent habit arrives without eager relationships, so load its complete
-    ladder explicitly and pass it to the same pure polarity and cadence helpers
+    ladder explicitly and pass it to the same pure polarity, cadence and floor helpers
     used by the habit list. Looking only at the posted tier made partial
     direction flips report an additive check-in streak and a subtractive list
     streak.
@@ -268,9 +248,10 @@ async def _streak_contexts_for_habit(
     )
     goals = result.scalars().all()
     try:
-        return (
-            subtractive_context_for_goals(goals, habit.start_date),
-            period_cadence_for_goals(goals, habit.start_date),
+        return _StreakRules(
+            subtractive=subtractive_context_for_goals(goals, habit.start_date),
+            cadence=period_cadence_for_goals(goals, habit.start_date),
+            floor=day_floor(goals),
         )
     except MultipleResultsFound as exc:
         logger.exception(
@@ -408,8 +389,7 @@ async def _try_persist_or_idempotent(session: AsyncSession, job: _CheckInJob) ->
                 job.user_id,
                 job.user_timezone,
                 job.target_day,
-                job.subtractive,
-                job.cadence,
+                job.rules,
             ),
         )
 
@@ -535,13 +515,17 @@ def _explicit_response_metadata(
     *,
     adjusted_existing: bool,
 ) -> tuple[CheckInReasonCode, list[Milestone]]:
-    """Derive one explicit write's reason and newly crossed milestones."""
-    if adjusted_existing:
-        return "units_adjusted", []
-    return (
-        _reason_for_streak_transition(old_streak, new_streak),
-        check_milestones(new_streak, _DEFAULT_THRESHOLDS, old_streak),
+    """Derive one explicit write's reason and newly crossed milestones.
+
+    A day logged in parts reaches Low Grit on a later log, so a milestone can
+    fall on an adjustment too. One that lowers the streak never crosses any.
+    """
+    reason = (
+        "units_adjusted"
+        if adjusted_existing
+        else _reason_for_streak_transition(old_streak, new_streak)
     )
+    return reason, check_milestones(new_streak, _DEFAULT_THRESHOLDS, old_streak)
 
 
 async def _record_explicit_completion(
@@ -626,7 +610,7 @@ async def current_check_in(
     day, or the view reports a day the completion was never on.
     """
     goal_id = cast("int", ctx.goal.id)
-    subtractive, cadence = await _streak_contexts_for_habit(session, ctx.habit)
+    rules = await _streak_rules_for_habit(session, ctx.habit)
     return await _idempotent_already_logged_response(
         session,
         _ResponseScope(
@@ -635,8 +619,7 @@ async def current_check_in(
             ctx.user_id,
             ctx.user_timezone,
             on_day or today_in_tz(ctx.user_timezone),
-            subtractive,
-            cadence,
+            rules,
         ),
     )
 
@@ -652,7 +635,7 @@ async def _held_if_unscheduled(
     """Return the no-write response for an unscheduled miss, if applicable."""
     if did_complete or is_scheduled_on(ctx.habit.notification_days, target_day.strftime("%a")):
         return None
-    old_streak = await _scope_streak(session, scope)
+    old_streak = await _habit_streak(session, scope)
     return _held_response(
         ctx.user_id,
         scope.goal_id,
@@ -675,22 +658,20 @@ async def _legacy_existing_response(
     return await _idempotent_already_logged_response(session, scope)
 
 
-async def _legacy_streak_transition(
-    session: AsyncSession, job: _CheckInJob, pending: PendingCompletion
-) -> tuple[int, int]:
+async def _legacy_streak_transition(session: AsyncSession, job: _CheckInJob) -> tuple[int, int]:
     """Streak before and after a legacy write, from one history read.
 
-    Day cadences keep the per-goal day streak; a weekly / monthly cadence uses
-    the habit-wide period streak so the response agrees with ``GET /habits``.
+    Counted over every tier, like ``GET /habits``: the floor a day has to reach
+    belongs to the habit's day, not to the one goal that was posted.
     """
-    if job.cadence is not None:
-        history = await _habit_completions(session, job.habit_id, job.user_id)
-        return period_streak_before_and_after(history, job.user_timezone, job.cadence, pending)
-    return await compute_streak_before_and_after(
-        session,
-        StreakScope(job.goal_id, job.user_id, job.user_timezone, job.subtractive),
-        pending,
+    history = await _habit_history(session, job)
+    pending = GoalCompletion(
+        goal_id=job.goal_id,
+        user_id=job.user_id,
+        local_day=job.target_day,
+        completed_units=job.completed_units,
     )
+    return _streak_of(history, job), _streak_of([*history, pending], job)
 
 
 def _requested_units(goal_target: float, *, did_complete: bool, explicit: float | None) -> float:
@@ -698,11 +679,6 @@ def _requested_units(goal_target: float, *, did_complete: bool, explicit: float 
     if explicit is not None:
         return explicit
     return goal_target if did_complete else 0.0
-
-
-def _pending_units(requested_units: float, *, explicit_units: bool) -> float:
-    """Model the row an insert would expose to the streak calculation."""
-    return max(0.0, requested_units) if explicit_units else requested_units
 
 
 async def record_goal_completion(
@@ -726,7 +702,7 @@ async def record_goal_completion(
     # An already-owned, persisted goal always carries a PK.
     goal_id = cast("int", ctx.goal.id)
     target_day = _resolve_target_day(command.completed_on, ctx.user_timezone)
-    subtractive, cadence = await _streak_contexts_for_habit(session, ctx.habit)
+    rules = await _streak_rules_for_habit(session, ctx.habit)
     habit_id = cast("int", ctx.habit.id)
     response_scope = _ResponseScope(
         goal_id,
@@ -734,8 +710,7 @@ async def record_goal_completion(
         ctx.user_id,
         ctx.user_timezone,
         target_day,
-        subtractive,
-        cadence,
+        rules,
     )
     # Every tier shares one parent lock. It serializes day-total arithmetic and
     # also closes the empty-row insert window that row locks cannot cover.
@@ -778,24 +753,13 @@ async def record_goal_completion(
         new_streak=0,
         target_day=target_day,
         timestamp=_completion_timestamp(command.completed_on, ctx.user_timezone),
-        subtractive=subtractive,
+        rules=rules,
         source=command.source,
-        cadence=cadence,
         via_timer=command.via_timer,
     )
     if command.completed_units is not None:
         return await _record_explicit_completion(session, job, command.idempotency_key)
 
-    old_streak, new_streak = await _legacy_streak_transition(
-        session,
-        job,
-        PendingCompletion(
-            target_day,
-            _pending_units(
-                requested_units,
-                explicit_units=command.completed_units is not None,
-            ),
-        ),
-    )
+    old_streak, new_streak = await _legacy_streak_transition(session, job)
     job = replace(job, old_streak=old_streak, new_streak=new_streak)
     return await _try_persist_or_idempotent(session, job)

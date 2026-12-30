@@ -10,6 +10,7 @@
  * round-trip to a 422.
  */
 
+import { DEFAULT_BELL_SOUND } from '../engine/bells';
 import {
   DEFAULT_CARD_MEDITATION_MINUTES,
   DEFAULT_TAROT_MINUTES,
@@ -75,14 +76,14 @@ const DEFAULTS: { [K in ModeConfig['mode']]: () => Extract<ModeConfig, { mode: K
     mode: 'interval_bell',
     duration_minutes: DEFAULT_DURATION_MINUTES * 2,
     interval_minutes: DEFAULT_INTERVAL_BELL_INTERVAL,
-    bell_tone: 'bowl',
+    bell_tone: DEFAULT_BELL_SOUND.interval,
   }),
   random_interval_bell: (): RandomIntervalBellConfig => ({
     mode: 'random_interval_bell',
     duration_minutes: DEFAULT_DURATION_MINUTES * 2,
     min_interval_seconds: DEFAULT_RANDOM_BELL_MIN_SECONDS,
     max_interval_seconds: DEFAULT_RANDOM_BELL_MAX_SECONDS,
-    bell_tone: 'bowl',
+    bell_tone: DEFAULT_BELL_SOUND.interval,
   }),
   rep_counter: (): RepCounterConfig => ({
     mode: 'rep_counter',

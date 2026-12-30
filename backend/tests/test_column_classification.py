@@ -58,7 +58,16 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "gumroadsale.product_id",
             "journalentry.idem_key",
             "journalentry.vault_destination",
+            "journalentry.vault_landing_destination",
             "journalentry.vault_ref",
+            "stagedupload.batch",
+            "stagedupload.external_id",
+            "stagedupload.job_id",
+            "stagedupload.upload_run",
+            "uploadreceipt.batch",
+            "uploadreceipt.external_id",
+            "uploadreceipt.upload_run",
+            "uploadreceipt.vault_ref",
             "licensebinding.gumroad_sale_id",
             "licensebinding.product_id",
             "llmusagelog.generation_id",
@@ -94,10 +103,27 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "vaultpipelinerun.resume_claim_id",
             # A background sort's lease token: an opaque UUID, never user text.
             "corpussortrun.owner_id",
+            # A bulk upload's vault pass (#3773): the client's random upload_run
+            # id and the driver's lease token, both opaque, never user text.
+            "vaultbulkimportrun.batch_id",
+            "vaultbulkimportrun.owner_id",
             "journalwithdrawalnote.destination",
             "journalwithdrawalobligation.destination",
             "vaultteardownreceipt.creek_job_id",
             "voicedraftretraction.destination",
+            # The vault access-log copy (#3886): the vault's fingerprint, the
+            # chain's two digests of the published fields, an agent's client id
+            # or the app's stamp, and the opaque session id the app asserted.
+            "vaultaccesschainbreak.destination",
+            "vaultaccessrow.consumer",
+            "vaultaccessrow.destination",
+            "vaultaccessrow.hash",
+            "vaultaccessrow.on_behalf_of",
+            "vaultaccessrow.prev",
+            # Operator grants (#3887): an opaque grant id on each table.
+            "vaultoperatorgrantevent.grant_id",
+            "vaultoperatorgrantnote.grant_id",
+            "vaultoperatorgrantnotice.grant_id",
         }
     ),
     # Enum states and other closed vocabularies the code chooses from. Reading
@@ -138,17 +164,24 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "gumroadsale.resource_name",
             "habit.notification_frequency",
             "habit.stage",
+            # Which way a habit's lock moved, and which writer moved it (#3724).
+            "habitunlockevent.kind",
+            "habitunlockevent.source",
             "invitationsignal.kind",
             "invitationsignal.target_type",
             "journalentry.reflection_level",
             "journalentry.sender",
             "journalentry.status",
             "marginalia.essay_source",
+            # Which voice a vault letter says wrote it: CHECK-constrained (#3778).
+            "marginalia.essay_voice",
             "marginalia.kind",
             "marginalia.source",
             "marginalia.source_provider",
             "marginalia.status",
             "practicesession.mode",
+            # How a pass through the stages began: a CHECK-constrained origin (#3723).
+            "programpass.origin",
             # Which kind of source a promoted quote was lifted from (#3656).
             "promotedquote.source_kind",
             "user.timezone",
@@ -158,6 +191,8 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             # The vendor of a writer's stored provider key (R1-1); the key itself
             # is ciphertext.
             "vaultclassificationkey.provider",
+            "uploadreceipt.destination",
+            "uploadreceipt.vault_status",
             "vaultpipelinerun.failure_code",
             "vaultpipelinerun.follow_up_trigger",
             "vaultpipelinerun.outcome",
@@ -167,10 +202,21 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "corpussortrun.lane",
             "corpussortrun.state",
             "corpussortrun.stop_reason",
+            # A bulk upload's vault pass (models.vault_bulk_import_run).
+            "vaultbulkimportrun.state",
+            "vaultbulkimportrun.stop_reason",
             "restoremarker.state",
             "journalwithdrawalobligation.state",
             "vaultteardownreceipt.state",
             "voicedraftretraction.state",
+            # Creek's closed access-log vocabularies and its tool names (#3886).
+            "vaultaccessrow.operator_reason",
+            "vaultaccessrow.outcome",
+            "vaultaccessrow.tool",
+            # An operator grant's closed lifecycle and reason (#3887).
+            "vaultoperatorgrantevent.event",
+            "vaultoperatorgrantevent.reason",
+            "vaultoperatorgrantnotice.event",
             "walletaudit.bucket",
             "walletaudit.reason",
         }
@@ -296,6 +342,10 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "goalgroup.name",
             "habit.icon",
             "habit.name",
+            # The name a writer gave a file they sent to their vault (#3775).
+            "uploadreceipt.filename",
+            # The same name, on an upload a busy vault has not filed yet (#4006).
+            "stagedupload.filename",
             "user.display_name",
             "userpractice.custom_name",
         }

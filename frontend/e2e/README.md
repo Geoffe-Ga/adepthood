@@ -1,10 +1,10 @@
 # End-to-end lane: the real client against a real server
 
 Every other test in this repository runs on one side of the wire. The backend
-suite drives routes with an in-process client against SQLite; dozens of frontend
+suite drives routes with an in-process client against SQLite; many frontend
 test files mock `src/api` outright and the rest never reach the network.
-Both can be green while the two halves have never met — which is how six
-shipped features turned out to be wired to nothing.
+Both can be green while the two halves have never met — which is how a
+shipped feature can turn out to be wired to nothing.
 
 The API lane imports the production API client from
 `src/api/index.ts` — unmocked, with its real Zod response validation, its real
@@ -20,6 +20,15 @@ such as textarea selection that a Node process cannot represent.
 docker run -d --name adepthood-e2e-pg \
   -e POSTGRES_USER=aptitude -e POSTGRES_PASSWORD=aptitude -e POSTGRES_DB=aptitude \
   -p 5432:5432 postgres:16
+
+git clone https://github.com/rubotpaul-assistant/habit-goblin.git habit-goblin-service
+git -C habit-goblin-service checkout 4f07a239c1e75ec2790166e7699efc52f27f330a
+uv venv habit-goblin-service/.venv --python 3.12
+uv pip install --python habit-goblin-service/.venv/bin/python \
+  -r habit-goblin-service/requirements.txt
+
+export HABIT_GOBLIN_E2E_SOURCE="$PWD/habit-goblin-service"
+export HABIT_GOBLIN_E2E_PYTHON="$PWD/habit-goblin-service/.venv/bin/python"
 
 cd frontend
 TEST_POSTGRES_URL=postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude npm run test:e2e  # pragma: allowlist secret
@@ -55,18 +64,43 @@ nodes=N  left edges={...}  faces=N ...`); `prompts/scans/text-order.md` is the
 review step that reads it.
 
 `test:e2e:web` uses the same backend launcher, database contract, and Python
-selection. It additionally starts the production Expo web entry point at
+selection. While the backend boots it exports the web app once
+(`expo export --dev`, `e2e/laneWebBuild.ts`), then serves that build at
 `http://127.0.0.1:3000`, the explicit development-CORS origin, and drives it
-with Playwright. A local machine that already has Google Chrome can avoid the
-separate Chromium download with `PLAYWRIGHT_BROWSER_CHANNEL=chrome`; CI always
-installs and runs the package-pinned Chromium build.
+with Playwright. It is a development build because the keyless stub seam in
+`src/config.ts` needs `__DEV__`, but it is minified and cacheable: Expo's dev
+server resent a 19 MB bundle on every page load, which took about a third of the
+lane's time. The first export on a machine compiles for about 45 seconds; later
+ones reuse its cache. A local machine that already has Google Chrome can avoid
+the separate Chromium download with `PLAYWRIGHT_BROWSER_CHANNEL=chrome`; CI
+always installs and runs the package-pinned Chromium build.
 
-CI splits browser specs across four isolated runners using Playwright's
-`--shard=N/4`. Each runner boots its own backend, database, fakes and Expo server,
-and runs one worker with file-level sharding. Keep `fullyParallel: false` and
-`workers: 1`: tests within a file share fixtures, and the checkout's lane state,
-frontend ports and fake-vault owner cannot be shared by concurrent workers.
-To reproduce one shard locally, append `-- --shard=1/4` to `npm run test:e2e:web`.
+Only one browser lane can run on a machine at a time, because the frontend ports
+(3000 and 8080) are the ones development CORS allows. A second run stops before
+it boots anything and names the process and checkout holding the lane, so start
+it again once the first ends. Any other program on either port stops the lane
+the same way.
+
+CI splits browser specs across isolated runners with `--shard=N/M`. Each runner
+boots its own backend, database, fakes and web build, and runs one worker. Keep
+`fullyParallel: false` and `workers: 1`: tests within a file share fixtures, and
+the checkout's lane state, frontend ports and fake-vault owner cannot be shared
+by concurrent workers. To reproduce one shard locally, append `-- --shard=1/4`
+to `npm run test:e2e:web`.
+
+`e2e/browserShards.js` reads that flag itself and deals whole files out by how
+long each took, because Playwright's own split counts tests and put every slow
+upload and vault spec on one runner. The times are in `browserSpecSeconds.json`.
+They only steer the balance: a spec with no entry counts as the median one and
+always runs. When the shards drift apart, refresh them from the timing reports
+of one CI run:
+
+```bash
+jq -s 'def specs: .specs[]?, (.suites[]? | specs);
+  [.[].suites[] | {key: (.file | sub(".*/"; "")),
+    value: ([specs | .tests[].results[].duration] | add / 1000 | ceil)}]
+  | sort_by(.key) | from_entries' results-*.json > e2e/browserSpecSeconds.json
+```
 
 Every run writes test and hook timings to `playwright-report/results.json`;
 CI publishes these as `browser-journey-report-N`, including failures. Trace
@@ -81,12 +115,21 @@ A separate success-only barrier preserves earlier failures when a maintainer
 selectively reruns one matrix job; the aggregate validates that barrier instead
 of reading the matrix result directly.
 
-## What is real, and the four external boundaries that are not
+## What is real, and the external boundaries around it
 
 Real: the routers, the middleware stack, CORS, session handling, the Pydantic
 schemas, the migrations, the startup seeders, the JWTs, bcrypt password hashing,
 Postgres constraints — and, on the client side, every wrapper, header, query
 string and Zod schema in `src/api/index.ts`.
+
+Habit Goblin is also real and out of process. The lane checks out an exact
+service commit, installs it in an isolated Python environment, composes its
+production FastAPI/domain/SQLite stack with a per-run signing key, and points
+Adepthood's production `HttpHabitGoblinClient` at its loopback socket. Its
+SQLite database and credential file are deleted at teardown. The separate
+interpreter is required because the two independently deployable services pin
+different FastAPI versions; sharing one environment would make the test unlike
+either deployment.
 
 Stubbed in-process: exactly one function, `routers.auth.verify_aptitude_license`. Signup is
 gated on a live HTTPS call to Gumroad's license API, and an e2e lane that
@@ -129,7 +172,15 @@ cross-platform screen tests pin the matching operator-readable/not-confidential-
 compute copy and the absence of ceremony controls. The fake is killed with its
 generated credential directory at teardown.
 
-The spent-provider-balance journey adds the third external boundary: a
+Its handoff names `https://1.1.1.1`, a real public address, so what a handshake
+against that vault finds depends on the runner's network.
+`POST /__lane/unresolvable-next-handoff` moves exactly the next handoff to a
+name under `.invalid`, which RFC 2606 reserves and no resolver answers: the
+server's own dial guard refuses it the same way with or without egress, which is
+what lets `managed-vault-check-now.browser.e2e.test.ts` assert one outcome of
+"Check now" without relaxing any SSRF control.
+
+The spent-provider-balance journey adds another external boundary: a
 loopback process that speaks both LLM providers' HTTP APIs. The lane's server
 runs the stub BotMason provider, which has no account, no key and no network and
 therefore cannot refuse for billing, so the one condition that journey is about
@@ -166,7 +217,7 @@ forensic surface for operators), and it is the only place that distinguishes
 deduction before the first dial, so the second is what actually happens on a
 refusal. The helper only ever reads.
 
-The two vault journeys add the fourth and last boundary: a loopback process
+The vault journeys add another boundary: a loopback process
 answering Creek Vault's published `/v1` surface, `fakeCreekVault.mjs`.
 `seed.upload-document` proves a document is accepted, while
 `journal.withdraw-connected-vault-copy` proves a page and its generated Voice
@@ -196,7 +247,7 @@ connect-your-own path cannot reach a stand-in vault beside the lane, and why
 this boundary is configured deployment-wide.
 
 Two things keep it from disturbing any other journey. The vault advertises only
-the seven capabilities those journeys exercise — capabilities, upload, journal
+the capabilities those journeys exercise — capabilities, upload, journal
 upsert, journal withdrawal, Voice Drafts, reflections, and letters (the
 vault-bound owner's letter is written by the vault itself, #3203) — with the
 exact list ratcheted by `e2eLaneGuard.test.ts`. And `CREEK_VAULT_OWNER_USER_ID` binds the
@@ -216,6 +267,39 @@ minted cursor, an Intimate canary fragment -- each item built over the vendored
 `creek_export_v027` success cell and checked key-for-key when the fake boots.
 `GET /__lane/export-pages` hands the spec those pages, so it can prove the
 saved file is exactly what the vault held.
+
+Creek's staged uploads (contract 0.59, #4006) are opt-in too, because
+adepthood declares 0.59 on every single-file upload to a vault that lists it.
+Only `seed-upload-staged.browser.e2e.test.ts` lists it, through
+`POST /__lane/advertise-upload-staged`, and stands in for a classify or link
+pass with `POST /__lane/hold-content-lock`: an upload declaring 0.59 is then
+kept as a queued job and answered `202 staged` with its job id, writing
+nothing. `GET /v1/jobs/{job_id}` answers that job `queued` until
+`POST /__lane/release-content-lock` lets go -- each queued job then ends
+`failed` with the 0.59 upload code the body names, or, with none named, is
+filed exactly as a lone upload would be and ends `succeeded`. Both answers are
+checked against the vendored `creek_upload_staged_v059` schemas.
+`POST /__lane/withdraw-upload-staged` restores the default after each test and
+lets go of the lock, so no later journey is declared 0.59 or meets it. The
+server's own recovery loop follows the job, and the spec pauses the browser's
+clock so the Seed screen's 30-second receipt read happens only when it is
+moved on, after the receipt is readable.
+
+Creek's model-judged voice pass (`POST /v1/voice-profiles`, contract 0.50,
+#3816) is opt-in too, because a vault that names `voice-profiles` and lists
+0.50 has the server climb a voice rung on every pass. Only
+`vault-dashboard-voice-line.browser.e2e.test.ts` arms it, through
+`POST /__lane/advertise-voice-profiles`, and only while the pipeline is
+enabled. A submit declaring 0.50 with no body is admitted as a durable job
+whose result is the vendored `creek_voice_profiles_v050` success cell,
+verbatim -- 4 profiles, 37 register samples written, 2 removed; any other
+minor is Creek's `409 incompatible_version` and a body a `400`. Each submit is
+recorded by shape (declared minor, ceiling, body bytes), and a writer key it
+carried lands on the `keyed` ledger by digest, which is how the spec proves the
+owner's key rode the voice pass and nothing else. The spec arranges the voice
+pass no model could run with `tests.e2e.pipeline_stage_rows arrange
+--with-voice`, and `POST /__lane/withdraw-voice-profiles` restores the default
+after each test.
 
 `POST /__lane/refuse-next-classification` arms exactly one shed admission: the
 next `POST /v1/classifications` is answered Creek's own `503
@@ -296,7 +380,7 @@ lane's **Python** for a module attribute rebound to a callable — a function, a
 lambda, a `Mock` — because that is what stubbing means on the request path. A
 loopback process that the production client genuinely dials over a real socket
 is the opposite of that: nothing is rebound, the transport is real, and the
-protocol is exercised rather than assumed. All four boundaries above are of that
+protocol is exercised rather than assumed. Every boundary above is of that
 second kind. The one in-process stub is still, and only, the Gumroad licence
 check.
 

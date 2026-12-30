@@ -71,7 +71,6 @@ from models.habit import Habit
 from models.marginalia import Marginalia
 from models.user import User
 from models.wallet_audit import REASON_REFUND_FAILED_RESONANCE, REASON_SPEND_MONTHLY, WalletAudit
-from routers import journal as journal_router
 from services import creek_vault_reflect, creek_vault_url_resolution
 from services import frequency_classification as frequency_classification_service
 from services import marginalia as marginalia_service
@@ -609,7 +608,9 @@ class _ConnectionChangesMidReflect(ReflectingVaultClient):
         self._change = change
         self.change_status: int | None = None
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, **_named: object
+    ) -> VaultReflection:
         """Record the call, change the connection through the route, then fail as unavailable."""
         self.reflect_calls.append((body, tier_ceiling))
         self.change_status = (await self._change()).status_code
@@ -770,10 +771,15 @@ async def test_deployment_owner_env_vault_is_vault_bound(
 
 
 @pytest.mark.asyncio
-async def test_distress_entry_under_vault_boundary_gets_care_without_any_model_call(
+async def test_distress_entry_under_vault_boundary_gets_care_beside_the_vault_only(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Care alone: no vault handshake, no reflect, no app provider, and the charge refunded."""
+    """Care beside the vault's own reading: the vault is asked, the app provider never is.
+
+    A locally flagged entry is read by the one source its boundary allows --
+    its vault -- with the care surface riding beside the notes (NORTH-STAR §10).
+    Being flagged never widens the boundary to the app provider.
+    """
     vault = ReflectingVaultClient(
         reflect_result=_note_reflection(
             VaultReflectionNote(kind="theme", quote="kill myself", note=_VAULT_NOTE)
@@ -784,7 +790,6 @@ async def test_distress_entry_under_vault_boundary_gets_care_without_any_model_c
     user = await _user(db_session, "boundary_distress")
     assert user.id is not None
     entry_id = await _create_entry(async_client, headers, _DISTRESS_BODY)
-    handshakes_before = vault.handshake_calls
     sink = _install_sink(monkeypatch)
 
     resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
@@ -792,10 +797,8 @@ async def test_distress_entry_under_vault_boundary_gets_care_without_any_model_c
     assert resp.status_code == HTTPStatus.OK
     body = resp.json()
     assert body["care"] is not None
-    assert body["marginalia"] == []
-    assert body["remaining_messages"] == get_monthly_cap()
-    assert vault.reflect_calls == []
-    assert vault.handshake_calls == handshakes_before
+    assert [note["note"] for note in body["marginalia"]] == [_VAULT_NOTE]
+    assert [reflected for reflected, _tier in vault.reflect_calls] == [_DISTRESS_BODY]
     assert sink.calls == []
 
 
@@ -855,15 +858,12 @@ async def test_vault_care_escalation_still_returns_care_and_refunds(
 async def test_standalone_detect_under_vault_boundary_is_unchecked_and_silent(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``checked: false`` before any candidate is even read, and no app-provider dial."""
+    """A vault that does not offer the check answers ``checked: false``, with no provider dial.
+
+    What a vault that offers it answers is ``test_vault_completion_checks.py`` (#4159).
+    """
     _vault_bound(ReflectingVaultClient())
     writer = await _writer(async_client, db_session, "boundary_detect")
-
-    async def _must_not_read(*_args: object, **_kwargs: object) -> object:
-        msg = "a vault-bound detect read detection candidates"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(journal_router, "_detection_inputs", _must_not_read)
     sink = _install_sink(monkeypatch)
 
     resp = await _detect(async_client, writer)

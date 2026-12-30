@@ -12,6 +12,8 @@ import {
   journal,
   resetLlmApiKey,
   setLlmApiKeyGetter,
+  vault,
+  vaultActivation,
   vaultRequestKeys,
 } from '../index';
 
@@ -51,12 +53,33 @@ const ENTRY = {
 
 const IMPORTED = { destination: 'vault', stored: true, tags: [], message: 'Stored.' };
 
+const CONNECTION = {
+  connected: true,
+  vault_url: 'https://v.example',
+  mcp_address: null,
+};
+
+const ACTIVATION = { state: 'active' };
+
+/** Another vault, connected in place of the one whose answer was kept. */
+const REPLACEMENT_VAULT = {
+  vault_url: 'https://w.example',
+  api_key: 'replacement-vault-credential-3484', // pragma: allowlist secret
+};
+
+/** What a vault-binding route answers: a disconnect is a bare 204. */
+function vaultAnswer(url: string) {
+  if (url.includes('/vault/activation')) return jsonResponse(ACTIVATION);
+  return jsonResponse(CONNECTION);
+}
+
 /** Answer each path the way the server would, with ``vendors`` as the vault's answer. */
 function serve(vendors: unknown): void {
   mockFetch.mockImplementation((url: string) => {
     if (url.endsWith(VENDORS_PATH)) return jsonResponse(vendors);
     if (url.endsWith('/user/usage')) return jsonResponse(USAGE);
     if (url.endsWith('/corpus/import')) return jsonResponse(IMPORTED, 202);
+    if (url.includes('/vault/')) return vaultAnswer(url);
     return jsonResponse(ENTRY, 201);
   });
 }
@@ -448,5 +471,65 @@ describe('the onboarding key header (#3437)', () => {
     );
 
     expect(lastHeadersTo('/corpus/import')[LLM_API_KEY_HEADER]).toBe(KEY);
+  });
+
+  describe('a vault disconnected or replaced forgets its vendor answer (#3484)', () => {
+    /** Prime the cache with a vault that writes with the key, then change the binding. */
+    async function primedThen(change: () => Promise<unknown>): Promise<void> {
+      serve({ vendors: ['anthropic'] });
+      await vaultRequestKeys.get('tok');
+      await change().catch(() => undefined);
+      serve({ vendors: [] });
+    }
+
+    test.each([
+      ['a disconnect', () => vault.disconnect('tok')],
+      ['a replacement', () => vault.connect(REPLACEMENT_VAULT, 'tok')],
+      ['a managed activation', () => vaultActivation.activate('tok')],
+      ['an activation retry', () => vaultActivation.retry('tok')],
+      ['an activation recovery', () => vaultActivation.recover('tok')],
+    ])('after %s, the next save asks again instead of sending the key', async (_name, change) => {
+      await primedThen(change);
+
+      await journal.create({ message: 'hello' }, { token: 'tok' });
+
+      expect(callsTo(VENDORS_PATH)).toHaveLength(2);
+      expect(lastHeadersTo('/journal/')[LLM_API_KEY_HEADER]).toBeUndefined();
+    });
+
+    test('a disconnect whose answer was lost still forgets: the binding may have changed', async () => {
+      serve({ vendors: ['anthropic'] });
+      await vaultRequestKeys.get('tok');
+      mockFetch.mockImplementation(() => Promise.reject(new TypeError('Network request failed')));
+
+      await expect(vault.disconnect('tok')).rejects.toBeDefined();
+      serve({ vendors: [] });
+      await journal.create({ message: 'hello' }, { token: 'tok' });
+
+      expect(lastHeadersTo('/journal/')[LLM_API_KEY_HEADER]).toBeUndefined();
+    });
+
+    test('a vendor read in flight across a disconnect never refills the cache', async () => {
+      serve({ vendors: ['anthropic'] });
+      const inFlight = vaultRequestKeys.get('tok');
+      await vault.disconnect('tok');
+      await inFlight;
+      serve({ vendors: [] });
+
+      await journal.create({ message: 'hello' }, { token: 'tok' });
+
+      expect(lastHeadersTo('/journal/')[LLM_API_KEY_HEADER]).toBeUndefined();
+    });
+
+    test('reading the connection changes nothing: the answer is kept', async () => {
+      serve({ vendors: ['anthropic'] });
+      await vaultRequestKeys.get('tok');
+      await vault.connection('tok');
+
+      await journal.create({ message: 'hello' }, { token: 'tok' });
+
+      expect(callsTo(VENDORS_PATH)).toHaveLength(1);
+      expect(lastHeadersTo('/journal/')[LLM_API_KEY_HEADER]).toBe(KEY);
+    });
   });
 });

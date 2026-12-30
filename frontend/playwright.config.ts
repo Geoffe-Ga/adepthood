@@ -11,7 +11,6 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   globalSetup: './e2e/browserGlobalSetup.ts',
-  globalTeardown: './e2e/browserGlobalTeardown.ts',
   reporter: [['line'], ['json', { outputFile: 'playwright-report/results.json' }]],
   use: {
     browserName: 'chromium',

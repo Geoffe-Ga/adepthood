@@ -444,8 +444,15 @@ async def test_the_write_is_compare_and_swap(
     assert (await _raw(db_session, _MESSAGE))[row_id] == replacement
 
 
-def test_main_runs_the_command_and_returns_its_exit_code() -> None:
-    """The synchronous entry point drives the async command (no key: refused)."""
+def test_main_runs_the_command_and_returns_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The synchronous entry point drives the async command (no key: refused).
+
+    The process-wide output hook ``main`` installs first is pinned in
+    ``test_maintenance_jobs.py``; it is stubbed here so it stays out of the suite.
+    """
+    monkeypatch.setattr(sweep, "configure_cli_logging", lambda: None)
     assert sweep.main(["audit"]) == sweep.EXIT_INTEGRITY
 
 

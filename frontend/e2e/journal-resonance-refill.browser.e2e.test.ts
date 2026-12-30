@@ -129,26 +129,29 @@ test('a keyless app-provider route offers Settings and returns to the same journ
   await page.getByRole('link', { name: 'Go back' }).click();
   await expectDraft(page);
 
-  let asks = 0;
+  // Every ask, by whether it could be charged: a keyless press may ask the
+  // server for its free answers (#3427), and never for anything else.
+  const asks: (string | null)[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'POST' && /\/resonance$/u.test(new URL(request.url()).pathname))
-      asks += 1;
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && /\/resonance$/u.test(url.pathname))
+      asks.push(url.searchParams.get('free_only'));
   });
   await expect(page.getByRole('button', { name: 'Get resonance' })).toBeEnabled();
   await page.getByRole('button', { name: 'Get resonance' }).click();
   const refill = page.getByTestId('resonance-explainer');
   await expect(refill).toBeVisible();
-  await expect(refill).toContainText('This needs your own API key');
-  await expect(refill).not.toContainText('BotMason');
+  await expect(refill).toContainText('A reflection needs AI. Add your own AI key to get one.');
+  await expect(refill).not.toContainText(/BotMason|token pack|buy/iu);
   await expect(page.getByTestId('journal-resonance-refill')).toHaveCount(0);
   await expect(refill.getByText(/Don.t show this again/u)).toHaveCount(0);
 
-  expect(asks).toBe(0);
+  expect(asks).toEqual(['true']);
   await page.getByTestId('resonance-explainer-open-settings').click();
   await expect(page.getByTestId('api-key-settings-screen')).toBeVisible();
   await page.getByRole('link', { name: 'Go back' }).click();
   await expectDraft(page);
-  expect(asks).toBe(0);
+  expect(asks).toEqual(['true']);
 });
 
 test('a stale wallet read that receives a 402 replaces the spend dialog with refill', async ({

@@ -2,7 +2,7 @@
 
 Three files meet here, each owning one question:
 
-* ``docs/legal/claim-ledger.json`` -- *what* is promised: each claim C01-C24,
+* ``docs/legal/claim-ledger.json`` -- *what* is promised: each claim C01-C29,
   its exact sentence and digest, and whether it is ``withheld`` or
   ``published``;
 * ``backend/src/privacy/claim_coverage.json`` -- *what tests prove* about it
@@ -73,7 +73,7 @@ def test_every_claim_id_has_a_certification_entry() -> None:
     record_ids = [record["claim_id"] for record in _load(_CERTS)["records"]]
     assert ledger_ids == list(cert.CLAIM_IDS)
     assert record_ids == list(cert.CLAIM_IDS)
-    assert len(cert.CLAIM_IDS) == len(set(cert.CLAIM_IDS)) == 24
+    assert len(cert.CLAIM_IDS) == len(set(cert.CLAIM_IDS)) == 29
 
 
 def test_ledger_sentences_hash_to_their_digests() -> None:

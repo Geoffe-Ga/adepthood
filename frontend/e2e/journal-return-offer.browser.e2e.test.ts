@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Request } from '@playwright/test';
 
 import {
   askForResonance,
@@ -129,13 +129,25 @@ async function offerTheReturnInTheEntry(page: Page, prefix: string): Promise<str
   return token;
 }
 
-/** A fresh real page/pass remounts the Return consumer without altering stores. */
+/** The Return state every mounted `useMettaReturn` fetches for itself. */
+function isReturnRead(request: Request): boolean {
+  return request.method() === 'GET' && new URL(request.url()).pathname === '/metta-return';
+}
+
+/**
+ * A fresh real page/pass remounts the Return consumer without altering stores.
+ *
+ * It returns as soon as the card is on screen, deliberately NOT once the card's
+ * own Return read has landed: "Not now" tapped before that read lands is held
+ * and sent once it does (#4049), so no decline here needs to wait for it.
+ */
 async function openFreshResonance(page: Page, token: string): Promise<void> {
   const entryId = await seedFinishedEntry(page.request, token);
   await page.goto(`${frontendUrl()}/journal`);
   await page.reload();
   await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
   await askForResonance(page);
+  await expect(page.getByTestId('contraction-reflection')).toBeVisible();
 }
 
 async function logOutOfReturnAccount(page: Page): Promise<void> {
@@ -242,6 +254,151 @@ test('"Not now" in the entry persists the decline the Journal shelf reads', asyn
   expect(after.offer_dismissed).toBe(true);
   expect(after.arc).toBeNull();
   expect(starts).toHaveLength(0);
+});
+
+test('"Not now" tapped while the Return read is held is persisted once it lands (#4049)', async ({
+  page,
+}) => {
+  const starts = recordArcStarts(page);
+  const email = await signUp(page, 'return-offer-held-read');
+  const token = await tokenFor(page.request, email);
+  await reachReturnEligibility(page.request, token, email);
+  await seedQuietHabit(page.request, token);
+  const before = await readReturnState(page.request, token);
+  expect(before.offer_dismissed).toBe(false);
+
+  // Hold every browser Return read from here on, so the card's own read cannot
+  // have landed when "Not now" is pressed. The spec's own API reads go through
+  // `page.request` and are never routed.
+  let release = (): void => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const heldReads: Request[] = [];
+  const landedReads: Request[] = [];
+  page.on('requestfinished', (request) => {
+    if (isReturnRead(request)) landedReads.push(request);
+  });
+  await page.route('**/metta-return', async (route) => {
+    if (!isReturnRead(route.request())) return route.continue();
+    heldReads.push(route.request());
+    await released;
+    await route.continue();
+  });
+  const declines: unknown[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/metta-return/offer/dismiss'
+    ) {
+      declines.push(request.postDataJSON());
+    }
+  });
+
+  await openFreshResonance(page, token);
+  await expect(page.getByTestId('contraction-reflection-title')).toHaveText(RETURN_OFFER_TITLE);
+  await expect.poll(() => heldReads.length).toBeGreaterThan(0);
+  expect(landedReads).toHaveLength(0);
+  await page.getByTestId('contraction-dismiss').click();
+  await expect(page.getByTestId('contraction-reflection')).toHaveCount(0);
+  // Nothing can be sent yet: the episode to decline is still in the held read.
+  expect(declines).toHaveLength(0);
+
+  const dismissed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/metta-return/offer/dismiss',
+  );
+  release();
+  const confirmation = await dismissed;
+  expect(confirmation.status()).toBe(OK);
+  expect(confirmation.request().postDataJSON()).toEqual({
+    expected_offer_episode: before.offer_episode,
+  });
+  await page.unroute('**/metta-return');
+  // The other mounted Return consumers' reads were held too. Landing after the
+  // card's decline, they find this device's unconfirmed choice and confirm it
+  // again -- the durable retry path, idempotent on the server. Every decline
+  // sent names the one episode the held read observed, and no other.
+  expect(declines.length).toBeGreaterThan(0);
+  expect(declines).toEqual(
+    Array.from({ length: declines.length }, () => ({
+      expected_offer_episode: before.offer_episode,
+    })),
+  );
+
+  const after = await readReturnState(page.request, token);
+  expect(after.offer_episode).toBe(before.offer_episode);
+  expect(after.offer_dismissed).toBe(true);
+  expect(after.arc).toBeNull();
+  expect(starts).toHaveLength(0);
+});
+
+test('a past "Not now" never takes the door away: the next offer can still begin a Return (#3949)', async ({
+  page,
+}) => {
+  const starts = recordArcStarts(page);
+  const token = await offerTheReturnInTheEntry(page, 'return-offer-after-decline');
+
+  const dismissed = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/metta-return/offer/dismiss',
+  );
+  await page.getByTestId('contraction-dismiss').click();
+  expect((await dismissed).status()).toBe(OK);
+  expect((await readReturnState(page.request, token)).offer_dismissed).toBe(true);
+
+  // A later pass names the Return again. Before #3949 its card kept the title
+  // and lost the button, because the decline hid every way in.
+  await openFreshResonance(page, token);
+  await expect(page.getByTestId('contraction-reflection-title')).toHaveText(RETURN_OFFER_TITLE);
+  const reoffered = page.getByTestId('contraction-reflection');
+  await reoffered.scrollIntoViewIfNeeded();
+  mkdirSync(join(process.cwd(), 'e2e/artifacts/return-3949'), { recursive: true });
+  await reoffered.screenshot({
+    path: join(process.cwd(), 'e2e/artifacts/return-3949/return-reoffered-1280.png'),
+    animations: 'disabled',
+  });
+  await page.getByTestId('contraction-return-accept').click();
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/metta-return/arc',
+  );
+  await page.getByTestId('contraction-return-confirm-accept').click();
+  expect((await started).status()).toBe(CREATED);
+
+  // Inside the Return, the card says so rather than calling it open.
+  await expect(page.getByTestId('contraction-reflection-title')).toHaveText(
+    'Your Return is underway',
+  );
+  await expect(page.getByTestId('contraction-return-accept')).toHaveCount(0);
+  const card = page.getByTestId('contraction-reflection');
+  await card.scrollIntoViewIfNeeded();
+  const artifacts = join(process.cwd(), 'e2e/artifacts/return-3949');
+  mkdirSync(artifacts, { recursive: true });
+  await card.screenshot({
+    path: join(artifacts, 'return-underway-1280.png'),
+    animations: 'disabled',
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({
+    path: join(artifacts, 'return-underway-390.png'),
+    animations: 'disabled',
+  });
+  const close = await page.getByTestId('contraction-dismiss').boundingBox();
+  if (close === null) throw new Error('The underway card lost its corner X');
+  // The title's glyphs (not its padded box) never run under the corner X.
+  const titleTextRight = await page.getByTestId('contraction-reflection-title').evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return Math.max(...Array.from(range.getClientRects(), (rect) => rect.right));
+  });
+  expect(titleTextRight).toBeLessThanOrEqual(close.x + 1);
+  expect((await readReturnState(page.request, token)).arc).not.toBeNull();
+  expect(starts).toHaveLength(ONE_START);
 });
 
 /** Target only this card's rendered text; this is not OS-wide font scaling. */
@@ -470,7 +627,23 @@ test('confirmed Return choices survive sign-in without assigning them to another
   await logIn(page, a);
   await openFreshResonance(page, tokenA);
   await expect(page.getByTestId('contraction-reflection-title')).toBeVisible();
-  await expect(page.getByTestId('contraction-return-accept')).toHaveCount(0);
+  // A decline quiets reminders but never takes the door away (#3949): A can
+  // still begin, while A's restored choice means "Not now" has nothing left to
+  // persist -- the card sends no second decline.
+  await expect(page.getByTestId('contraction-return-accept')).toBeVisible();
+  const repeatDeclines: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/metta-return/offer/dismiss'
+    ) {
+      repeatDeclines.push(request.url());
+    }
+  });
+  await page.getByTestId('contraction-dismiss').click();
+  await expect(page.getByTestId('contraction-reflection')).toHaveCount(0);
+  await readReturnState(page.request, tokenA);
+  expect(repeatDeclines).toHaveLength(0);
   expect(await readReturnState(page.request, tokenA)).toMatchObject({
     offer_episode: beforeA.offer_episode,
     offer_dismissed: true,

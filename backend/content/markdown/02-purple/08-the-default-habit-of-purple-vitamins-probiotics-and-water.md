@@ -12,6 +12,12 @@ media: []
 
 ## The Default Habit of Purple: Vitamins, Probiotics, and Water
 
+> If you do one nice thing a day for yourself, God will do two more. Be alert for support and encouragement from unexpected quarters.
+>
+> ~ Julia Cameron, *The Artist’s Way* (1992), week 3
+
+Cameron is telling blocked artists to be kind to themselves in small, concrete ways. A glass of water counts as one nice thing.
+
 To begin correcting imbalances in Receptivity—the central quality of Purple—we introduce a Habit that is simple, low-effort, and surprisingly profound: Take your vitamins, drink your water, and support your gut with a probiotic.
 
 This is the default Habit of the Purple Stage. And while it might not sound like a mystical breakthrough, it is. Because it shifts your orientation from control to nourishment. From optimization to reception.

@@ -40,8 +40,8 @@ from main import app
 from models.journal_entry import JournalEntry
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import creek_vault_pipeline as pipeline
 from services.creek_vault_client import CONTRACT_MINOR, HttpCreekVaultClient
+from tests.support.tick_vault import settle_served_vault
 
 _CREEK_URL_ENV = "ADEPHOOD_REAL_CREEK_URL"
 _CREEK_TOKEN_ENV = "ADEPHOOD_REAL_CREEK_TOKEN"
@@ -191,7 +191,7 @@ async def _create_public(proof: _LiveProof) -> tuple[int, str]:
     )
     assert created.status_code == HTTPStatus.CREATED
     entry_id = int(created.json()["id"])
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     created_row = await _row(proof.session, entry_id)
     assert created_row.vault_ref is not None
     assert len(_files_containing(proof.vault, proof.marker)) == 2
@@ -230,7 +230,7 @@ async def _remirror_personal(proof: _LiveProof, entry_id: int, original_ref: str
         headers=proof.app_headers,
     )
     assert remirrored.status_code == HTTPStatus.OK
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await settle_served_vault()
     assert (await _row(proof.session, entry_id)).vault_ref == original_ref
     assert len(_files_containing(proof.vault, proof.marker)) == 2
 
@@ -304,7 +304,6 @@ async def test_public_intimate_personal_delete_converges_in_real_creek(
             await _delete(proof, entry_id, original_ref)
         finally:
             app.dependency_overrides.pop(get_creek_vault_client, None)
-            await pipeline.close_vault_pipeline_tasks()
 
 
 @pytest.mark.asyncio
@@ -349,7 +348,7 @@ async def test_real_creek_classifies_two_journal_fragments_over_v1(
             )
             assert first.status_code == HTTPStatus.CREATED
             created_ids.append(int(first.json()["id"]))
-            await pipeline.wait_for_vault_pipeline_tasks()
+            await settle_served_vault()
             await _age_pipeline_rows(concurrent_session_factory, user_id)
 
             second = await concurrent_async_client.post(
@@ -359,7 +358,7 @@ async def test_real_creek_classifies_two_journal_fragments_over_v1(
             )
             assert second.status_code == HTTPStatus.CREATED
             created_ids.append(int(second.json()["id"]))
-            await pipeline.wait_for_vault_pipeline_tasks()
+            await settle_served_vault()
 
             classified, unclassified = await _wheel_counts(proof_http, proof_headers)
             assert classified == baseline[0] + 2
@@ -395,4 +394,3 @@ async def test_real_creek_classifies_two_journal_fragments_over_v1(
                 )
                 assert deleted.status_code == HTTPStatus.NO_CONTENT
             app.dependency_overrides.pop(get_creek_vault_client, None)
-            await pipeline.close_vault_pipeline_tasks()

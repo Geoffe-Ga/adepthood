@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from domain.creek_vault import CreekVaultClient
+from domain.vault_journal_revision import FINAL_JOURNAL_REVISION
 from models.journal_withdrawal_note import JournalWithdrawalNote
 from models.journal_withdrawal_obligation import OPEN_STATES, JournalWithdrawalObligation
 from services.creek_vault_voice_drafts import JournalRetrySchedule
@@ -182,7 +183,10 @@ async def _work_note(
     moment: datetime,
 ) -> bool:
     """Ask ``vault`` to withdraw one entry; delete its note on confirmation. Whether it settled."""
-    confirmed = await withdraw_journal_from_vault(vault.connect(), entry_id=entry_id)
+    # The account is erased, so this identity is never written again (#3917).
+    confirmed = await withdraw_journal_from_vault(
+        vault.connect(), entry_id=entry_id, revision=FINAL_JOURNAL_REVISION
+    )
     schedule.record(entry_id, moment, confirmed=confirmed)
     if not confirmed:
         return False

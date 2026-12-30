@@ -10,7 +10,14 @@
  * ``useJournalDrawerEntries`` hook, which lives above the ``ScreenDrawer`` panel
  * so its cache survives close/reopen (mirrors ``useCourseDrawerContent``).
  */
-import { Camera, Library, Quote, ScrollText, SquarePen } from 'lucide-react-native';
+import {
+  Camera,
+  LayoutDashboard,
+  Library,
+  Quote,
+  ScrollText,
+  SquarePen,
+} from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -42,13 +49,14 @@ import {
 } from '@/components/drawer';
 import { accent, ink, radius, SPACING, surface, touchTarget, type } from '@/design/tokens';
 import { fetchVaultConnectionState } from '@/features/Settings/useVaultConnectionState';
+import { VAULT_DASHBOARD_TITLE } from '@/features/Settings/vaultDashboardCopy';
 
 /** Row that starts a fresh, blank entry. */
 const NEW_ENTRY_LABEL = 'New entry';
 /** Row that opens the photograph-a-page capture flow. */
 const PHOTOGRAPH_LABEL = 'Photograph a page';
 /** Permanent door to the writing corpus behind reflections. */
-const CORPUS_LABEL = "Everything you've written";
+const CORPUS_LABEL = 'Corpus upload';
 /**
  * Permanent door to the shelf of expanded margin notes.
  *
@@ -58,15 +66,20 @@ const CORPUS_LABEL = "Everything you've written";
  * §6 make invitations resonant and declinable, and a number beside a row is
  * neither. The shelf is retrieval, reached because someone went looking.
  */
-const VOICE_DRAFTS_LABEL = 'Voice drafts';
+const VOICE_DRAFTS_LABEL = 'Reflections';
 /**
  * Permanent door to every quote the writer has promoted, across entries (#2865).
  *
  * A door with no count, for the reason ``VOICE_DRAFTS_LABEL`` gives: the
  * listing's totals are spent on the screen's own section headers, reached
  * because the writer went looking, and never on a number beside this row.
+ *
+ * The door names what the writer goes there to do; the screen it opens keeps
+ * the title Promoted quotes, naming what is on it. The two differ on purpose:
+ * that screen carries its own Write a review button, and a stack title must
+ * never repeat as body text (#2962).
  */
-export const PROMOTED_QUOTES_LABEL = 'Promoted quotes';
+export const PROMOTED_QUOTES_LABEL = 'Write a review';
 const CORPUS_ERROR = "Couldn't open your writing just now. Check your connection and try again.";
 /** Row that fetches and appends the next page of older entries. */
 const LOAD_MORE_LABEL = 'Load older entries';
@@ -377,6 +390,8 @@ export interface JournalDrawerProps {
   onPhotograph?: () => void;
   /** Open the consent decision or corpus import surface, as readiness requires. */
   onOpenCorpus: () => void;
+  /** Open the dashboard. Carries no count — see ``VOICE_DRAFTS_LABEL``. */
+  onOpenVaultDashboard: () => void;
   /** Open the Voice Drafts shelf. Carries no count — see ``VOICE_DRAFTS_LABEL``. */
   onOpenVoiceDrafts: () => void;
   /** Open the Promoted quotes screen. Carries no count — see ``PROMOTED_QUOTES_LABEL``. */
@@ -424,6 +439,7 @@ function DrawerActions({
   onNewEntry,
   onPhotograph,
   onOpenCorpus,
+  onOpenVaultDashboard,
   onOpenVoiceDrafts,
   onOpenPromotedQuotes,
   corpusOpenState,
@@ -431,6 +447,7 @@ function DrawerActions({
   onNewEntry: () => void;
   onPhotograph?: () => void;
   onOpenCorpus: () => void;
+  onOpenVaultDashboard: () => void;
   onOpenVoiceDrafts: () => void;
   onOpenPromotedQuotes: () => void;
   corpusOpenState: CorpusOpenState;
@@ -452,6 +469,7 @@ function DrawerActions({
         />
       ) : null}
       <CorpusDrawerAction state={corpusOpenState} onPress={onOpenCorpus} />
+      <VaultDashboardDoor onPress={onOpenVaultDashboard} />
       <DrawerItem
         testID="journal-drawer-voice-drafts"
         label={VOICE_DRAFTS_LABEL}
@@ -463,7 +481,25 @@ function DrawerActions({
   );
 }
 
-/** The count-free doors to whole-journal screens: Promoted quotes. */
+/**
+ * The count-free door to the dashboard, named by the screen it opens so the two
+ * cannot drift. Shown to every account: the dashboard says for itself when
+ * nothing is connected, so this door needs no lookup of its own (#3794).
+ */
+function VaultDashboardDoor({ onPress }: { onPress: () => void }): React.JSX.Element {
+  return (
+    <DrawerItem
+      testID="journal-drawer-vault-dashboard"
+      label={VAULT_DASHBOARD_TITLE}
+      icon={
+        <LayoutDashboard color={ink.muted} size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} />
+      }
+      onPress={onPress}
+    />
+  );
+}
+
+/** The count-free doors to whole-journal screens: Write a review, which opens Promoted quotes. */
 function DrawerDoors({
   onOpenPromotedQuotes,
 }: {
@@ -492,9 +528,9 @@ function CorpusDrawerAction({
   const { width } = useWindowDimensions();
   const accessibilityLabel =
     state === 'pending'
-      ? "Opening everything you've written"
+      ? 'Opening Corpus upload'
       : state === 'error'
-        ? "Everything you've written. It didn't open last time; try again"
+        ? "Corpus upload. It didn't open last time; try again"
         : CORPUS_LABEL;
   return (
     <>
@@ -529,6 +565,7 @@ export default function JournalDrawer(props: JournalDrawerProps): React.JSX.Elem
         onNewEntry={props.onNewEntry}
         onPhotograph={props.onPhotograph}
         onOpenCorpus={props.onOpenCorpus}
+        onOpenVaultDashboard={props.onOpenVaultDashboard}
         onOpenVoiceDrafts={props.onOpenVoiceDrafts}
         onOpenPromotedQuotes={props.onOpenPromotedQuotes}
         corpusOpenState={props.corpusOpenState}
@@ -579,6 +616,8 @@ export interface JournalScreenDrawerProps {
   onPhotograph?: () => void;
   /** Navigate through the corpus door once the shared readiness rule resolves it. */
   onOpenCorpus: (_destination: CorpusDestination) => void;
+  /** Open the vault dashboard, closing the drawer behind it. */
+  onOpenVaultDashboard: () => void;
   /** Open the Voice Drafts shelf, closing the drawer behind it. */
   onOpenVoiceDrafts: () => void;
   /** Open the Promoted quotes screen, closing the drawer behind it. */
@@ -647,6 +686,7 @@ export function JournalScreenDrawer({
   onNewEntry,
   onPhotograph,
   onOpenCorpus,
+  onOpenVaultDashboard,
   onOpenVoiceDrafts,
   onOpenPromotedQuotes,
 }: JournalScreenDrawerProps): React.JSX.Element {
@@ -673,6 +713,7 @@ export function JournalScreenDrawer({
         onNewEntry={onNewEntry}
         onPhotograph={onPhotograph}
         onOpenCorpus={corpusAction.open}
+        onOpenVaultDashboard={onOpenVaultDashboard}
         onOpenVoiceDrafts={onOpenVoiceDrafts}
         onOpenPromotedQuotes={onOpenPromotedQuotes}
         corpusOpenState={corpusAction.state}

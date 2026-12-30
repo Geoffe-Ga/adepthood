@@ -63,7 +63,7 @@ import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
@@ -86,14 +86,11 @@ from models.invitation_signal import InvitationSignal
 from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia, MarginaliaKind
 from models.stage_content import StageContent
+from models.vault_bulk_import_run import BulkImportRunState, VaultBulkImportRun
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
-from services import corpus_sort_run
-from services import creek_vault_pipeline as pipeline
+from services import corpus_sort_run, vault_bulk_import_run
 from services.content_repository import get_content_repository
 from services.creek_vault_pipeline import VaultPipelineTrigger
-from services.creek_vault_pipeline import _Continuation as Continuation
-from services.creek_vault_pipeline import _continue_ladder_body as continue_ladder_body
-from services.creek_vault_pipeline import _RunResult as RunResult
 from services.creek_vault_voice_drafts import resume_voice_draft_retractions
 from services.reflection_boundary import ReflectionBoundary
 from tests.helpers.sentry_capture import capturing_sentry
@@ -111,12 +108,19 @@ from tests.support.egress_recorders import (
     record_provider_dials,
     recording_telemetry,
 )
+from tests.support.tick_vault import (
+    recover_on_ticks,
+    settle_served_vault,
+    tick_while_bulk_runs_wait,
+)
 from tests.vault_client_doubles import RECORDED_VAULT, bind_every_account_to_a_recorded_vault
 
 if TYPE_CHECKING:
     from httpx import AsyncClient, Response
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+#: Comfortably past the bulk driver's staleness horizon.
+_STALE_BULK_HEARTBEAT: Final = timedelta(days=1)
 _PASSWORD: Final = "secret12345"  # pragma: allowlist secret
 #: A well-formed OpenAI-shaped key a BYOK cell sends. Never valid: no client is
 #: really built for it (:func:`record_provider_constructions`).
@@ -134,8 +138,6 @@ _CLASSIFIED_REPLY: Final = json.dumps(
 _RENDEZVOUS_SECONDS: Final = 30.0
 #: Long enough for a competing request to reach the account barrier and queue.
 _QUEUE_PROBE_SECONDS: Final = 0.2
-#: The pipeline's retry backoff, shortened: the cells assert what is sent.
-_FAST_RETRY_SECONDS: Final = 0.001
 
 #: The document an import carries. Caller-supplied, so it never carries a canary.
 _DOCUMENT_BASE64: Final = base64.b64encode(b"%PDF-1.7 synthetic field notes").decode("ascii")
@@ -409,10 +411,9 @@ async def _seed_attempted_run(h: Harness) -> int:
 async def _restart(h: Harness) -> None:
     """Stop in-process work, then run what a fresh process runs before traffic.
 
-    The boot-time resume of durable pipeline runs (``main.lifespan``) and the
+    The recovery hand-off and vault pass tick over durable pipeline runs, and the
     recovery loop's withdrawal and retraction sweep, both against this vault.
     """
-    await pipeline.close_vault_pipeline_tasks()
     await _seed_attempted_run(h)
 
     async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:
@@ -421,8 +422,7 @@ async def _restart(h: Harness) -> None:
     async def _destination(_session: AsyncSession, _user_id: int) -> str | None:
         return RECORDED_VAULT
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
     await resume_voice_draft_retractions(h.factory, _client, _destination)
 
 
@@ -480,6 +480,23 @@ async def _act_import(h: Harness, _entry_id: int) -> None:
     )
 
 
+async def _act_import_bundle(h: Harness, _entry_id: int) -> None:
+    """Send a folder's one-document ZIP to the vault as a bundle (#3884)."""
+    _ok(
+        await h.client.post(
+            "/corpus/import/bundle",
+            json={
+                "content_base64": _DOCUMENT_BASE64,
+                "classification": _PERSONAL,
+                "source_namespace": "field-notes",
+                "upload_run": uuid.uuid4().hex,
+                "members": ["field-notes.pdf"],
+            },
+            headers=h.headers,
+        )
+    )
+
+
 async def _act_consent(h: Harness, _entry_id: int) -> None:
     _ok(await h.consent(granted=True))
 
@@ -507,30 +524,72 @@ async def _act_sweep(h: Harness, _entry_id: int) -> None:
     await corpus_sort_run.wait_for_corpus_sort_tasks()
 
 
-async def _act_ladder(h: Harness, _entry_id: int) -> None:
-    run_id = await _seed_attempted_run(h)
-    await continue_ladder_body(
-        Continuation(
-            factory=h.factory,
-            client=h.vault,
-            user_id=h.user_id,
-            trigger=VaultPipelineTrigger.JOURNAL_WRITE,
-            pending=RunResult(run_id=run_id, outcome=VaultPipelineOutcome.ATTEMPTED),
-            stage=VaultPipelineStage.CLASSIFY,
-            remaining=(VaultPipelineStage.TEMPORAL,),
-        )
-    )
-
-
 async def _act_resume(h: Harness, _entry_id: int) -> None:
-    await pipeline.close_vault_pipeline_tasks()
     await _seed_attempted_run(h)
 
     async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:
         return h.vault
 
-    await pipeline.resume_vault_pipeline_runs(h.factory, _client)
-    await pipeline.wait_for_vault_pipeline_tasks()
+    await recover_on_ticks(h.factory, _client)
+
+
+async def _act_bulk_complete(h: Harness, _entry_id: int) -> None:
+    """Press a drained bulk upload's one vault pass, and let its driver finish (#3773).
+
+    The pass hands the vault a content-free classify and link ladder; the sort
+    it may start afterwards is ``POST /corpus/sweep``'s own row.
+    """
+    _ok(
+        await h.client.post(
+            "/corpus/import/complete",
+            json={"batch_id": uuid.uuid4().hex, "landed": 1},
+            headers=h.headers,
+        )
+    )
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+    await settle_served_vault()
+
+
+async def _act_run_now(h: Harness, _entry_id: int) -> None:
+    """Press "Try to fix now": one on-demand vault pass, and let the ticks carry it.
+
+    Like the bulk press, the pass hands the vault a content-free classify and
+    link ladder; nothing of the account's writing rides on it.
+    """
+    _ok(await h.client.post("/vault/pipeline/run", headers=h.headers))
+    await settle_served_vault()
+
+
+async def _act_stage_now(h: Harness, _entry_id: int) -> None:
+    """Press one stage row's button: that stage alone, and let the ticks carry it.
+
+    One rung of the same content-free ladder "Try to fix now" hands over whole.
+    """
+    _ok(await h.client.post("/vault/pipeline/stages/classify/run", headers=h.headers))
+    await settle_served_vault()
+
+
+async def _act_bulk_resume(h: Harness, _entry_id: int) -> None:
+    """Recover a bulk upload pass whose driver died, as the recovery loop does."""
+    async with h.factory() as session:
+        session.add(
+            VaultBulkImportRun(
+                user_id=h.user_id,
+                batch_id=uuid.uuid4().hex,
+                landed=1,
+                state=BulkImportRunState.RUNNING.value,
+                owner_id=uuid.uuid4().hex,
+                heartbeat_at=datetime.now(UTC) - _STALE_BULK_HEARTBEAT,
+            )
+        )
+        await session.commit()
+
+    async def _client(_session: AsyncSession, _user_id: int) -> RecordingVault:
+        return h.vault
+
+    await vault_bulk_import_run.resume_bulk_import_runs(h.factory, _client)
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+    await settle_served_vault()
 
 
 # ── The rows ─────────────────────────────────────────────────────────────────
@@ -643,6 +702,12 @@ ROWS: Final[tuple[Row, ...]] = (
     ),
     Row(("POST", "/corpus/import"), "", _act_import, {Recorder.VAULT: Expect.FIRES}),
     Row(
+        ("POST", "/corpus/import/bundle"),
+        "",
+        _act_import_bundle,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
         ("PUT", "/corpus/consent/{source}"),
         "",
         _act_consent,
@@ -665,13 +730,31 @@ ROWS: Final[tuple[Row, ...]] = (
         preconsent=False,
     ),
     Row(
-        "the detached ontologization ladder",
+        ("POST", "/corpus/import/complete"),
         "",
-        _act_ladder,
+        _act_bulk_complete,
         {Recorder.VAULT: Expect.FIRES},
     ),
     Row(
-        "the boot-time resume of durable pipeline runs",
+        ("POST", "/vault/pipeline/run"),
+        "",
+        _act_run_now,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        ("POST", "/vault/pipeline/stages/{stage}/run"),
+        "",
+        _act_stage_now,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        "the recovery-loop resume of bulk upload passes",
+        "",
+        _act_bulk_resume,
+        {Recorder.VAULT: Expect.FIRES},
+    ),
+    Row(
+        "the vault pass tick over durable pipeline runs",
         "",
         _act_resume,
         {Recorder.VAULT: Expect.FIRES},
@@ -701,16 +784,6 @@ CELLS: Final = [
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _isolate_background_pipeline_tasks() -> AsyncGenerator[None, None]:
-    """Give each cell an empty in-process continuation registry, before and after."""
-    await pipeline.close_vault_pipeline_tasks()
-    try:
-        yield
-    finally:
-        await pipeline.close_vault_pipeline_tasks()
-
-
 @pytest_asyncio.fixture
 async def harness(
     concurrent_async_client: AsyncClient,
@@ -719,9 +792,9 @@ async def harness(
 ) -> AsyncGenerator[Harness, None]:
     """One signed-up account, its vault, and every recorder armed."""
     bind_every_account_to_a_recorded_vault(monkeypatch)
+    tick_while_bulk_runs_wait(monkeypatch)
     # A resumed run with no job handle retries its rung after this backoff; the
     # order of what is sent is the property, not the production clock.
-    monkeypatch.setattr(pipeline, "_RETRY_INITIAL_SECONDS", _FAST_RETRY_SECONDS)
     ledger = Ledger()
     vault = ReadingRecordingVault(ledger)
     app.dependency_overrides[get_creek_vault_client] = lambda: vault

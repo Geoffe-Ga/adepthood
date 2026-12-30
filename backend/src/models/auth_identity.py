@@ -2,8 +2,8 @@
 
 One row per (provider, provider-subject) pair, pointing at the Adepthood
 account it unlocks. A dedicated table rather than columns on ``User`` because a
-single account may eventually carry several links (Google today, Apple next)
-and because the link's own provenance — which mailbox proved ownership, and
+single account may carry several links (Google, Apple, a Workshop account) and
+because the link's own provenance — which mailbox proved ownership, and
 when — is audit data that does not belong in the account row.
 
 Two constraints carry the security of the table:
@@ -46,10 +46,14 @@ class AuthProvider(enum.StrEnum):
 
     Values are the wire spellings the providers themselves use, so the stored
     discriminator reads the same in the database as in a provider's docs.
+
+    ``CLERK`` is the Workshop account (ADR 0016): the subject is the Clerk user
+    id, ``user_...``. ``services.workshop_link`` owns those rows.
     """
 
     GOOGLE = "google"
     APPLE = "apple"
+    CLERK = "clerk"
 
 
 def _provider_check() -> CheckConstraint:
@@ -65,11 +69,13 @@ class AuthIdentity(SQLModel, table=True):
     only field a sign-in may be keyed on: a provider can reassign an email
     address, but never a subject.
 
-    ``email_at_link_time`` is NOT NULL by design. A link is only ever created
-    against an address the provider has verified, so recording that address is
-    an invariant, not an option — it is the audit answer to "which mailbox
-    authorised this link?". It is a snapshot, never a lookup key: the account's
-    current address lives on ``User.email`` and may since have changed.
+    ``email_at_link_time`` is NOT NULL by design: it is the audit answer to
+    "which mailbox authorised this link?". A Google or Apple link is only ever
+    created against an address the provider has verified, and records that one. A
+    Workshop link is made by somebody already signed in, with a token that names
+    no address, and records the account's own. It is a snapshot, never a lookup
+    key: the account's current address lives on ``User.email`` and may since
+    have changed.
     """
 
     __table_args__ = (
@@ -85,4 +91,11 @@ class AuthIdentity(SQLModel, table=True):
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    # When this person let Habit Goblin see and check off their habits, or null
+    # while they have not (#4185). Only ever set on a Workshop link, by its
+    # owner. It lives on the link so that unlinking cannot leave it behind.
+    habits_allowed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )

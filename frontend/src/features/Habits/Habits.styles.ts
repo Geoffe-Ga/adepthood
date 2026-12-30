@@ -1,6 +1,8 @@
 import { Platform, StyleSheet, type ViewStyle } from 'react-native';
 
 import {
+  contentLayout,
+  journalLayout,
   accent,
   colors as COLORS,
   fonts,
@@ -41,6 +43,12 @@ export const styles = StyleSheet.create({
     backgroundColor: surface.canvas,
     padding: SPACING.md,
   },
+  zeroHabitScroll: {
+    flex: 1,
+  },
+  zeroHabitScrollContent: {
+    flexGrow: 1,
+  },
   habitsGrid: {
     justifyContent: JUSTIFY_SPACE_BETWEEN,
   },
@@ -58,6 +66,7 @@ export const styles = StyleSheet.create({
   },
   modalContent: {
     width: '90%',
+    maxWidth: journalLayout.pageMaxWidth,
     maxHeight: '80%',
     backgroundColor: COLORS.background.card,
     borderRadius: BORDER_RADIUS.xl,
@@ -137,6 +146,7 @@ export const styles = StyleSheet.create({
   // ===== Settings Modal =====
   settingsModalContent: {
     width: '90%',
+    maxWidth: journalLayout.pageMaxWidth,
     maxHeight: '90%',
     backgroundColor: COLORS.background.card,
     borderRadius: BORDER_RADIUS.xl,
@@ -146,6 +156,7 @@ export const styles = StyleSheet.create({
   },
   editModalCard: {
     width: '90%',
+    maxWidth: journalLayout.pageMaxWidth,
     maxHeight: '90%',
     backgroundColor: surface.raised,
     borderRadius: BORDER_RADIUS.xl,
@@ -414,6 +425,7 @@ export const styles = StyleSheet.create({
   // ===== Reorder Modal =====
   reorderModalContent: {
     width: '90%',
+    maxWidth: contentLayout.maxWidth,
     height: '85%',
     minHeight: 0,
     overflow: 'hidden',
@@ -448,6 +460,19 @@ export const styles = StyleSheet.create({
     color: ink.primary,
     fontFamily: fonts.sans,
     fontSize: 16,
+  },
+  // What saving the pending pass's day will do, said before the save (#3747).
+  reorderPassSentence: {
+    fontSize: 14,
+    color: ink.primary,
+    fontFamily: fonts.sans,
+    marginTop: -SPACING.sm,
+    marginBottom: SPACING.lg,
+  },
+  // The pending-pass row sits under the fixed start date, whose own margin
+  // already spaces the two; a second full margin left a loose gap (#3747).
+  reorderPassRow: {
+    marginTop: 0,
   },
   reorderInstructions: {
     fontSize: 14,
@@ -533,6 +558,7 @@ export const styles = StyleSheet.create({
   // ===== Onboarding Modal =====
   onboardingModalContent: {
     width: '95%',
+    maxWidth: contentLayout.maxWidth,
     backgroundColor: COLORS.background.card,
     borderRadius: BORDER_RADIUS.xl,
     padding: SPACING.xl,
@@ -562,6 +588,7 @@ export const styles = StyleSheet.create({
   },
   discardModal: {
     width: '80%',
+    maxWidth: journalLayout.pageMaxWidth,
     backgroundColor: COLORS.background.card,
     borderRadius: BORDER_RADIUS.lg,
     padding: SPACING.lg,
@@ -681,9 +708,6 @@ export const styles = StyleSheet.create({
   iconEditButton: {
     marginLeft: SPACING.md,
     padding: SPACING.xs,
-  },
-  iconEditButtonText: {
-    fontSize: 18,
   },
 
   // ===== Energy Rating =====

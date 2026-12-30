@@ -80,7 +80,11 @@ _JOURNAL_TEXT_COLUMNS: frozenset[str] = frozenset(
         # written about it (both quote and paraphrase that passage).
         "marginalia.anchor_text",
         "marginalia.note",
+        "marginalia.past_note",
         "marginalia.essay",
+        # The writer's own vault pages a vault letter's entry touched (#3778):
+        # praxis excerpts are their words verbatim, and every title names them.
+        "marginalia.essay_related",
         # The passage a completion suggestion claims attests to a habit, and the
         # label — which is that same passage, sanitized.
         "completionsuggestion.anchor_text",
@@ -129,7 +133,11 @@ _FEEDBACK_PROSE_COLUMNS: frozenset[str] = frozenset(
 # argument is its own: this is not the reporter's writing, but it is prose about
 # what they wrote, typed by an administrator in the expectation that only other
 # administrators read it -- and a stolen dump would read it just as easily.
-_OPERATOR_NOTE_COLUMNS: frozenset[str] = frozenset({"feedbacknote.body"})
+_OPERATOR_NOTE_COLUMNS: frozenset[str] = frozenset(
+    # An operator's note to a writer on a request to read their vault (#3887):
+    # written for that writer alone, and as readable in a stolen dump.
+    {"feedbacknote.body", "vaultoperatorgrantnote.note"}
+)
 
 # Values derived from a person's writing that are not text: the embedding a
 # model computes from a corpus passage, and the frequency / Wavelength-phase
@@ -167,6 +175,14 @@ _OTHER_ENCRYPTED_COLUMNS: frozenset[str] = frozenset(
 _ANCHOR = "the willow bending without breaking"
 _NOTE = "A recurring image of yielding strength."
 _ESSAY = "The willow is this entry's whole argument, in one plant."
+_PAST_NOTE = (
+    '{"title": "Low water", "written_on": "2026-03-04", '
+    '"relation": "same_place", "quote": "I bent before I broke."}'
+)
+_ESSAY_RELATED = (
+    '{"praxis": [], "eddies": [], '
+    '"threads": [{"id": "t-1", "title": "Bending", "status": "active"}]}'
+)
 _TITLE = "What I could not say out loud"
 _PROMPT_RESPONSE = "The week I stopped pretending it was fine."
 _ANCHOR_START = 11
@@ -285,6 +301,8 @@ _RAW_READS: dict[str, str] = {
     "marginalia.anchor_text": "SELECT anchor_text FROM marginalia",
     "marginalia.note": "SELECT note FROM marginalia",
     "marginalia.essay": "SELECT essay FROM marginalia",
+    "marginalia.essay_related": "SELECT essay_related FROM marginalia",
+    "marginalia.past_note": "SELECT past_note FROM marginalia",
     "completionsuggestion.anchor_text": "SELECT anchor_text FROM completionsuggestion",
     "completionsuggestion.label": "SELECT label FROM completionsuggestion",
     "practicesession.reflection": "SELECT reflection FROM practicesession",
@@ -356,6 +374,8 @@ async def test_marginalia_text_is_ciphertext_in_the_raw_columns(
             essay=_ESSAY,
             # essay and its timestamp are set together or the paired CHECK fires.
             essay_generated_at=datetime.now(UTC),
+            essay_related=_ESSAY_RELATED,
+            past_note=_PAST_NOTE,
         )
     )
     await db_session.commit()
@@ -364,6 +384,8 @@ async def test_marginalia_text_is_ciphertext_in_the_raw_columns(
         ("marginalia.anchor_text", _ANCHOR),
         ("marginalia.note", _NOTE),
         ("marginalia.essay", _ESSAY),
+        ("marginalia.essay_related", _ESSAY_RELATED),
+        ("marginalia.past_note", _PAST_NOTE),
     ):
         _assert_ciphertext_of(await _raw(db_session, column), plaintext, column)
 

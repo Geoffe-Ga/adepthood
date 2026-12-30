@@ -12,6 +12,18 @@ media: []
 
 ## The Practice of Green: Shadow Work Ritual
 
+> What you resist, persists.
+>
+> ~ A popular saying, often credited to Carl Jung but not found in his work
+
+What Jung did write is close: "We cannot change anything unless we accept it" (*Psychology and Religion: West and East*, *Collected Works*, volume 11, paragraph 519). This ritual is that sentence, with two chairs.
+
+![Aversion. “When things are going poorly, don’t panic.” ~ Chogyam Trungpa Rinpoche. A green wave whose low half is drawn four times, each deeper than the last. Withdrawal: 5-4-3-2-1 Technique, intense exercise, 4/7/8 breathing, box breathing. Diminishing: long drives, hot beverages, walking, journaling. Bottoming Out: getting comfy, drinking water, listening to music, Lion’s Breath. Low energy is inevitable. Traversing the entire wavelength can’t be avoided. But! The earlier you intervene, the less painful the downswing is.](assets/green-practice-aversion.png)
+
+Keep this one close, because shadow work can tip you downhill, and so can a Tuesday. The stacked green arcs are one descent, caught at different moments. Step in at Withdrawal, with a hard workout or some box breathing, and the dip stays shallow. Wait until you've Bottomed Out and the trip is longer, and what helps is smaller: get comfy, drink some water, put some music on.
+
+You can't skip the low half. You do get a say in how deep it goes.
+
 We're at 30 minutes now—double Red, triple Purple. You're building the capacity for sustained, focused inner work. And the practice that does this most powerfully at Green is the **Shadow Work Ritual**.
 
 This is not passive meditation. This is active alchemy. You're going into the basement of your psyche, turning on the lights, and inviting the monsters to tea.

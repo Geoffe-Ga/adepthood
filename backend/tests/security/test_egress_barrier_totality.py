@@ -79,16 +79,18 @@ _Route = tuple[str, str]
 #: Egress entry points that belong to no route. Each opens its own session and
 #: dials outside any request, so no route-table walk and no request-scoped guard
 #: can reach them; they are checked here with the routes because the property is
-#: the same one. ``resume_vault_pipeline_runs`` is the boot-time replay of
-#: durable runs, which reaches the ladder by a different door than a request
-#: does -- naming it separately is what keeps that door from being covered only
-#: by accident.
+#: the same one. ``tick_vault_passes`` is the vault pass tick (#3879): every
+#: step of a pass after a request's first (#3994), and every durable run a
+#: recovery scan hands over, is advanced there, which reaches the ladder by a
+#: different door than a request does -- naming it separately is what keeps that
+#: door from being covered only by accident. The recovery scan itself no longer
+#: dials anything.
 DETACHED_ENTRY_POINTS: Mapping[str, Site] = {
-    "the detached ontologization ladder": Site(
-        "services.creek_vault_pipeline", "_continue_ladder_body"
+    "the vault pass tick over durable pipeline runs": Site(
+        "services.vault_pass_tick", "tick_vault_passes"
     ),
-    "the boot-time resume of durable pipeline runs": Site(
-        "services.creek_vault_pipeline", "resume_vault_pipeline_runs"
+    "the recovery-loop resume of bulk upload passes": Site(
+        "services.vault_bulk_import_run", "resume_bulk_import_runs"
     ),
 }
 
@@ -113,8 +115,12 @@ BARRIERED: frozenset[_Route] = frozenset(
         ("POST", "/journal/{entry_id}/suggestions/detect"),
         ("POST", "/journal/marginalia/{marginalia_id}/essay"),
         ("POST", "/corpus/import"),
+        ("POST", "/corpus/import/bundle"),
         ("PUT", "/corpus/consent/{source}"),
         ("POST", "/corpus/sweep"),
+        ("POST", "/corpus/import/complete"),
+        ("POST", "/vault/pipeline/run"),
+        ("POST", "/vault/pipeline/stages/{stage}/run"),
         ("GET", "/invitations"),
     }
 )
@@ -136,6 +142,29 @@ EXCLUSIONS: Mapping[_Route, str] = {
         "read-only dial: read_agent_activity asks the vault for its content-free "
         "audit projection (#3535) with no body and transmits no stored adepthood "
         "content, so a late call after erasure exposes nothing"
+    ),
+    ("GET", "/vault/pipeline"): (
+        "read-only dial: read_vault_pipeline asks the caller's own vault for its "
+        "content-free pipeline status (#3775) with no body -- only a page size -- "
+        "and transmits no stored adepthood content, so a late call after erasure "
+        "exposes nothing"
+    ),
+    ("GET", "/vault/praxis"): (
+        "read-only dial: read_praxis_pages asks the caller's own vault to list "
+        "its Praxis pages (#3908) with no body and no parameter, and transmits "
+        "no stored adepthood content, so a late call after erasure exposes nothing"
+    ),
+    ("GET", "/vault/praxis/{praxis_id}"): (
+        "read-only dial: open_praxis_page asks the caller's own vault for one "
+        "page (#3908) by an id that vault itself listed, with no body, and "
+        "transmits no stored adepthood content, so a late call after erasure "
+        "exposes nothing"
+    ),
+    ("GET", "/vault/access-log"): (
+        "read-only dial: read_access_log asks the caller's own vault for the "
+        "content-free access-log rows after the copy's head (#3886) with no "
+        "body, and transmits no stored adepthood content, so a late call after "
+        "erasure exposes nothing"
     ),
     ("GET", "/users/me/export/vault"): (
         "read-only dial: open_vault_export and stream_vault_export ask the "
@@ -465,7 +494,7 @@ async def module_qualified(body: str) -> str:
 
 
 def _ordered_dial() -> object:
-    """Order this dial when a detached ladder asked for it, and otherwise not."""
+    """Order this dial when a tick's step asked for it, and otherwise not."""
     return None
 ''',
 }
@@ -564,8 +593,8 @@ def test_a_dial_reached_by_the_module_import_idiom_is_followed() -> None:
 def test_the_detached_indirection_is_no_barrier_on_a_request_path() -> None:
     """``_ordered_dial`` certifies nothing for a handler that runs in a request.
 
-    It returns a ``nullcontext`` unless the detached ladder installed its
-    ordering, which only ``_continue_ladder_body`` does. Credited on a request
+    It returns a ``nullcontext`` unless a tick's step installed its
+    ordering, which only the tick's ``_advance_one`` does. Credited on a request
     path it certified 48 paths at once: a handler could hand this account's whole
     corpus to Creek with no ``hold_account`` anywhere and be declared barriered.
     """

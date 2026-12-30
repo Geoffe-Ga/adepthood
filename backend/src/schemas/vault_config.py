@@ -130,10 +130,10 @@ class VaultClassificationState(StrEnum):
     ambiguous, or is still in flight never hides what the writing last had done
     to it.
 
-    ``INCOMPLETE`` covers both of its persisted causes on purpose: a pass that
-    skipped fragments, and a managed rules floor that finished its own work
-    while the semantic sort is still due. The row does not keep which classifier
-    ran, and the person's next step is the same for both: none.
+    ``INCOMPLETE`` is a pass that skipped fragments. A row written before
+    #3817 may also record a keyword sort that way -- the row does not keep
+    which classifier ran -- and the person's next step is the same for both:
+    none. Since #3817 a keyword sort is recorded ``failed`` and lands nothing.
     """
 
     COMPLETE = "complete"
@@ -181,8 +181,12 @@ class VaultConnectionResponse(OwnedResourcePublic):
     unreachable discovery returns ``None``; the stored binding stays connected.
 
     ``classification_key_rejected`` is true when the account's latest settled
-    vault classification failed because the writer's own provider key was
-    refused by its vendor (Creek contract 0.26, #3595). It is read from the
+    pass that tested the key -- classification, or voice, which spends the same
+    key since ADR 0009's amendment of 2026-12-22 (#3816) -- failed because the
+    writer's own provider key was refused by its vendor (Creek contract 0.26,
+    #3595). The name predates voice and is kept for older clients. A pass
+    that failed ``busy`` (Creek 0.29, #3710) never reached a provider and is
+    skipped, so it neither raises nor clears the flag. It is read from the
     account's pipeline rows rather than from the connection row, so it holds
     for the deployment-wide vault's owner too, and it carries no key material
     and no vendor text -- the client owns the sentence it renders.

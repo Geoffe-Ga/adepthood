@@ -55,9 +55,9 @@ from models.agent_grant import AgentGrant
 from models.oauth_authorization_code import OAuthAuthorizationCode
 from models.oauth_client import OAUTH_URI_MAX_LENGTH
 from models.user import User
+from models.user_vault_config import UserVaultConfig
 from models.vault_activation import VaultActivation, VaultActivationState
 from services.creek_vault_url import vault_base_url
-from services.user_vault_config import load_vault_config
 
 # --- the server's own identity ---------------------------------------------
 
@@ -419,7 +419,16 @@ async def account_vault_resource(session: AsyncSession, user_id: int) -> str | N
     The deployment-wide vault an operator configures by environment is not an
     account's vault in this sense and is never a resource here.
     """
-    config = await load_vault_config(session, user_id)
+    # The three columns that name the resource, never the row: the row carries
+    # the vault's credential, which naming an audience has no reason to decrypt.
+    result = await session.execute(
+        select(
+            UserVaultConfig.vault_url,
+            UserVaultConfig.provisioned,
+            UserVaultConfig.agent_mcp_resource,
+        ).where(UserVaultConfig.user_id == user_id)
+    )
+    config = result.first()
     if config is None:
         return None
     if not config.provisioned:

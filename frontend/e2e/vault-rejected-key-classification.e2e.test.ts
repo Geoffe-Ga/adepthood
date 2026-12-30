@@ -1,11 +1,13 @@
+import { createHash } from 'node:crypto';
+
 import { describe, expect, it } from '@jest/globals';
 
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
 
-import { auth, journal, resetLlmApiKey, setLlmApiKeyGetter, setTokenGetter, vault } from '@/api';
+import { auth, corpus, resetLlmApiKey, setLlmApiKeyGetter, setTokenGetter, vault } from '@/api';
 
-/** Production journal client → live server → managed vault whose vendor refuses the key. */
+/** Production client → live server → managed vault whose vendor refuses the key. */
 const OWN_KEY = 'sk-ant-api03-lane3595rejectedKEYzzzzzzzz'; // pragma: allowlist secret
 const HELPER = 'tests.e2e.keyed_classification';
 const CLASSIFY = '/v1/classifications';
@@ -52,6 +54,20 @@ function run(command: 'queue' | 'show'): Run {
   return JSON.parse(runBackendModule(HELPER, [command, '--email', lane().vaultOwnerEmail])) as Run;
 }
 
+/**
+ * Import one page as a document. Since #3859 a journal save starts no pipeline
+ * stage, so a document import is the write that still admits a queued
+ * whole-corpus classification -- the pass this journey owns.
+ */
+async function importPage(message: string): Promise<void> {
+  const imported = await corpus.importDocument({
+    filename: `${createHash('sha256').update(message, 'utf8').digest('hex').slice(0, 12)}.md`,
+    contentBase64: Buffer.from(message).toString('base64'),
+    classification: 'personal',
+  });
+  expect(imported.stored).toBe(true);
+}
+
 async function failed(): Promise<Run> {
   const deadline = Date.now() + SETTLE_MS;
   while (Date.now() < deadline) {
@@ -87,11 +103,7 @@ describe('a managed vault whose vendor refuses the writing request key', () => {
       const before = await ledger();
       run('queue');
       arranged = true;
-      const entry = await journal.create({
-        message: 'The willow kept its roots through the storm.',
-        classification: 'personal',
-      });
-      expect(entry.id).toBeGreaterThan(0);
+      await importPage('The willow kept its roots through the storm.');
       const admitted = run('show');
       expect(admitted.outcome).toBe('attempted');
       expect(admitted.job_id).toMatch(/^[a-f0-9-]{36}$/u);

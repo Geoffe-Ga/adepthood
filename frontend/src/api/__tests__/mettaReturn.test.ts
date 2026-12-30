@@ -243,6 +243,50 @@ describe('mettaReturn.leave', () => {
   });
 });
 
+describe('mettaReturn.relaunch (#3952)', () => {
+  test('POSTs /metta-return/arc/relaunch and returns the state with no arc', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(state({ arc: null })));
+    const result = await mettaReturn.relaunch('tok');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/relaunch');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(result.arc).toBeNull();
+  });
+
+  test('a response that is not a Return state is rejected', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc()));
+    await expect(mettaReturn.relaunch('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+});
+
+describe('mettaReturn.sit (#3951)', () => {
+  test('POSTs both instants to /metta-return/arc/sit and returns the marked arc', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc({ last_sat_on: '2026-12-04' })));
+    const result = await mettaReturn.sit(
+      '2026-12-04T15:00:00.000Z',
+      '2026-12-04T15:20:00.000Z',
+      'tok',
+    );
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/sit');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({
+      started_at: '2026-12-04T15:00:00.000Z',
+      ended_at: '2026-12-04T15:20:00.000Z',
+    });
+    expect(result.last_sat_on).toBe('2026-12-04');
+  });
+
+  test('an arc from a server that predates the sit reads as never sat', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(arc()));
+    const result = await mettaReturn.pause('tok');
+    expect(result.last_sat_on ?? null).toBeNull();
+  });
+});
+
 describe('mettaReturn.dismissOffer', () => {
   test('POSTs /metta-return/offer/dismiss and returns the full dismissed state', async () => {
     mockFetch.mockReturnValueOnce(jsonResponse(state({ offer_dismissed: true })));
@@ -255,40 +299,6 @@ describe('mettaReturn.dismissOffer', () => {
     expect(url).toBe('http://test/metta-return/offer/dismiss');
     expect(init.method).toBe('POST');
     expect(result.offer_dismissed).toBe(true);
-  });
-});
-
-describe('mettaReturn.release', () => {
-  test('POSTs /metta-return/arc/release with the chosen habit ids and parses ReleasedHabit[]', async () => {
-    const payload = [releasedHabit({ habit_id: 3, name: 'Cold plunge', recommitted: false })];
-    mockFetch.mockReturnValueOnce(jsonResponse(payload));
-    const result = await mettaReturn.release([3], 'tok');
-
-    const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe('http://test/metta-return/arc/release');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({ habit_ids: [3] });
-    expect(result).toEqual(payload);
-  });
-
-  test('sends every chosen habit id in a single request', async () => {
-    mockFetch.mockReturnValueOnce(
-      jsonResponse([
-        releasedHabit({ habit_id: 1 }),
-        releasedHabit({ habit_id: 2, name: 'Evening walk' }),
-      ]),
-    );
-    await mettaReturn.release([1, 2], 'tok');
-
-    const [, init] = mockFetch.mock.calls[0];
-    expect(JSON.parse(init.body as string)).toEqual({ habit_ids: [1, 2] });
-  });
-
-  test('rejects a malformed ReleasedHabit entry via Zod', async () => {
-    const { recommitted: _omit, ...withoutRecommitted } = releasedHabit();
-    void _omit;
-    mockFetch.mockReturnValueOnce(jsonResponse([withoutRecommitted]));
-    await expect(mettaReturn.release([3], 'tok')).rejects.toBeInstanceOf(ApiValidationError);
   });
 });
 
@@ -337,5 +347,55 @@ describe('Return offer episode wire contract', () => {
     expect(JSON.parse(init.body as string)).toEqual(command);
     expect(init.headers.Authorization).toBe('Bearer tok');
     expect(init.headers[IDEMPOTENCY_KEY_HEADER]).toContain('opaque-episode-a');
+  });
+});
+
+describe('mettaReturn habit triage (#3953)', () => {
+  test('triage POSTs the three buckets in the server spelling and returns the state', async () => {
+    mockFetch.mockReturnValueOnce(
+      jsonResponse(state({ arc: arc({ triage: 'answered' }), rescore_habit_ids: [9] })),
+    );
+    const result = await mettaReturn.triage({ lock: [1], letGo: [2, 3], rescore: [9] }, 'tok');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/triage');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ lock: [1], let_go: [2, 3], rescore: [9] });
+    expect(result.arc?.triage).toBe('answered');
+    expect(result.rescore_habit_ids).toEqual([9]);
+  });
+
+  test('deferTriage POSTs no body and returns the deferred arc', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(state({ arc: arc({ triage: 'deferred' }) })));
+    const result = await mettaReturn.deferTriage('tok');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/arc/triage/defer');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect(result.arc?.triage).toBe('deferred');
+  });
+
+  test('settleRescore POSTs the covered habit ids', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(state({ arc: null, rescore_habit_ids: [] })));
+    await mettaReturn.settleRescore([4, 5], 'tok');
+
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://test/metta-return/rescore/settle');
+    expect(JSON.parse(init.body)).toEqual({ habit_ids: [4, 5] });
+  });
+
+  test('an unknown triage status is rejected', async () => {
+    mockFetch.mockReturnValueOnce(
+      jsonResponse(state({ arc: { ...arc(), triage: 'maybe' } as unknown as ReturnArc })),
+    );
+    await expect(mettaReturn.deferTriage('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+
+  test('a state from a server that predates triage has no status and no marks', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(state({ arc: arc() })));
+    const result = await mettaReturn.state('tok');
+    expect(result.arc?.triage).toBeUndefined();
+    expect(result.rescore_habit_ids).toBeUndefined();
   });
 });

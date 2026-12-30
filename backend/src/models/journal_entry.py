@@ -2,7 +2,21 @@ import enum
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, String, and_
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    and_,
+    event,
+    text,
+)
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Mapper
+from sqlalchemy.orm.attributes import get_history
 from sqlmodel import Field, Relationship, SQLModel
 
 from domain.constants import TOTAL_STAGES
@@ -165,6 +179,7 @@ class JournalEntry(SQLModel, table=True):
     # the indexes as drift and fails CI.
     __table_args__ = (
         Index("ix_journalentry_deleted_at", "deleted_at"),
+        Index("ix_journalentry_vault_landing_at", "vault_landing_at"),
         Index("ix_journalentry_user_sender_deleted", "user_id", "sender", "deleted_at"),
         Index("ix_journalentry_user_timestamp_id", "user_id", "timestamp", "id"),
         _classification_check(),
@@ -270,6 +285,52 @@ class JournalEntry(SQLModel, table=True):
         max_length=VAULT_DESTINATION_WIDTH,
         nullable=True,
     )
+    # A dialled ingest whose landing may still be in flight (#3905, #3918
+    # review). Stamped under the entry's lock and committed *before* a save
+    # dials an ingest its foreground budget may cut short; cleared once the save,
+    # or the off-request continuation it hands the dial to, has reconciled the
+    # answer. A stamp that outlives both -- a shutdown cancelled the
+    # continuation and the process exited -- is worked by
+    # :mod:`services.journal_vault_landing_recovery`. The stamp is also the
+    # token a continuation clears only if no later dial replaced it.
+    # ``vault_landing_destination`` is the vault that dial went to, kept apart
+    # from ``vault_destination`` because a withdrawal confirmed meanwhile clears
+    # that one. Content-free: a timestamp and an opaque fingerprint.
+    vault_landing_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    vault_landing_destination: str | None = Field(
+        default=None,
+        max_length=VAULT_DESTINATION_WIDTH,
+        nullable=True,
+    )
+    # Which text the vault holds (#3881). ``content_version`` is bumped each
+    # time what a vault copy is made of -- the message or the tier -- changes
+    # (:func:`_bump_content_version`), and ``vault_ingested_version`` records
+    # the version the vault last ingested, written with ``vault_ref`` on a
+    # landed send. An entry is owed a send when it has no ``vault_ref`` or its
+    # ingested version is behind (:func:`services.corpus_vault_sort.vault_copy_owed`),
+    # so a failed re-send after an edit is recorded rather than lost. A title
+    # is not part of the copy and bumps nothing.
+    content_version: int = Field(
+        default=1,
+        sa_column=Column(Integer, nullable=False, server_default=text("1")),
+    )
+    vault_ingested_version: int | None = Field(
+        default=None, sa_column=Column(Integer, nullable=True)
+    )
+    # The entry's per-entry vault revision (Creek contract 0.52, #3917). Every
+    # dial that replicates or withdraws the entry raises it by one under the
+    # entry's lock and commits it before the dial, and sends it; Creek refuses a
+    # write at or below the last revision it applied or withdrew. So a write
+    # whose answer was lost can never land after a later withdrawal, and a
+    # resend is N+1, never a replay of N. Zero means nothing revisioned has
+    # been sent. BIGINT: Creek accepts up to 2**53 - 1. Content-free.
+    vault_revision: int = Field(
+        default=0,
+        sa_column=Column(BigInteger, nullable=False, server_default=text("0")),
+    )
     # When the consent backfill last *offered* this entry to the corpus writer,
     # whatever came of it. NULL means never offered. Not a record of success --
     # the fragment's own existence is that -- but of attention, and the sweep
@@ -310,7 +371,11 @@ class JournalEntry(SQLModel, table=True):
     user: "User" = Relationship(back_populates="journals")
     marginalia: list["Marginalia"] = Relationship(
         back_populates="entry",
-        sa_relationship_kwargs={"cascade": "all, delete-orphan"},
+        sa_relationship_kwargs={
+            "cascade": "all, delete-orphan",
+            # A margin note may also name the page its past note is.
+            "foreign_keys": "Marginalia.journal_entry_id",
+        },
     )
     suggestions: list["CompletionSuggestion"] = Relationship(
         back_populates="entry",
@@ -326,3 +391,26 @@ class JournalEntry(SQLModel, table=True):
             "foreign_keys": "PromotedQuote.source_entry_id",
         },
     )
+
+
+#: The columns a vault copy is made of: a change to either makes the copy stale.
+_VAULT_COPY_FIELDS = ("message", "classification")
+
+
+def _changed(entry: JournalEntry, field: str) -> bool:
+    """Whether ``field`` holds a different value than the row did when loaded."""
+    history = get_history(entry, field)
+    return bool(history.added) and list(history.added) != list(history.deleted)
+
+
+@event.listens_for(JournalEntry, "before_update")
+def _bump_content_version(
+    _mapper: Mapper[JournalEntry], _connection: Connection, entry: JournalEntry
+) -> None:
+    """Bump the entry's text version when its message or tier changes (#3881).
+
+    In the ORM flush, so every writer of the text -- the journal routes, a
+    folded quote, a photograph appended -- bumps it without remembering to.
+    """
+    if any(_changed(entry, field) for field in _VAULT_COPY_FIELDS):
+        entry.content_version = (entry.content_version or 1) + 1

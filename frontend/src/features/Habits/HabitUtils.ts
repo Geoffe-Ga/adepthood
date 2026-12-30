@@ -13,6 +13,7 @@ import {
 
 import type { Goal, Habit, Completion } from './Habits.types';
 
+// Re-exported for callers (and the onboarding suite) that cycle the ring below.
 export { STAGE_ORDER };
 // Re-export so existing call sites stay valid; canonical definition lives in src/constants/program.ts.
 export { STAGE_DURATIONS_DAYS };
@@ -29,6 +30,10 @@ const STAGE_COUNT = STAGE_ORDER.length;
  * of truth for program-slot stage identity shared by the Habits screen, the
  * reorder modal, and onboarding. Negative-slot presentation is resolved below:
  * carryover is deliberately unranked even though its position remains signed.
+ *
+ * This indexes ``STAGE_ORDER`` by ring slot, not by a stage's number: the
+ * result is a persisted habit identity key, so it must not follow a served
+ * stage's colour the way ``store/stageColorName.ts`` does (#2666).
  */
 export const stageAtIndex = (index: number): string => {
   const wrapped = ((index % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
@@ -110,7 +115,8 @@ const partitionByCarryover = (
 
 /**
  * Page view-model for the signed Habits grid. Negative pages slice the
- * carryover partition onto mirrored negative color slots; non-negative pages
+ * carryover partition onto mirrored negative color slots, deepest first, so a
+ * page reads forward in time the way its range label does; non-negative pages
  * slice the program partition onto its 0-based slots. `flatIndices` are each
  * habit's true position in `allHabits` (the seam icon editing writes through),
  * while `colorIndices` are the signed display slots the gradient reads.
@@ -123,11 +129,16 @@ export const buildPagedHabits = (
   const { program, carryover } = partitionByCarryover(allHabits);
   const negative = page < 0;
   const offset = (negative ? -page - 1 : page) * pageSize;
-  const sliced = (negative ? carryover : program).slice(offset, offset + pageSize);
+  const sliced = (negative ? carryover : program)
+    .slice(offset, offset + pageSize)
+    .map((entry, j) => ({ ...entry, slot: negative ? carryoverSlot(offset + j) : offset + j }));
+  // Carryover is stored nearest-first (index 0 is -1) but read in time order,
+  // matching the "-10 to -1" label: the deepest slot on the page comes first.
+  const ordered = negative ? sliced.reverse() : sliced;
   return {
-    habits: sliced.map((entry) => entry.habit),
-    flatIndices: sliced.map((entry) => entry.flatIndex),
-    colorIndices: sliced.map((_, j) => (negative ? carryoverSlot(offset + j) : offset + j)),
+    habits: ordered.map((entry) => entry.habit),
+    flatIndices: ordered.map((entry) => entry.flatIndex),
+    colorIndices: ordered.map((entry) => entry.slot),
   };
 };
 
@@ -571,7 +582,7 @@ export const streakPeriodKind = (habit: Habit): HabitPeriodKind => {
 /** Everything a weekly / monthly streak walk needs (#2819). */
 export interface PeriodStreakCadence {
   kind: Exclude<HabitPeriodKind, 'day'>;
-  /** The clear tier's `target × frequency`. */
+  /** The Low Grit goal's `target × frequency`: a floor (additive) or a limit (subtractive). */
   periodTarget: number;
   /**
    * The habit's start as a `YYYY-MM-DD` key. A subtractive walk starts at the
@@ -675,17 +686,53 @@ export const periodLongestStreak = (
   return longest;
 };
 
-/** The habit's weekly / monthly streak cadence, or `null` for day cadences. */
+/** The amount a day is held to: the goal's own target. */
+const dayAmount = (goal: Goal): number => goal.target;
+
+/** The amount a week or month is held to: `target × frequency`. */
+const periodAmount = (goal: Goal): number => goal.target * goal.frequency;
+
+/**
+ * The most forgiving of a habit's Low Grit goals, or `undefined`. Low Grit
+ * keeps the run alive, always, so with more than one low row the easiest one
+ * wins rather than whichever loaded first: the lowest floor for an additive
+ * habit, the highest limit for a subtractive one. `amount` is the very figure
+ * the caller's streak compares against, so the row that wins is the most
+ * forgiving by the number actually used (#3690).
+ * Mirrors the backend ``_low_grit_goal``; change both together.
+ */
+const lowGritGoal = (
+  lows: ReadonlyArray<Goal>,
+  amount: (_goal: Goal) => number,
+  subtractive: boolean,
+): Goal | undefined =>
+  lows.reduce<Goal | undefined>((best, goal) => {
+    if (!best) return goal;
+    const easier = subtractive ? amount(goal) > amount(best) : amount(goal) < amount(best);
+    return easier ? goal : best;
+  }, undefined);
+
+/**
+ * The habit's weekly / monthly streak cadence, or `null` for day cadences.
+ * The period target is the Low Grit goal's own `target × frequency` for either
+ * polarity (Low Grit keeps the run alive, always); a low tier counted in
+ * another period unit falls back to the cadence goal's.
+ */
 export const periodStreakCadence = (habit: Habit, tz: string): PeriodStreakCadence | null => {
   const goal = streakCadenceGoal(habit);
   if (!goal) return null;
   const { kind } = periodOf(goal);
   if (kind === 'day') return null;
+  const subtractive = isSubtractiveHabit(habit);
+  const lows = habit.goals.filter(
+    (g) => g.tier === 'low' && g.frequency_unit === goal.frequency_unit,
+  );
+  const targetGoal = lowGritGoal(lows, periodAmount, subtractive) ?? goal;
   return {
     kind,
-    periodTarget: goal.target * goal.frequency,
+    periodTarget: periodAmount(targetGoal),
     startDay: dayKeyInTZ(habit.start_date, tz),
-    subtractive: isSubtractiveHabit(habit),
+    subtractive,
   };
 };
 
@@ -703,20 +750,73 @@ const toDayUnits = (completions: ReadonlyArray<Completion>, tz: string): DayUnit
  * shared with ``getGoalTier`` (the badge) and the backend
  * ``_subtractive_context`` (BUG #768): probing one specific tier let the two
  * disagree, so a never-logged abstention habit reported a ``0`` streak while
- * the badge said "Achieved". The threshold comes from the ``clear``-tier goal,
- * or the first non-additive goal if the clear tier is absent.
+ * the badge said "Achieved". The threshold is the Low Grit limit (Low Grit
+ * keeps the run alive, always; the most forgiving low row wins), else the
+ * ``clear``-tier goal, else the first non-additive goal — the backend
+ * ``subtractive_context_for_goals`` order.
  */
 const subtractiveStreakInputs = (
   habit: Habit,
   tz: string,
-): { clearThreshold: number; startDate: string } | null => {
+): { threshold: number; startDate: string } | null => {
   const nonAdditive = habit.goals.filter((g) => !g.is_additive);
   if (nonAdditive.length === 0) return null;
-  const thresholdGoal = habit.goals.find((g) => g.tier === 'clear') ?? nonAdditive[0]!;
+  const thresholdGoal =
+    lowGritGoal(
+      habit.goals.filter((g) => g.tier === 'low'),
+      dayAmount,
+      true,
+    ) ??
+    habit.goals.find((g) => g.tier === 'clear') ??
+    nonAdditive[0]!;
   return {
-    clearThreshold: thresholdGoal.target,
+    threshold: dayAmount(thresholdGoal),
     startDate: dayKeyInTZ(habit.start_date, tz),
   };
+};
+
+/** Whether the week or month holding today is met; `false` for a daily habit. */
+const isPeriodMet = (habit: Habit, tz: string): boolean => {
+  const goal = streakCadenceGoal(habit);
+  const cadence = periodStreakCadence(habit, tz);
+  if (!goal || !cadence) return false;
+  return periodMet(unitsInCurrentPeriod(habit, goal, tz), cadence);
+};
+
+/** The amount an additive habit's day counts at. Mirrors the backend ``day_floor``. */
+const dayFloor = (habit: Habit): number => {
+  const lows = habit.goals.filter((g) => g.tier === 'low');
+  const goal = lowGritGoal(lows, dayAmount, false) ?? streakCadenceGoal(habit);
+  return goal ? dayAmount(goal) : 0;
+};
+
+/** Whether an additive day's total counts: something logged, and Low Grit reached. */
+const isDayMet = (units: number, floor: number): boolean => units > 0 && units >= floor;
+
+/** The days an additive daily run counts. Mirrors the backend ``met_days``. */
+const metDays = (completions: ReadonlyArray<Completion>, floor: number, tz: string): string[] => {
+  const totals = new Map<string, number>();
+  for (const { day, units } of toDayUnits(completions, tz)) {
+    totals.set(day, (totals.get(day) ?? 0) + units);
+  }
+  return [...totals].filter(([, units]) => isDayMet(units, floor)).map(([day]) => day);
+};
+
+/**
+ * Whether today counts as done: something was logged, and it reaches Low Grit.
+ * A day logged in an already met week or month counts too. A habit with a limit
+ * counts while what was logged stays within it. So on a "3 a week, 1 at a time"
+ * habit, half a session counts only when it completes the week, and a full one
+ * always does; a weekly limit looks at the week alone. The additive rule mirrors the
+ * backend ``_Ledger.status`` that Habit Goblin shows; change both together.
+ */
+export const isDoneToday = (habit: Habit, tz: string = DEFAULT_TIMEZONE): boolean => {
+  const units = calculateTodaysProgress(habit, tz);
+  if (units <= 0) return false;
+  const limit = subtractiveStreakInputs(habit, tz);
+  const dayMet = limit ? units <= limit.threshold : isDayMet(units, dayFloor(habit));
+  if (streakPeriodKind(habit) === 'day') return dayMet;
+  return isPeriodMet(habit, tz) || (!limit && dayMet);
 };
 
 /**
@@ -748,20 +848,32 @@ export const computeCurrentStreak = (
           timestamp: c.local_day ?? c.timestamp,
           completed_units: c.completed_units,
         })),
-        clearThreshold: subtractive.clearThreshold,
+        threshold: subtractive.threshold,
         startDate: subtractive.startDate,
       },
       tz,
     );
   }
-  return streakFromCompletions(
-    completions.map((c) => c.local_day ?? c.timestamp),
-    tz,
-  );
+  return streakFromCompletions(metDays(completions, dayFloor(habit), tz), tz);
+};
+
+/** How far going from the habit's own rows to `completions` moves its daily streak. */
+const dayStreakChange = (
+  habit: Habit,
+  completions: ReadonlyArray<Completion>,
+  day: string,
+  tz: string,
+): number => {
+  if (isSubtractiveHabit(habit)) return 0;
+  const floor = dayFloor(habit);
+  const isMet = (rows: ReadonlyArray<Completion>): boolean =>
+    metDays(rows, floor, tz).includes(day);
+  return Number(isMet(completions)) - Number(isMet(habit.completions ?? []));
 };
 
 // Logs a number of units for the given habit. The additive optimistic streak
-// advances once per user-local day; a subtractive streak is already earned by
+// moves when this log carries its day over the Low Grit amount, or a correction
+// takes it back below; a subtractive streak is already earned by
 // abstaining and is left for the server's check-in response to authoritatively
 // reconcile. A weekly / monthly streak is recomputed from the period walk, since
 // a log only moves it when it completes the open period. Returns the updated
@@ -772,25 +884,20 @@ export const logHabitUnits = (
   date: Date = new Date(),
   tz: string = DEFAULT_TIMEZONE,
 ): Habit => {
-  const isSubtractive = subtractiveStreakInputs(habit, tz) !== null;
-  const alreadyLoggedToday =
-    habit.last_completion_date &&
-    dayKeyInTZ(new Date(habit.last_completion_date), tz) === dayKeyInTZ(date, tz);
-
+  const day = dayKeyInTZ(date, tz);
   const completion: Completion = {
     id: uuidv4(),
     timestamp: date,
-    local_day: dayKeyInTZ(date, tz),
+    local_day: day,
     completed_units: amount,
   };
 
   const completions = habit.completions ? [...habit.completions, completion] : [completion];
-  const dayStreak = isSubtractive || alreadyLoggedToday ? habit.streak : habit.streak + 1;
   return {
     ...habit,
     streak: periodStreakCadence(habit, tz)
       ? computeCurrentStreak(habit, completions, tz)
-      : dayStreak,
+      : habit.streak + dayStreakChange(habit, completions, day, tz),
     last_completion_date: date,
     completions,
   };

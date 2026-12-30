@@ -18,80 +18,117 @@
  * says plainly where it got to — including the vault that cannot take files
  * yet and the corpus that is waiting on a permission, neither of which is a
  * failure of theirs.
+ *
+ * **The run is the app's, not this screen's (#3772).** Documents go through the
+ * app-level upload queue, so leaving carries on and coming back shows the same
+ * rows; the pickers stay open while a batch is going over, and each new pick or
+ * folder is queued behind it under its own header. Closing the tab or the app
+ * does stop it, and the screen says so while anything is going over.
+ *
+ * **A phone browser (#3811).** There, switching apps pauses the upload and no
+ * close prompt is ever shown, so the screen says beneath the picker that the
+ * tab has to stay open until it finishes. When the browser discarded the page
+ * mid-run, the next open says the last upload stopped partway and how many
+ * landed, so the person knows to choose the rest again.
  */
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { SeedConflictAnswerAll } from './SeedConflictActions';
 import {
+  SEED_BACKGROUND_NOTE,
   SEED_CHOOSE_LABEL,
   SEED_CONSENT_LINK_LABEL,
   SEED_CONSENT_PROMPT,
   SEED_EMPTY_INVITATION,
-  SEED_LEAVE_CONFIRM_LABEL,
-  SEED_LEAVE_STAY_LABEL,
-  SEED_LEAVE_TITLE,
-  SEED_LEAVE_WARNING,
-  SEED_STATUS_LINES,
+  SEED_KEEP_TAB_OPEN_LINE,
+  SEED_STOP_ALL_LABEL,
   SEED_VAULT_INVITATION,
   SEED_VAULT_INVITATION_LINK_LABEL,
   seedProgressLine,
   seedRetryLabel,
+  seedStoppedRunLine,
   seedSummaryLine,
+  seedUnconfirmedLine,
 } from './seedCopy';
+import { SeedFileReview, SeedPerFileSwitch } from './SeedFileReview';
 import { SEED_CHOOSE_FOLDER_LABEL } from './seedFolderCopy';
 import { SeedFolderReview } from './SeedFolderReview';
-import type { SeedItem } from './seedRun';
+import { SEED_JSON_EXPORT_NOTE } from './seedJsonExport';
+import { SeedRunList } from './SeedRunList';
+import { useFollowStagedSeed } from './seedStagedFollow';
+import { SeedVaultReceiptsLink } from './SeedVaultReceipts';
+import { isTouchFirstWeb } from './touchFirstWeb';
+import { takeStoppedUploadRun } from './uploadRunMarker';
+import { useKeyConsent } from './useKeyConsent';
 import { useSeedFolder, type SeedFolderController } from './useSeedFolder';
-import { useSeedLeaveGuard } from './useSeedLeaveGuard';
 import { useSeedRun, type SeedRunController } from './useSeedRun';
 
+import type { JournalClassification } from '@/api';
+import { BottomFade } from '@/components/layout/BottomFade';
 import { EditorialSection } from '@/components/layout/EditorialSection';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
-import {
-  accent,
-  BORDER_RADIUS,
-  colors,
-  ink,
-  rhythm,
-  SPACING,
-  surface,
-  touchTarget,
-} from '@/design/tokens';
+import { accent, BORDER_RADIUS, ink, rhythm, SPACING, surface, touchTarget } from '@/design/tokens';
 import PrivacyTierControl from '@/features/Journal/PrivacyTierControl';
 import { useVaultConnectionState } from '@/features/Settings/useVaultConnectionState';
 import { vaultComesFirst } from '@/features/Settings/vaultConnectionState';
 import type { RootStackParamList } from '@/navigation/RootStack';
+import { useUploadQueueStore } from '@/store/useUploadQueueStore';
 
 /** Sits above the tier control, so the choice reads as a choice. */
-const TIER_PROMPT = 'Everything you choose now is kept at the privacy level you pick here.';
+const TIER_PROMPT =
+  'Everything you choose now is kept at the privacy level you pick here, unless you give a file its own.';
 
-/** One document's row: its own name, and the one true thing about it. */
-const SeedItemRow = ({ item }: { item: SeedItem }): React.JSX.Element => {
-  const { width } = useWindowDimensions();
+/**
+ * A run this tab marked as going that never finished in its page: the browser
+ * discarded it (#3811). Read once, on the first open with the queue idle; a
+ * queue still sending is this page's own run, and its mark is left alone.
+ *
+ * Taking the mark deletes it, so it is taken after mount, never during render
+ * (#4023): React may render and throw away a first pass -- a sibling that
+ * suspends, or Strict Mode rendering twice -- and a read spent there leaves the
+ * committed screen nothing to say. The ref keeps Strict Mode's second effect
+ * pass from reading again.
+ */
+function useStoppedUploadRun(): number | null {
+  const [landed, setLanded] = useState<number | null>(null);
+  const taken = useRef(false);
+  useEffect(() => {
+    if (taken.current) return;
+    taken.current = true;
+    if (useUploadQueueStore.getState().isSending) return;
+    const stopped = takeStoppedUploadRun();
+    if (stopped !== null) setLanded(stopped.landed);
+  }, []);
+  return landed;
+}
+
+/** What became of the upload a discarded page stopped; nothing when there was none. */
+const SeedStoppedRunNotice = (): React.JSX.Element | null => {
+  const landed = useStoppedUploadRun();
+  if (landed === null) return null;
   return (
-    <View style={styles.row} testID={`seed-item-${item.id}`}>
-      <Text style={[styles.rowName, { maxWidth: width }]} numberOfLines={1}>
-        {item.name}
-      </Text>
-      <Text style={styles.rowStatus} testID={`seed-item-status-${item.id}`}>
-        {SEED_STATUS_LINES[item.status]}
-      </Text>
-    </View>
+    <Text style={styles.notice} testID="seed-stopped-run">
+      {seedStoppedRunLine(landed)}
+    </Text>
   );
 };
 
-/** A picker button, inert while a batch is still going over. */
+/** On a phone browser: the upload only runs while this tab is open and in front. */
+const SeedKeepTabOpenNote = (): React.JSX.Element | null => {
+  const [touchFirst] = useState(isTouchFirstWeb);
+  if (!touchFirst) return null;
+  return (
+    <Text style={styles.notice} testID="seed-keep-tab-open">
+      {SEED_KEEP_TAB_OPEN_LINE}
+    </Text>
+  );
+};
+
+/** A picker or action button; pickers stay open while a batch goes over (#3772). */
 const ChooseButton = ({
   onPress,
   disabled,
@@ -123,17 +160,17 @@ const ChooseButton = ({
  */
 const SeedFolderSection = ({
   folder,
-  isSending,
+  classification,
 }: {
   folder: SeedFolderController;
-  isSending: boolean;
+  classification: JournalClassification;
 }): React.JSX.Element | null => {
   if (!folder.supported) return null;
   return (
     <>
       <ChooseButton
         onPress={() => void folder.chooseFolder()}
-        disabled={isSending || folder.review !== null}
+        disabled={folder.review !== null}
         label={SEED_CHOOSE_FOLDER_LABEL}
         testID="seed-choose-folder-button"
       />
@@ -143,7 +180,7 @@ const SeedFolderSection = ({
         </Text>
       ) : null}
       {folder.review ? (
-        <SeedFolderReview folder={folder} review={folder.review} isSending={isSending} />
+        <SeedFolderReview folder={folder} review={folder.review} classification={classification} />
       ) : null}
     </>
   );
@@ -177,46 +214,26 @@ const SeedProgress = ({ line }: { line: string | null }): React.JSX.Element | nu
   );
 };
 
-interface SeedLeavePromptProps {
-  onLeave: () => void;
-  onStay: () => void;
-}
-
 /**
- * The question asked before an active run is left, with both answers spelled
- * out. Staying is offered first: it is the one that changes nothing.
- *
- * A modal rather than a banner in the scroll, because the exit it is answering
- * has already been held: somebody scrolled down a long run would otherwise
- * find their tap on Back had simply done nothing, with the reason off screen.
- * The hardware back gesture answers "stay" — the safe half of the choice.
+ * While anything is going over: that it carries on around the app, that closing
+ * the tab or the app stops it, and the way to stop it here.
  */
-const SeedLeavePrompt = ({ onLeave, onStay }: SeedLeavePromptProps): React.JSX.Element => (
-  <Modal visible transparent animationType="fade" onRequestClose={onStay}>
-    <View style={styles.leaveScrim} accessibilityViewIsModal>
-      <View style={styles.leavePrompt} testID="seed-leave-prompt" accessibilityRole="alert">
-        <Text style={styles.leaveTitle}>{SEED_LEAVE_TITLE}</Text>
-        <Text style={styles.leaveWarning}>{SEED_LEAVE_WARNING}</Text>
-        <TouchableOpacity
-          onPress={onStay}
-          accessibilityRole="button"
-          accessibilityLabel={SEED_LEAVE_STAY_LABEL}
-          testID="seed-leave-stay"
-        >
-          <Text style={styles.leaveStay}>{SEED_LEAVE_STAY_LABEL}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={onLeave}
-          accessibilityRole="button"
-          accessibilityLabel={SEED_LEAVE_CONFIRM_LABEL}
-          testID="seed-leave-confirm"
-        >
-          <Text style={styles.leaveConfirm}>{SEED_LEAVE_CONFIRM_LABEL}</Text>
-        </TouchableOpacity>
-      </View>
+const SeedQueueControls = ({ run }: { run: SeedRunController }): React.JSX.Element | null => {
+  if (!run.isSending) return null;
+  return (
+    <View testID="seed-background-note">
+      <Text style={styles.notice}>{SEED_BACKGROUND_NOTE}</Text>
+      <TouchableOpacity
+        onPress={run.cancel}
+        accessibilityRole="button"
+        accessibilityLabel={SEED_STOP_ALL_LABEL}
+        testID="seed-stop-all"
+      >
+        <Text style={styles.stop}>{SEED_STOP_ALL_LABEL}</Text>
+      </TouchableOpacity>
     </View>
-  </Modal>
-);
+  );
+};
 
 interface SeedInvitationProps {
   prompt: string;
@@ -273,20 +290,6 @@ const RetryButton = ({ run }: { run: SeedRunController }): React.JSX.Element | n
   );
 };
 
-/** The chosen documents and how far each one got. */
-const SeedRunList = ({ items }: { items: readonly SeedItem[] }): React.JSX.Element | null => {
-  if (items.length === 0) {
-    return null;
-  }
-  return (
-    <EditorialSection title="What you've brought" testID="seed-run-list">
-      {items.map((item) => (
-        <SeedItemRow key={item.id} item={item} />
-      ))}
-    </EditorialSection>
-  );
-};
-
 interface SeedCorpusBodyProps {
   run: SeedRunController;
   folder: SeedFolderController;
@@ -316,63 +319,151 @@ const SeedVaultFirst = ({ onOpenVault }: { onOpenVault: () => void }): React.JSX
   </>
 );
 
-/** The screen body, given a run to read and drive. */
-const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): React.JSX.Element => {
+/**
+ * The whole queue's counts (#3771) -- landed, failed, remaining, skipped -- and,
+ * beneath them, the failed that may have arrived after all.
+ */
+const SeedSummary = ({ run }: { run: SeedRunController }): React.JSX.Element | null => {
   const summary = seedSummaryLine(run.tally);
+  if (summary === null) return null;
+  const unconfirmed = seedUnconfirmedLine(run.tally);
+  return (
+    <>
+      <Text style={styles.summary} testID="seed-summary">
+        {summary}
+      </Text>
+      {unconfirmed ? (
+        <Text style={styles.summaryDetail} testID="seed-summary-unconfirmed">
+          {unconfirmed}
+        </Text>
+      ) : null}
+    </>
+  );
+};
+
+/** The way to the upload consent, once the server has asked for it. */
+const SeedConsentInvitation = ({
+  onOpenConsent,
+}: {
+  onOpenConsent: () => void;
+}): React.JSX.Element => (
+  <SeedInvitation
+    prompt={SEED_CONSENT_PROMPT}
+    linkLabel={SEED_CONSENT_LINK_LABEL}
+    onPress={onOpenConsent}
+    testID="seed-consent-invitation"
+    linkTestID="seed-consent-link"
+  />
+);
+
+/** The file picker, and the review its files wait in while each is given a level. */
+const SeedFilesSection = ({ run }: { run: SeedRunController }): React.JSX.Element => {
+  const { waiting } = run.fileReview;
+  return (
+    <>
+      <ChooseButton onPress={() => void run.choose()} disabled={waiting !== null} />
+      {waiting ? (
+        <SeedFileReview
+          review={run.fileReview}
+          waiting={waiting}
+          classification={run.classification}
+        />
+      ) : null}
+    </>
+  );
+};
+
+/** Everything above the run: the picker, the privacy choice, and how the run stands. */
+const SeedCorpusTopMatter = ({
+  run,
+  folder,
+  onOpenConsent,
+}: SeedCorpusBodyProps): React.JSX.Element => {
   return (
     <>
       <SeedHeader />
       <EditorialSection title="Privacy" testID="seed-privacy">
         <Text style={styles.tierPrompt}>{TIER_PROMPT}</Text>
         <PrivacyTierControl value={run.classification} onChange={run.chooseClassification} />
+        <SeedPerFileSwitch review={run.fileReview} />
       </EditorialSection>
-      <ChooseButton onPress={run.choose} disabled={run.isSending} />
-      <SeedFolderSection folder={folder} isSending={run.isSending} />
-      <SeedProgress line={seedProgressLine(run.tally, run.isPaused)} />
+      <Text style={styles.notice} testID="seed-json-export-note">
+        {SEED_JSON_EXPORT_NOTE}
+      </Text>
+      <SeedStoppedRunNotice />
+      <SeedFilesSection run={run} />
+      <SeedKeepTabOpenNote />
+      <SeedFolderSection folder={folder} classification={run.classification} />
+      <SeedProgress
+        line={seedProgressLine(
+          run.tally,
+          run.isPaused,
+          run.isWaitingOnVault,
+          run.isCatchingUp,
+          run.waitingOn,
+        )}
+      />
+      <SeedQueueControls run={run} />
       {run.notice ? (
         <Text style={styles.notice} testID="seed-notice">
           {run.notice}
         </Text>
       ) : null}
-      {summary ? (
-        <Text style={styles.summary} testID="seed-summary">
-          {summary}
-        </Text>
-      ) : null}
-      {run.needsConsent ? (
-        <SeedInvitation
-          prompt={SEED_CONSENT_PROMPT}
-          linkLabel={SEED_CONSENT_LINK_LABEL}
-          onPress={onOpenConsent}
-          testID="seed-consent-invitation"
-          linkTestID="seed-consent-link"
-        />
-      ) : null}
+      <SeedSummary run={run} />
+      <SeedConflictAnswerAll />
+      {run.needsConsent ? <SeedConsentInvitation onOpenConsent={onOpenConsent} /> : null}
       <RetryButton run={run} />
-      <SeedRunList items={run.items} />
+      <SeedVaultReceiptsLink
+        landed={run.landedInVault}
+        landedNames={run.landedInVaultNames}
+        isSending={run.isSending}
+      />
     </>
   );
 };
 
+/**
+ * The screen body, given a run to read and drive: one virtualised list whose
+ * header is everything above the run (#3882), so the page scrolls as one
+ * surface and only the rows near the viewport are mounted.
+ */
+const SeedCorpusBody = ({ run, folder, onOpenConsent }: SeedCorpusBodyProps): React.JSX.Element => (
+  <>
+    <SeedRunList
+      batches={run.batches}
+      onStop={run.cancelBatch}
+      header={<SeedCorpusTopMatter run={run} folder={folder} onOpenConsent={onOpenConsent} />}
+    />
+    <BottomFade />
+  </>
+);
+
 /** The corpus-seeding screen. */
 function SeedCorpusScreen(): React.JSX.Element {
-  const run = useSeedRun();
+  // Asked once before a new upload run starts, when a saved key could pay (#3815).
+  const keyConsent = useKeyConsent('upload');
+  const { state: vault } = useVaultConnectionState();
+  // A managed vault takes far smaller documents, so the run refuses one past
+  // its limit before reading it (#3872).
+  const run = useSeedRun({ askKeyConsent: keyConsent.ask, managedVault: vault.kind === 'managed' });
   const folder = useSeedFolder(run.sendDocuments);
+  // A staged row takes the outcome its vault job came to, once known (#4073).
+  useFollowStagedSeed();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const openConsent = useCallback(() => navigation.navigate('CorpusConsent'), [navigation]);
   const openVault = useCallback(() => navigation.navigate('VaultSettings'), [navigation]);
-  const leaveGuard = useSeedLeaveGuard(run.isSending, run.cancel);
-  const { state: vault } = useVaultConnectionState();
-  return (
-    <ScreenScaffold scroll testID="seed-corpus-screen">
-      {leaveGuard.isPrompting ? (
-        <SeedLeavePrompt onLeave={leaveGuard.confirmLeave} onStay={leaveGuard.stay} />
-      ) : null}
-      {vaultComesFirst(vault) ? (
+  if (vaultComesFirst(vault)) {
+    return (
+      <ScreenScaffold scroll testID="seed-corpus-screen">
         <SeedVaultFirst onOpenVault={openVault} />
-      ) : (
-        <SeedCorpusBody run={run} folder={folder} onOpenConsent={openConsent} />
-      )}
+        {keyConsent.dialog}
+      </ScreenScaffold>
+    );
+  }
+  return (
+    <ScreenScaffold testID="seed-corpus-screen">
+      <SeedCorpusBody run={run} folder={folder} onOpenConsent={openConsent} />
+      {keyConsent.dialog}
     </ScreenScaffold>
   );
 }
@@ -407,36 +498,8 @@ const styles = StyleSheet.create({
   progressText: {
     color: ink.soft,
   },
-  leaveScrim: {
-    backgroundColor: colors.mystical.overlay,
-    flex: 1,
-    justifyContent: 'center',
-    padding: SPACING.lg,
-  },
-  leavePrompt: {
-    backgroundColor: surface.raised,
-    borderColor: surface.hairline,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: SPACING.md,
-  },
-  leaveTitle: {
-    color: ink.primary,
-    fontWeight: '600',
-  },
-  leaveWarning: {
-    color: ink.soft,
-    lineHeight: 20,
-    marginTop: SPACING.sm,
-  },
-  leaveStay: {
+  stop: {
     color: accent.primary,
-    fontWeight: '600',
-    minHeight: touchTarget.minimum,
-    paddingTop: SPACING.md,
-  },
-  leaveConfirm: {
-    color: ink.soft,
     fontWeight: '600',
     minHeight: touchTarget.minimum,
     paddingTop: SPACING.md,
@@ -448,6 +511,10 @@ const styles = StyleSheet.create({
   summary: {
     color: ink.primary,
     marginTop: SPACING.md,
+  },
+  summaryDetail: {
+    color: ink.soft,
+    marginTop: SPACING.xs,
   },
   consent: {
     backgroundColor: surface.sunken,
@@ -465,22 +532,6 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
     minHeight: touchTarget.minimum,
     paddingTop: SPACING.md,
-  },
-  row: {
-    backgroundColor: surface.raised,
-    borderColor: surface.hairline,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: SPACING.sm,
-    padding: SPACING.md,
-  },
-  rowName: {
-    color: ink.primary,
-    fontWeight: '600',
-  },
-  rowStatus: {
-    color: ink.soft,
-    marginTop: SPACING.xs,
   },
 });
 

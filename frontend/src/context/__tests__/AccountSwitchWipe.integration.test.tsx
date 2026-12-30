@@ -656,6 +656,7 @@ describe('a writing-habit link PATCH still on the wire at an account change (#33
   const linkFlags = (habitId: number | null): UiFlags => ({
     has_seen_welcome: true,
     energy_scaffolding_archived: false,
+    screen_chooser_pending: false,
     course_last_stage: null,
     writing_session_habit_id: habitId,
   });

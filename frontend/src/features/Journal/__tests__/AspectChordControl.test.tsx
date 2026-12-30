@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import { jest, describe, it, expect } from '@jest/globals';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, within } from '@testing-library/react-native';
+import { Check } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
@@ -23,6 +24,7 @@ import {
   touchTarget,
 } from '@/design/tokens';
 import { GOLDEN_STAGE_NUMBERS, goldenStage } from '@/features/Map/__tests__/stageVocabularyGolden';
+import { clearServedStages, serveStageColors } from '@/testing/servedStageColors';
 
 /** The controlled value shape the control reports back via onChange. */
 interface AspectChordValue {
@@ -586,6 +588,18 @@ describe('AspectChordControl — stage colour', () => {
     );
   });
 
+  it("fills a chosen chip with its stage's served colour (#2666)", () => {
+    serveStageColors({ 5: 'Teal' });
+    try {
+      const { getByTestId } = renderControl({ primary: 5, secondary: null });
+      expect(flatViewStyle(getByTestId('aspect-primary-5')).backgroundColor).toBe(
+        resolveStageColor('Teal'),
+      );
+    } finally {
+      clearServedStages();
+    }
+  });
+
   it('carries the stage colour on an unchosen chip without filling it', () => {
     const { getByTestId } = renderControl();
     fireEvent.press(getByTestId('aspect-chord-trigger'));
@@ -621,7 +635,8 @@ describe('AspectChordControl — stage colour', () => {
     expect(chip.props.accessibilityState.selected).toBe(true);
     // A reader who cannot tell the ten hues apart still sees the mark, and the
     // accessible name stays the persona alone.
-    expect(getByTestId('aspect-primary-5-label').props.children).toBe(`✓ ${persona}`);
+    expect(getByTestId('aspect-primary-5-label').props.children).toBe(persona);
+    expect(within(chip).UNSAFE_getByType(Check).props['aria-hidden']).toBe(true);
     expect(chip.props.accessibilityLabel).toBe(persona);
   });
 });

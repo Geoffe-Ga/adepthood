@@ -28,6 +28,7 @@ from sqlmodel import col, select, update
 from dependencies.ownership import resolve_owned_habit
 from errors import unprocessable
 from models.goal import Goal
+from models.habit import Habit
 from models.user_practice import UserPractice
 from models.user_ui_flags import UserUiFlags
 
@@ -92,6 +93,19 @@ async def assert_units_allowed_if_linked(
         assert_linked_units_allowed(target_unit, frequency_unit)
 
 
+async def _goal_units(session: AsyncSession, habit_id: int) -> list[tuple[str, str]]:
+    """Every tier's ``(target_unit, frequency_unit)`` for one habit."""
+    result = await session.execute(
+        select(Goal.target_unit, Goal.frequency_unit).where(col(Goal.habit_id) == habit_id)
+    )
+    return [(target_unit, frequency_unit) for target_unit, frequency_unit in result.all()]
+
+
+def _is_linkable(target_unit: str, frequency_unit: str) -> bool:
+    """The rule :func:`assert_linked_units_allowed` enforces, as a question."""
+    return target_unit in LINKED_HABIT_UNITS and frequency_unit in LINKED_HABIT_FREQUENCY_UNITS
+
+
 async def assert_habit_goals_linkable(session: AsyncSession, habit_id: int) -> None:
     """Refuse to link a timer to a habit whose stored goals use any other unit.
 
@@ -99,11 +113,40 @@ async def assert_habit_goals_linkable(session: AsyncSession, habit_id: int) -> N
     Every tier is checked: units are shared across tiers by the units editor,
     but ``PUT /goals/{id}`` writes one tier at a time.
     """
-    result = await session.execute(
-        select(Goal.target_unit, Goal.frequency_unit).where(col(Goal.habit_id) == habit_id)
-    )
-    for target_unit, frequency_unit in result.all():
+    for target_unit, frequency_unit in await _goal_units(session, habit_id):
         assert_linked_units_allowed(target_unit, frequency_unit)
+
+
+async def carried_practice_link(
+    session: AsyncSession, user_id: int, practice_id: int
+) -> int | None:
+    """The habit a fresh selection of ``practice_id`` keeps, or ``None`` (#4161).
+
+    Choosing a practice again opens a new row, so the link has to be carried
+    from the person's latest selection of that same practice. An unlinked latest
+    selection stays unlinked, and a habit since archived, deleted or moved to a
+    unit no timer can measure is not linked back.
+    """
+    latest = await session.execute(
+        select(UserPractice.id)
+        .where(UserPractice.user_id == user_id, UserPractice.practice_id == practice_id)
+        .order_by(col(UserPractice.id).desc())
+        .limit(1)
+    )
+    kept = await session.execute(
+        select(Habit.id)
+        .join(UserPractice, col(UserPractice.habit_id) == col(Habit.id))
+        .where(
+            UserPractice.id == latest.scalars().first(),
+            Habit.user_id == user_id,
+            col(Habit.archived_at).is_(None),
+        )
+    )
+    habit_id = kept.scalars().first()
+    if habit_id is None:
+        return None
+    units = await _goal_units(session, habit_id)
+    return habit_id if all(_is_linkable(*pair) for pair in units) else None
 
 
 async def link_practice_habit(

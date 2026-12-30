@@ -18,6 +18,9 @@ const preferences = {
   enable_course: true,
   enable_practices: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 function deferred<T>() {
   let resolve!: (_value: T) => void;

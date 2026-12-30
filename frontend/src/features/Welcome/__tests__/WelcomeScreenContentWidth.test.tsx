@@ -87,7 +87,7 @@ describe('WelcomeScreen paging on a wide viewport', () => {
   it('resolves the last panel from a stride of one capped width per page', () => {
     const { getByTestId } = setup();
     scrollToPanel(getByTestId, WELCOME_PANELS.length - 1, contentLayout.maxWidth);
-    expect(getByTestId('welcome-begin')).toBeTruthy();
+    expect(getByTestId('welcome-choose-screens')).toBeTruthy();
   });
 
   it('does not resolve a page from a stride of one raw viewport per page', () => {
@@ -96,7 +96,7 @@ describe('WelcomeScreen paging on a wide viewport', () => {
     // would land on the final panel, and the capped pager must not read it that way.
     const { getByTestId, queryByTestId } = setup();
     scrollToPanel(getByTestId, WELCOME_PANELS.length - 1, WIDE_VIEWPORT);
-    expect(queryByTestId('welcome-begin')).toBeNull();
+    expect(queryByTestId('welcome-choose-screens')).toBeNull();
   });
 });
 
@@ -116,6 +116,6 @@ describe('WelcomeScreen on a phone viewport', () => {
     mockViewportWidth = PHONE_VIEWPORT;
     const { getByTestId } = setup();
     scrollToPanel(getByTestId, WELCOME_PANELS.length - 1, PHONE_VIEWPORT);
-    expect(getByTestId('welcome-begin')).toBeTruthy();
+    expect(getByTestId('welcome-choose-screens')).toBeTruthy();
   });
 });

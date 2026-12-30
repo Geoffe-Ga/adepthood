@@ -16,6 +16,7 @@ import {
   type ResolvedFocusSpan,
 } from './highlightSegments';
 import entryStyles from './JournalEntry.styles';
+import { isListBlock, renderListRows, type TaskPress } from './JournalListBlock';
 import {
   markdownRuns,
   parseJournalMarkdown,
@@ -28,15 +29,15 @@ import {
   JOURNAL_RULE_STYLE,
   headingProps,
   headingStyle,
-  renderDecoratedLine,
+  renderAnchoredRuns,
   renderMarkdownRun,
-  type TaskPress,
   webRole,
 } from './ReadOnlyMarkdownText';
 import { lineSlice } from './renderedSpans';
 import StaleQuoteNotes from './StaleQuoteNotes';
 
 import type { Marginalia, PromotedQuote } from '@/api';
+import { InlineLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { SPACING, accent, colors, editorialType } from '@/design/tokens';
 
@@ -88,7 +89,7 @@ function QuoteSpan({
   focused: boolean;
 }): React.JSX.Element {
   return (
-    <Text
+    <InlineLink
       style={[
         quote.pending ? styles.quotePending : styles.quoteIncluded,
         focused && styles.focused,
@@ -101,12 +102,11 @@ function QuoteSpan({
             }
           : undefined
       }
-      accessibilityRole="link"
       accessibilityLabel={quote.pending ? 'Promoted passage' : 'Included passage'}
       testID={quoteTestID(quote.id, continuation, focused)}
     >
       {children}
-    </Text>
+    </InlineLink>
   );
 }
 
@@ -173,7 +173,7 @@ function anchoredSliceContent(
   hasAnchor: boolean,
 ): React.ReactNode[] {
   const runs = markdownRuns(document, start, end);
-  if (runs.length > 0) return runs.map(renderMarkdownRun);
+  if (runs.length > 0) return hasAnchor ? renderAnchoredRuns(runs) : runs.map(renderMarkdownRun);
   // A selection may consist solely of hidden Markdown punctuation. Showing that
   // tiny literal only while it owns an anchor keeps the saved note/promotion
   // discoverable and removable instead of creating an unreachable database row.
@@ -207,7 +207,7 @@ function NoteSpan({
   const navigation = useMarginNavigation();
   if (navigation?.isStale(note)) return <>{children}</>;
   return (
-    <Text
+    <InlineLink
       style={[
         styles.highlight,
         { color: colors.marginalia[note.kind] },
@@ -218,12 +218,11 @@ function NoteSpan({
         if (navigation) navigation.fromPassage(note, onOpen);
         else onOpen(note);
       }}
-      accessibilityRole="link"
       accessibilityLabel={`Highlighted ${note.kind} passage`}
       testID={continuation ? `highlight-${note.id}-continuation` : `highlight-${note.id}`}
     >
       {children}
-    </Text>
+    </InlineLink>
   );
 }
 
@@ -287,30 +286,27 @@ function renderLine(
   return rendered;
 }
 
-/** Render every line in a block, restoring only the line feeds between them. */
+/**
+ * Render every line in a block. A list block is one hanging-indent row per
+ * line (the marker in its own column, see ``JournalListBlock``); any other
+ * block is the content of one ``<Text>``, line feeds restored between lines.
+ */
 function renderBlockLines(
   block: JournalMarkdownBlock,
   segments: AnchoredSegment[],
   render: RenderContext,
 ): React.ReactNode[] {
+  if (isListBlock(block)) {
+    const { document, onTaskPress } = render;
+    return renderListRows({ document, block, textStyle: styles.body, onTaskPress }, (line) =>
+      renderLine(line, segments, render),
+    );
+  }
   return block.lines.flatMap((line, index) => [
     ...(index === 0 ? [] : [`\n`]),
-    ...renderDecoratedLine(
-      render.document,
-      block,
-      line,
-      renderLine(line, segments, render),
-      render.onTaskPress,
-    ),
+    ...renderLine(line, segments, render),
   ]);
 }
-
-/** Kinds drawn as a list container: one indented item per line. */
-const LIST_BLOCK_KINDS: ReadonlySet<JournalMarkdownBlock['kind']> = new Set([
-  'bullet',
-  'ordered',
-  'task',
-]);
 
 /**
  * A rule's hairline. Its characters are hidden, so it normally draws nothing
@@ -340,14 +336,14 @@ function wrapBlock(block: JournalMarkdownBlock, content: React.ReactNode[]): Rea
       </View>
     );
   }
-  if (LIST_BLOCK_KINDS.has(block.kind)) {
+  if (isListBlock(block)) {
     return (
       <View
         accessibilityLabel="List"
         style={styles.bulletBlock}
         testID={`journal-markdown-${block.kind}-${block.start}`}
       >
-        <Text style={styles.body}>{content}</Text>
+        {content}
       </View>
     );
   }

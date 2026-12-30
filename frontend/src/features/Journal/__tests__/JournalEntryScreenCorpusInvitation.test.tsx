@@ -1,9 +1,9 @@
 /* eslint-env jest */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
 
-import { note, resonancePayload } from './resonanceTestKit';
+import { carePayload, note, resonancePayload } from './resonanceTestKit';
 
 /**
  * The corpus invitation at the Resonance moment (#2407, owner ruling 2026-09-05).
@@ -142,6 +142,29 @@ describe('JournalEntryScreen — the corpus invitation after a first completed p
     expect(view.getByText(CORPUS_CONSENT_CONSEQUENCE_SENDING, { exact: false })).toBeTruthy();
     // The pass itself was never gated: the note landed in the margin regardless.
     expect(await view.findByText('A beginning.')).toBeTruthy();
+  });
+
+  it('asks nothing and offers nothing on a pass that raised the crisis-support card', async () => {
+    mockGenerate.mockResolvedValue(resonancePayload({ care: carePayload() }));
+    const view = await pressResonance();
+
+    await view.findByTestId('care-support-card');
+    await act(async () => {});
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(view.queryByTestId(INVITATION)).toBeNull();
+  });
+
+  it('takes an open offer away when the next pass raises the crisis-support card', async () => {
+    const view = await pressResonance();
+    await view.findByTestId(INVITATION);
+    mockGenerate.mockResolvedValue(resonancePayload({ care: carePayload() }));
+
+    fireEvent.press(view.getByTestId('get-resonance-button'));
+
+    await view.findByTestId('care-support-card');
+    expect(view.queryByTestId(INVITATION)).toBeNull();
+    // Withheld, not declined: the server may still offer it another day.
+    expect(mockDismiss).not.toHaveBeenCalled();
   });
 
   it('renders nothing when the server says not to offer, and the margin is unchanged', async () => {

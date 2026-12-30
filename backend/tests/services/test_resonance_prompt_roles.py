@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from domain.detection import DetectionCandidate, build_detection_prompt
+from domain.letter_prompt import LetterContext, LetterPassage
 from domain.resonance import (
     _DEFAULT_MAX_NOTES,
     _RETRY_CORRECTION,
@@ -163,6 +164,8 @@ async def test_essay_task_is_system_instruction_and_grounding_is_user_material(
     passage = "PASSAGE_SENTINEL: river looked silver"
     note_text = "NOTE_SENTINEL: You stayed with what was changing."
     prior_letter = "ESSAY_PRIOR_SENTINEL: The last letter noticed a different image."
+    earlier_page = "EARLIER_PAGE_SENTINEL: The river was brown in spring."
+    course_map = "COURSE_MAP_SENTINEL: Beige, Rising."
     note = MarginaliaAnchored(
         kind="symbol",
         anchor_start=0,
@@ -171,15 +174,26 @@ async def test_essay_task_is_system_instruction_and_grounding_is_user_material(
         note=note_text,
     )
 
-    prompt = _build_essay_prompt(body, passage, note.kind, note.note, [prior_letter])
+    prompt = _build_essay_prompt(
+        body,
+        note,
+        LetterContext(
+            passages=(LetterPassage(earlier_page),),
+            prior_letters=(prior_letter,),
+            course_map=course_map,
+        ),
+    )
     user, system = await capture_resonance_call(prompt)
 
     assert ESSAY_TASK_INSTRUCTION in system
-    assert "writing a short, warm letter" in system
+    assert "You are writing a letter" in system
     assert ESSAY_TASK_INSTRUCTION not in user
-    assert "writing a short, warm letter" not in user
-    for material in (body, passage, note_text, prior_letter):
+    assert "You are writing a letter" not in user
+    for material in (body, passage, note_text, prior_letter, earlier_page):
         assert material in user
         assert material not in system
     assert system.count(NO_STYLE_TRANSFER_INSTRUCTION) == 1
     assert NO_STYLE_TRANSFER_INSTRUCTION not in user
+    # The Course's own words are task material the app authored, never the writer's.
+    assert course_map in system
+    assert course_map not in user

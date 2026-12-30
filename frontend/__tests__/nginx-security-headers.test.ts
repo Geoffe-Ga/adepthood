@@ -100,7 +100,7 @@ describe('nginx.conf security headers', () => {
       ['form-action', ["'self'"]],
       ['frame-ancestors', ["'none'"]],
       ['font-src', ["'self'"]],
-      ['media-src', ["'self'", 'data:']],
+      ['media-src', ["'self'"]],
     ])('pins %s to %j', (directive, sources) => {
       expect(policy.get(directive)).toEqual(sources);
     });

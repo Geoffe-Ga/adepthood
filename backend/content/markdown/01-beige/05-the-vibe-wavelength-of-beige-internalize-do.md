@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Beige: Inhabit (Do)
 
+![Inhabit (Do). A six-phase wave drawn as tan arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Overcommitment, Rx Commitment. Peaking: OD Thriving, Rx Diligence. Withdrawal: OD Burnout, Rx Steadiness. Diminishing: OD Grasping, Rx Security. Bottoming Out: OD Overwhelm, Rx Planning. Restoration: OD New Plan, Rx Next Habit.](assets/beige-mode-inhabit-do.png)
+
+Here’s the whole Beige wave on one page. Start at the lower left and follow the arrows: up through Rising to Peaking, over the top into Withdrawal, down through Diminishing, and around the bottom into Restoration. Each box holds one kind of energy at two doses. The Rx is the dose that helps you, and the OD is the same thing when there’s too much of it.
+
+Everything in these boxes is about what you *do*. If you want to know where you are today, look for the word that stings a little.
+
 This stage also builds on the introduction to the Archetypal Wavelength that you should have picked up from the [Philosophy page](https://aptitude.guru/philosophy/archetypal-wavelength). Please do read that material if you haven’t yet. It provides a vital foundation.
 
 For each Stage of APTITUDE, we will be looking at the Archetypal Wavelength from a different perspective. The Beige wave is the “Do”-ing side of the Wavelength you Inhabit—a six-phase cycle with its own natural rhythm of doing.

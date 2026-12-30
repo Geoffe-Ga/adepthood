@@ -213,7 +213,12 @@ export const hasBegun = (habit: Habit): boolean =>
  * The scaffolder cannot be reused here. It zeroes the streak, empties the
  * completions, mints fresh goal ids and sets `revealed: false` — and because
  * the update payload carries `revealed`, a PUT built from such a row would
- * re-lock, server-side and durably, a habit the user had already unlocked.
+ * re-lock, server-side and durably, a habit the user is already living.
+ *
+ * A re-rated habit that never began is the one row that does lock (#3768). It
+ * was just laid onto the new cadence like a new habit, and only a locked row
+ * is recalculated when its pass moves (`isRecalculated`); left unlocked it
+ * would stay behind on the day it was first laid from.
  *
  * `keepsItsOwnLap` is a carryover: the habit began in the user's life before
  * the program, so its start date is not a program date and its stage is not a
@@ -240,7 +245,7 @@ const carryKept = (original: Habit, pick: OnboardingHabit, keepsItsOwnLap: boole
   is_carryover: keepsItsOwnLap,
   ...(keepsItsOwnLap || hasBegun(original)
     ? {}
-    : { stage: pick.stage, start_date: pick.start_date }),
+    : { stage: pick.stage, start_date: pick.start_date, revealed: false }),
 });
 
 /** The position the server already knows for this row, if it knows one. */
@@ -261,24 +266,53 @@ const assignPartitionSlots = (
 };
 
 /**
- * Give a slot to each row this pass named that does not hold one yet,
- * numbering above the highest its own partition already holds — carryover and
- * program slots each restart at zero, so `sort_order` is only meaningful after
- * splitting by `is_carryover`. Every other row keeps exactly what it had.
+ * Seat the program lap a pass has just laid (#3768): the picks take slots 0, 1,
+ * 2… in plan order, and the program rows the pass left alone follow them.
  *
- * The standing order of the tiles is not this pass's to rewrite. The
- * scaffolding modal sorts by net energy and expresses that ordering where it
- * belongs — in each habit's stage and start date — while the order the tiles
- * sit in is the reorder modal's, dragged by hand and written deliberately.
- * Renumbering positionally across the merged list would push every habit the
- * user did not type this time behind the ones they did, and issue a PUT for
- * each. Entering fewer than ten habits is the ordinary case, not an edge one:
- * the modal offers to continue with fewer and empties its list on every finish,
- * so a returning user rebuilds from scratch each pass.
+ * The modal lays each pick from its index in the pool, so that index has to be
+ * the slot it is stored at. Moving a pending pass re-cascades every waiting
+ * habit from its slot (`recalculatePassRows`); a habit laid on the pass day but
+ * stored behind another one would land weeks late.
+ *
+ * A row left alone moves only as far as it must: it keeps its number when that
+ * already sits behind the row before it, so the order among those rows never
+ * changes and only a row in the way costs a PUT.
  */
-const stampPickedSlots = (rows: readonly Habit[], picked: ReadonlySet<number>): Habit[] => {
+const assignLaidProgramSlots = (
+  program: readonly Habit[],
+  picked: ReadonlySet<number>,
+  into: Map<number, number>,
+): void => {
+  const picks = program.filter((row) => picked.has(row.id));
+  picks.forEach((row, index) => into.set(row.id, index));
+  let next = picks.length;
+  for (const row of program.filter((candidate) => !picked.has(candidate.id))) {
+    const slot = Math.max(heldSlot(row) ?? next, next);
+    into.set(row.id, slot);
+    next = slot + 1;
+  }
+};
+
+/**
+ * Give each row this pass named its slot. Carryover and program slots each
+ * restart at zero, so `sort_order` is only meaningful after splitting by
+ * `is_carryover`.
+ *
+ * A pass that laid any program habit onto the cadence seats the whole program
+ * lap by it (`assignLaidProgramSlots`), because a slot and a laid date are the
+ * same statement. A pass that laid none — every habit re-rated has already
+ * begun and keeps its own date — has no order to state, so the standing order
+ * of the tiles, dragged by hand in the reorder modal, is left exactly as it
+ * was and only a named row with no slot yet is given one.
+ */
+const stampPickedSlots = (
+  rows: readonly Habit[],
+  picked: ReadonlySet<number>,
+  laid: boolean,
+): Habit[] => {
   const slots = new Map<number, number>();
-  assignPartitionSlots(rows.filter(isNotCarryoverHabit), picked, slots);
+  const assignProgramSlots = laid ? assignLaidProgramSlots : assignPartitionSlots;
+  assignProgramSlots(rows.filter(isNotCarryoverHabit), picked, slots);
   assignPartitionSlots(
     rows.filter((row) => !isNotCarryoverHabit(row)),
     picked,
@@ -305,6 +339,64 @@ const clearSlotOnLapChange = (rows: readonly Habit[], byId: ReadonlyMap<number, 
     }
     return { ...row, sort_order: null };
   });
+
+/**
+ * Seat the rows that entered the carryover lap this pass, and move everything
+ * already on it one arrival further back.
+ *
+ * A carryover slot is a distance into the past: index 0 is -1, the habit
+ * nearest the program, and the numbers grow the further back a habit sits. A
+ * habit leaving the program lap is by definition more recent than anything
+ * that was carryover before it, so the arrivals take the front -- the last
+ * program habit becomes -1, the first becomes the deepest of its lap -- and
+ * the rows that were -1..-3 become -11..-13 behind a lap of ten.
+ *
+ * Appending instead (numbering arrivals above the partition's highest slot, as
+ * ``assignPartitionSlots`` does for a row with no history) put the newest
+ * habits deepest in the past and left the oldest at -1.
+ *
+ * Both the array order and ``sort_order`` are rewritten, because they are two
+ * readers' truth: the grid pages off the array, and the next ``GET /habits``
+ * sorts by the stored slot. The whole partition is renumbered from zero since
+ * the rows already there may hold global numbers (``saveHabitOrder``) or none.
+ * With no arrivals nothing is touched, so a pass that moved nobody stays
+ * silent on the wire.
+ */
+const seatCarryoverArrivals = (rows: readonly Habit[], existing: readonly Habit[]): Habit[] => {
+  const formerProgramPosition = new Map<number, number>();
+  existing.filter(isNotCarryoverHabit).forEach((habit, position) => {
+    if (!formerProgramPosition.has(habit.id)) formerProgramPosition.set(habit.id, position);
+  });
+  const positionOf = (row: Habit): number => formerProgramPosition.get(row.id) ?? -1;
+  const isArrival = (row: Habit): boolean =>
+    !isNotCarryoverHabit(row) && formerProgramPosition.has(row.id);
+
+  const arrivals = rows.filter(isArrival).sort((a, b) => positionOf(b) - positionOf(a));
+  if (arrivals.length === 0) return [...rows];
+  const settled = rows.filter((row) => !isNotCarryoverHabit(row) && !isArrival(row));
+  const seated = [...arrivals, ...settled].map((row, slot) => ({ ...row, sort_order: slot }));
+
+  // Refill the positions carryover rows already occupied, so the program rows
+  // interleaved among them keep exactly the places they had.
+  const refill = [...seated];
+  return rows.map((row) => (isNotCarryoverHabit(row) ? row : (refill.shift() ?? row)));
+};
+
+/**
+ * The existing habits this pass laid onto the cadence again and locked: every
+ * re-rated one that never began.
+ */
+const relaidHabitIds = (
+  plan: HabitMergePlan,
+  byId: ReadonlyMap<number, Habit>,
+): ReadonlySet<number> =>
+  new Set(
+    plan.flatMap((disposition) => {
+      if (disposition.kind !== 're-rated') return [];
+      const original = byId.get(disposition.habitId);
+      return original !== undefined && !hasBegun(original) ? [original.id] : [];
+    }),
+  );
 
 /** A disposition that keeps a row the store already holds. */
 type KeptDisposition = Exclude<HabitDisposition, { kind: 'new' } | { kind: 'released' }>;
@@ -399,6 +491,12 @@ export interface HabitMergeOps {
   /** Rows an explicit `released` disposition named, whether or not the server knows them. */
   readonly releases: Habit[];
   readonly updates: Habit[];
+  /**
+   * Of the updates, the habits laid again and locked. The server opens a habit
+   * by itself only once, so their PUTs ask it to offer them again on their new
+   * day (#4079).
+   */
+  readonly offeredAgain: ReadonlySet<number>;
   readonly creates: Habit[];
 }
 
@@ -422,32 +520,41 @@ export const planHabitMerge = (plan: HabitMergePlan, existing: readonly Habit[])
   );
   const mintedIds = new Set(minted.map((row) => row.id));
 
+  const relaid = relaidHabitIds(plan, byId);
   const carried = carriedRows(plan, byId, minted);
   const picked = new Set<number>([
     ...mintedIds,
     ...plan.flatMap((d) => ('habit' in d && 'habitId' in d ? [d.habitId] : [])),
   ]);
   const nextStore = stampPickedSlots(
-    clearSlotOnLapChange(
-      [
-        ...carried,
-        ...unmentionedRows(
-          existing,
-          namedHabitIds(plan),
-          new Set(carried.map((r) => nameKey(r.name))),
-        ),
-      ],
-      byId,
+    seatCarryoverArrivals(
+      clearSlotOnLapChange(
+        [
+          ...carried,
+          ...unmentionedRows(
+            existing,
+            namedHabitIds(plan),
+            new Set(carried.map((r) => nameKey(r.name))),
+          ),
+        ],
+        byId,
+      ),
+      existing,
     ),
     picked,
+    relaid.size > 0 || minted.length > 0,
   );
 
   return {
     nextStore,
     releases: releasedRows(plan, byId),
     updates: nextStore.filter(
-      (row) => !mintedIds.has(row.id) && changedOnTheWire(row, byId.get(row.id)),
+      (row) =>
+        !mintedIds.has(row.id) &&
+        // A habit laid again on the very day it held still has to be offered again.
+        (relaid.has(row.id) || changedOnTheWire(row, byId.get(row.id))),
     ),
+    offeredAgain: relaid,
     creates: nextStore.filter((row) => mintedIds.has(row.id)),
   };
 };

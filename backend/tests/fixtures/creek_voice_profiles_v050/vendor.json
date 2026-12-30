@@ -1,0 +1,19 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "2aad201d59c752250d2581390cf58b5425a553ec",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.50.0",
+  "files": {
+    "examples/capabilities/success.json": "4b15cd661c9e08e26360c4faccd7f04b59e896966bf547d24963d7557ae51c27",
+    "examples/voice-profiles/empty.json": "da9a2398bfbd86e6dacba0339175ac2fff23052dcdd41e960b10f3dd5a775336",
+    "examples/voice-profiles/incompatible-version.json": "aedc5a72ee927e04a8ee6cd55d1b08b1272d25c5595b0d58614b77f466f24147",
+    "examples/voice-profiles/malformed-input.json": "9e602f0a287edf10ec2bdb9ffe571691b797148d56dc42e0a0c0973a7493d727",
+    "examples/voice-profiles/refusal.json": "799997834f6bb543e966623ca17ff6a0b6a2b0564c404b8f16cf9e96eb4b7d9c",
+    "examples/voice-profiles/success.json": "1bf75a12989362d2d349f5aefceec3a1b702af6d3437003e3c462843a8713974",
+    "examples/voice-profiles/unavailable-service.json": "6043530a60543b8f6fd4e846338d741ebba0a10cd6d5d055e10bd59c80d6d207",
+    "manifest.json": "874cc97ff71a986da8f54db3e4a1ad0f350fddabc05036ca0364c606ec49d3c8",
+    "schemas/JobAcceptedResponse.schema.json": "9c01d5c319ea67938959a2f2826808e90cb3d2f4bae5e6b7e7d93be1f1192c4c",
+    "schemas/JobStatusResponse.schema.json": "ac0deb1aadf93a4c7ce83a4f88575caa88081c8f8814e6a86508f74b9f21ad8e",
+    "schemas/VoiceProfilesResponse.schema.json": "7ac761fceac1d50a6e8d0b8af9584b437fe1aac6b7789f67f8bcb4f2fcce8315"
+  }
+}

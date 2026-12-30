@@ -82,4 +82,9 @@ describe('a refused writer key on the key screen', () => {
     expect(KEY_REJECTED_NOTICE).not.toMatch(/\b(401|403|unauthori[sz]ed|forbidden|error)\b/i);
     expect(KEY_REJECTED_NOTICE).not.toMatch(/!|urgent|immediately|warning/i);
   });
+
+  test('the notice names both passes the key is spent on: sorting and learning your voice', () => {
+    expect(KEY_REJECTED_NOTICE).toMatch(/\bsort/i);
+    expect(KEY_REJECTED_NOTICE).toMatch(/\bvoice\b/i);
+  });
 });

@@ -15,6 +15,8 @@ import {
   corpusConsentListSchema,
   corpusConsentSchema,
   corpusInvitationSchema,
+  bulkImportCompleteSchema,
+  bulkImportNoticeListSchema,
   corpusSweepEstimateSchema,
   corpusSweepSchema,
   acceptSuggestionResultSchema,
@@ -61,9 +63,15 @@ import {
   uiFlagsSchema,
   vaultConnectionResponseSchema,
   vaultReachabilityResponseSchema,
+  vaultPipelineSchema,
+  vaultPraxisDetailSchema,
+  vaultPraxisListSchema,
+  vaultPipelineRunResponseSchema,
+  vaultPipelineStageRunResponseSchema,
   connectedAgentSchema,
   vaultActivationResponseSchema,
   documentImportSchema,
+  uploadBundleSchema,
   voiceDraftListSchema,
   voiceReadinessSchema,
   wheelBalanceSchema,
@@ -85,12 +93,16 @@ import {
   type CorpusConsentListT,
   type CorpusConsentT,
   type CorpusInvitationT,
+  type BulkImportCompleteT,
+  type BulkImportNoticeListT,
+  type BulkImportNoticeT,
   type CorpusSortRunT,
   type CorpusSweepEstimateT,
   type CorpusSweepT,
   type VoiceDraftT,
   type MarginaliaSourceT,
   type PassProvenanceT,
+  type PastNoteT,
   type VoiceDraftListT,
   type VoiceReadinessT,
   type CompletionTargetTypeT,
@@ -120,6 +132,8 @@ import {
   type ReflectionSourceItemT,
   type ReadingQuoteItemT,
   type RelatedEddyT,
+  type RelatedThreadT,
+  type LetterRelatedT,
   type RelatedPraxisKindT,
   type RelatedPraxisStatusT,
   type RelatedPraxisT,
@@ -130,11 +144,26 @@ import {
   type TranscribePageT,
   type VaultConnectionT,
   type VaultReachabilityT,
+  type VaultPipelineT,
+  type VaultPraxisDetailT,
+  type VaultPraxisListT,
+  type VaultPraxisPageT,
+  type VaultPipelineRunT,
+  type VaultPipelineStageRunT,
+  type UploadReceiptT,
+  type StageRunT,
+  type VaultFolderT,
+  type VaultDocumentT,
   type ConnectedAgentT,
+  accessLogResponseSchema,
+  type AccessLogT,
+  operatorGrantSchema,
+  type OperatorGrantT,
   agentActivityResponseSchema,
   type AgentActivityT,
   type VaultActivationT,
   type DocumentImportT,
+  type UploadBundleT,
   type WheelBalanceT,
   adminCapabilitiesSchema,
   feedbackIssueDraftSchema,
@@ -145,6 +174,8 @@ import {
   type FeedbackStatusT,
   type FeedbackTriageDetailT,
   type FeedbackTriageSummaryT,
+  workshopLinkStatusSchema,
+  type WorkshopLinkStatusT,
 } from './schemas';
 import {
   beginAuthSession,
@@ -297,9 +328,12 @@ export type { TranscribePageT } from './schemas';
 
 /** Document-import outcome, re-exported for callers of `corpus.importDocument`. */
 export type {
+  VaultBundleMemberStatusT,
   CorpusImportStatusT,
   DocumentImportT,
   ImportDestinationT,
+  UploadBundleMemberT,
+  UploadBundleT,
   VaultUploadStatusT,
 } from './schemas';
 
@@ -348,11 +382,101 @@ export type TranscriptionErrorKind =
   | 'unknown';
 
 /**
- * Transcription timeout: 60s, double {@link FETCH_TIMEOUT_MS}. Vision models
- * are markedly slower than text completions; this is p95 latency headroom over
- * the 30s default so a genuinely-working call is not aborted mid-flight.
+ * How long the server lets the app provider take over one page, every retry and
+ * backoff included: the backend's `TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS` in
+ * `routers/transcription.py` (#3920). Mirrored here so
+ * {@link TRANSCRIBE_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
  */
-export const TRANSCRIBE_TIMEOUT_MS = 60_000;
+export const TRANSCRIBE_PROVIDER_DEADLINE_MS = 45_000;
+
+/**
+ * The server's own work around the provider call on a page: auth, the rate
+ * limits, decoding and checking the image, and the charge and its settlement.
+ */
+export const TRANSCRIBE_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Transcription timeout: 60s, double {@link FETCH_TIMEOUT_MS}. Vision models
+ * are markedly slower than text completions, and the server may spend its whole
+ * provider budget on one page, so the phone waits past that budget plus its
+ * margin and sees the server's answer or its refusal, never a bare timeout
+ * while the server is still reading (#3920).
+ */
+export const TRANSCRIBE_TIMEOUT_MS = TRANSCRIBE_PROVIDER_DEADLINE_MS + TRANSCRIBE_SERVER_MARGIN_MS;
+
+/**
+ * How long a journal save lets the app provider classify the entry, every retry
+ * included: the backend's `PROVIDER_CLASSIFICATION_DEADLINE_SECONDS` in
+ * `services/frequency_classification.py` (#3920). Mirrored here so
+ * {@link JOURNAL_SAVE_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
+ */
+export const PROVIDER_CLASSIFICATION_DEADLINE_MS = 15_000;
+
+/**
+ * The save's own work around its classification: auth, the write, the account
+ * barrier and the vault's short foreground replication.
+ */
+export const JOURNAL_SAVE_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Journal save (create, edit) timeout: the classification budget plus the
+ * margin, so the phone never gives up on a save the server is still
+ * classifying (#3920).
+ */
+export const JOURNAL_SAVE_TIMEOUT_MS =
+  PROVIDER_CLASSIFICATION_DEADLINE_MS + JOURNAL_SAVE_SERVER_MARGIN_MS;
+
+/**
+ * How long the server lets the vault take over one reflection or one letter:
+ * the backend's `_VAULT_TOTAL_DEADLINE_SECONDS`, which `_REFLECTION_CALL` and
+ * `_LETTER_CALL` in `services/creek_vault_client.py` both name (#3493).
+ * Mirrored here so {@link REFLECTION_TIMEOUT_MS} can be held above it. A
+ * backend test pins the mirror to both calls' deadline (#3871).
+ */
+export const VAULT_REFLECTION_DEADLINE_MS = 30_000;
+
+/**
+ * How long the server lets the app provider take over one reflection or one
+ * letter when the writer has no vault: the backend's
+ * `PROVIDER_PASS_DEADLINE_SECONDS` in `services/marginalia.py`, one budget for
+ * every dial and retry of the pass (#3916). Mirrored here so
+ * {@link REFLECTION_TIMEOUT_MS} can be held above it; a backend test pins the
+ * mirror.
+ */
+export const PROVIDER_REFLECTION_DEADLINE_MS = 30_000;
+
+/**
+ * The server's own work around the vault or provider call on a reflection or a letter:
+ * auth, the account barrier, the capability handshake before it, and the
+ * persistence and charge after it.
+ */
+export const REFLECTION_SERVER_MARGIN_MS = 15_000;
+
+/**
+ * Reflection and letter timeout: 45 s. At the 30 s default the phone gave up
+ * at the same moment the server's vault deadline fell, so a slow reading on a
+ * cold vault ended in "took too long" while the server could still deliver it
+ * (#3871). Waiting past the server's whole budget means the answer, or the
+ * server's own refusal, is what the writer sees. The phone does not know which
+ * path a writer is on, so it waits past the longer of the two (#3916).
+ */
+export const REFLECTION_TIMEOUT_MS =
+  Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
+  REFLECTION_SERVER_MARGIN_MS;
+
+/**
+ * Completion-check timeout. `POST /journal/{id}/suggestions/detect` asks the
+ * app provider through the same pass budget as a reflection
+ * ({@link PROVIDER_REFLECTION_DEADLINE_MS}), or the writer's own vault for as
+ * long as a letter ({@link VAULT_REFLECTION_DEADLINE_MS}, #4159). The phone
+ * does not know which, so it waits past the longer plus the same margin rather
+ * than the 30 s default, which the server could outlast (#3920).
+ */
+export const DETECTION_TIMEOUT_MS =
+  Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
+  REFLECTION_SERVER_MARGIN_MS;
 
 /**
  * Typed failure for {@link journal.transcribePage}. PRIVACY: the message is a
@@ -391,11 +515,23 @@ export type DocumentUploadErrorKind =
   | 'unknown';
 
 /**
- * Upload timeout: 120s, four times {@link FETCH_TIMEOUT_MS}. A 10 MB document
- * encodes to ~13 MB of JSON and is then forwarded to the vault, so the default
- * 30s would abort uploads that are simply large rather than stuck.
+ * How long the server waits for the vault to ingest one upload: the backend's
+ * `_UPLOAD_DEADLINE_SECONDS` in `services/creek_vault_client.py` (#3858). A
+ * split export part on a throttled vault takes minutes. Mirrored here so the
+ * request timeout below can be held above it. A backend test pins the two to
+ * the same value.
  */
-export const UPLOAD_DOCUMENT_TIMEOUT_MS = 120_000;
+export const VAULT_UPLOAD_DEADLINE_MS = 300_000;
+
+/**
+ * Upload timeout: six minutes. It sits above {@link VAULT_UPLOAD_DEADLINE_MS}
+ * with a minute to spare for the server's own work: the capability probe
+ * before the upload (at most 30 s) and the receipt it writes after. A timeout
+ * below the server's wait would abandon an upload the vault is still ingesting.
+ * That was the case at 120 s. The run would then settle the part as
+ * `unconfirmed`, even though the server was about to hear that it landed.
+ */
+export const UPLOAD_DOCUMENT_TIMEOUT_MS = 360_000;
 
 /**
  * Typed failure for {@link corpus.importDocument}. PRIVACY: the message is a
@@ -556,11 +692,32 @@ export function setLlmApiKeyReset(reset: (() => void) | null) {
  * no-op when no provider has registered a reset.
  */
 export function resetLlmApiKey(): void {
+  forgetVaultKeyVendors();
+  llmApiKeyReset?.();
+}
+
+/**
+ * Forget the vault's last vendor answer, and any read still in flight, so the
+ * next save asks the vault it now has (#3484). Called on session teardown and
+ * whenever the account's vault binding changes -- a disconnect, a replacement,
+ * a managed activation -- because the old vault's answer says nothing about
+ * where the key should go now: after a disconnect it would keep sending a key
+ * nobody writes with.
+ */
+function forgetVaultKeyVendors(): void {
   vaultKeyVendors = null;
   vaultKeyVendorsAt = 0;
   vaultKeyRead = null;
   vaultKeyEpoch += 1;
-  llmApiKeyReset?.();
+}
+
+/**
+ * Send a request that changes the account's vault binding, forgetting the
+ * vendor answer once it settles -- also when its answer was lost, because the
+ * server may have changed the binding all the same.
+ */
+function changingVaultBinding<T>(send: Promise<T>): Promise<T> {
+  return send.finally(forgetVaultKeyVendors);
 }
 
 /**
@@ -673,10 +830,12 @@ export const SESSION_CHANGED_DETAIL = 'session_changed';
  * sent in the same tick, inside the auth scope it was made in -- when there is
  * no key or a fresh vendor answer. Otherwise (the first save of a session, or
  * an answer older than {@link VAULT_KEY_VENDORS_TTL_MS}) it waits up to
- * {@link SAVE_KEY_DISCOVERY_WAIT_MS} for a new answer, so the first page written
- * after sign-in or a Vault upgrade is classified with the writer's key rather
- * than by the rules fallback. A slow or failed answer sends the save without
- * the key.
+ * {@link SAVE_KEY_DISCOVERY_WAIT_MS} for a new answer, so the first page
+ * finished after sign-in or a Vault upgrade is classified with the writer's
+ * key: only the Finish classifies, and only that page (#3859). There is no
+ * keyword fallback behind it: a Finish sent without the key, as a slow or
+ * failed answer makes it, leaves the page waiting for AI until a later pass
+ * has a model to run on.
  */
 function journalKeyHeaders(token?: string): KeyHeaders | Promise<KeyHeaders> {
   if (vaultKeyVendorFor(llmApiKeyGetter?.() ?? null) === null) return undefined;
@@ -717,8 +876,43 @@ function documentKeyVendors(token?: string): Promise<readonly VaultKeyVendor[] |
   return vaultRequestKeys.get(token).catch(() => null);
 }
 
+/**
+ * The saved key's vendor when this account's vault would spend it, else null
+ * (#3815). What the upload consent dialog names, and the one condition under
+ * which it is shown: a key is saved, and a fresh vendor read lists its vendor.
+ * Asks nothing without a saved key; a failed read is null, so no older answer
+ * decides that a key may go.
+ */
+export async function uploadKeyVendor(token?: string): Promise<VaultKeyVendor | null> {
+  const vendor = vaultKeyVendorFor(llmApiKeyGetter?.() ?? null);
+  if (vendor === null) return null;
+  const vendors = await documentKeyVendors(token);
+  return vendors?.includes(vendor) === true ? vendor : null;
+}
+
+/** Whether a press the owner said yes to may carry their key (#3815). */
+export interface KeyConsent {
+  /** The owner's answer to the consent dialog for this press; false when not asked. */
+  useKey?: boolean;
+}
+
+/**
+ * The key header for a press the owner agreed to (#3815): an upload run's
+ * ``/corpus/import/complete`` or a classification row's Retry. Only after a
+ * yes, from a fresh vendor read, and only within the session that read it, so
+ * a sign-out meanwhile sends nothing.
+ */
+async function consentedKeyHeaders(useKey: boolean, token?: string): Promise<KeyHeaders> {
+  if (!useKey) return undefined;
+  const scope = captureAuthScope();
+  const epoch = vaultKeyEpoch;
+  const vendors = await documentKeyVendors(token);
+  if (vendors === null || epoch !== vaultKeyEpoch || !isAuthScopeCurrent(scope)) return undefined;
+  return onboardingKeyHeaders(vendors);
+}
+
 /** How a successful response body is read. */
-type ResponseType = 'json' | 'text';
+type ResponseType = 'json' | 'text' | 'dataUrl';
 
 interface RequestOptions<TResponse = unknown> {
   method?: string;
@@ -743,7 +937,9 @@ interface RequestOptions<TResponse = unknown> {
   /**
    * How to read a successful body. Defaults to ``'json'``. ``'text'`` is for
    * routes that do not serve JSON at all — the Markdown journal export — where
-   * ``res.json()`` would throw on a perfectly good response.
+   * ``res.json()`` would throw on a perfectly good response. ``'dataUrl'`` is
+   * for a picture behind the session: an image element cannot send the bearer
+   * token, so the bytes come through here and are handed on as an address.
    */
   responseType?: ResponseType;
 }
@@ -1086,6 +1282,16 @@ function validateWithSchema<T>(
   throw new ApiValidationError(path, status, parsed.error.issues);
 }
 
+/** The bytes as a ``data:`` address, which the web build's ``img-src`` allows. */
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new ApiError(0, 'network_error'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function parseResponse<T>(
   res: Response,
   path = '',
@@ -1094,6 +1300,7 @@ async function parseResponse<T>(
 ): Promise<T> {
   if (res.status === 204) return undefined as T;
   if (responseType === 'text') return (await res.text()) as T;
+  if (responseType === 'dataUrl') return (await readAsDataUrl(await res.blob())) as T;
   const data: unknown = await res.json();
   if (schema) return validateWithSchema(path, res.status, schema, data);
   return data as T;
@@ -1563,6 +1770,12 @@ export interface HabitCreatePayload {
   revealed?: boolean;
   // Carryover flag (negative-lap habits); sent on PUTs too so edits preserve it.
   is_carryover?: boolean;
+  /**
+   * Write-only, PUT only: let the program open this habit once more on its new
+   * day, though it was unlocked before (#4079). Energy Scaffolding's to send;
+   * a lock the person sets in habit settings leaves it out and stays a lock.
+   */
+  offer_again?: true;
 }
 
 /**
@@ -1725,6 +1938,142 @@ export const habits = {
     return request<unknown>(`/habits/${habitId}/story`, { token }).then((value) =>
       habitStorySchema.parse(value),
     );
+  },
+};
+
+/** JSON object owned by Habit Goblin's versioned HTTP contract. */
+export type HabitGoblinJson = Record<string, unknown>;
+
+/**
+ * Thin mobile-facing client for the Adepthood proxy.
+ *
+ * Owner identity comes only from Adepthood's bearer token. Every accumulating
+ * write requires the operation id that the offline queue minted once and
+ * persisted; passing it as ``Idempotency-Key`` also makes the generic request
+ * transport safe to retry.
+ */
+export const habitGoblin = {
+  listHabits(token?: string): Promise<HabitGoblinJson[]> {
+    return request<HabitGoblinJson[]>('/habit-goblin/habits', { token });
+  },
+  transitionHabit(
+    habitId: string,
+    transition: 'pause' | 'resume' | 'archive',
+    occurredAt: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/transitions/${transition}`, {
+      method: 'POST',
+      body: { occurred_at: occurredAt },
+      token,
+    });
+  },
+  createHabit(
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>('/habit-goblin/habits', {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createEvent(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  updateEvent(
+    habitId: string,
+    eventId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events/${eventId}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  deleteEvent(
+    habitId: string,
+    eventId: string,
+    expectedVersion: number,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/events/${eventId}`, {
+      method: 'DELETE',
+      body: { expected_version: expectedVersion },
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createReview(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reviews`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  createReminder(
+    habitId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders`, {
+      method: 'POST',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  updateReminder(
+    habitId: string,
+    reminderId: string,
+    payload: HabitGoblinJson,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders/${reminderId}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
+  },
+  deleteReminder(
+    habitId: string,
+    reminderId: string,
+    expectedVersion: number,
+    operationId: string,
+    token?: string,
+  ): Promise<HabitGoblinJson> {
+    return request<HabitGoblinJson>(`/habit-goblin/habits/${habitId}/reminders/${reminderId}`, {
+      method: 'DELETE',
+      body: { expected_version: expectedVersion },
+      token,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: operationId },
+    });
   },
 };
 
@@ -1949,7 +2298,21 @@ export interface Marginalia {
   source_model?: string | null;
   essay_source?: MarginaliaSourceT | null;
   receipt_version?: number | null;
+  /**
+   * Which voice the writer's vault says wrote the letter (#3778): ``owner``
+   * when their own style shaped it. Absent or null for every other letter.
+   */
+  essay_voice?: 'owner' | 'higher_self' | null;
+  /** The writer's own vault pages the letter's entry touched; null when none (#3778). */
+  essay_related?: LetterRelated | null;
+  /** The writer's own earlier note this one draws on; null when it draws on none. */
+  past_note?: PastNote | null;
+  /** The page of this journal that past note is; null when it is from elsewhere. */
+  past_note_entry_id?: number | null;
 }
+
+/** One of the writer's own past notes, quoted beside a margin note (Creek 0.63). */
+export type PastNote = PastNoteT;
 
 /** Where a promoted quote was lifted from: an entry, a Course chapter, or a letter. */
 export type PromotedQuoteSourceKind = PromotedQuoteSourceKindT;
@@ -1994,6 +2357,10 @@ export type RelatedPraxisStatus = RelatedPraxisStatusT;
 export type RelatedPraxis = RelatedPraxisT;
 /** A recurring corpus pattern related to the current journal reflection. */
 export type RelatedEddy = RelatedEddyT;
+/** A narrative thread of the writer's vault the current entry belongs to (#3778). */
+export type RelatedThread = RelatedThreadT;
+/** The vault pages beside a letter: praxis, eddies and threads (#3778). */
+export type LetterRelated = LetterRelatedT;
 
 /**
  * A margin note after an essay request, with the wallet it left behind
@@ -2069,6 +2436,8 @@ export interface ResonanceResponse {
   related_praxis?: RelatedPraxis[];
   /** Recurring corpus patterns this reflection touched; absent on legacy responses. */
   related_eddies?: RelatedEddy[];
+  /** Narrative threads this reflection touched (#3778); absent on legacy responses. */
+  related_threads?: RelatedThread[];
   /** Which side answered each operation and who paid (#3062); absent on legacy responses. */
   provenance?: PassProvenanceT | null;
 }
@@ -2305,6 +2674,14 @@ export interface ImportDocumentSource {
   relativePath: string;
 }
 
+/**
+ * What a loose file asks when its name already holds a different document
+ * (#3869, #3992): `ask` stores nothing and is answered `name_conflict`,
+ * `replace` replaces that document, and `keep_both` keeps this one beside it
+ * under the first free sibling name, answered in `stored_as`.
+ */
+export type ImportOnConflict = 'ask' | 'replace' | 'keep_both';
+
 /** One document handed over: its own name, its bytes, and its tier. */
 export interface ImportDocumentInput {
   /** The document's own name; its extension selects how it is read. */
@@ -2315,6 +2692,45 @@ export interface ImportDocumentInput {
   classification: JournalClassification;
   /** Set for a document from a folder import, so same-named notes stay distinct. */
   source?: ImportDocumentSource;
+  /**
+   * A loose file only: what to do when its name holds a different document
+   * (#3992). Absent means replace, as before; never sent beside `source`, which
+   * the server refuses.
+   */
+  onConflict?: ImportOnConflict;
+  /**
+   * The bulk run this document belongs to (#3770): one opaque id per run, so the
+   * server can let the run's documents share one vault handshake. Decides
+   * nothing about the document.
+   */
+  runId?: string;
+  /**
+   * Aborts the request mid-flight (#3772). Only signing out uses it: the upload
+   * queue outlives the screen, so the account that started it ending is the one
+   * thing that must take back a request already on its way.
+   */
+  signal?: AbortSignal;
+}
+
+/**
+ * One bundle of a folder's small documents (#3993): a ZIP holding exactly the
+ * declared members, every one of them from the same folder import, at one tier,
+ * in one upload run. Never carries a conflict choice: a folder document's
+ * identity is its path, so a re-import updates in place.
+ */
+export interface ImportBundleInput {
+  /** The ZIP's bytes, base64-encoded -- never logged, never persisted. */
+  contentBase64: string;
+  /** The privacy tier the uploader chose for every member. */
+  classification: JournalClassification;
+  /** The folder import's stable name, shared by every member. */
+  namespace: string;
+  /** The ZIP's entries in order, each spelled as its lone upload's relative path. */
+  members: readonly string[];
+  /** The upload run the bundle belongs to; a bundle is always part of one. */
+  runId: string;
+  /** Aborts the request mid-flight; signing out only (#3772). */
+  signal?: AbortSignal;
 }
 
 /** The request's optional folder pair, sent together or not at all. */
@@ -2347,6 +2763,15 @@ export type CorpusSortRun = CorpusSortRunT;
 const corpusSweepEstimateResponseSchema =
   corpusSweepEstimateSchema as unknown as z.ZodType<CorpusSweepEstimate>;
 const corpusSweepResponseSchema = corpusSweepSchema as unknown as z.ZodType<CorpusSweepResult>;
+/** One bulk upload's vault pass, or none yet (``/corpus/import/complete``, #3773). */
+export type BulkImportCompletion = BulkImportCompleteT;
+const bulkImportCompletionSchema =
+  bulkImportCompleteSchema as unknown as z.ZodType<BulkImportCompletion>;
+/** The notice a finished upload run left (``/corpus/import/notices``, #3878). */
+export type BulkImportNotice = BulkImportNoticeT;
+type BulkImportNoticeList = BulkImportNoticeListT;
+const bulkImportNoticeListResponseSchema =
+  bulkImportNoticeListSchema as unknown as z.ZodType<BulkImportNoticeList>;
 
 export const corpus = {
   /**
@@ -2363,13 +2788,23 @@ export const corpus = {
    * error message or a log line.
    */
   async importDocument(
-    { filename, contentBase64, classification, source }: ImportDocumentInput,
+    {
+      filename,
+      contentBase64,
+      classification,
+      source,
+      onConflict,
+      runId,
+      signal,
+    }: ImportDocumentInput,
     token?: string,
   ): Promise<DocumentImportT> {
     const scope = captureAuthScope();
     const epoch = vaultKeyEpoch;
     try {
-      const vendors = await documentKeyVendors(token);
+      // A document of an upload run drives no pass of its own (#3773), so it
+      // never carries the key: only the run's press does, after a yes (#3815).
+      const vendors = runId === undefined ? await documentKeyVendors(token) : null;
       if (epoch !== vaultKeyEpoch || !isAuthScopeCurrent(scope)) {
         throw new DocumentUploadError('unknown', null);
       }
@@ -2383,11 +2818,48 @@ export const corpus = {
           content_base64: contentBase64,
           classification,
           ...importSourceFields(source),
+          ...(onConflict === undefined ? {} : { on_conflict: onConflict }),
+          ...(runId === undefined ? {} : { upload_run: runId }),
         },
         headers,
         token,
         timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
+        ...(signal === undefined ? {} : { signal }),
         schema: documentImportSchema as unknown as z.ZodType<DocumentImportT>,
+      });
+    } catch (err: unknown) {
+      throw toDocumentUploadError(err);
+    }
+  },
+
+  /**
+   * Hand one ZIP of a folder's small documents to this account's vault, member
+   * by member (``POST /corpus/import/bundle``, #3884, #3993).
+   *
+   * Answered like {@link corpus.importDocument}: a 202 whose bundle-level
+   * status and per-member rows the caller renders, or a thrown
+   * {@link DocumentUploadError} when the request produced no outcome. A bundle
+   * is always part of an upload run, so it drives no pass and never carries
+   * the key. PRIVACY: the bytes and paths never enter an error message or log.
+   */
+  async importBundle(
+    { contentBase64, classification, namespace, members, runId, signal }: ImportBundleInput,
+    token?: string,
+  ): Promise<UploadBundleT> {
+    try {
+      return await request<UploadBundleT>('/corpus/import/bundle', {
+        method: 'POST',
+        body: {
+          content_base64: contentBase64,
+          classification,
+          source_namespace: namespace,
+          upload_run: runId,
+          members: [...members],
+        },
+        token,
+        timeoutMs: UPLOAD_DOCUMENT_TIMEOUT_MS,
+        ...(signal === undefined ? {} : { signal }),
+        schema: uploadBundleSchema as unknown as z.ZodType<UploadBundleT>,
       });
     } catch (err: unknown) {
       throw toDocumentUploadError(err);
@@ -2449,6 +2921,68 @@ export const corpus = {
       retry: false,
     });
   },
+
+  /**
+   * Ask for the one vault pass a drained bulk upload is owed (#3773).
+   *
+   * ``batchId`` names the drain: the upload run's own id -- the ``upload_run``
+   * every document of the run was sent with -- for its first drain, and that id
+   * suffixed ``-<n>`` for each later one, so a retry's documents get a pass of
+   * their own (#3870). ``landed`` is how many of the drain's documents landed. Answers
+   * ``202`` with the run as soon as it is recorded; the pass itself goes on in
+   * the server's background whether or not this app stays open. Pressing one
+   * drain again joins its run, so a lost response is safe to repeat.
+   *
+   * ``useKey`` is the owner's yes to their own key for this upload (#3815):
+   * the press then carries it, and the server spends it on the run's
+   * classification inside this request. Without a yes, nothing is sent.
+   */
+  async completeImport(
+    { batchId, landed, useKey = false }: { batchId: string; landed: number } & KeyConsent,
+    token?: string,
+  ): Promise<BulkImportCompletion> {
+    const headers = await consentedKeyHeaders(useKey, token);
+    return request<BulkImportCompletion>('/corpus/import/complete', {
+      method: 'POST',
+      body: { batch_id: batchId, landed },
+      headers,
+      token,
+      schema: bulkImportCompletionSchema,
+    });
+  },
+
+  /** How one bulk upload's vault pass stands, polled while it settles. */
+  importCompletion(batchId: string, token?: string): Promise<BulkImportCompletion> {
+    return request<BulkImportCompletion>(`/corpus/import/complete/${encodeURIComponent(batchId)}`, {
+      token,
+      schema: bulkImportCompletionSchema,
+    });
+  },
+
+  /**
+   * The notices finished upload runs left, not yet set aside, newest first
+   * (#3878). The server leaves one when a run ends, open app or not.
+   */
+  async importNotices(token?: string): Promise<BulkImportNotice[]> {
+    const body = await request<BulkImportNoticeList>('/corpus/import/notices', {
+      token,
+      schema: bulkImportNoticeListResponseSchema,
+    });
+    return body.notices;
+  },
+
+  /**
+   * Set aside the notices the writer was shown: every one left at or before
+   * ``through``, the newest ``finished_at`` among them, so a notice that
+   * arrived after the screen read its list stays waiting. A repeat is harmless.
+   */
+  dismissImportNotices(through: string, token?: string): Promise<void> {
+    return request<void>('/corpus/import/notices/dismiss', {
+      method: 'POST',
+      body: { through },
+      token,
+    });
+  },
 };
 
 export const journal = {
@@ -2492,6 +3026,7 @@ export const journal = {
         method: 'POST',
         body: entry,
         token: options.token,
+        timeoutMs: JOURNAL_SAVE_TIMEOUT_MS,
         headers: idempotency || onboarding ? { ...idempotency, ...onboarding } : undefined,
       }),
     );
@@ -2510,6 +3045,7 @@ export const journal = {
         method: 'PATCH',
         body: patch,
         token,
+        timeoutMs: JOURNAL_SAVE_TIMEOUT_MS,
         headers,
       });
     const reingests = patch.message !== undefined || patch.classification !== undefined;
@@ -2813,6 +3349,7 @@ export const resonance = {
       method: 'POST',
       token,
       headers: byokHeaders(apiKey),
+      timeoutMs: REFLECTION_TIMEOUT_MS,
       schema: resonanceResponseSchema as unknown as z.ZodType<ResonanceResponse>,
     });
   },
@@ -2847,6 +3384,7 @@ export const resonance = {
       method: 'POST',
       token,
       headers: byokHeaders(apiKey),
+      timeoutMs: REFLECTION_TIMEOUT_MS,
       body:
         disclosedRoute === undefined
           ? { price_acknowledged: priceAcknowledged }
@@ -2887,12 +3425,11 @@ export const voiceDrafts = {
 
 /** Read the deployment's allowance policy and this account's wallet state. */
 export const botmasonUsage = {
-  async get(token?: string): Promise<BotmasonUsageT> {
-    const usage = await request<BotmasonUsageT>('/user/usage', {
+  get(token?: string): Promise<BotmasonUsageT> {
+    return request<BotmasonUsageT>('/user/usage', {
       token,
       schema: botmasonUsageSchema as unknown as z.ZodType<BotmasonUsageT>,
     });
-    return usage;
   },
 };
 
@@ -2928,6 +3465,7 @@ export const completionSuggestions = {
     return request<CompletionDetectionResponse>(`/journal/${entryId}/suggestions/detect`, {
       method: 'POST',
       token,
+      timeoutMs: DETECTION_TIMEOUT_MS,
       headers: byokHeaders(apiKey),
       schema:
         completionDetectionResponseSchema as unknown as z.ZodType<CompletionDetectionResponse>,
@@ -2984,6 +3522,13 @@ export const invitations = {
 // Metta Return client (the declinable five-week soft-landing arc)
 export type MettaReturnState = MettaReturnStateT;
 export type ReturnArc = ReturnArcT;
+
+/** One answer to the Return's habit triage: the habits in each bucket (#3953). */
+export interface HabitTriageAnswer {
+  lock: number[];
+  letGo: number[];
+  rescore: number[];
+}
 export type ReturnWeek = ReturnWeekT;
 export type ReleasedHabit = ReleasedHabitT;
 
@@ -3031,6 +3576,31 @@ export const mettaReturn = {
       schema: returnArcSchema as unknown as z.ZodType<ReturnArc>,
     });
   },
+  /**
+   * Accept the relaunch a finished Return offers (#3952): the record begins this
+   * same cycle again at Beige, today, and the arc is set down. Answers the
+   * refreshed Return state (``arc`` null). A second accept finds no arc and is
+   * refused, so a replay cannot relaunch twice.
+   */
+  relaunch(token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/relaunch', {
+      method: 'POST',
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /**
+   * Record one completed sit (#3951). The server files it on the user-local day
+   * of ``endedAt`` and keeps one row per day, so a replay is harmless.
+   */
+  sit(startedAt: string, endedAt: string, token?: string): Promise<ReturnArc> {
+    return request<ReturnArc>('/metta-return/arc/sit', {
+      method: 'POST',
+      body: { started_at: startedAt, ended_at: endedAt },
+      token,
+      schema: returnArcSchema as unknown as z.ZodType<ReturnArc>,
+    });
+  },
   dismissOffer(
     command: { expected_offer_episode: string },
     token?: string,
@@ -3048,12 +3618,34 @@ export const mettaReturn = {
       schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
     });
   },
-  release(habitIds: number[], token?: string): Promise<ReleasedHabit[]> {
-    return request<ReleasedHabit[]>('/metta-return/arc/release', {
+  /**
+   * Answer the arc's habit triage (#3953): rest (lock), let go (archive) or
+   * re-weigh later (rescore); a habit named in none is kept. Answers the
+   * refreshed Return state.
+   */
+  triage(answer: HabitTriageAnswer, token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/triage', {
+      method: 'POST',
+      body: { lock: answer.lock, let_go: answer.letGo, rescore: answer.rescore },
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /** Set the arc's habit triage aside ("not now"); no device asks again unprompted. */
+  deferTriage(token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/arc/triage/defer', {
+      method: 'POST',
+      token,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
+    });
+  },
+  /** Clear the re-weigh marks of habits the re-score has now covered (#3953). */
+  settleRescore(habitIds: number[], token?: string): Promise<MettaReturnState> {
+    return request<MettaReturnState>('/metta-return/rescore/settle', {
       method: 'POST',
       body: { habit_ids: habitIds },
       token,
-      schema: z.array(releasedHabitSchema) as unknown as z.ZodType<ReleasedHabit[]>,
+      schema: mettaReturnStateSchema as unknown as z.ZodType<MettaReturnState>,
     });
   },
   recommit(habitIds: number[], token?: string): Promise<ReleasedHabit[]> {
@@ -3208,6 +3800,29 @@ export interface StageManifestation {
   shadow: StageExpression;
 }
 
+/**
+ * A stage's Mode of the Wavelength, where the curriculum states one. Today only
+ * Clear Light does: the Neither/Both Mode (``holds_all_modes``), which contains
+ * the healthy expression of every other Mode rather than a scale of its own.
+ */
+export interface StageMode {
+  name: string;
+  description: string;
+  holds_all_modes: boolean;
+}
+
+/** One stage's healthy (integrated) expression sounding inside a phase chord. */
+export interface StageChordNote {
+  stage_number: number;
+  name: string;
+}
+
+/** Every scale stage's healthy expression of one Wavelength phase, in stage order. */
+export interface StagePhaseChord {
+  phase: string;
+  notes: StageChordNote[];
+}
+
 export interface Stage {
   id: number;
   title: string;
@@ -3226,6 +3841,11 @@ export interface Stage {
   // Per-phase integrated/shadow expressions. Optional so responses predating
   // the field still type-check; the live backend always sends it.
   manifestations?: StageManifestation[];
+  // The stage's Mode statement (null for a stage that states none) and, for a
+  // stage whose Mode holds all the Modes, its chord per phase. Optional so
+  // responses predating the fields still type-check.
+  mode?: StageMode | null;
+  chord?: StagePhaseChord[];
 }
 
 export interface PracticeHistoryItem {
@@ -3272,9 +3892,52 @@ export const stages = {
       schema: stageProgressRecordSchema,
     });
   },
+  /**
+   * Restart the program at Beige, today, from any stage (#3954): the same cycle
+   * begins again as a new pass, and a running Return is set down with it.
+   */
+  restart(token?: string): Promise<StageProgressRecordT> {
+    return request<StageProgressRecordT>('/stages/restart', {
+      method: 'POST',
+      token,
+      schema: stageProgressRecordSchema,
+    });
+  },
   /** The server's date-derived program calendar, including the cold-start cycle pass. */
   programCalendar(token?: string): Promise<ProgramCalendarT> {
     return request<ProgramCalendarT>('/stages/program-calendar', {
+      token,
+      schema: programCalendarSchema,
+    });
+  },
+  /**
+   * Pick, or change, the day the person's program starts (#3097). The body is a
+   * local calendar date and nothing else -- the server stores its local midnight
+   * in the account zone and derives both stage answers from it, so no stage
+   * field can ride along. Refused with 422 outside ``program_start_window`` and
+   * with 409 once begin-again has fixed the anchor.
+   */
+  setProgramStart(programStartDate: string, token?: string): Promise<ProgramCalendarT> {
+    return request<ProgramCalendarT>('/stages/program-calendar', {
+      method: 'PUT',
+      body: { program_start_date: programStartDate },
+      token,
+      schema: programCalendarSchema,
+    });
+  },
+  /**
+   * Open a new pass through the stages on ``startDay`` (``YYYY-MM-DD``, account
+   * zone): the endpoint #3725 added, which an Energy Scaffolding save calls
+   * (#3728). A day today or earlier closes
+   * the running pass the day before and opens the new one; a later day is held
+   * as ``pending_pass_starts_on`` while the running pass keeps going, and a
+   * second save replaces it. The body is the day and nothing else (the server
+   * forbids extra fields). Refused with 422 outside ``pass_start_window``.
+   */
+  openPass(startDay: string, token?: string): Promise<ProgramCalendarT> {
+    return request<ProgramCalendarT>('/stages/passes', {
+      method: 'POST',
+      body: { start_day: startDay },
       token,
       schema: programCalendarSchema,
     });
@@ -3307,6 +3970,7 @@ export type { StageProgressRecordT as StageProgressRecord } from './schemas';
 
 /** Public alias of the zod-inferred program-calendar type so consumers avoid a duplicate shape. */
 export type { ProgramCalendarT as ProgramCalendar } from './schemas';
+export type { ProgramStartWindowT as ProgramStartWindow } from './schemas';
 
 // Wheel-of-wholeness balance types and client (Map balance reading)
 
@@ -3370,11 +4034,23 @@ export interface ResourceCompletion {
   completed_at: string;
 }
 
+/** One of the course's own pictures, as a page's Markdown references it. */
+export interface ContentImage {
+  /** Names the bytes; what the page's image route takes. */
+  id: string;
+  /** The address exactly as ``body_markdown`` writes it. */
+  src: string;
+  width: number;
+  height: number;
+}
+
 /** Raw Markdown body + metadata returned by the in-app content endpoints. */
 export interface ContentBody {
   title: string;
   content_type: string;
   body_markdown: string;
+  /** Absent from a server that predates course pictures. */
+  images?: ContentImage[];
 }
 
 /** One entry in the always-available "Site Resources" list. */
@@ -3455,6 +4131,13 @@ export const course = {
   contentBody(contentId: number, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/content/${contentId}/body`, { token });
   },
+  /** A picture the chapter shows, as a ``data:`` address; so for the two below. */
+  contentImage(contentId: number, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/content/${contentId}/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
+  },
   siteResources(token?: string): Promise<SiteResource[]> {
     return request<SiteResource[]>('/course/site-resources', {
       token,
@@ -3477,6 +4160,12 @@ export const course = {
   siteResourceBody(slug: string, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/site-resources/${slug}/body`, { token });
   },
+  siteResourceImage(slug: string, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/site-resources/${slug}/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
+  },
   stageIntro(stageNumber: number, token?: string): Promise<StageIntro> {
     return request<StageIntro>(`/course/stages/${stageNumber}/intro`, {
       token,
@@ -3485,6 +4174,12 @@ export const course = {
   },
   stageIntroBody(stageNumber: number, token?: string): Promise<ContentBody> {
     return request<ContentBody>(`/course/stages/${stageNumber}/intro/body`, { token });
+  },
+  stageIntroImage(stageNumber: number, imageId: string, token?: string): Promise<string> {
+    return request<string>(`/course/stages/${stageNumber}/intro/images/${imageId}`, {
+      token,
+      responseType: 'dataUrl',
+    });
   },
 };
 
@@ -4351,6 +5046,47 @@ export const auth = {
   },
 };
 
+export type WorkshopLinkStatus = WorkshopLinkStatusT;
+export type WorkshopSignInOffer = NonNullable<WorkshopLinkStatusT['sign_in']>;
+
+/** A finished Workshop sign-in: worth nothing once the server has used it. */
+export interface WorkshopSignIn {
+  code: string;
+  code_verifier: string;
+  redirect_uri: string;
+}
+
+/** Named once and composed at each call, for the reason ``VAULT_RESOURCE`` is. */
+const WORKSHOP_RESOURCE = 'workshop-link';
+
+/** The link between this account and a Workshop account (#4058, ADR 0016). */
+export const workshopLink = {
+  read(token?: string): Promise<WorkshopLinkStatus> {
+    return request<WorkshopLinkStatus>(`/auth/${WORKSHOP_RESOURCE}`, {
+      token,
+      schema: workshopLinkStatusSchema,
+    });
+  },
+  /** Link whoever finished ``signIn`` to the account ``token`` belongs to. */
+  link(signIn: WorkshopSignIn, token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}`, {
+      method: 'POST',
+      token,
+      body: { sign_in: signIn },
+    });
+  },
+  unlink(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}`, { method: 'DELETE', token });
+  },
+  /** Let Habit Goblin see this account's habits and check them off (#4186). */
+  allowHabits(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}/habits`, { method: 'PUT', token });
+  },
+  stopHabits(token?: string): Promise<void> {
+    return request<void>(`/auth/${WORKSHOP_RESOURCE}/habits`, { method: 'DELETE', token });
+  },
+};
+
 /** Inbound payload for ``PUT /users/me/timezone`` (issue #261). */
 export interface TimezoneUpdatePayload {
   timezone: string;
@@ -4676,11 +5412,58 @@ export type VaultReachabilityAnswer = VaultReachabilityT;
 const vaultReachabilitySchema =
   vaultReachabilityResponseSchema as unknown as z.ZodType<VaultReachabilityAnswer>;
 
+/** The "Your vault" dashboard's one read (``GET /vault/pipeline``, #3775). */
+export type VaultPipeline = VaultPipelineT;
+/** One upload receipt on the dashboard. */
+export type UploadReceipt = UploadReceiptT;
+/** One ontologization pass adepthood drove on the vault. */
+export type StageRun = StageRunT;
+/** One ontology folder in the vault. */
+export type VaultFolder = VaultFolderT;
+/** One recent upload as Creek reports it, with its stage trail. */
+export type VaultDocument = VaultDocumentT;
+
+/** Where the dashboard's next page of receipts starts (``?before=``), or the first page. */
+export interface VaultPipelineQuery {
+  before?: number;
+}
+
+const vaultPipelineResponseSchema = vaultPipelineSchema as unknown as z.ZodType<VaultPipeline>;
+
+/** What "Try to fix now" did (``POST /vault/pipeline/run``): one pass was queued. */
+export type VaultPipelineRun = VaultPipelineRunT;
+
+const vaultPipelineRunSchema =
+  vaultPipelineRunResponseSchema as unknown as z.ZodType<VaultPipelineRun>;
+
+/** A rung of the ladder one stage row's button may launch on its own. */
+export type VaultPipelineStage = VaultPipelineStageRunT['stage'];
+/** What one stage row's "Retry" / "Complete" did: that stage is going. */
+export type VaultPipelineStageRun = VaultPipelineStageRunT;
+
+const vaultPipelineStageRunSchema =
+  vaultPipelineStageRunResponseSchema as unknown as z.ZodType<VaultPipelineStageRun>;
+
+/** Your Corpus's Praxis pages (``GET /vault/praxis``, #3908). */
+export type VaultPraxisList = VaultPraxisListT;
+/** One Praxis page's listing fields. */
+export type VaultPraxisPage = VaultPraxisPageT;
+/** One Praxis page and its markdown (``GET /vault/praxis/{praxis_id}``). */
+export type VaultPraxisDetail = VaultPraxisDetailT;
+
+const vaultPraxisListResponseSchema =
+  vaultPraxisListSchema as unknown as z.ZodType<VaultPraxisList>;
+const vaultPraxisDetailResponseSchema =
+  vaultPraxisDetailSchema as unknown as z.ZodType<VaultPraxisDetail>;
+
 const connectedAgentsSchema = z.array(connectedAgentSchema) as unknown as z.ZodType<
   ConnectedAgentT[]
 >;
 
 const agentActivitySchema = agentActivityResponseSchema as unknown as z.ZodType<AgentActivityT>;
+const accessLogSchema = accessLogResponseSchema as unknown as z.ZodType<AccessLogT>;
+const operatorGrantResponseSchema = operatorGrantSchema as unknown as z.ZodType<OperatorGrantT>;
+const operatorGrantsSchema = z.array(operatorGrantSchema) as unknown as z.ZodType<OperatorGrantT[]>;
 
 /**
  * The vault resource all three verbs address, named once instead of spelled
@@ -4715,13 +5498,15 @@ export const vault = {
    * told about rather than one the client quietly sends a second time.
    */
   connect(payload: VaultConnectionPayload, token?: string): Promise<VaultConnection> {
-    return request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
-      method: 'PUT',
-      body: payload,
-      token,
-      schema: vaultConnectionSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultConnection>(`/vault/${VAULT_RESOURCE}`, {
+        method: 'PUT',
+        body: payload,
+        token,
+        schema: vaultConnectionSchema,
+        retry: false,
+      }),
+    );
   },
   /**
    * Ask this account's own vault, once, whether it answers right now (#3406).
@@ -4739,9 +5524,91 @@ export const vault = {
       retry: false,
     });
   },
+  /**
+   * This account's upload receipts, the passes run over its vault, and the
+   * vault's own folders and stages (#3775), for the "Your vault" dashboard.
+   *
+   * Always a 200 that says why Creek's half is missing when it is, so the
+   * screen renders a sentence rather than an error. Read-only and owner-only:
+   * the account is the session's, and the one thing a caller may pass is the
+   * cursor into its own receipts. No trailing slash.
+   */
+  pipeline(query: VaultPipelineQuery = {}, token?: string): Promise<VaultPipeline> {
+    const params = new URLSearchParams();
+    if (query.before !== undefined) params.set('before', String(query.before));
+    const qs = params.toString();
+    return request<VaultPipeline>(`/vault/pipeline${qs ? `?${qs}` : ''}`, {
+      token,
+      schema: vaultPipelineResponseSchema,
+    });
+  },
+  /**
+   * "Try to fix now": queue one pass over the whole ladder for this account's
+   * own vault, past every stage window. A 202 once queued; the pass runs on
+   * the server, and :meth:`pipeline` shows it going. A pass already going is a
+   * 409 ``pipeline_already_running``; a vault that cannot take one is a 409 or
+   * 503 with its own ``detail``. Deliberately not retried: each press may cost
+   * a whole clustering pass, and the server budgets presses per account.
+   */
+  runPipeline(token?: string): Promise<VaultPipelineRun> {
+    return request<VaultPipelineRun>('/vault/pipeline/run', {
+      method: 'POST',
+      token,
+      schema: vaultPipelineRunSchema,
+      retry: false,
+    });
+  },
+  /**
+   * One stage row's "Retry" / "Complete": queue that stage alone for this
+   * account's own vault. A 202 says it is going -- ``started``, or
+   * ``already_running`` when it already was -- and :meth:`pipeline` shows it.
+   * Another stage going is a 409 ``pipeline_already_running``; a stage that
+   * reads what an earlier one has not finished is a 409
+   * ``stage_waiting_on_earlier``. Not retried, for the reason
+   * :meth:`runPipeline` is not. ``useKey`` is the owner's yes to their own key
+   * for this press (#3815); the server spends it on a classification only.
+   */
+  async runPipelineStage(
+    stage: VaultPipelineStage,
+    token?: string,
+    { useKey = false }: KeyConsent = {},
+  ): Promise<VaultPipelineStageRun> {
+    const headers = await consentedKeyHeaders(useKey, token);
+    return request<VaultPipelineStageRun>(`/vault/pipeline/stages/${stage}/run`, {
+      method: 'POST',
+      headers,
+      token,
+      schema: vaultPipelineStageRunSchema,
+      retry: false,
+    });
+  },
+  /**
+   * Every Praxis page this account's own vault admits (#3908), each saying who
+   * made its two judgments. Always a 200: ``vault_status`` says why there is no
+   * list when there is none. Read-only; no trailing slash.
+   */
+  praxis(token?: string): Promise<VaultPraxisList> {
+    return request<VaultPraxisList>('/vault/praxis', {
+      token,
+      schema: vaultPraxisListResponseSchema,
+    });
+  },
+  /**
+   * One Praxis page and its markdown. A 404 ``praxis_not_available`` is a page
+   * the vault will not serve -- not a deleted one; a 503 ``vault_unavailable``
+   * is a vault that could not be reached.
+   */
+  praxisPage(praxisId: string, token?: string): Promise<VaultPraxisDetail> {
+    return request<VaultPraxisDetail>(`/vault/praxis/${encodeURIComponent(praxisId)}`, {
+      token,
+      schema: vaultPraxisDetailResponseSchema,
+    });
+  },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */
   disconnect(token?: string): Promise<void> {
-    return request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token });
+    return changingVaultBinding(
+      request<void>(`/vault/${VAULT_RESOURCE}`, { method: 'DELETE', token }),
+    );
   },
   /**
    * Every agent this account approved for its vault and has not stopped,
@@ -4760,8 +5627,10 @@ export const vault = {
   },
   /**
    * What agents asked this account's vault for, newest first, at most
-   * ``limit`` calls (#3535). Always a 200: a vault that could not be read is
-   * ``status: 'unavailable'`` with no rows, never an error to recognise.
+   * ``limit`` calls (#3535), read live from the vault. Always a 200: a vault
+   * that could not be read is ``status: 'unavailable'`` with no rows. Settings
+   * now shows "Who has read your Corpus" (``accessLog``) in its place; this
+   * read stays for the live-vault journey that pins the route.
    */
   agentActivity(limit: number, token?: string): Promise<AgentActivity> {
     return request<AgentActivity>(`/vault/agents/activity?limit=${limit}`, {
@@ -4769,50 +5638,130 @@ export const vault = {
       schema: agentActivitySchema,
     });
   },
+  /**
+   * Who has read this account's Corpus, newest first, from the app's own
+   * append-only copy of the vault's access log (#3886). ``before`` pages back;
+   * ``since`` is the ``seq`` of the head this device remembers, and asks for
+   * that head's row and the rows after it, for the device's own check.
+   */
+  accessLog(query: AccessLogQuery, token?: string): Promise<AccessLog> {
+    const params = new URLSearchParams({ limit: String(query.limit) });
+    if (query.before !== undefined) params.set('before', String(query.before));
+    if (query.since !== undefined) params.set('since', String(query.since));
+    return request<AccessLog>(`/vault/access-log?${params.toString()}`, {
+      token,
+      schema: accessLogSchema,
+    });
+  },
+  /**
+   * Every support-access grant this account has had, newest first, with any
+   * operator note verbatim (#3887).
+   */
+  operatorGrants(token?: string): Promise<OperatorGrant[]> {
+    return request<OperatorGrant[]>('/vault/operator-grants', {
+      token,
+      schema: operatorGrantsSchema,
+    });
+  },
+  /** "Let support look at my Corpus" for 2, 8 or 24 hours: open at once. */
+  giveSupportAccess(hours: number, token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants', {
+      method: 'POST',
+      body: { hours },
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** Let the operator's pending request -- the account's standing grant -- open now. */
+  approveOperatorGrant(token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants/standing/approve', {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** Decline the operator's pending request: it ends without opening. */
+  declineOperatorGrant(token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>('/vault/operator-grants/standing/decline', {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
+  /** "Stop now": an open grant ends at once. */
+  stopOperatorGrant(grantId: string, token?: string): Promise<OperatorGrant> {
+    return request<OperatorGrant>(`/vault/operator-grants/${encodeURIComponent(grantId)}/stop`, {
+      method: 'POST',
+      token,
+      schema: operatorGrantResponseSchema,
+    });
+  },
 };
+
+/** One support-access grant, as its owner sees it. */
+export type OperatorGrant = OperatorGrantT;
+
+/** A page of "Who has read your Corpus" and where the device's head is. */
+export interface AccessLogQuery {
+  readonly limit: number;
+  readonly before?: number;
+  readonly since?: number;
+}
 
 /** One agent that may read this account's vault, as Settings lists it. */
 export type ConnectedAgent = ConnectedAgentT;
 
-/** What agents asked this account's vault for, as Settings lists it. */
+/** What agents asked this account's vault for, read live. */
 export type AgentActivity = AgentActivityT;
 
-/** One call in that list. */
-export type AgentActivityRow = AgentActivity['rows'][number];
+/** Who has read this account's Corpus, and the chain to check it. */
+export type AccessLog = AccessLogT;
+
+/** One read in that list. */
+export type AccessLogRow = AccessLog['rows'][number];
 
 /** Secret-free state returned by Adepthood's Creek activation proxy. */
 export type VaultActivation = VaultActivationT;
 
 const activationSchema = vaultActivationResponseSchema as unknown as z.ZodType<VaultActivation>;
 
-/** Explicit, resumable provider-managed Creek allocation operations. */
+/**
+ * Explicit, resumable provider-managed Creek allocation operations. Each step
+ * may bind a managed vault, so each forgets the vendor answer (#3484).
+ */
 export const vaultActivation = {
   status(token?: string): Promise<VaultActivation> {
     return request<VaultActivation>('/vault/activation', { token, schema: activationSchema });
   },
   activate(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   retry(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/retry', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/retry', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
   recover(token?: string): Promise<VaultActivation> {
-    return request<VaultActivation>('/vault/activation/recover', {
-      method: 'POST',
-      token,
-      schema: activationSchema,
-      retry: false,
-    });
+    return changingVaultBinding(
+      request<VaultActivation>('/vault/activation/recover', {
+        method: 'POST',
+        token,
+        schema: activationSchema,
+        retry: false,
+      }),
+    );
   },
 };
 

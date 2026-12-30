@@ -51,6 +51,7 @@ import FloatingPromoteButton, {
   DEFAULT_PROMOTE_LABEL,
   type FloatingSecondaryAction,
 } from './FloatingPromoteButton';
+import { focusWithoutScrolling, type FocusableField } from './focusField';
 import styles from './JournalEntry.styles';
 import { floatingDockStyle, pinnedFooterStyle } from './readingSurfaceStyles';
 import { buildSelectionSurfaceCopy } from './selectionSurfaceCopy';
@@ -169,6 +170,12 @@ export interface QuoteSelectionSurfaceProps {
    * enabled confirm carry over. Defaults to nothing chosen.
    */
   initialSelection?: CodePointSpan;
+  /**
+   * Take focus on mount WITHOUT scrolling the field into view (#3718), for a
+   * surface that opens in place over a long body the reader is partway down
+   * (a review's sources). Unset, the field keeps ``autoFocus`` (read mode).
+   */
+  focusWithoutScroll?: boolean;
 }
 
 /** The derived view state the surface chrome renders from. */
@@ -263,6 +270,8 @@ interface SelectionBodyProps {
   inputRef: React.RefObject<TextInput | null>;
   testID: string;
   maxFieldHeight?: number;
+  /** True: the field takes ``autoFocus``; false: its host focuses it on mount. */
+  autoFocus: boolean;
 }
 
 /**
@@ -280,6 +289,7 @@ const SelectionBody = React.memo(function SelectionBody({
   inputRef,
   testID,
   maxFieldHeight,
+  autoFocus,
 }: SelectionBodyProps): React.JSX.Element {
   const [focused, setFocused] = useState(false);
   const bounded = maxFieldHeight != null;
@@ -301,8 +311,9 @@ const SelectionBody = React.memo(function SelectionBody({
       // The control that opened the surface (read mode's Promote button, or the
       // sheet's opener) unmounts as it opens, so focus is handed here rather
       // than dropped on the page; with the soft keyboard suppressed this only
-      // lights the focus rule and puts a keyboard reader in the text.
-      autoFocus
+      // lights the focus rule and puts a keyboard reader in the text. A host
+      // that must not move the scroll focuses it itself (``useFocusOnMount``).
+      autoFocus={autoFocus}
       showSoftInputOnFocus={false}
       caretHidden
       scrollEnabled={bounded}
@@ -685,6 +696,20 @@ function SelectionActionsArea({
 }
 
 /**
+ * Focus the field once, as the surface mounts, without scrolling it into view
+ * (#3718). Does nothing unless ``enabled``: the field's ``autoFocus`` serves then.
+ */
+function useFocusOnMount(inputRef: React.RefObject<TextInput | null>, enabled: boolean): void {
+  // Mount-only on purpose: mounting IS opening, and a later re-render must
+  // never pull focus back to the field.
+  const enabledAtMount = useRef(enabled);
+  useEffect(() => {
+    if (!enabledAtMount.current) return;
+    focusWithoutScrolling(inputRef.current as FocusableField | null, Platform.OS);
+  }, [inputRef]);
+}
+
+/**
  * The warm guiding line above the field. Its wording is resolved per render
  * rather than at module load so it follows the platform the surface is
  * actually mounted on (and so a test that sets ``Platform.OS`` after import
@@ -724,6 +749,27 @@ function useHostChrome({
   return { pill, cancelNaming };
 }
 
+/**
+ * The field's own wiring, gathered in one place: its ref, its growth, the web
+ * selection listener, the passage it opens on, its focus, and the collapse that
+ * lets a passage go (by the pill's X, or by the host's ``clearSelectionKey``).
+ */
+function useSelectionField(
+  state: SelectionSurfaceState,
+  focusWithoutScroll: boolean,
+  clearSelectionKey: number | undefined,
+) {
+  const inputRef = useRef<TextInput>(null);
+  useWebSelectionListener(inputRef, state.emitSpan);
+  useInitialFieldSelection(inputRef, state.initialSpan);
+  useFocusOnMount(inputRef, focusWithoutScroll);
+  const { growth, onContentSizeChange } = useSelectionFieldGrowth();
+  useRevealInitialSelection(inputRef, state.initialSpan, growth.height);
+  const collapse = useCollapseSelection(inputRef, state.selectionEnd, state.emitSpan);
+  useClearOnKey(clearSelectionKey, collapse);
+  return { inputRef, growth, onContentSizeChange, collapse };
+}
+
 function QuoteSelectionSurface({
   body,
   onSelectionChange,
@@ -735,16 +781,15 @@ function QuoteSelectionSurface({
   clearSelectionKey,
   maxFieldHeight,
   initialSelection,
+  focusWithoutScroll = false,
   ...host
 }: QuoteSelectionSurfaceProps): React.JSX.Element {
   const state = useSelectionSurfaceState(body, onSelectionChange, initialSelection);
-  const inputRef = useRef<TextInput>(null);
-  useWebSelectionListener(inputRef, state.emitSpan);
-  useInitialFieldSelection(inputRef, state.initialSpan);
-  const { growth, onContentSizeChange } = useSelectionFieldGrowth();
-  useRevealInitialSelection(inputRef, state.initialSpan, growth.height);
-  const collapse = useCollapseSelection(inputRef, state.selectionEnd, state.emitSpan);
-  useClearOnKey(clearSelectionKey, collapse);
+  const { inputRef, growth, onContentSizeChange, collapse } = useSelectionField(
+    state,
+    focusWithoutScroll,
+    clearSelectionKey,
+  );
   const { pill, cancelNaming } = useHostChrome(host);
 
   return (
@@ -758,6 +803,7 @@ function QuoteSelectionSurface({
         inputRef={inputRef}
         testID={testID}
         maxFieldHeight={maxFieldHeight}
+        autoFocus={!focusWithoutScroll}
       />
       <SelectionActionsArea
         state={state}

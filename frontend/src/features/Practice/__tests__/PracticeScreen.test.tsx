@@ -27,8 +27,23 @@ import { useProgramStore } from '../../../store/useProgramStore';
 import * as accessibilityFocus from '../../../utils/accessibilityFocus';
 import { storyFixture } from '../testSupport/practiceStoryFixture';
 
+import { settle } from '@/testing/asyncSettle';
+import '@/testing/loadReactNative';
+
 // PracticeScreen reads useSafeAreaInsets; stub it with non-zero insets (no
 // SafeAreaProvider in tests) so the safe-area padding is observable.
+// No Return runs here: the tab plays the person's own practice (#3973). The
+// Return's branch has its own suite, PracticeScreenReturn.test.tsx.
+jest.mock('@/features/Return/useReturnPractice', () => ({
+  useReturnPractice: () => ({
+    loaded: true,
+    arc: null,
+    week: null,
+    satToday: false,
+    recordSit: () => Promise.resolve(),
+  }),
+}));
+
 jest.mock('react-native-safe-area-context', () => {
   const ReactMod = require('react');
   const passthrough = ({ children }: { children: unknown }) =>
@@ -253,7 +268,6 @@ afterEach(() => {
 });
 
 /** The glyph fronting the dark empty state (PracticeScreen's ``EMPTY_GLYPH``). */
-const EMPTY_GLYPH_TEXT = '🧘';
 
 const subscribeHeaderLeft = (onChange: () => void): (() => void) => {
   headerLeftStore.listeners.add(onChange);
@@ -377,7 +391,7 @@ const modeFixtures: ModeFixture[] = [
         mode: 'interval_bell',
         duration_minutes: 10,
         interval_minutes: 2,
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       },
     }),
     mountTestId: 'interval-bell-view',
@@ -490,7 +504,8 @@ describe('PracticeScreen', () => {
     expect(emptyFlat.paddingBottom).toBe(34);
     expect(emptyFlat.paddingTop).not.toBe(47);
     // The glyph is decoration: hidden on every platform, the web's aria-hidden included (#3009).
-    const glyph = getByText(EMPTY_GLYPH_TEXT, { includeHiddenElements: true });
+    const { Flower2 } = require('lucide-react-native');
+    const glyph = within(getByTestId('practice-empty-state')).UNSAFE_getByType(Flower2);
     expect(glyph.props['aria-hidden']).toBe(true);
     expect(glyph.props.accessibilityElementsHidden).toBe(true);
     expect(glyph.props.importantForAccessibility).toBe('no-hide-descendants');
@@ -1778,6 +1793,11 @@ describe('PracticeScreen in-place tab cross-fade', () => {
       storyFixture({ total_sessions: 3, total_minutes: 30 }),
     );
     jest.spyOn(reducedMotion, 'useReducedMotion').mockReturnValue(false);
+    // The hook's floor is a plain setTimeout (TAB_CROSSFADE_LIFETIME_MS). On
+    // real timers it fires whenever that much wall time passes, so on a loaded
+    // machine it could settle a fade before a test read the mid-fade state.
+    // Fake timers make the floor fire only when a test advances to it.
+    jest.useFakeTimers();
   });
 
   afterEach(() => {
@@ -1904,7 +1924,6 @@ describe('PracticeScreen in-place tab cross-fade', () => {
   });
 
   it('stops the fade when the screen unmounts mid-fade', async () => {
-    jest.useFakeTimers();
     const view = await renderPlayer();
     const timings = captureTimings();
     await pressTab(view, 'catalog');
@@ -1919,7 +1938,6 @@ describe('PracticeScreen in-place tab cross-fade', () => {
   });
 
   it('fails open: a fade whose driver never reports is settled by the floor', async () => {
-    jest.useFakeTimers();
     const view = await renderPlayer();
     const timings = captureTimings();
     await pressTab(view, 'catalog');
@@ -2174,6 +2192,18 @@ describe('PracticeScreen manual log', () => {
       fireEvent.press(getByTestId('practice-drawer-log'));
     });
     await waitFor(() => expect(getByTestId('log-session-save')).toBeTruthy());
+  };
+
+  /** ``openLogSheet`` for fulfilled reads: settled, so no clock is involved (#3571). */
+  const openLogSheetSettled = async (getByTestId: ElementQuery, getByLabelText: ElementQuery) => {
+    await settle();
+    expect(getByTestId('active-practice-card')).toBeTruthy();
+    fireEvent.press(getByLabelText('Open Practice menu'));
+    await act(async () => {
+      fireEvent.press(getByTestId('practice-drawer-log'));
+    });
+    await settle();
+    expect(getByTestId('log-session-save')).toBeTruthy();
   };
 
   function habitBindings() {
@@ -2496,7 +2526,7 @@ describe('PracticeScreen manual log', () => {
       await waitFor(() =>
         expect(
           view.getByText(
-            "This sitting wasn't logged to Breath habit: it is no longer a habit that counts minutes or sessions. Your practice is saved.",
+            "This sitting wasn't logged to Breath habit: it isn't an open habit that counts minutes or sessions. Your practice is saved.",
           ),
         ).toBeTruthy(),
       );
@@ -2900,6 +2930,21 @@ describe('PracticeScreen manual log', () => {
     });
   }
 
+  it('opens the log sheet without moving a fake clock (#3571)', async () => {
+    authenticateHabitOwner();
+    mockUserPracticesList.mockResolvedValue([sampleUserPractice({ habit_id: 25 })]);
+    jest.useFakeTimers();
+    try {
+      const before = Date.now();
+      const view = render(<PracticeScreenWithHeader habitBindings={habitBindings()} />);
+      await openLogSheetSettled(view.getByTestId, view.getByLabelText);
+      expect(Date.now()).toBe(before);
+      view.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   for (const nextOwner of ['same owner', 'account ABA'] as const) {
     it(`mounted habit controller reconciles an already committed result after unmount only for ${nextOwner}`, async () => {
       authenticateHabitOwner();
@@ -2916,11 +2961,12 @@ describe('PracticeScreen manual log', () => {
         },
       );
       const view = render(<PracticeScreenWithHeader habitBindings={bindings} />);
-      await openLogSheet(view.getByTestId, view.getByLabelText);
+      await openLogSheetSettled(view.getByTestId, view.getByLabelText);
       await act(async () => {
         fireEvent.press(view.getByTestId('log-session-save'));
       });
-      await waitFor(() => expect(bindings.manager.commitLogUnitContext).toHaveBeenCalledTimes(1));
+      await settle();
+      expect(bindings.manager.commitLogUnitContext).toHaveBeenCalledTimes(1);
       view.unmount();
       if (nextOwner === 'account ABA') {
         setActiveUser(2);

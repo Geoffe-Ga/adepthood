@@ -1,6 +1,8 @@
+import { Search, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import { Glyph } from '@/components/Glyph';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -32,7 +34,7 @@ const CollapsedSearchBar = ({ onToggle }: { onToggle: () => void }): React.JSX.E
       accessibilityLabel="Open journal search"
       accessibilityRole="button"
     >
-      <Text style={styles.searchIcon}>🔍</Text>
+      <Glyph icon={Search} textStyle={styles.searchIcon} />
     </TouchableOpacity>
   </View>
 );
@@ -111,7 +113,7 @@ const ExpandedSearchBarContent = ({
         accessibilityLabel="Focus journal search"
         accessibilityRole="button"
       >
-        <Text style={styles.searchIcon}>🔍</Text>
+        <Glyph icon={Search} textStyle={styles.searchIcon} />
       </TouchableOpacity>
       <SearchTextInput text={text} onChangeText={onChangeText} />
       <TouchableOpacity
@@ -121,7 +123,7 @@ const ExpandedSearchBarContent = ({
         accessibilityLabel="Clear search"
         accessibilityRole="button"
       >
-        <Text style={styles.searchClearText}>×</Text>
+        <Glyph icon={X} textStyle={styles.searchClearText} />
       </TouchableOpacity>
     </View>
     <SearchResultLine searchQuery={searchQuery} resultCount={resultCount} />

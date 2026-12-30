@@ -24,6 +24,7 @@ async function signUpAndOpenChapter(page: Page): Promise<void> {
   await page.getByRole('textbox', { name: 'Gumroad license key' }).fill(LICENSE_KEY);
   await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByRole('button', { name: 'Skip the welcome' }).click();
+  await page.getByRole('button', { name: 'Begin the journey' }).click();
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Course', exact: true }).click();
   await page.getByTestId('stage-pill-1').click();
@@ -70,7 +71,9 @@ test('a course passage can become a saved journal note with every desktop select
   await cancelSelectionMode(page);
 
   await enterSelectionMode(page);
-  await page.locator(PASSAGE_INPUT).dblclick({ position: { x: 20, y: 24 } });
+  // The chapter opens with a quote, so its text starts "> ": aim past the
+  // marker, inside the first word, where a double-click always finds letters.
+  await page.locator(PASSAGE_INPUT).dblclick({ position: { x: 40, y: 24 } });
   await expectSelectionEnabled(page);
   await cancelSelectionMode(page);
 

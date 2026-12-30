@@ -3,6 +3,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { ErrorFallback } from './ErrorFallback';
+import { ContentContainer } from './layout/ContentContainer';
 
 import { colors, SPACING } from '@/design/tokens';
 import { reportException } from '@/observability/sentry';
@@ -105,21 +106,23 @@ class FeatureErrorBoundaryClass extends React.Component<
     const { name } = this.props;
     return (
       <View style={styles.container} testID={`feature-error-${name.toLowerCase()}`}>
-        <ErrorFallback
-          heading={`${name} hit a snag`}
-          onRetry={this.handleReset}
-          retryAccessibilityLabel={`Retry loading ${name}`}
-        >
-          <Text style={styles.body}>
-            Something went wrong while loading this section. The rest of the app is still usable.
-          </Text>
-          {/* Dev-only: a thrown error's message can carry internal detail (paths,
+        <ContentContainer testID="feature-error-column">
+          <ErrorFallback
+            heading={`${name} hit a snag`}
+            onRetry={this.handleReset}
+            retryAccessibilityLabel={`Retry loading ${name}`}
+          >
+            <Text style={styles.body}>
+              Something went wrong while loading this section. The rest of the app is still usable.
+            </Text>
+            {/* Dev-only: a thrown error's message can carry internal detail (paths,
               library internals). Unlike the top-level ErrorBoundary — which shows
               the message in every build alongside a "copy to support" prompt — this
               inline recovery card has no such affordance, so a production user has
               no safe channel for the raw text. Hide it here. (audit-ux-05) */}
-          {__DEV__ && <Text style={styles.message}>{this.state.error.message}</Text>}
-        </ErrorFallback>
+            {__DEV__ && <Text style={styles.message}>{this.state.error.message}</Text>}
+          </ErrorFallback>
+        </ContentContainer>
       </View>
     );
   }

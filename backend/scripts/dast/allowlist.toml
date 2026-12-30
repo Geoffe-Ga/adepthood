@@ -20,7 +20,26 @@ reason   = "source names a member of the CorpusSource enum, not a row; the decis
 
 [[route]]
 method   = "GET"
+path     = "/corpus/import/complete/{batch_id}"
+category = "not_object_scoped"
+reason   = "batch_id is the client's own random upload_run id, never a row id: the read is scoped to the caller's account and the id together, so another account's batch reads as never pressed ({run: null}) by design, never as theirs (#3773, tests/security/test_idor.py)"
+
+[[route]]
+method   = "POST"
+path     = "/corpus/import/complete"
+category = "not_object_scoped"
+field    = "batch_id"
+reason   = "batch_id is the client's own random upload_run id, never a row id: a press is recorded against the caller's account and the id together, so naming another account's batch records the caller's own run and leaves the other's untouched (#3773, tests/security/test_idor.py)"
+
+[[route]]
+method   = "GET"
 path     = "/course/site-resources/{slug}/body"
+category = "not_object_scoped"
+reason   = "slug names a published site document, not a per-user row"
+
+[[route]]
+method   = "GET"
+path     = "/course/site-resources/{slug}/images/{image_id}"
 category = "not_object_scoped"
 reason   = "slug names a published site document, not a per-user row"
 
@@ -45,6 +64,12 @@ reason   = "stage_number is a curriculum position; the response is scoped to the
 [[route]]
 method   = "GET"
 path     = "/course/stages/{stage_number}/intro/body"
+category = "not_object_scoped"
+reason   = "stage_number is a curriculum position; the response is scoped to the caller"
+
+[[route]]
+method   = "GET"
+path     = "/course/stages/{stage_number}/intro/images/{image_id}"
 category = "not_object_scoped"
 reason   = "stage_number is a curriculum position; the response is scoped to the caller"
 
@@ -96,6 +121,18 @@ path     = "/stages/{stage_number}/progress"
 category = "not_object_scoped"
 reason   = "stage_number is a curriculum position; progress is read for the caller only"
 
+[[route]]
+method   = "POST"
+path     = "/vault/pipeline/stages/{stage}/run"
+category = "not_object_scoped"
+reason   = "stage names a member of the VaultPipelineStage enum (a rung of the ladder), not a row; the stage is queued for the caller's own vault, and tests/test_vault_pipeline_stage_now.py pins that another account's rows neither block nor satisfy the press"
+
+[[route]]
+method   = "GET"
+path     = "/vault/praxis/{praxis_id}"
+category = "not_object_scoped"
+reason   = "praxis_id names a page inside the caller's own vault, not an adepthood row: the vault dialled is resolved from the bearer alone, so another account's page id is an id the caller's vault does not hold (404 praxis_not_available), and a source's journal link is kept only for the caller's own entry (#3908, tests/security/test_idor.py)"
+
 # --- Capability tokens ------------------------------------------------------
 # The path carries an unguessable share token rather than a row id: holding the
 # token is the authorization, so reaching the resource with it is the feature.
@@ -123,6 +160,12 @@ reason   = "global course catalog; no per-user owner to cross"
 [[route]]
 method   = "GET"
 path     = "/course/content/{content_id}/body"
+category = "shared_catalog"
+reason   = "global course catalog; no per-user owner to cross"
+
+[[route]]
+method   = "GET"
+path     = "/course/content/{content_id}/images/{image_id}"
 category = "shared_catalog"
 reason   = "global course catalog; no per-user owner to cross"
 
@@ -187,6 +230,19 @@ reason   = "gated on the admin role rather than on ownership; both identities ar
 # tests/test_admin_entitlements.py exercises the anonymous and non-admin legs
 # on the existing three, and tests/test_admin_balance_adjustment.py exercises
 # both legs plus the cross-user mutation and audit rows for the wallet route.
+
+[[route]]
+method   = "POST"
+path     = "/admin/vault-operator-grants"
+category = "admin_only"
+field    = "user_id"
+reason   = "the admin role is the control: an operator asks to read one writer's vault by naming them, the writer is told at once and decides; tests/test_vault_operator_grants.py denies a non-admin and writes nothing (#3887)"
+
+[[route]]
+method   = "POST"
+path     = "/admin/vault-operator-grants/{grant_id}/token"
+category = "admin_only"
+reason   = "gated on the admin role rather than on ownership; a non-admin is denied (tests/test_vault_operator_grants.py, #3887)"
 
 [[route]]
 method   = "POST"
@@ -285,3 +341,16 @@ path     = "/internal/vault-provisioning/agent-token-status"
 category = "admin_only"
 field    = "client_id"
 reason   = "gated on Creek's mounted handoff bearer, an operator credential no user session holds, so both probe identities are refused 401 before the body is read; client_id names the public OAuth client registry and is resolved only as a pair with sub, so another account's agent finds no grant and answers the uniform {active: false} (#3585, tests/security/test_idor.py)"
+
+[[route]]
+method   = "GET"
+path     = "/agents/habits/days"
+category = "no_seed_strategy"
+field    = "habit_id"
+reason   = "answers only the Workshop account service's one-minute note, which no app session can stand in for and which this lane has no signer for: both probe identities get the same 404; tests/security/test_idor.py sends one linked person's note with another's habit_id and gets the 404 of an id that does not exist (#4184)"
+
+[[route]]
+method   = "POST"
+path     = "/agents/habits/{habit_id}/completions"
+category = "no_seed_strategy"
+reason   = "answers only the Workshop account service's one-minute note, as above; tests/security/test_idor.py covers another person's habit_id and asserts nothing is recorded (#4184)"

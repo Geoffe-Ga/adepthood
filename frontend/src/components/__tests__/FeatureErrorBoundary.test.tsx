@@ -1,9 +1,11 @@
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import { FeatureErrorBoundary } from '../FeatureErrorBoundary';
+
+import { contentColumn } from '@/design/tokens';
 
 jest.mock('@/observability/sentry', () => ({
   reportException: jest.fn(),
@@ -65,6 +67,17 @@ describe('FeatureErrorBoundary', () => {
       </FeatureErrorBoundary>,
     );
     expect(getByText('healthy feature')).toBeTruthy();
+  });
+
+  it('holds the recovery message to the shared reading margin', () => {
+    const { getByTestId } = render(
+      <FeatureErrorBoundary name="Habits">
+        <Boom />
+      </FeatureErrorBoundary>,
+    );
+    expect(StyleSheet.flatten(getByTestId('feature-error-column').props.style)).toMatchObject(
+      contentColumn,
+    );
   });
 
   it('reports caught exceptions with the boundary name as context', () => {

@@ -1,0 +1,21 @@
+{
+  "repository": "Geoffe-Ga/Creek-Vault",
+  "commit": "e9c7d9522aa998a3b35ed3c074ea0cde43f5e8ca",
+  "path": "docs/contracts/adepthood-v1",
+  "contract_version": "0.54.0",
+  "files": {
+    "examples/access-log/care-escalation.json": "a284f5f1745565cb2e8d7c7537c298ad82b6c06d638f69c02e41ae8251030c06",
+    "examples/access-log/empty.json": "a8a16119bb3050f23ffa25c52ccbcb1bd43361ce5eefb496784eff58d029acf0",
+    "examples/access-log/incompatible-version.json": "9aa2ac7f78c98fa1adf3f5fce81a171e5dbd36b1692e132e954cd315f4ebbfab",
+    "examples/access-log/malformed-input.json": "3e21856a28e9f776fed297efa8588650f3b494bf2e4258117bc3c134188f8c04",
+    "examples/access-log/refusal.json": "0a25cafbbe3ca47fa2d5b20aa3ba65e28898662a71415496713578d4a7fe5428",
+    "examples/access-log/success.json": "49cdaa15b0dbbed17f42e7005b0c068d9756dcf6f5d65c76183009bba0938cf5",
+    "examples/access-log/unavailable-service.json": "ab82f94939ce499bc4f15c1979795f8da0c93b2a3bcabdc5906cd8b9401b811c",
+    "examples/capabilities/success.json": "aef462d0453faf8ab9427cf5dc3ad9e127b22df196b03d4960903901859acacc",
+    "manifest.json": "cc8443403f3f8b15016faee53ba5ed7c5f930765c81d99b07b4c082ee3d61666",
+    "schemas/AccessLogHead.schema.json": "dabee137703b1bc28cf68b17fea96f80473b0451bd0a63f8141521f6ee1ac070",
+    "schemas/AccessLogQuery.schema.json": "5430e571401306de9872dbaa7a57f6200112e48052f2849877fdbc41249a5e0a",
+    "schemas/AccessLogResponse.schema.json": "74fed12975980a723ef01cba467ac428c8f4499913acbfa8cb0213b5bf149384",
+    "schemas/AccessLogRow.schema.json": "6dead786dd3241c063fb27b5de182e50693fab5088951c2779105c781eec5da2"
+  }
+}

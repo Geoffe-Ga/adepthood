@@ -19,7 +19,9 @@ from tests.e2e.stage_copy import (
 
 STAGE = 2
 PERSONA = "relationship_to_free_will"
+COLOR = "spiral_dynamics_color"
 SEEDED_PERSONA = "Pleasure Seeker"
+SEEDED_COLOR = "Purple"
 SEEDED_SUBTITLE = "Passive Yes-And-Ness"
 SENTINEL = "Rewritten Archetype"
 
@@ -33,7 +35,7 @@ async def _seed_stage(session: AsyncSession) -> CourseStage:
         overview_url="",
         category="Yes-And-Ness",
         aspect="Receptivity",
-        spiral_dynamics_color="Purple",
+        spiral_dynamics_color=SEEDED_COLOR,
         growing_up_stage="Magic",
         divine_gender_polarity="Divine Feminine",
         relationship_to_free_will=SEEDED_PERSONA,
@@ -52,9 +54,9 @@ async def _stored(session: AsyncSession) -> CourseStage:
     return result.scalars().one()
 
 
-def test_only_the_subtitle_and_the_persona_are_settable() -> None:
-    """The whitelist is exactly the two fields a spec rewrites."""
-    assert SETTABLE_FIELDS == ("subtitle", PERSONA)
+def test_only_the_subtitle_persona_and_colour_are_settable() -> None:
+    """The whitelist is exactly the three fields a spec rewrites."""
+    assert SETTABLE_FIELDS == ("subtitle", PERSONA, COLOR)
 
 
 @pytest.mark.asyncio
@@ -76,6 +78,27 @@ async def test_set_field_rewrites_the_persona_and_reports_what_it_replaced(
     assert stored.relationship_to_free_will == SENTINEL
     assert stored.subtitle == SEEDED_SUBTITLE
     assert stored.aspect == "Receptivity"
+
+
+@pytest.mark.asyncio
+async def test_set_field_rewrites_the_spiral_colour_and_nothing_else(
+    db_session: AsyncSession,
+) -> None:
+    """The colour moves and is reported beside the one it replaced (#3697)."""
+    await _seed_stage(db_session)
+
+    payload = await set_field(db_session, STAGE, COLOR, "Teal")
+
+    assert payload == {
+        "stage_number": STAGE,
+        "field": COLOR,
+        "value": "Teal",
+        "previous": SEEDED_COLOR,
+    }
+    stored = await _stored(db_session)
+    assert stored.spiral_dynamics_color == "Teal"
+    assert stored.relationship_to_free_will == SEEDED_PERSONA
+    assert stored.subtitle == SEEDED_SUBTITLE
 
 
 @pytest.mark.asyncio

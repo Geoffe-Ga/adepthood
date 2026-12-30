@@ -15,8 +15,13 @@
  * item, ``task`` a bullet carrying a ``[ ]`` / ``[x]`` checkbox, and ``rule`` a
  * line that is only ``---``, ``***`` or ``___``. {@link classifyLine} is the only
  * place any of them is recognised.
+ *
+ * ``continuation`` is the one kind a line cannot have on its own: an unmarked
+ * line under a list item's text, which belongs to that item. Only
+ * ``classifyLines``, which reads each line after the one above it, reports it.
  */
-export type LineKind = 'quote' | 'bullet' | 'ordered' | 'task' | 'heading' | 'rule' | 'plain';
+export type LineKind =
+  'quote' | 'bullet' | 'ordered' | 'task' | 'heading' | 'rule' | 'continuation' | 'plain';
 
 /**
  * What separates a line's opening marker from its content.
@@ -40,10 +45,10 @@ export interface JournalMarkdownLine {
   kind: LineKind;
   /**
    * The opening marker exactly as typed -- ``>`` or one of ``BULLET_MARKERS`` --
-   * or null when the line opens with neither. These are the markers the editor
-   * carries forward on Return; a heading's ``#`` run and an ordered item's
-   * digits are deliberately NOT reported here (so Return keeps its shipped
-   * behaviour) and are read from ``contentStart`` and the fields below instead.
+   * or null when the line opens with neither. A heading's ``#`` run and an
+   * ordered item's digits are NOT reported here: they are read from
+   * ``contentStart`` and the fields below, which is how the editor continues a
+   * numbered item on Return.
    * A task line reports its bullet marker.
    */
   marker: string | null;
@@ -66,11 +71,19 @@ export interface JournalMarkdownLine {
   ordinal: number | null;
   /** Whether a task line's box is checked, null on every other kind. */
   taskChecked: boolean | null;
+  /**
+   * The list item a ``continuation`` line belongs to, null on every other
+   * kind. It is the item's own classified line, so its marker, indent and text
+   * column are read from it rather than measured again.
+   */
+  owner: JournalMarkdownLine | null;
 }
 
 /**
  * Adjacent lines of one kind, rendered as a single block element. A heading
- * or a rule is always a block of its own line: each draws its own element.
+ * or a rule is always a block of its own line: each draws its own element. A
+ * list block also holds its items' ``continuation`` lines, each right after
+ * the item (or sibling continuation line) it follows.
  */
 export interface JournalMarkdownBlock {
   /** Code-point index of the first line, used for stable keys and test IDs. */
@@ -88,15 +101,26 @@ export interface JournalMarkdownBlock {
  * source stream at its own offset and presentation may dim or erase its glyph.
  * It never means the character was removed.
  */
-export interface CharacterFormat {
+export interface CharacterFormat extends InlineStyling {
   visible: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
-/** The style one delimiter pair carries. */
-export type InlineStyle = 'bold' | 'italic' | 'underline';
+/**
+ * An inline style. ``link`` covers both ``[text](url)`` and a bare web address,
+ * and ``tag`` a ``#word``; those two and a bare address are the styles that are
+ * not a pair of delimiters around their content.
+ */
+export type InlineStyle =
+  'bold' | 'italic' | 'underline' | 'strike' | 'highlight' | 'code' | 'link' | 'tag';
+
+/** Which inline styles are in force. */
+export type InlineStyleFlags = Record<InlineStyle, boolean>;
+
+/** The inline styles a character or a run is drawn with. */
+export interface InlineStyling extends InlineStyleFlags {
+  /** Where the text leads when it is a link's, else null. */
+  href: string | null;
+}
 
 /**
  * One matched delimiter pair and the source range it owns.
@@ -121,6 +145,13 @@ export interface InlineSpan {
   contentStart: number;
   contentEnd: number;
   style: InlineStyle;
+  /**
+   * Where a link leads, present on every ``link`` span and on no other. For
+   * ``[text](url)`` it is the ``url`` inside the closing ``](url)``; a bare
+   * address is its own ``href``, and neither it nor a tag has delimiters
+   * (``contentStart === start`` and ``contentEnd === end``).
+   */
+  href?: string;
 }
 
 /** A parsed body: the source stream plus the views derived from it. */
@@ -148,16 +179,13 @@ export interface JournalMarkdownDocument {
 }
 
 /** A stretch of equally formatted characters inside one source interval. */
-export interface JournalMarkdownRun {
+export interface JournalMarkdownRun extends InlineStyling {
   /** Code-point range in the original journal body. */
   start: number;
   end: number;
   text: string;
   /** False only in a ``sourceRuns`` stream; ``markdownRuns`` yields visible runs. */
   visible: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
 }
 
 /** A line's source range, before it is classified. */

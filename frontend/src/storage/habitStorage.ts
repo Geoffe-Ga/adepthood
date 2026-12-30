@@ -76,6 +76,12 @@ export interface PendingCheckIn {
   operation_id?: string;
   /** Device-only identity for legacy replay; never sent as a backend operation ID. */
   replay_id?: string;
+  /**
+   * Set when this entry's loss is already in the quarantine under a record
+   * written before entries had identities, so a further rejection must not add
+   * a second one (#3207). Device-only; never sent to the backend.
+   */
+  loss_recorded?: true;
   timestamp: string;
   /** Explicit backfill day for a backdated log; replay forwards it verbatim. */
   completed_on?: string;
@@ -214,19 +220,84 @@ export async function loadPendingCheckIns(
   return serialize(scope.key, () => preparePendingReplay(scope));
 }
 
+/** The fields that name one tap in an entry written before entries had identities. */
+type LegacyCheckIn = Pick<
+  PendingCheckIn,
+  | 'goal_id'
+  | 'timestamp'
+  | 'did_complete'
+  | 'completed_units'
+  | 'completed_on'
+  | 'operation_id'
+  | 'replay_id'
+>;
+
+const hasNoIdentity = (entry: LegacyCheckIn): boolean => !entry.operation_id && !entry.replay_id;
+
+const sameTapFields = (a: LegacyCheckIn, b: LegacyCheckIn): boolean =>
+  a.goal_id === b.goal_id &&
+  a.timestamp === b.timestamp &&
+  a.did_complete === b.did_complete &&
+  a.completed_units === b.completed_units &&
+  a.completed_on === b.completed_on;
+
+/**
+ * The id-less quarantine records no queued entry has claimed yet (#3207).
+ *
+ * Before entries had identities, a check-in was quarantined first and removed
+ * from the queue second, so a failed removal left the same tap in both places.
+ * Read in the quarantine's own lane, and only when an id-less entry is waiting.
+ * A failed read rejects, which defers the whole replay: guessing "no record"
+ * would add the duplicate this exists to prevent.
+ */
+async function unclaimedLegacyLosses(entries: PendingCheckIn[]): Promise<DroppedCheckIn[]> {
+  const key = droppedCheckInsKey();
+  const records = (await serialize(key, () => getJsonArrayForUpdate<DroppedCheckIn>(key))) ?? [];
+  const unclaimed = records.filter(hasNoIdentity);
+  for (const entry of entries.filter((candidate) => candidate.loss_recorded)) {
+    claimLegacyLoss(entry, unclaimed);
+  }
+  return unclaimed;
+}
+
+/**
+ * Take the one record that already reports ``entry``'s loss, if there is one.
+ * A record is spent by its first claim, so a second tap with the very same
+ * fields still counts as a loss of its own.
+ */
+function claimLegacyLoss(entry: PendingCheckIn, unclaimed: DroppedCheckIn[]): boolean {
+  const index = unclaimed.findIndex((record) => sameTapFields(record, entry));
+  if (index < 0) return false;
+  unclaimed.splice(index, 1);
+  return true;
+}
+
+/**
+ * Give every id-less entry an identity, marking one whose loss the quarantine
+ * already holds. Identity and mark land in the same write, so a crash between
+ * them cannot leave an identified entry that no longer matches its record.
+ */
+async function identifyLegacyEntries(entries: PendingCheckIn[]): Promise<PendingCheckIn[]> {
+  const unclaimed = await unclaimedLegacyLosses(entries);
+  return entries.map((entry) => {
+    if (!hasNoIdentity(entry)) return entry;
+    const identified = { ...entry, replay_id: uuidv4() };
+    return claimLegacyLoss(entry, unclaimed)
+      ? { ...identified, loss_recorded: true as const }
+      : identified;
+  });
+}
+
 /** Persist identities under the append lane before any legacy entry reaches a POST. */
 async function preparePendingReplay(scope: PendingCheckInScope): Promise<PendingCheckIn[]> {
   if (!isPendingScopeCurrent(scope)) return [];
   try {
     const entries = (await getJsonArrayForUpdate<PendingCheckIn>(scope.key)) ?? [];
     if (!isPendingScopeCurrent(scope)) return [];
-    let changed = false;
-    const prepared = entries.map((entry) => {
-      if (entry.operation_id || entry.replay_id) return entry;
-      changed = true;
-      return { ...entry, replay_id: uuidv4() };
-    });
-    if (changed) await AsyncStorage.setItem(scope.key, JSON.stringify(prepared));
+    if (!entries.some(hasNoIdentity)) return entries;
+    const prepared = await identifyLegacyEntries(entries);
+    if (!isPendingScopeCurrent(scope)) return [];
+    await AsyncStorage.setItem(scope.key, JSON.stringify(prepared));
     return isPendingScopeCurrent(scope) ? prepared : [];
   } catch {
     // A failed read or identity write must retain the queue and defer the POST.
@@ -276,13 +347,7 @@ export async function removePendingCheckIns(
           ? candidate.operation_id === entry.operation_id
           : entry.replay_id
             ? candidate.replay_id === entry.replay_id
-            : candidate.operation_id === undefined &&
-              candidate.replay_id === undefined &&
-              candidate.goal_id === entry.goal_id &&
-              candidate.timestamp === entry.timestamp &&
-              candidate.did_complete === entry.did_complete &&
-              candidate.completed_units === entry.completed_units &&
-              candidate.completed_on === entry.completed_on,
+            : hasNoIdentity(candidate) && sameTapFields(candidate, entry),
       );
       if (index >= 0) remaining.splice(index, 1);
     }

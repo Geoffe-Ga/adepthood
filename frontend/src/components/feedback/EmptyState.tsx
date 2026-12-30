@@ -1,5 +1,5 @@
 /**
- * Editorial empty state: a warm centred glyph, a serif title, a lead body, and
+ * Editorial empty state: a warm centred line-drawn glyph, a serif title, a lead body, and
  * an optional call-to-action slot. Replaces the bare one-line "nothing here yet"
  * text the Practice / Journal / Course screens each rolled by hand. Fades in via
  * ``useEntrance`` (static under reduced motion); token-only, AA on the canvas.
@@ -9,6 +9,7 @@
  * block such as a ``SectionList`` footer, where the full-screen version would
  * overlap and cover neighbouring rows.
  */
+import type { LucideIcon } from 'lucide-react-native';
 import React from 'react';
 import {
   Animated,
@@ -24,10 +25,14 @@ import { decorativeHidden } from '@/components/a11yHidden';
 import { ink, rhythm, SPACING, surface, type } from '@/design/tokens';
 import { useEntrance } from '@/hooks/useEntrance';
 
+/** Side of the centred glyph, in dp. */
 const GLYPH_SIZE = 48;
+/** A large glyph wants a lighter line than a row icon, or it reads as heavy. */
+const GLYPH_STROKE = 1.5;
 
 interface EmptyStateProps {
-  glyph: string;
+  /** The lucide icon drawn above the title; decoration, hidden from assistive tech. */
+  icon: LucideIcon;
   title: string;
   body: string;
   /** Optional action (e.g. a Button) rendered under the body. */
@@ -48,7 +53,7 @@ interface EmptyStateProps {
 }
 
 export function EmptyState({
-  glyph,
+  icon: Icon,
   title,
   body,
   cta,
@@ -66,9 +71,13 @@ export function EmptyState({
       style={[styles.container, inline && styles.inline, style, entranceStyle]}
       testID={testID}
     >
-      <Text style={styles.glyph} {...decorativeHidden()}>
-        {glyph}
-      </Text>
+      <Icon
+        {...decorativeHidden()}
+        color={ink.soft}
+        size={GLYPH_SIZE}
+        strokeWidth={GLYPH_STROKE}
+        testID={`${testID}-glyph`}
+      />
       <Text style={[t.title, styles.title]} accessibilityRole="header">
         {title}
       </Text>
@@ -93,7 +102,6 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
     backgroundColor: 'transparent',
   },
-  glyph: { fontSize: GLYPH_SIZE },
   title: { color: ink.primary, textAlign: 'center' },
   body: { color: ink.soft, textAlign: 'center' },
   cta: { marginTop: SPACING.sm },

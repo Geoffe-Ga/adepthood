@@ -67,6 +67,12 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # request helpers release the injected database session first.
         "services.creek_provisioning_client",
         "services.creek_vault_client",
+        # Split out of the client (#3513). The budgets import httpx for its
+        # ``Timeout`` type; the failure classifier and the pipeline answers read
+        # an ``httpx.Response`` they are handed. None of the three sends.
+        "services.creek_vault_departures",
+        "services.creek_vault_failures",
+        "services.creek_vault_pipeline_answers",
         # Optional recommendation operation delegates to the same authorized sender.
         "services.creek_vault_readings",
         # The agent-activity read (#3535) and the transport exception sets it
@@ -81,7 +87,54 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # authorized transport, which it is handed; its one route commits the
         # request's transaction before the vault is called.
         "services.creek_vault_export_wire",
+        # The pipeline-status read (#3775) imports httpx for its response type,
+        # as the export read does, and dials only through the client's own
+        # authorized transport, which it is handed; its one route commits the
+        # request's transaction before the vault is called.
+        "services.creek_vault_pipeline_status_wire",
+        # The two praxis reads (#3908) import httpx for the response type, as
+        # the status read does, and dial only through the client's own
+        # authorized transport, which they are handed; both routes dial before
+        # they read the caller's rows, on a session the resolver committed.
+        "services.creek_vault_praxis_wire",
+        # The access-log read (#3886) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # the ingest commits its read of the stored head before it dials.
+        "services.creek_vault_access_log_wire",
+        # The bundle upload (#3884) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # its route holds the account barrier and commits after the vault answers.
+        "services.creek_vault_upload_bundle_wire",
+        # The staged-upload job poll (#4006) imports httpx for the response type
+        # and dials only through the client's authorized transport, handed to it;
+        # the recovery step commits its read of the pending rows, and of the
+        # account's stored connection, before it dials.
+        "services.creek_vault_upload_staged_wire",
+        # The completion check (#4159) imports httpx for the response type and
+        # dials only through the client's authorized transport, handed to it;
+        # both routes that detect commit before the check is asked for.
+        "services.creek_vault_completions_wire",
+        # The voice pass (#3816) imports httpx for the response type and dials
+        # only through the client's own pipeline sender, handed to it; the
+        # vault pipeline step commits its read of the run before it dials.
+        "services.creek_vault_voice_profiles_wire",
+        # Operator grants (#3887) import ``jwt`` to sign the Creek operator-grant
+        # token locally, as ``services.oauth_tokens`` does: no request leaves.
+        # The owner's email goes through the injected sender, after the
+        # grant's events are committed.
+        "services.vault_operator_grants",
+        # Reads a refused writer key off a reflection or letter response
+        # (contract 0.28). It imports httpx for the response type alone and
+        # never sends anything: the client hands it an answer already received.
+        "services.creek_vault_key_rejected",
+        # Reads contract 0.52's ``stale_revision`` refusal of a journal write
+        # (#3917). Like the module above, it imports httpx for the response type
+        # alone and never sends anything.
+        "services.creek_vault_journal_revision",
         "services.creek_vault_pinned_transport",
+        # Reads contract 0.57's ``document_exists`` refusal of an upload (#3869),
+        # importing httpx for the response type alone; it never sends anything.
+        "services.creek_vault_upload_if_exists",
         "services.creek_vault_url_resolution",
         "services.email",
         # These three reach a provider through PyJWKClient rather than through an
@@ -91,6 +144,17 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         "services.oauth_apple",
         "services.oauth_google",
         "services.oidc",
+        # Verifies Workshop sessions (ADR 0016) with keys fetched through the
+        # bounded client in ``services.oidc``. It holds no database session, and
+        # its callers verify before their first query.
+        "services.clerk_sessions",
+        # Verifies the account service's notes (ADR 0017) through the same key
+        # fetch. Its one caller, dependencies.habit_goblin, verifies the note
+        # before the dependency that opens the session.
+        "services.workshop_assertions",
+        # Trades a Workshop sign-in's one-time code over httpx (#4058). Its one
+        # caller, routers.workshop_link, commits the request's transaction first.
+        "services.clerk_sign_in",
         # Encodes and decodes tokens with the same library; never fetches.
         "routers.auth",
         # Signs and reads the OAuth consent ticket with PyJWT, locally, under a
@@ -103,14 +167,21 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # Signs agent access tokens with PyJWT, locally, under the configured
         # ES256 key; never fetches (#3533).
         "services.oauth_tokens",
+        # The Habit Goblin transport owns no database session. Its proxy router
+        # imports httpx only to translate upstream failures, and every handler
+        # derives identity from auth before calling the injected service client.
+        "services.habit_goblin_client",
+        "routers.habit_goblin",
     }
 )
 
-# Methods declared on a watched protocol that do not dial: both read cached
-# handshake state and neither takes a coroutine. Listed so that a verb added to
+# Methods declared on a watched protocol that do not dial: each reads cached
+# handshake state and none takes a coroutine. Listed so that a verb added to
 # one of those protocols later belongs to exactly one of two sets, and adding it
 # to neither is a red test asking which.
-_PROTOCOL_METHODS_THAT_DO_NOT_DIAL = frozenset({"is_available", "supports"})
+_PROTOCOL_METHODS_THAT_DO_NOT_DIAL = frozenset(
+    {"is_available", "offers_completion_checks", "supports"}
+)
 
 _WATCHED_PROTOCOLS = frozenset(DIAL_METHODS.values())
 
@@ -149,6 +220,34 @@ _CLASSES_IMPLEMENTING = {
             "services.creek_vault_client.LocalFallbackCreekVaultClient",
         }
     ),
+    "domain.vault_praxis.CreekVaultPraxisClient": frozenset(
+        {
+            "domain.vault_praxis.CreekVaultPraxisClient",
+            "domain.creek_vault.CreekVaultPipelineClient",
+            "services.creek_vault_client.HttpCreekVaultClient",
+            "services.creek_vault_client.LocalFallbackCreekVaultClient",
+        }
+    ),
+    "domain.vault_access_log.CreekVaultAccessLogClient": frozenset(
+        {
+            "domain.vault_access_log.CreekVaultAccessLogClient",
+            "domain.creek_vault.CreekVaultPipelineClient",
+            "services.creek_vault_client.HttpCreekVaultClient",
+            "services.creek_vault_client.LocalFallbackCreekVaultClient",
+        }
+    ),
+    "domain.vault_upload_bundle.CreekVaultUploadBundleClient": frozenset(
+        {
+            "domain.vault_upload_bundle.CreekVaultUploadBundleClient",
+            "services.creek_vault_client.HttpCreekVaultClient",
+        }
+    ),
+    "domain.vault_completions.ChecksCompletions": frozenset(
+        {
+            "domain.vault_completions.ChecksCompletions",
+            "services.creek_vault_client.HttpCreekVaultClient",
+        }
+    ),
     "services.email.EmailSender": frozenset(
         {
             "services.email.CaptureEmailSender",
@@ -161,7 +260,9 @@ _CLASSES_IMPLEMENTING = {
     ),
     "domain.resonance.ResonanceLLM": frozenset(
         {
+            "domain.resonance.CarefulReading",
             "domain.resonance.ResonanceLLM",
+            "services.creek_vault_completions.VaultDetectionLLM",
             "services.creek_vault_reflect.VaultResonanceLLM",
             "services.marginalia.BotmasonResonanceLLM",
         }

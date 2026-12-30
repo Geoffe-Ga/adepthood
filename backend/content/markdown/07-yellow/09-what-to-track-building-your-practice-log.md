@@ -2,7 +2,7 @@
 id: yellow-9
 stage: 7
 chapter: 9
-order: 9
+order: 10
 slug: what-to-track-building-your-practice-log
 title: "What to Track: Building Your Practice Log"
 content_type: chapter

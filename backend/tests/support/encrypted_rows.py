@@ -44,6 +44,7 @@ from models.user import User
 from models.user_practice import UserPractice
 from models.user_vault_config import UserVaultConfig
 from models.vault_classification_key import VaultClassificationKey
+from models.vault_operator_grant import VaultOperatorGrantNote
 from services.encryption_inventory import EncryptedColumn, encrypted_columns
 from services.journal_encryption import EncryptedJSONList
 
@@ -222,6 +223,12 @@ async def _vault_classification_key(session: AsyncSession) -> VaultClassificatio
     return VaultClassificationKey(user_id=await _user_id(session), provider="openai", api_key=_FILL)
 
 
+async def _vault_operator_grant_note(session: AsyncSession) -> VaultOperatorGrantNote:
+    return VaultOperatorGrantNote(
+        grant_id=f"g_{uuid4().hex}", user_id=await _user_id(session), note=_FILL
+    )
+
+
 ROW_FACTORIES: Mapping[str, RowFactory] = {
     "completionsuggestion": _completion_suggestion,
     "corpusfragment": _corpus_fragment,
@@ -234,6 +241,7 @@ ROW_FACTORIES: Mapping[str, RowFactory] = {
     "promptresponse": _prompt_response,
     "uservaultconfig": _user_vault_config,
     "vaultclassificationkey": _vault_classification_key,
+    "vaultoperatorgrantnote": _vault_operator_grant_note,
 }
 
 

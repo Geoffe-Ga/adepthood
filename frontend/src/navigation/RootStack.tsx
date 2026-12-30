@@ -12,8 +12,8 @@ import VoiceDraftsShelfScreen from '../features/Journal/VoiceDraftsShelfScreen';
 import { ProgressScreen } from '../features/Map/progress/ProgressScreen';
 import { CreatePracticeWizard } from '../features/Practice/screens/CreatePracticeWizard';
 import { PracticeCatalogScreen } from '../features/Practice/screens/PracticeCatalogScreen';
-import { PracticeDetailScreen } from '../features/Practice/screens/PracticeDetailScreen';
 import SharePreviewScreen from '../features/Practice/screens/SharePreviewScreen';
+import ReturnPracticeDetailScreen from '../features/Return/ReturnPracticeDetailScreen';
 import SeedCorpusScreen from '../features/Seed/SeedCorpusScreen';
 import ApiKeySettingsScreen from '../features/Settings/ApiKeySettingsScreen';
 import CorpusConsentScreen from '../features/Settings/CorpusConsentScreen';
@@ -21,16 +21,23 @@ import CorpusSweepScreen from '../features/Settings/CorpusSweepScreen';
 import DeleteAccountScreen from '../features/Settings/DeleteAccountScreen';
 import ExportDataScreen from '../features/Settings/ExportDataScreen';
 import PrivateVaultActivationScreen from '../features/Settings/PrivateVaultActivationScreen';
+import ProgramStartSettingsScreen from '../features/Settings/ProgramStartSettingsScreen';
 import SettingsHubScreen from '../features/Settings/SettingsHubScreen';
 import SupportCareScreen from '../features/Settings/SupportCareScreen';
 import TimezoneSettingsScreen from '../features/Settings/TimezoneSettingsScreen';
+import { VAULT_ACTIVATION_TITLE } from '../features/Settings/vaultCopy';
+import { VAULT_DASHBOARD_TITLE } from '../features/Settings/vaultDashboardCopy';
+import VaultDashboardScreen from '../features/Settings/VaultDashboardScreen';
+import { PRAXIS_PAGE_EYEBROW } from '../features/Settings/vaultPraxisCopy';
+import VaultPraxisPageScreen from '../features/Settings/VaultPraxisPageScreen';
 import VaultSettingsScreen from '../features/Settings/VaultSettingsScreen';
 
 import type { RootTabParamList } from './BottomTabs';
 import BottomTabs from './BottomTabs';
 import { NAV_SCREEN_OPTIONS } from './navScreenOptions';
+import { PracticeDetailRoute } from './PracticeDetailRoute';
 
-import type { JournalClassification, ReflectionLevel } from '@/api';
+import type { JournalClassification, ReflectionLevel, ReturnWeek } from '@/api';
 import type { ModeConfig } from '@/features/Practice/engine/types';
 
 export interface CreatePracticePrefill {
@@ -56,13 +63,20 @@ export type RootStackParamList = {
   CorpusSweep: undefined;
   ApiKeySettings: undefined;
   TimezoneSettings: undefined;
+  ProgramStartSettings: undefined;
   DeleteAccount: undefined;
   ExportData: undefined;
   SupportCare: undefined;
   VaultSettings: undefined;
+  /** "Your vault" (#3776): what landed, what Creek did with it, the vault's shape. */
+  VaultDashboard: undefined;
+  /** One Praxis page from Your Corpus (#3908), by the id its listing gave. */
+  VaultPraxisPage: { praxisId: string };
   VaultActivation: undefined;
   SharePreview: { token: string };
   PracticeDetail: { practiceId: number; assignError?: string };
+  /** Practice details for this week of a running Return (#3973). */
+  ReturnPracticeDetail: { week: ReturnWeek };
   /** The Map's Progress screen (#3528): a place, not a query. */
   Progress: undefined;
   CreatePractice: { prefill?: CreatePracticePrefill } | undefined;
@@ -169,7 +183,12 @@ export type RootStackParamList = {
          * ``userPracticeId`` above, which links a REFLECTION to a practice
          * rather than asking for a session to be recorded.
          */
-        writingSession?: { minutes: number; userPracticeId: number | null };
+        writingSession?: {
+          minutes: number;
+          userPracticeId: number | null;
+          /** The habit linked to that practice, which the session logs too (#4161). */
+          linkedHabitId?: number;
+        };
         /**
          * Where "Back to reading" returns the writer. ``scrollOffset`` is
          * optional because only the passage-note hand-off knows one: a reflection
@@ -215,7 +234,7 @@ const JournalScreens = (): React.JSX.Element => (
     <Stack.Screen
       name="VoiceDrafts"
       component={VoiceDraftsShelfScreen}
-      options={{ title: 'Voice drafts' }}
+      options={{ title: 'Reflections' }}
     />
     <Stack.Screen
       name="PromotedQuotes"
@@ -261,6 +280,11 @@ const SettingsScreens = (): React.JSX.Element => (
       options={{ title: 'Time zone' }}
     />
     <Stack.Screen
+      name="ProgramStartSettings"
+      component={ProgramStartSettingsScreen}
+      options={{ title: 'Program start date' }}
+    />
+    <Stack.Screen
       name="ExportData"
       component={ExportDataScreen}
       options={{ title: 'Export my data' }}
@@ -278,29 +302,17 @@ const SettingsScreens = (): React.JSX.Element => (
   </>
 );
 
-const RootStack = (): React.JSX.Element => (
-  <Stack.Navigator screenOptions={NAV_SCREEN_OPTIONS}>
-    <Stack.Screen name="Tabs" component={BottomTabs} options={{ headerShown: false }} />
-    {SettingsScreens()}
-    <Stack.Screen
-      name="VaultSettings"
-      component={VaultSettingsScreen}
-      options={{ title: 'Where your writing lives' }}
-    />
-    <Stack.Screen
-      name="VaultActivation"
-      component={PrivateVaultActivationScreen}
-      options={{ title: 'Create managed vault' }}
-    />
-    <Stack.Screen
-      name="SharePreview"
-      component={SharePreviewScreen}
-      options={{ title: 'Shared practice' }}
-    />
-    <Stack.Screen name="Progress" component={ProgressScreen} options={{ title: 'Your progress' }} />
+/** Practice screens pushed over the tabs: a practice's details, the wizard, the catalog. */
+const PracticeScreens = (): React.JSX.Element => (
+  <>
     <Stack.Screen
       name="PracticeDetail"
-      component={PracticeDetailScreen}
+      component={PracticeDetailRoute}
+      options={{ title: 'Practice' }}
+    />
+    <Stack.Screen
+      name="ReturnPracticeDetail"
+      component={ReturnPracticeDetailScreen}
       options={{ title: 'Practice' }}
     />
     <Stack.Screen
@@ -313,6 +325,44 @@ const RootStack = (): React.JSX.Element => (
       component={PracticeCatalogScreen}
       options={{ title: 'Practices' }}
     />
+  </>
+);
+
+const RootStack = (): React.JSX.Element => (
+  <Stack.Navigator screenOptions={NAV_SCREEN_OPTIONS}>
+    <Stack.Screen name="Tabs" component={BottomTabs} options={{ headerShown: false }} />
+    {SettingsScreens()}
+    <Stack.Screen
+      name="VaultSettings"
+      component={VaultSettingsScreen}
+      options={{ title: 'Where your writing lives' }}
+    />
+    <Stack.Screen
+      name="VaultDashboard"
+      component={VaultDashboardScreen}
+      options={{ title: VAULT_DASHBOARD_TITLE }}
+    />
+    <Stack.Screen
+      name="VaultPraxisPage"
+      component={VaultPraxisPageScreen}
+      options={{ title: PRAXIS_PAGE_EYEBROW }}
+    />
+    <Stack.Screen
+      name="VaultActivation"
+      component={PrivateVaultActivationScreen}
+      options={{ title: VAULT_ACTIVATION_TITLE }}
+    />
+    <Stack.Screen
+      name="SharePreview"
+      component={SharePreviewScreen}
+      options={{ title: 'Shared practice' }}
+    />
+    <Stack.Screen
+      name="Progress"
+      component={ProgressScreen}
+      options={{ title: 'Stats and progress' }}
+    />
+    {PracticeScreens()}
     {JournalScreens()}
     <Stack.Screen
       name="Feedback"

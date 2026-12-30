@@ -2,7 +2,7 @@
 /* eslint-env jest */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { render, fireEvent, within } from '@testing-library/react-native';
-import { Lock } from 'lucide-react-native';
+import { Check, Lock, type LucideIcon } from 'lucide-react-native';
 import { StyleSheet } from 'react-native';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 
@@ -126,13 +126,13 @@ describe('StageSelector', () => {
 
     // Stage 1 (progress 1.0) renders the checkmark glyph and flags completion.
     const pill1 = getByTestId('stage-pill-1');
-    expect(within(pill1).getByText('✓')).toBeTruthy();
+    expect(pill1.findByType(Check)).toBeTruthy();
     expect(pill1.props.accessibilityLabel).toBe('Stage 1, completed');
 
     // Stage 2 (unlocked, progress 0.5) renders its number, never the checkmark.
     const pill2 = getByTestId('stage-pill-2');
     expect(within(pill2).getByText('2')).toBeTruthy();
-    expect(within(pill2).queryByText('✓')).toBeNull();
+    expect(pill2.findAllByType(Check)).toHaveLength(0);
     expect(pill2.props.accessibilityLabel).toBe('Stage 2');
   });
 
@@ -271,7 +271,7 @@ describe('StageSelector', () => {
     );
 
     const pill1 = getByTestId('stage-pill-1');
-    expect(within(pill1).getByText('✓')).toBeTruthy();
+    expect(pill1.findByType(Check)).toBeTruthy();
     expect(pill1.findAllByType(Lock)).toHaveLength(0);
     expect(within(pill1).queryByText('🔒')).toBeNull();
     expect(pill1.props.accessibilityLabel).toBe('Stage 1, locked, completed');
@@ -313,8 +313,7 @@ describe('StageSelector', () => {
 
       const pill = getByTestId('stage-pill-1');
       const fill = backgroundColorOf(pill.props.style as StyleProp<ViewStyle>);
-      const glyph = within(pill).getByText('✓');
-      const glyphColor = glyphColorOf(glyph.props.style as StyleProp<TextStyle>);
+      const glyphColor = pill.findByType(Check).props.color as string;
       expect(contrast(glyphColor, fill)).toBeGreaterThanOrEqual(AA_NORMAL);
     });
 
@@ -333,8 +332,7 @@ describe('StageSelector', () => {
 
       const pill = getByTestId('stage-pill-1');
       const fill = backgroundColorOf(pill.props.style as StyleProp<ViewStyle>);
-      const glyph = within(pill).getByText('✓');
-      const glyphColor = glyphColorOf(glyph.props.style as StyleProp<TextStyle>);
+      const glyphColor = pill.findByType(Check).props.color as string;
       expect(contrast(glyphColor, fill)).toBeGreaterThanOrEqual(AA_NORMAL);
     });
 
@@ -399,24 +397,13 @@ describe('StageSelector', () => {
       return `#${channels.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
     };
 
-    const effectiveContrastOf = (pill: PillInstance, glyphText: string): number => {
+    const effectiveIconContrastOf = (pill: PillInstance, icon: LucideIcon = Lock): number => {
       const flat = StyleSheet.flatten(pill.props.style as StyleProp<ViewStyle>) ?? {};
       const fill = (flat.backgroundColor as string | undefined) ?? '';
       const opacity = (flat.opacity as number | undefined) ?? FULL_OPACITY;
-      const glyph = within(pill).getByText(glyphText);
-      const glyphColor = glyphColorOf(glyph.props.style as StyleProp<TextStyle>);
+      const iconColor = pill.findByType(icon).props.color as string;
       const effFill = composite(fill, surface.canvas, opacity);
-      const effGlyph = composite(glyphColor, surface.canvas, opacity);
-      return contrast(effGlyph, effFill);
-    };
-
-    const effectiveIconContrastOf = (pill: PillInstance): number => {
-      const flat = StyleSheet.flatten(pill.props.style as StyleProp<ViewStyle>) ?? {};
-      const fill = (flat.backgroundColor as string | undefined) ?? '';
-      const opacity = (flat.opacity as number | undefined) ?? FULL_OPACITY;
-      const lockColor = pill.findByType(Lock).props.color as string;
-      const effFill = composite(fill, surface.canvas, opacity);
-      const effIcon = composite(lockColor, surface.canvas, opacity);
+      const effIcon = composite(iconColor, surface.canvas, opacity);
       return contrast(effIcon, effFill);
     };
 
@@ -461,7 +448,7 @@ describe('StageSelector', () => {
         );
 
         const pill = getByTestId('stage-pill-1');
-        expect(effectiveContrastOf(pill, '✓')).toBeGreaterThanOrEqual(AA_NORMAL);
+        expect(effectiveIconContrastOf(pill, Check)).toBeGreaterThanOrEqual(AA_NORMAL);
       },
     );
 

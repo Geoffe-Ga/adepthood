@@ -23,12 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
 from database import async_session_factory
-from domain.stage_progress import get_user_progress
+from domain.stage_progress import ensure_user_progress, get_user_progress
 from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from models.habit import Habit
+from models.habit_unlock_event import HabitUnlockEvent
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.program_pass import ProgramPass
 from models.stage_progress import StageProgress
 from models.user import User
 from services.habit_auto_reveal import reconcile_habit_auto_reveals
@@ -527,3 +529,115 @@ async def test_sweep_leaves_a_legacy_over_revealed_row_open(db_session: AsyncSes
     stored = (await _markers(db_session, user_id))["Legacy Yellow"]
     assert stored is not None
     assert stored.replace(tzinfo=UTC) == legacy_marker
+
+
+# --- Habits laid for a pending pass (issue #3767) ----------------------------
+#
+# The running pass opens Beige on day 0 and Purple on day 21. A second pass is
+# held for day 30, with its own Beige and Purple laid from that day.
+_PENDING_AFTER = 30
+_RUNNING_PURPLE_DAY = 21
+
+
+async def _seed_running_and_pending(session: AsyncSession, user_id: int, anchor_day: date) -> date:
+    """A running pass from ``anchor_day`` and one pending thirty days on, each with habits."""
+    pending = anchor_day + timedelta(days=_PENDING_AFTER)
+    purple = timedelta(days=_RUNNING_PURPLE_DAY)
+    for slot, (name, stage, start) in enumerate(
+        (
+            ("Running Beige", "Beige", anchor_day),
+            ("Running Purple", "Purple", anchor_day + purple),
+            ("Next Beige", "Beige", pending),
+            ("Next Purple", "Purple", pending + purple),
+        )
+    ):
+        await _add_habit(session, user_id, _Seed(name, stage, start, slot))
+    progress = await ensure_user_progress(session, user_id)
+    anchor = _local(_UTC, anchor_day, _ANCHOR_HOUR)
+    progress.program_started_at = anchor
+    progress.stage_started_at = anchor
+    progress.pending_pass_starts_on = pending
+    live = (
+        await session.execute(select(ProgramPass).where(col(ProgramPass.user_id) == user_id))
+    ).scalar_one()
+    live.started_on = anchor_day
+    session.add_all([progress, live])
+    await session.commit()
+    return pending
+
+
+async def _open_names(session: AsyncSession, user_id: int, now: datetime) -> set[str]:
+    """Reconcile as of ``now``, then name every habit revealed."""
+    await reconcile_habit_auto_reveals(session, user_id, _UTC, now=now)
+    return {name for name, revealed in (await _revealed(session, user_id)).items() if revealed}
+
+
+async def _unlock_log(session: AsyncSession, user_id: int) -> list[tuple[str, int]]:
+    """Every unlock event as ``(habit name, pass number)``, in the order written."""
+    result = await session.execute(
+        select(Habit.name, ProgramPass.pass_number)
+        .join(HabitUnlockEvent, col(HabitUnlockEvent.habit_id) == col(Habit.id))
+        .join(ProgramPass, col(ProgramPass.id) == col(HabitUnlockEvent.pass_id))
+        .where(col(HabitUnlockEvent.user_id) == user_id)
+        .order_by(col(HabitUnlockEvent.id))
+    )
+    return [(name, number) for name, number in result.all()]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_passs_habits_wait_for_their_own_pass(db_session: AsyncSession) -> None:
+    """The running pass opens its own rings only; the held pass's open when it begins."""
+    user_id = await _make_user(db_session, "pending@example.com")
+    anchor_day = _ANCHOR_DATES[0]
+    pending = await _seed_running_and_pending(db_session, user_id, anchor_day)
+
+    def noon(day: date) -> datetime:
+        return _local(_UTC, day, _NOON)
+
+    running = {"Running Beige", "Running Purple"}
+    assert await _open_names(db_session, user_id, noon(anchor_day)) == {"Running Beige"}
+    purple_day = anchor_day + timedelta(days=_RUNNING_PURPLE_DAY)
+    assert await _open_names(db_session, user_id, noon(purple_day)) == running
+    eve = pending - timedelta(days=1)
+    assert await _open_names(db_session, user_id, noon(eve)) == running
+    before_the_day = [("Running Beige", 1), ("Running Purple", 1)]
+    assert await _unlock_log(db_session, user_id) == before_the_day
+
+    assert await _open_names(db_session, user_id, noon(pending)) == {*running, "Next Beige"}
+    next_purple_day = pending + timedelta(days=_RUNNING_PURPLE_DAY)
+    assert await _open_names(db_session, user_id, noon(next_purple_day - timedelta(days=1))) == {
+        *running,
+        "Next Beige",
+    }
+    assert await _open_names(db_session, user_id, noon(next_purple_day)) == {
+        *running,
+        "Next Beige",
+        "Next Purple",
+    }
+    assert await _unlock_log(db_session, user_id) == [
+        *before_the_day,
+        ("Next Beige", 2),
+        ("Next Purple", 2),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_passs_habit_already_open_keeps_its_invitation_unspent(
+    db_session: AsyncSession,
+) -> None:
+    """Opened by hand while the pass waits, it is stamped by its own pass, not this one."""
+    user_id = await _make_user(db_session, "pending-open@example.com")
+    anchor_day = _ANCHOR_DATES[0]
+    pending = await _seed_running_and_pending(db_session, user_id, anchor_day)
+    habit = (
+        await db_session.execute(select(Habit).where(col(Habit.name) == "Next Beige"))
+    ).scalar_one()
+    habit.revealed = True
+    db_session.add(habit)
+    await db_session.commit()
+
+    await _open_names(db_session, user_id, _local(_UTC, anchor_day, _NOON))
+    assert (await _markers(db_session, user_id))["Next Beige"] is None
+
+    await _open_names(db_session, user_id, _local(_UTC, pending, _NOON))
+    assert (await _markers(db_session, user_id))["Next Beige"] is not None

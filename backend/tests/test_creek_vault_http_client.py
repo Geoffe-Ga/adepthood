@@ -16,10 +16,10 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
-from typing import cast
+from typing import Final, cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -43,6 +43,7 @@ from domain.creek_vault import (
     CreekVaultRateLimitedError,
     CreekVaultUnavailableError,
     HandshakeResult,
+    UploadIfExists,
     VaultErrorCode,
     VaultIngestAction,
     VaultIngestRequest,
@@ -54,10 +55,14 @@ from domain.creek_vault import (
     VaultRelatedEddy,
     VaultRelatedPraxis,
     VaultTierCeiling,
+    VaultUploadRequest,
     VaultWheelAspect,
     VaultWheelBalance,
 )
 from domain.resonance import ANCHOR_TEXT_MAX, NOTE_MAX, VALID_KINDS
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
+from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from domain.vault_upload_conflict import CreekVaultDocumentExistsError
 from main import app, lifespan
 from scripts.creek_contract_drift import BUNDLE_ROOT
 from services import creek_vault_url_resolution
@@ -73,13 +78,13 @@ from services.creek_vault_client import (
     LocalFallbackCreekVaultClient,
     _build_pinned_vault_client,
     _build_pooled_vault_client,
-    _contract_version_compatible,
     _entry_path_segment,
     _VaultHttpPool,
     build_connected_vault_client,
     build_creek_vault_client,
     close_creek_vault_http_pool,
 )
+from services.creek_vault_handshake_parse import contract_version_compatible
 from services.creek_vault_payload import (
     _MARGINALIA_KIND_BY_CREEK_KIND,
     _MAX_FRAGMENT_ID_LENGTH,
@@ -104,6 +109,8 @@ from services.creek_vault_telemetry import (
 )
 from services.creek_vault_write import VaultWriteStatus, store_and_classify
 from tests.creek_bundle_facts import CREEK_NOTE_KINDS
+from tests.creek_if_exists_vault import IfExistsCreek
+from tests.creek_revision_vault import RevisionedCreek
 
 _VAULT_URL = "https://vault.example.test"
 
@@ -1327,12 +1334,12 @@ def test_contract_version_compatibility_rule(
     advertised: str, pinned: str, compatible: bool
 ) -> None:
     """Pre-1.0 requires an exact major.minor match; 1.0 and later relaxes to major-match."""
-    assert _contract_version_compatible(advertised, pinned) is compatible
+    assert contract_version_compatible(advertised, pinned) is compatible
 
 
 def test_contract_version_compatible_defaults_to_the_pinned_constant() -> None:
     """The pinned contract version is, trivially, compatible with itself."""
-    assert _contract_version_compatible(CONTRACT_VERSION) is True
+    assert contract_version_compatible(CONTRACT_VERSION) is True
 
 
 @pytest.mark.parametrize("url", ["", None], ids=["empty", "unset"])
@@ -1431,7 +1438,7 @@ async def test_local_fallback_still_serves_every_feature_without_a_url(
     for capability in CreekCapability:
         assert client.supports(capability) is False
     assert await client.ingest(_ingest_request()) == VaultIngestResult(stored=False, vault_ref=None)
-    assert (await client.withdraw_journal_entry(_ENTRY_ID)).withdrawn is False
+    assert (await client.withdraw_journal_entry(_ENTRY_ID, 1)).withdrawn is False
     with pytest.raises(CreekCapabilityUnsupportedError):
         await client.classify(_ENTRY_BODY, VaultTierCeiling.OPEN)
     with pytest.raises(CreekCapabilityUnsupportedError):
@@ -3287,6 +3294,55 @@ async def _drive_reflect_refused(
         await client.reflect(_ENTRY_BODY, VaultTierCeiling.PERSONAL)
 
 
+async def _drive_reflect_key_rejected(
+    http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive contract 0.28's refused writer key, which is neither an outage nor our fault."""
+    envelope = {"code": "request_key_rejected", "message": "refused", "request_id": "req-1"}
+    handler = _ReflectRouteHandler(envelope, HTTPStatus.FAILED_DEPENDENCY)
+    client = await _handshaken_client(handler, http_clients)
+    with pytest.raises(CreekVaultRequestKeyRejectedError):
+        await client.reflect(_ENTRY_BODY, VaultTierCeiling.PERSONAL)
+
+
+async def _drive_ingest_superseded(
+    _http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive contract 0.52's ``stale_revision``: a later withdrawal superseded the write."""
+    creek = RevisionedCreek()
+    client = creek.client()
+    await client.handshake()
+    await client.withdraw_journal_entry(_ENTRY_ID, 2)
+    with pytest.raises(CreekVaultStaleRevisionError):
+        await client.ingest(replace(_ingest_request(VaultTierCeiling.PERSONAL), revision=1))
+    await creek.aclose()
+
+
+#: A refusing upload of a document its id's held bytes differ from (#3869).
+_CONFLICTING_UPLOAD: Final = VaultUploadRequest(
+    external_id="adepthood-upload-0123456789abcdef0123456789abcdef",
+    filename="notes.md",
+    content_base64="bm90ZXM=",
+    tier=VaultTierCeiling.PERSONAL,
+    tier_ceiling=VaultTierCeiling.PERSONAL,
+    created_at=datetime(2026, 12, 10, tzinfo=UTC),
+    if_exists=UploadIfExists.REFUSE,
+)
+
+
+async def _drive_upload_name_conflict(
+    _http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive contract 0.57's ``document_exists``: the name holds a different document."""
+    creek = IfExistsCreek()
+    client = creek.client()
+    await client.handshake()
+    creek.staged[_CONFLICTING_UPLOAD.external_id] = b"a different document"
+    with pytest.raises(CreekVaultDocumentExistsError):
+        await client.upload(_CONFLICTING_UPLOAD)
+    await creek.aclose()
+
+
 async def _drive_reflect_escalated(
     http_clients: ClientFactory, _monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3361,6 +3417,13 @@ _OUTCOME_DRIVERS: tuple[tuple[VaultTelemetryOutcome, CreekCapability, OutcomeDri
     ),
     (VaultTelemetryOutcome.REFUSED, CreekCapability.REFLECT, _drive_reflect_refused),
     (VaultTelemetryOutcome.ESCALATED, CreekCapability.REFLECT, _drive_reflect_escalated),
+    (
+        VaultTelemetryOutcome.KEY_REJECTED,
+        CreekCapability.REFLECT,
+        _drive_reflect_key_rejected,
+    ),
+    (VaultTelemetryOutcome.SUPERSEDED, CreekCapability.JOURNAL, _drive_ingest_superseded),
+    (VaultTelemetryOutcome.NAME_CONFLICT, CreekCapability.UPLOAD, _drive_upload_name_conflict),
     (
         VaultTelemetryOutcome.CAPABILITY_UNSUPPORTED,
         CreekCapability.CLASSIFY,
@@ -3507,7 +3570,7 @@ async def _fallback_ingest(client: LocalFallbackCreekVaultClient) -> None:
 
 async def _fallback_withdraw(client: LocalFallbackCreekVaultClient) -> None:
     """Withdraw through the local fallback, which cannot confirm remote absence."""
-    assert (await client.withdraw_journal_entry(_ENTRY_ID)).withdrawn is False
+    assert (await client.withdraw_journal_entry(_ENTRY_ID, 1)).withdrawn is False
 
 
 async def _fallback_classify(client: LocalFallbackCreekVaultClient) -> None:

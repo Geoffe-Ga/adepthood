@@ -2,7 +2,7 @@
 id: yellow-16
 stage: 7
 chapter: 16
-order: 16
+order: 17
 slug: yellows-divine-gender-divine-masculinesystems-integration
 title: "Yellow's Divine Gender: Divine Masculine—Systems Integration"
 content_type: chapter

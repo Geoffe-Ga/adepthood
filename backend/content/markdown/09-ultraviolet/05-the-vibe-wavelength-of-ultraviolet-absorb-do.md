@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Ultraviolet: Absorb (Do/Feel)
 
+![Absorb (Do/Feel). A six-phase wave drawn as plum arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Worldly Desire, Rx Unification of Mind. Peaking: OD Transmission Fixation, Rx Jhana. Withdrawal: OD Worry or Remorse, Rx Metta and Meditative Joy. Diminishing: OD Doubt, Rx Sustained Attention. Bottoming Out: OD Aversion, Rx Pleasure. Restoration: OD Laziness or Lethargy, Rx Directed Attention.](assets/ultraviolet-mode-absorb.png)
+
+This wave is drawn from the cushion. If you've been reading *The Mind Illuminated* since Yellow, you'll know most of these words. The medicines are the qualities that gather as a sit deepens. Five of the six ODs are the classic hindrances that pull it apart: desire, worry, doubt, aversion, and laziness.
+
+The sixth sits at the Peak, and it's the sneaky one. Transmission Fixation is what happens when the sit goes *well* and you grip the state itself, instead of what it lets you see.
+
 Ultraviolet introduces the fifth Mode: **Absorb**. Where Inhabit was about building yourself, Express was about externalizing, Collaborate was about co-creating, and Integrate was about synthesizing, Absorb is about *taking in the whole*.
 
 You're no longer just participating in reality. You're *receiving* it. Drinking it in. Letting it penetrate you so fully that the boundary between inner and outer dissolves.
@@ -24,7 +30,7 @@ The six phases of Ultraviolet's Wavelength map the territory of deepening realiz
 
 **Rising: Rx = Unification of Mind | OD = Worldly Desire**
 
-**Peaking: Rx = Jhana | OD = Bliss Addiction**
+**Peaking: Rx = Jhana | OD = Transmission Fixation**
 
 **Withdrawal: Rx = Metta and Meditative Joy | OD = Agitation Due to Worry or Remorse**
 

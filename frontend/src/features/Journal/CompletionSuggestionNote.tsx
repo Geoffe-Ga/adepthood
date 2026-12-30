@@ -10,6 +10,7 @@
  * (confirmation + streak), dismissed (renders nothing). Presentational +
  * reduced-motion-safe; tokens only.
  */
+import { Check } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -18,6 +19,7 @@ import { paperMarginCard } from './noteCards';
 import { FACT_SEPARATOR } from './suggestionFacts';
 
 import type { CheckInResult, CompletionSuggestion } from '@/api';
+import { IconLabel } from '@/components/IconLabel';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -39,8 +41,8 @@ const FACTS_SUFFIX = '. Log it?';
 const OK_LABEL = 'OK';
 const DISMISS_LABEL = 'Not now';
 const CHECKING_LABEL = 'Checking…';
-const CHECKED_LABEL = '✓ Checked off';
-const LOGGED_LABEL = '✓ Logged';
+const CHECKED_LABEL = 'Checked off';
+const LOGGED_LABEL = 'Logged';
 
 /** "N-day streak" from a check-in, or null when there is no streak to show. */
 function streakLabel(checkIn: CheckInResult | null): string | null {
@@ -99,11 +101,17 @@ function AcceptedCard({
   // settled practice copy needs no branch of its own here.
   return (
     <View style={styles.card} testID={`suggestion-${id}`}>
-      <Text style={styles.checked} testID={`suggestion-${id}-checked`}>
+      <IconLabel
+        icon={Check}
+        textStyle={styles.checked}
+        style={styles.checkedRow}
+        testID={`suggestion-${id}-checked`}
+        iconTestID={`suggestion-${id}-tick`}
+      >
         {label}
         {facts === null || facts === undefined ? '' : `${FACT_SEPARATOR}${facts}`}
         {streak ? <Text style={styles.streak}>{`  ${streak}`}</Text> : null}
-      </Text>
+      </IconLabel>
     </View>
   );
 }
@@ -261,6 +269,10 @@ const styles = StyleSheet.create({
     ...editorialType.marginNote,
     color: colors.paper.ink,
     fontWeight: '600',
+  },
+  /** A settled line may wrap: its tick stays on the first line. */
+  checkedRow: {
+    alignItems: 'flex-start',
   },
   streak: {
     ...editorialType.caption,

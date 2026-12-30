@@ -72,3 +72,21 @@ describe('stages.beginAgain', () => {
     await expect(stages.beginAgain()).rejects.toBeInstanceOf(ApiValidationError);
   });
 });
+
+describe('stages.restart (#3954)', () => {
+  test('POSTs to /stages/restart and returns the reset record', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ ...VALID_RECORD, cycle_number: 1 }));
+    const result = await stages.restart('tok');
+
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test/stages/restart');
+    expect(init.method).toBe('POST');
+    expect(result.current_stage).toBe(1);
+    expect(result.cycle_number).toBe(1);
+  });
+
+  test('a malformed record is refused', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ ...VALID_RECORD, current_stage: 'one' }));
+    await expect(stages.restart('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+});

@@ -31,7 +31,7 @@ const intervalBellConfig: IntervalBellConfig = {
   mode: 'interval_bell',
   duration_minutes: 10,
   interval_minutes: 2,
-  bell_tone: 'chime',
+  bell_tone: 'tingsha',
 };
 
 const repCounterConfig: RepCounterConfig = {

@@ -157,16 +157,21 @@ def detect_contraction(aggregates: ContractionAggregates) -> ContractionSignal |
     return ContractionSignal(flagged_habit_ids=flagged)
 
 
-def build_contraction_invitation(highest_stage_reached: int) -> ContractionInvitation:
+def build_contraction_invitation(
+    highest_stage_reached: int, *, return_arc_active: bool = False
+) -> ContractionInvitation:
     """Choose the warm reflection copy for a flagged contraction, gated by stage.
 
     A user below :data:`RETURN_MIN_HIGHEST_STAGE` receives the simple ease-off
     invitation; one who has reached it or beyond additionally receives the
-    optional five-week Return. The precondition is that a contraction has already
-    been detected (:func:`detect_contraction` returned a signal); the copy itself
-    depends only on the user's furthest reach, so the signal is not an input here.
+    optional five-week Return -- unless a Return arc is already running. The card
+    that names the Return is the card that can begin one, and a second arc cannot
+    begin while one is active, so naming the offer then would invite the person
+    to something nobody can accept (#3949). The precondition is that a
+    contraction has already been detected (:func:`detect_contraction` returned a
+    signal), so the signal itself is not an input here.
     """
-    if highest_stage_reached >= RETURN_MIN_HIGHEST_STAGE:
+    if highest_stage_reached >= RETURN_MIN_HIGHEST_STAGE and not return_arc_active:
         return ContractionInvitation(
             variant=ContractionVariant.RETURN_OFFER,
             message=_RETURN_OFFER_MESSAGE,

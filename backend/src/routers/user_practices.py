@@ -19,7 +19,7 @@ from dependencies.ownership import require_owned_user_practice
 from dependencies.timezone import current_user_timezone
 from domain.constants import TOTAL_STAGES
 from domain.dates import today_in_tz
-from domain.habit_links import link_practice_habit
+from domain.habit_links import carried_practice_link, link_practice_habit
 from domain.practice_resolution import effective_config, effective_name
 from domain.stage_authority import open_through
 from domain.stage_progress import get_user_progress
@@ -147,6 +147,8 @@ async def create_user_practice(
     existing row is returned untouched so an accidental double-tap can't
     reset ``start_date`` (the user-facing "I started this" label) or the
     streak math that hangs off it.
+
+    A practice chosen again keeps the habit it was last linked to (#4161).
     """
     practice = await _resolve_selectable_practice(session, payload.practice_id, current_user)
     _check_stage_agreement(practice, payload.stage_number)
@@ -167,6 +169,7 @@ async def create_user_practice(
         practice_id=payload.practice_id,
         stage_number=payload.stage_number,
         start_date=today,
+        habit_id=await carried_practice_link(session, current_user, payload.practice_id),
     )
     session.add(user_practice)
     try:

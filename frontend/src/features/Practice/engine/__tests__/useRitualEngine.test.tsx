@@ -14,6 +14,8 @@ import type {
 } from '../types';
 import { useRitualEngine } from '../useRitualEngine';
 
+import { DEFAULT_BELL_SOUND } from '@/features/Practice/engine/bells';
+
 const MIN = 60_000;
 
 type CueFn = (kind: CueKind, tone?: IntervalBellConfig['bell_tone']) => void;
@@ -70,20 +72,20 @@ describe('useRitualEngine', () => {
 
     act(() => result.current[1].start());
     expect(result.current[0].status).toBe('running');
-    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell');
+    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell', DEFAULT_BELL_SOUND.start);
     expect(deps.haptics.cue).toHaveBeenNthCalledWith(1, 'start_bell');
 
     act(() => jest.advanceTimersByTime(30_000));
     expect(result.current[0].cuesStruck).toBe(2);
-    expect(deps.audio.play).toHaveBeenCalledWith('halfway_bell');
+    expect(deps.audio.play).toHaveBeenCalledWith('halfway_bell', DEFAULT_BELL_SOUND.halfway);
     expect(deps.haptics.cue).toHaveBeenCalledWith('halfway_bell');
 
     act(() => jest.advanceTimersByTime(30_000));
     expect(result.current[0].status).toBe('complete');
-    expect(deps.audio.play).toHaveBeenLastCalledWith('end_bell');
+    expect(deps.audio.play).toHaveBeenLastCalledWith('end_bell', DEFAULT_BELL_SOUND.end);
   });
 
-  it('tags an interval_bell cue with its configured tone while boundary cues stay single-arg', () => {
+  it('rings an interval_bell cue on its configured bell while boundary cues ring their defaults', () => {
     const config: IntervalBellConfig = {
       mode: 'interval_bell',
       duration_minutes: 2,
@@ -94,11 +96,11 @@ describe('useRitualEngine', () => {
     const { result } = renderEngine(config, deps);
 
     act(() => result.current[1].start());
-    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell');
+    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell', DEFAULT_BELL_SOUND.start);
 
     act(() => jest.advanceTimersByTime(60_000));
     expect(deps.audio.play).toHaveBeenCalledWith('interval_bell', 'gong');
-    expect(deps.audio.play).not.toHaveBeenCalledWith('interval_bell');
+    expect(deps.audio.play).not.toHaveBeenCalledWith('interval_bell', DEFAULT_BELL_SOUND.interval);
 
     act(() => jest.advanceTimersByTime(60_000));
     expect(result.current[0].status).toBe('complete');
@@ -189,7 +191,7 @@ describe('useRitualEngine', () => {
     const { result } = renderEngine(config, deps);
 
     act(() => result.current[1].start());
-    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell');
+    expect(deps.audio.play).toHaveBeenNthCalledWith(1, 'start_bell', DEFAULT_BELL_SOUND.start);
 
     act(() => result.current[1].cancel());
     deps.audio.play.mockClear();
@@ -198,7 +200,7 @@ describe('useRitualEngine', () => {
     act(() => result.current[1].start());
     // Without the prevCueIndexRef reset, the second start_bell is suppressed
     // by the first session's high-water mark.
-    expect(deps.audio.play).toHaveBeenCalledWith('start_bell');
+    expect(deps.audio.play).toHaveBeenCalledWith('start_bell', DEFAULT_BELL_SOUND.start);
   });
 
   it('falls back to default Date.now / setInterval / noop adapters', () => {

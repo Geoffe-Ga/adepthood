@@ -806,7 +806,7 @@ async def test_a_decorated_route_still_refuses_at_its_own_tighter_limit(
     assert responses[_LIMIT_5].status_code == HTTPStatus.TOO_MANY_REQUESTS
 
 
-# The 39 limits declared with ``@limiter.limit``, frozen. This table is the
+# The 40 limits declared with ``@limiter.limit``, frozen. This table is the
 # ratchet for #2909: the ambient floor was added *underneath* these, and the
 # one way that change could do harm is by disturbing one of them. Reading it
 # back from the limiter proves the decorators registered what the source says,
@@ -827,13 +827,23 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.auth.request_password_reset": ("3 per 1 hour",),
     "routers.auth.signup": ("3 per 1 minute",),
     "routers.botmason.add_balance": ("5 per 1 minute",),
+    # Each vendor read dials the caller's vault handshake, so it is budgeted per
+    # account, above the upload pace that asks it once per document (#3484).
+    "routers.botmason.get_vault_key_vendors": ("30 per 1 minute",),
     "routers.corpus.import_corpus_document": ("20 per 1 minute",),
+    # A folder's bundle shares the lone upload's budget, keyed per account (#3884).
+    "routers.corpus.import_corpus_bundle": ("20 per 1 minute",),
     "routers.corpus.put_corpus_consent": ("5 per 1 minute",),
     # The resume a repeated consent grant used to be, keyed per account (#3498).
     "routers.corpus.run_corpus_sweep": ("5 per 1 minute",),
+    # One whole-ladder vault pass per drained bulk upload, keyed per account (#3773).
+    "routers.corpus.complete_corpus_import": ("5 per 1 minute",),
     "routers.course.get_content_body": ("30 per 1 minute",),
+    "routers.course.get_content_image": ("120 per 1 minute",),
     "routers.course.get_site_resource_body": ("30 per 1 minute",),
+    "routers.course.get_site_resource_image": ("120 per 1 minute",),
     "routers.course.get_stage_intro_body": ("30 per 1 minute",),
+    "routers.course.get_stage_intro_image": ("120 per 1 minute",),
     "routers.feedback.submit_feedback": ("10 per 1 hour", "20 per 1 hour"),
     "routers.journal.detect_entry_suggestions": ("10 per 1 minute",),
     "routers.journal.expand_marginalia_essay": ("10 per 1 minute",),
@@ -866,9 +876,20 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     # Every on-demand reachability check is a handshake that can wake a
     # scale-to-zero vault, so it is budgeted per account (#3406).
     "routers.vault_config.check_vault_connection": ("5 per 1 minute",),
+    "routers.vault_pipeline.run_vault_pipeline": ("5 per 1 minute",),
+    # One stage row's "Retry" / "Complete": each press may cost a whole pass of
+    # its stage, so it keeps the whole-ladder press's per-account budget.
+    "routers.vault_pipeline.run_vault_pipeline_stage": ("5 per 1 minute",),
     # Creek's per-call agent-token status lookup (R3-2, #3585), per caller
     # address, at the ambient floor that would cap it anyway.
     "routers.vault_provisioning_internal.agent_token_status": ("60 per 1 minute",),
+    "routers.workshop_link.create_workshop_link": ("5 per 1 minute",),
+    "routers.workshop_link.allow_habit_goblin": ("20 per 1 minute",),
+    # Habit Goblin's calls, per account rather than per its one address (ADR 0017).
+    "routers.agent_habits.read_access": ("120 per 1 minute",),
+    "routers.agent_habits.read_today": ("120 per 1 minute",),
+    "routers.agent_habits.read_days": ("120 per 1 minute",),
+    "routers.agent_habits.record_completion": ("30 per 1 minute",),
 }
 
 # One sentinel for every ``{param}`` segment. The coverage guard below only

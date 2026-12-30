@@ -2,7 +2,7 @@
 id: yellow-19
 stage: 7
 chapter: 19
-order: 19
+order: 20
 slug: how-to-practice-model-integration
 title: "How to Practice Model Integration"
 content_type: chapter

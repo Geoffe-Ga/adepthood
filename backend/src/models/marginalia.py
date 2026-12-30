@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import CheckConstraint, Column, DateTime, Index, SmallInteger
 from sqlmodel import Field, Relationship, SQLModel
 
+from domain.vault_related import VaultReplyVoice
 from services.journal_encryption import EncryptedString
 
 if TYPE_CHECKING:
@@ -135,6 +136,7 @@ class Marginalia(SQLModel, table=True):
         # Index the denormalized owner FK so "all marginalia for a user" is a
         # range scan, not a full-table scan (the reason the column exists).
         Index("ix_marginalia_user_id", "user_id"),
+        Index("ix_marginalia_past_note_entry_id", "past_note_entry_id"),
         _kind_check(),
         _status_check(),
         CheckConstraint("anchor_start >= 0", name="ck_marginalia_anchor_start_nonneg"),
@@ -147,6 +149,7 @@ class Marginalia(SQLModel, table=True):
         _nullable_vocabulary_check("source", MarginaliaSource),
         _nullable_vocabulary_check("source_provider", InferenceProvider),
         _nullable_vocabulary_check("essay_source", MarginaliaSource),
+        _nullable_vocabulary_check("essay_voice", VaultReplyVoice),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -197,5 +200,29 @@ class Marginalia(SQLModel, table=True):
     receipt_version: int | None = Field(
         default=None, sa_column=Column(SmallInteger(), nullable=True)
     )
+    # Which voice the vault says wrote the letter (Creek 0.35, #3778): ``owner``
+    # when the writer's own style shaped it. ``NULL`` for every letter the vault
+    # made no claim about -- an app-provider letter, or one from an older vault
+    # -- so nothing is ever labelled the writer's voice on a guess.
+    essay_voice: str | None = Field(default=None, max_length=_SOURCE_COLUMN_MAX)
+    # The writer's own vault pages the letter's entry touched (Creek 0.36,
+    # #3778), as the JSON :mod:`services.letter_surfaces` writes, so a reopened
+    # letter still shows them. Encrypted like the essay: page titles and praxis
+    # excerpts are the writer's own words. ``NULL`` when the vault named none.
+    essay_related: str | None = Field(
+        default=None, sa_column=Column(EncryptedString(), nullable=True)
+    )
 
-    entry: "JournalEntry" = Relationship(back_populates="marginalia")
+    # The writer's own past note this one draws on (Creek 0.63), as the JSON
+    # :mod:`services.past_notes` writes. Encrypted: its quote is their words.
+    past_note: str | None = Field(default=None, sa_column=Column(EncryptedString(), nullable=True))
+    # The journal entry that past note is, when it is one, so deleting that page
+    # also removes its words from this margin. An id, never content.
+    past_note_entry_id: int | None = Field(
+        default=None, foreign_key="journalentry.id", ondelete="SET NULL"
+    )
+
+    entry: "JournalEntry" = Relationship(
+        back_populates="marginalia",
+        sa_relationship_kwargs={"foreign_keys": "Marginalia.journal_entry_id"},
+    )

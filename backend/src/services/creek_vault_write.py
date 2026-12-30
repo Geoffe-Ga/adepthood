@@ -20,16 +20,20 @@ rather than an exception the router must special-case. Per-entry vault
 classification is deferred: the write path never calls a classify capability,
 so a successful write always carries an empty tag tuple.
 
-**A failed replication is dropped, not queued.** There is no retry, no
-dead-letter queue, and no backlog today: a write that degrades is logged with a
-countable :class:`VaultDegradeReason` and then forgotten, and the entry is never
-re-sent unless the user edits it again. That is a deliberate floor, not an
-oversight -- the local Postgres row is the system of record, the user's save
-already succeeded, and the vault holds a convenience copy. Nothing the user can
-see is lost by dropping it, whereas a queue would need durable storage of entry
-bodies outside Postgres, which is a privacy decision nobody has made. The logs
-exist so an operator can tell *why* replication is failing, and how often,
-before that decision is ever needed.
+**A failed replication is dropped, not queued.** This module never retries,
+and there is no dead-letter queue: a write that degrades is logged with a
+countable :class:`VaultDegradeReason` and then forgotten here, and the entry is
+re-sent only when the user edits it again or presses Sort, which offers every
+entry the vault has not stored (:mod:`services.corpus_sort_run`). What this
+module does say is whether sending again could help --
+:attr:`VaultWriteOutcome.retryable` -- so a caller sending many entries in a row
+can wait out a vault that is shedding load instead of moving past it. That is a
+deliberate floor, not an oversight -- the local Postgres row is the system of
+record, the user's save already succeeded, and the vault holds a convenience
+copy. Nothing the user can see is lost by dropping it, whereas a queue would
+need durable storage of entry bodies outside Postgres, which is a privacy
+decision nobody has made. The logs exist so an operator can tell *why*
+replication is failing, and how often, before that decision is ever needed.
 
 **Intimate content is deliberately not sent here.** An entry classified
 ``intimate`` short-circuits to :attr:`VaultWriteStatus.SKIPPED_INTIMATE` before
@@ -57,6 +61,8 @@ from domain.creek_vault import (
     CreekVaultClient,
     CreekVaultContractError,
     CreekVaultError,
+    CreekVaultUnavailableError,
+    VaultErrorCode,
     VaultIngestRequest,
     VaultIngestResult,
     VaultSendSuspendedError,
@@ -64,6 +70,7 @@ from domain.creek_vault import (
     tier_ceiling_for,
 )
 from domain.privacy_tier import admits_egress
+from domain.vault_journal_revision import CreekVaultStaleRevisionError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +88,11 @@ class VaultWriteStatus(enum.StrEnum):
     ``SUSPENDED`` means the operator's ``PRIVACY_SUSPEND_VAULT_SEND`` switch
     refused the one ingest attempt at the adapter's request site, before the
     wire, so nothing left the server. Values are appended, never reordered.
+
+    ``SUPERSEDED`` (#3917) is a write Creek refused ``409 stale_revision``: the
+    entry was already written or withdrawn at this write's revision or a later
+    one, so nothing was written. It is settled, not a failure to retry, and the
+    same revision is never sent again; any later send carries a new one.
     """
 
     INGESTED = "ingested"
@@ -88,6 +100,7 @@ class VaultWriteStatus(enum.StrEnum):
     UNAVAILABLE = "unavailable"
     DEGRADED = "degraded"
     SUSPENDED = "suspended"
+    SUPERSEDED = "superseded"
 
 
 class VaultDegradeReason(enum.StrEnum):
@@ -118,6 +131,7 @@ class VaultDegradeReason(enum.StrEnum):
 _DEGRADED_EVENT = "creek vault write degraded"
 _INGESTED_EVENT = "creek vault write ingested"
 _SUSPENDED_EVENT = "creek vault write suspended"
+_SUPERSEDED_EVENT = "creek vault write superseded"
 
 
 @dataclass(frozen=True)
@@ -128,11 +142,19 @@ class VaultWriteOutcome:
     is always empty for now, since per-entry vault classification is deferred.
     Frozen so a recorded outcome cannot mutate between the write path and the
     caller that persists it.
+
+    ``retryable`` is ``True`` only on a :attr:`VaultWriteStatus.DEGRADED` write
+    whose ingest the vault refused for a passing reason (:func:`_passes`): Creek
+    publishes ``temporarily_unavailable`` as clearing with backoff, and its
+    managed edge sheds that way under load. Sending again is safe, because the
+    ingest is an upsert keyed by the entry id. The journal save ignores it; the
+    background sort waits and sends the same entry again.
     """
 
     status: VaultWriteStatus
     vault_ref: str | None
     tags: tuple[str, ...]
+    retryable: bool = False
 
 
 # The non-ingested outcomes are value-identical every time, so they are
@@ -144,7 +166,11 @@ _UNAVAILABLE_OUTCOME = VaultWriteOutcome(
     status=VaultWriteStatus.UNAVAILABLE, vault_ref=None, tags=()
 )
 _DEGRADED_OUTCOME = VaultWriteOutcome(status=VaultWriteStatus.DEGRADED, vault_ref=None, tags=())
+_RETRYABLE_DEGRADED_OUTCOME = VaultWriteOutcome(
+    status=VaultWriteStatus.DEGRADED, vault_ref=None, tags=(), retryable=True
+)
 _SUSPENDED_OUTCOME = VaultWriteOutcome(status=VaultWriteStatus.SUSPENDED, vault_ref=None, tags=())
+_SUPERSEDED_OUTCOME = VaultWriteOutcome(status=VaultWriteStatus.SUPERSEDED, vault_ref=None, tags=())
 
 
 def _ingest_ready(client: CreekVaultClient) -> bool:
@@ -171,6 +197,21 @@ def _degrade_reason_for(error: CreekVaultError) -> VaultDegradeReason:
     if isinstance(error, CreekCapabilityUnsupportedError):
         return VaultDegradeReason.UNSUPPORTED_CAPABILITY
     return VaultDegradeReason.UNAVAILABLE
+
+
+def _passes(error: CreekVaultError) -> bool:
+    """Return whether the vault refused for a reason that waiting clears.
+
+    An availability failure -- a shed (``temporarily_unavailable``), a rate
+    limit, a timeout, or no answer at all -- passes on its own, the same
+    judgement the pipeline's retry ladder makes. The vault's own
+    ``unavailable`` does not: Creek publishes it as needing an operator first,
+    so backing off would only hear it again.
+    """
+    return (
+        isinstance(error, CreekVaultUnavailableError)
+        and error.code is not VaultErrorCode.UNAVAILABLE
+    )
 
 
 def _degrade_fields(error: CreekVaultError) -> dict[str, object]:
@@ -225,6 +266,21 @@ def _log_ingested(request: VaultIngestRequest, result: VaultIngestResult) -> Non
     _LOGGER.info(_INGESTED_EVENT, extra=_log_extra(request, {"action": action}))
 
 
+def _refused_outcome(request: VaultIngestRequest, error: CreekVaultError) -> VaultWriteOutcome:
+    """Say how an ingest the adapter raised for ended, logging it content-free.
+
+    Suspended and superseded first, in that order: neither is a degrade.
+    """
+    if isinstance(error, VaultSendSuspendedError):
+        _LOGGER.info(_SUSPENDED_EVENT, extra=_log_extra(request, {}))
+        return _SUSPENDED_OUTCOME
+    if isinstance(error, CreekVaultStaleRevisionError):
+        _LOGGER.info(_SUPERSEDED_EVENT, extra=_log_extra(request, {}))
+        return _SUPERSEDED_OUTCOME
+    _log_degraded(request, _degrade_fields(error))
+    return _RETRYABLE_DEGRADED_OUTCOME if _passes(error) else _DEGRADED_OUTCOME
+
+
 async def _try_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> VaultWriteOutcome:
     """Attempt one ingest and say how it ended.
 
@@ -240,15 +296,16 @@ async def _try_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> 
     credential header is built, and an ingest is one attempt, so its refusal
     proves this body never left the server. It is logged at INFO under its own
     event rather than as a degraded write, since there is no fault to chase.
+
+    :class:`~domain.vault_journal_revision.CreekVaultStaleRevisionError` is
+    matched before the wide vault error too (#3917): a later write or a
+    withdrawal superseded this one, Creek wrote nothing, and the outcome is
+    settled rather than retryable.
     """
     try:
         result = await client.ingest(request)
-    except VaultSendSuspendedError:
-        _LOGGER.info(_SUSPENDED_EVENT, extra=_log_extra(request, {}))
-        return _SUSPENDED_OUTCOME
     except CreekVaultError as error:
-        _log_degraded(request, _degrade_fields(error))
-        return _DEGRADED_OUTCOME
+        return _refused_outcome(request, error)
     if not result.stored:
         _log_degraded(request, {"reason": VaultDegradeReason.NOT_STORED.value})
         return _DEGRADED_OUTCOME
@@ -303,6 +360,33 @@ async def store_and_classify(
     raises :class:`~domain.creek_vault.CreekVaultError`: the caller can persist
     the entry unconditionally and only records vault metadata on INGESTED.
     """
+    prepared = await prepare_ingest(
+        client,
+        entry_id=entry_id,
+        body=body,
+        classification=classification,
+        created_at=created_at,
+    )
+    if isinstance(prepared, VaultWriteOutcome):
+        return prepared
+    return await send_ingest(client, prepared)
+
+
+async def prepare_ingest(
+    client: CreekVaultClient,
+    *,
+    entry_id: int,
+    body: str,
+    classification: str,
+    created_at: datetime,
+) -> VaultIngestRequest | VaultWriteOutcome:
+    """Steps 1-3 of :func:`store_and_classify`: everything before the body leaves.
+
+    Returns the ingest to dial, or the outcome of a write that sends nothing (an
+    Intimate skip, an unavailable vault). Split out so a caller can tell a send
+    cut short before its dial, which sent nothing, from one cut short during it,
+    whose body may yet be applied (#3905).
+    """
     if not admits_egress(classification):
         return _SKIPPED_INTIMATE_OUTCOME
     tier_ceiling = tier_ceiling_for(classification)
@@ -311,11 +395,18 @@ async def store_and_classify(
     await client.handshake()
     if not _ingest_ready(client):
         return _UNAVAILABLE_OUTCOME
-    request = VaultIngestRequest(
+    return VaultIngestRequest(
         entry_id=entry_id,
         body=body,
         tier=tier_ceiling,
         tier_ceiling=tier_ceiling,
         created_at=created_at,
     )
+
+
+async def send_ingest(client: CreekVaultClient, request: VaultIngestRequest) -> VaultWriteOutcome:
+    """Steps 4-5 of :func:`store_and_classify`: dial one prepared ingest.
+
+    Never raises a vault error.
+    """
     return await _try_ingest(client, request)

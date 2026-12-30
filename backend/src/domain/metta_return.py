@@ -35,6 +35,11 @@ RETURN_MINIMUM_STAGE = 5
 DAYS_PER_WEEK = 7
 # The full arc: five weeks of seven days. Living all of them is completion.
 RETURN_TOTAL_DAYS = RETURN_WEEK_COUNT * DAYS_PER_WEEK
+# The daily Metta sit the Return offers (#3951): a 20-minute default. A sit is
+# recorded only once it is finished; one longer than the ceiling is not a sit
+# but a timer left running, and is refused rather than stored.
+METTA_SIT_DEFAULT_MINUTES = 20
+METTA_SIT_MAX_MINUTES = 180
 
 
 class MettaFocus(enum.StrEnum):

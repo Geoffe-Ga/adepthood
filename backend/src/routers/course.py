@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, Path, Request, status
+from fastapi import Depends, Path, Request, Response, status
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,13 +18,13 @@ from database import get_session
 from dependencies.timezone import current_user_timezone
 from domain.constants import STAGE_DURATIONS_DAYS
 from domain.course import (
-    compute_days_elapsed,
+    drip_day_in_stage,
     enrich_content_item,
     filter_content_for_user,
     next_unlock_day,
     unlocked_chapter_count,
 )
-from domain.program_calendar import calendar_day_in_stage, resolve_program_anchor
+from domain.pass_rescaffold import settle_pending_pass
 from domain.stage_authority import record_stage_entry
 from domain.stage_progress import ensure_user_progress, get_user_progress, is_stage_unlocked
 from domain.ui_flags import advance_course_reading_stage
@@ -40,6 +40,7 @@ from schemas import Page, PaginationParams, build_page
 from schemas.course import (
     ContentBodyResponse,
     ContentCompletionResponse,
+    ContentImageResponse,
     ContentItemResponse,
     CourseProgressResponse,
     NextUnreadResponse,
@@ -47,6 +48,7 @@ from schemas.course import (
     SiteResourceResponse,
     StageIntroResponse,
 )
+from services.content_images import IMAGE_ID_LENGTH
 from services.content_repository import (
     ContentBody,
     ContentNotFoundError,
@@ -60,6 +62,13 @@ from services.content_repository import (
 # from hammering the old CMS proxy — no reason to hand back the headroom).
 _CMS_PROXY_RATE_LIMIT = "30/minute"
 
+#: A page may show several pictures, so they get more headroom than bodies.
+_CONTENT_IMAGE_RATE_LIMIT = "120/minute"
+
+#: A picture's id names its bytes, so what one address serves never changes.
+#: ``private``: a shared cache must not hand a locked chapter's picture around.
+_CONTENT_IMAGE_CACHE_CONTROL = "private, max-age=31536000, immutable"
+
 logger = logging.getLogger(__name__)
 
 router = build_router(
@@ -69,6 +78,9 @@ router = build_router(
 #: A site resource's slug as a path segment, bounded like the column a read
 #: mark stores it in so an overlong slug is a 422, never a database error.
 ResourceSlugPath = Annotated[str, Path(min_length=1, max_length=RESOURCE_SLUG_MAX_LENGTH)]
+
+#: A picture's id: the leading hex digits of its content hash.
+ContentImageIdPath = Annotated[str, Path(pattern=rf"^[0-9a-f]{{{IMAGE_ID_LENGTH}}}$")]
 
 #: Whole-number scale and display precision of ``progress_percent``.
 _PERCENT_SCALE = 100
@@ -108,33 +120,19 @@ async def _day_in_stage_for_user(
     via :func:`ensure_user_progress`, so the clock has a real anchor even
     for users who never explicitly advanced a stage.
 
-    Opening the reading is also how someone shows up inside the program, so
-    entry into whatever window the calendar has opened is recorded here
+    Opening the reading is also how someone shows up inside the program, so a
+    pending pass whose day has come is opened here
+    (:func:`domain.pass_rescaffold.settle_pending_pass`, issue #3725) and entry
+    into whatever window the calendar has opened is recorded
     (:func:`domain.stage_authority.record_stage_entry`) before the drip is
-    measured. It only ever moves the record forward to the calendar, so the
-    ``max`` below still decides the day and no chapter closes because of it.
-
-    Advancement is honored so time can only widen access, never revoke it:
-
-    - a **past** stage returns its full duration → every chapter open;
-    - the **current** stage runs on whichever is further along, the
-      program calendar or how long the user has actually sat on the stage
-      (``max`` of the two), so an early advancer is never penalized;
-    - a **not-yet-current** stage the calendar has already opened uses the
-      calendar day.  This is the fix for the old ``-1``: a stage unlocked
-      by ``calendar_stage`` (ahead of ``current_stage``) used to read as
-      "-1 days", locking every one of its chapters.
+    measured. The day itself is :func:`domain.course.drip_day_in_stage`.
     """
     provisioned = await ensure_user_progress(session, user_id)
-    progress = await record_stage_entry(session, provisioned, tz=tz)
-    duration = _stage_duration_days(stage_number)
-    if progress.current_stage > stage_number:
-        return duration
-    calendar_day = calendar_day_in_stage(resolve_program_anchor(progress), stage_number, tz=tz)
-    if progress.current_stage == stage_number:
-        started_day = compute_days_elapsed(progress.stage_started_at) + 1
-        return max(calendar_day, started_day)
-    return calendar_day
+    settled = await settle_pending_pass(session, provisioned, tz=tz)
+    progress = await record_stage_entry(session, settled, tz=tz)
+    return drip_day_in_stage(
+        progress, stage_number, duration_days=_stage_duration_days(stage_number), tz=tz
+    )
 
 
 async def _stage_content_count(session: AsyncSession, stage_id: int) -> int:
@@ -623,7 +621,7 @@ _CONTENT_UNAVAILABLE_DETAIL = "content_unavailable"
 _CONTENT_REF_PREFIX = f"{CONTENT_REF_SCHEME}://"
 
 
-def _read_local_body(read: Callable[[], ContentBody], reference: str) -> ContentBodyResponse:
+def _load_local_body(read: Callable[[], ContentBody], reference: str) -> ContentBody:
     """Run a ContentRepository read, mapping errors to HTTPExceptions.
 
     An unknown id/slug keeps the 404 mask (``content_not_found`` — the
@@ -635,16 +633,38 @@ def _read_local_body(read: Callable[[], ContentBody], reference: str) -> Content
     ``cms_auth_failed`` is gone.
     """
     try:
-        body = read()
+        return read()
     except ContentNotFoundError:
         raise not_found("content") from None
     except ContentRepositoryError as exc:
         logger.exception("content_read_failed", extra={"reference": reference})
         raise bad_gateway(_CONTENT_UNAVAILABLE_DETAIL) from exc
+
+
+def _read_local_body(read: Callable[[], ContentBody], reference: str) -> ContentBodyResponse:
+    """One page's text, and the list of the pictures it shows."""
+    body = _load_local_body(read, reference)
     return ContentBodyResponse(
         title=body.title,
         content_type=body.content_type,
         body_markdown=body.body,
+        images=[
+            ContentImageResponse(id=image.id, src=image.src, width=image.width, height=image.height)
+            for image in body.images
+        ],
+    )
+
+
+def _read_local_image(read: Callable[[], ContentBody], reference: str, image_id: str) -> Response:
+    """One picture, found among those its page shows; any other id is masked as missing."""
+    body = _load_local_body(read, reference)
+    image = next((image for image in body.images if image.id == image_id), None)
+    if image is None:
+        raise not_found("content")
+    return Response(
+        content=image.data,
+        media_type=image.media_type,
+        headers={"Cache-Control": _CONTENT_IMAGE_CACHE_CONTROL},
     )
 
 
@@ -723,6 +743,34 @@ async def get_content_body(
     """
     _item, chapter_id = await resolve_released_content(session, current_user, content_id, user_tz)
     return read_chapter_body(chapter_id)
+
+
+async def _released_chapter_id(
+    content_id: RowIdPath,
+    current_user: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> str:
+    """The manifest id of a chapter the caller may read now (:func:`resolve_released_content`)."""
+    _item, chapter_id = await resolve_released_content(session, current_user, content_id, user_tz)
+    return chapter_id
+
+
+@router.get("/content/{content_id}/images/{image_id}", response_class=Response)
+@limiter.limit(_CONTENT_IMAGE_RATE_LIMIT)
+async def get_content_image(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    chapter_id: Annotated[str, Depends(_released_chapter_id)],
+    image_id: ContentImageIdPath,
+) -> Response:
+    """Return a picture a chapter shows, behind the chapter's own gate.
+
+    A picture opens exactly when :func:`get_content_body` would serve the page
+    around it; locked, unreleased and unknown are all ``content_not_found``.
+    """
+    return _read_local_image(
+        lambda: get_content_repository().read_body(chapter_id), chapter_id, image_id
+    )
 
 
 def _manifest_resources() -> list[SiteResourceMeta]:
@@ -889,6 +937,20 @@ async def get_site_resource_body(
     return _read_local_body(lambda: get_content_repository().read_resource_body(slug), slug)
 
 
+@router.get("/site-resources/{slug}/images/{image_id}", response_class=Response)
+@limiter.limit(_CONTENT_IMAGE_RATE_LIMIT)
+async def get_site_resource_image(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    slug: ResourceSlugPath,
+    image_id: ContentImageIdPath,
+    _current_user: Annotated[int, Depends(get_current_user)],
+) -> Response:
+    """Return a picture a site resource shows; like its text, never stage-gated."""
+    return _read_local_image(
+        lambda: get_content_repository().read_resource_body(slug), slug, image_id
+    )
+
+
 async def _require_unlocked_stage(
     session: AsyncSession,
     user_id: int,
@@ -951,4 +1013,28 @@ async def get_stage_intro_body(
     return _read_local_body(
         lambda: get_content_repository().read_intro_body(stage_number),
         f"stage-{stage_number}-intro",
+    )
+
+
+async def _open_intro_stage(
+    stage_number: StageNumberPath,
+    current_user: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user_tz: Annotated[str, Depends(current_user_timezone)],
+) -> int:
+    """The number of a stage whose introduction the caller may read now."""
+    await _require_unlocked_stage(session, current_user, stage_number, user_tz)
+    return stage_number
+
+
+@router.get("/stages/{stage_number}/intro/images/{image_id}", response_class=Response)
+@limiter.limit(_CONTENT_IMAGE_RATE_LIMIT)
+async def get_stage_intro_image(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    stage: Annotated[int, Depends(_open_intro_stage)],
+    image_id: ContentImageIdPath,
+) -> Response:
+    """Return a picture a stage introduction shows, once its stage is unlocked."""
+    return _read_local_image(
+        lambda: get_content_repository().read_intro_body(stage), f"stage-{stage}-intro", image_id
     )

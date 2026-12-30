@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, TouchableOpacity, View } from 'react-native';
 
 import { course as courseApi, type SiteResource } from '../../api';
 import { hasOnlySessionEnded } from '../../api/sessionToken';
@@ -8,6 +8,7 @@ import { colors } from '../../design/tokens';
 import ChapterReader from './ChapterReader';
 import styles from './Course.styles';
 import { captureCourseSession } from './courseSession';
+import { MARK_READ_LABEL, ReadStateLabel } from './ReadStateLabel';
 import { useStartHereStore } from './startHereStore';
 
 import { useMountedRef } from '@/hooks/useMountedRef';
@@ -18,8 +19,7 @@ import { getActiveUserGeneration } from '@/storage/userScope';
 export type ResourceTarget = Pick<SiteResource, 'slug' | 'title'> &
   Partial<Pick<SiteResource, 'is_read'>>;
 
-export const MARK_RESOURCE_READ_LABEL = 'Mark as Read';
-export const RESOURCE_READ_LABEL = '✓ Read';
+export const MARK_RESOURCE_READ_LABEL = MARK_READ_LABEL;
 
 /**
  * Mark the on-screen Start Here resource read (#3234).
@@ -103,9 +103,7 @@ const ResourceFooter = ({
             color={colors.text.light}
           />
         ) : (
-          <Text style={[styles.buttonLabelOnAccent, isRead && styles.markReadTextDone]}>
-            {isRead ? RESOURCE_READ_LABEL : MARK_RESOURCE_READ_LABEL}
-          </Text>
+          <ReadStateLabel isRead={isRead} />
         )}
       </TouchableOpacity>
     </View>

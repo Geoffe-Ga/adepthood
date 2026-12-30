@@ -2,7 +2,7 @@
 id: clearlight-14
 stage: 10
 chapter: 14
-order: 14
+order: 17
 slug: what-clear-light-feels-like-a-phenomenological-account
 title: "What Clear Light Feels Like: A Phenomenological Account"
 content_type: chapter

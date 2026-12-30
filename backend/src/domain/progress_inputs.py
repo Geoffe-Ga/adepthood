@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from domain.constants import STAGE_DURATIONS_DAYS
@@ -13,10 +13,13 @@ from domain.frequencies import FREQUENCY_COLORS
 from domain.streaks import PERIOD_UNITS, PeriodCadence
 
 if TYPE_CHECKING:
+    from domain.practice_insights import PracticeSit
     from models.goal import Goal
     from models.goal_completion import GoalCompletion
     from models.habit import Habit
-    from models.practice_session import PracticeSession
+    from models.habit_unlock_event import HabitUnlockEvent
+    from models.metta_return_arc import MettaReturnArc
+    from models.program_pass import ProgramPass
     from models.stage_progress import StageProgress
 
 TIER_ORDER = ("low", "clear", "stretch")
@@ -44,12 +47,21 @@ class OverviewInput:
     habits: Sequence[Habit] = ()
     goals: Sequence[Goal] = ()
     completions: Sequence[GoalCompletion] = ()
-    practice_sessions: Sequence[PracticeSession] = ()
+    practice_sessions: Sequence[PracticeSit] = ()
     aspects: dict[int, str] = field(default_factory=dict)
     practice_asks: dict[int, float] = field(default_factory=dict)
     habit_contexts: dict[int, OverviewHabitContext] = field(default_factory=dict)
     enable_habits: bool = True
     enable_practices: bool = True
+    #: The owner's recorded passes (issue #3726), in any order.
+    passes: Sequence[ProgramPass] = ()
+    #: The owner's unlock-log rows that belong to one of ``passes``.
+    unlock_events: Sequence[HabitUnlockEvent] = ()
+    #: The owner's Metta Return arcs (issue #3745), in any order.
+    return_arcs: Sequence[MettaReturnArc] = ()
+    #: The instant of the read: a running Return arc is measured to it, as
+    #: ``/metta-return`` measures one.
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def minimum_goal(goals: Sequence[Goal]) -> Goal | None:

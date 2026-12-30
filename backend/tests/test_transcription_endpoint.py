@@ -9,6 +9,7 @@ transcribed text.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -26,7 +27,12 @@ from errors import unprocessable
 from models.llm_usage_log import LLMUsageLog
 from models.user import User
 from services import botmason as botmason_service
-from services.botmason import STUB_SEAM_ENV_VAR, LLMProviderError, LLMVisionUnsupportedError
+from services.botmason import (
+    STUB_SEAM_ENV_VAR,
+    LLMProviderError,
+    LLMResponse,
+    LLMVisionUnsupportedError,
+)
 from tests.provider_transport import OPENAI_KEY, use_openai
 from tests.transcription_helpers import JPEG_BYTES as _JPEG_BYTES
 from tests.transcription_helpers import PNG_BYTES as _PNG_BYTES
@@ -465,6 +471,49 @@ async def test_provider_error_is_502_and_rolls_back_charge(
     assert resp.status_code == HTTPStatus.BAD_GATEWAY
     assert resp.json()["detail"] == "llm_provider_error"
     after = await _wallet_snapshot(db_session, "providerdown@example.com")
+    assert _units_spent(before, after) == 0
+    assert await _usage_row_count(db_session) == 0
+
+
+# A budget short enough to keep the suite fast, and a settle time far above it
+# that still turns a dial nobody bounds into a failure instead of a hung run.
+_TEST_PROVIDER_BUDGET_SECONDS = 0.2
+_SETTLE_SECONDS = 5.0
+
+
+@pytest.mark.asyncio
+async def test_a_dial_that_outlives_the_page_budget_is_a_rolled_back_502(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One budget bounds the whole provider climb, inside the phone's wait (#3920).
+
+    ``generate_response`` alone may take three 30 s attempts plus backoff, past
+    the phone's ``TRANSCRIBE_TIMEOUT_MS``. The route spends at most
+    ``TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS`` at the provider and then answers
+    the same rolled-back 502 as any other provider failure, so nothing is
+    charged for a page the phone already stopped waiting for.
+    """
+
+    async def _hang(*_args: object, **_kwargs: object) -> LLMResponse:
+        await asyncio.Event().wait()
+        raise AssertionError  # pragma: no cover - the wait never returns
+
+    monkeypatch.setattr("routers.transcription.generate_response", _hang)
+    monkeypatch.setattr(
+        "routers.transcription.TRANSCRIPTION_PROVIDER_DEADLINE_SECONDS",
+        _TEST_PROVIDER_BUDGET_SECONDS,
+    )
+    headers = await _signup(async_client, "pagebudget")
+    before = await _wallet_snapshot(db_session, "pagebudget@example.com")
+
+    resp = await asyncio.wait_for(
+        async_client.post(_ENDPOINT, json=_payload(_JPEG_BYTES), headers=headers),
+        _SETTLE_SECONDS,
+    )
+
+    assert resp.status_code == HTTPStatus.BAD_GATEWAY, resp.text
+    assert resp.json()["detail"] == "llm_provider_error"
+    after = await _wallet_snapshot(db_session, "pagebudget@example.com")
     assert _units_spent(before, after) == 0
     assert await _usage_row_count(db_session) == 0
 

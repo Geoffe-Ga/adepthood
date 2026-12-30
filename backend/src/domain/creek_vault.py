@@ -45,7 +45,17 @@ from http import HTTPStatus
 from typing import Final, NoReturn, Protocol
 from uuid import UUID
 
+from domain.vault_access_log import CreekVaultAccessLogClient
 from domain.vault_export import VaultExportPage
+from domain.vault_letter_beside import VaultLetterBeside
+from domain.vault_past_notes import VaultPastNote
+from domain.vault_pipeline_status import VaultPipelineStatus
+from domain.vault_praxis import (
+    CreekVaultPraxisClient,
+    VaultPraxisKind,
+    VaultPraxisStatus,
+)
+from domain.vault_related import VaultRelatedThread, VaultReplyVoice
 
 # Semantic contract version adepthood presents at handshake and compares against
 # what a vault advertises. A major-version mismatch degrades to unavailable
@@ -72,7 +82,7 @@ from domain.vault_export import VaultExportPage
 #    - `inference_source` (0.19) on reflection, letter and classification
 #      answers. Consumed on reflections and letters (#3483): it is the vault's
 #      receipt for the route that answered, and `request_key:<vendor>` is the
-#      only evidence that a relayed writer key paid (:func:`spent_request_key`).
+#      only evidence that a relayed writer key paid (`domain.vault_inference_route`).
 #      `inference_pool` (0.19) on the handshake is parsed and ignored;
 #      `tests/test_creek_contract_0_21.py` pins both.
 #    - `keyless_inference` (0.20) on the handshake. Consumed (#3501, owner
@@ -90,10 +100,45 @@ from domain.vault_export import VaultExportPage
 #    `request_key_rejected` (Creek-Vault#1877, #3595) -- only to a vault whose
 #    handshake lists 0.26 (`JOB_FAILURE_CODE_SINCE_MINOR`); an older vault keeps
 #    hearing 0.22. `tests/test_creek_contract_0_26.py` pins that negotiation.
+#    It declares 0.29 instead -- whose failed job can also name a transient
+#    `busy` -- to a vault listing 0.29 (#3710, `test_creek_contract_0_29_busy.py`).
 #    The owner export (`GET /v1/export`, Creek-Vault#2033, #3579) declares 0.27
 #    the same way (`VAULT_EXPORT_SINCE_MINOR`), and only to a vault that both
 #    advertises `export` and lists 0.27; `tests/test_creek_contract_0_27_export.py`
-#    pins it.
+#    pins it. The reflection and letter calls declare 0.28 -- which answers a
+#    writer key its vendor refused as `424 request_key_rejected` instead of `503
+#    temporarily_unavailable` -- only to a vault listing 0.28
+#    (`domain.vault_key_rejection`). Creek gates nothing else on those two
+#    routes above 0.21, so the declaration changes no answer they rely on;
+#    `tests/test_creek_contract_0_28.py` pins it. They declare 0.36 instead --
+#    the owner's own voice (0.35) and the related praxis, eddies and threads
+#    (0.36, `domain.vault_related`, #3778) -- to a vault listing 0.36; a vault
+#    listing neither keeps the Higher Self's voice.
+#    `tests/test_creek_contract_0_36_related_voice.py` pins it. The pipeline
+#    status read (`GET /v1/pipeline/status`, Creek-Vault#2124, #3775) declares
+#    0.34 only to a vault listing 0.34 (`PIPELINE_STATUS_SINCE_MINOR`); an older
+#    vault is asked nothing and the dashboard says it needs an update.
+#    `tests/test_creek_contract_0_34_pipeline_status.py` pins it. The same read
+#    declares 0.37 instead -- whose answer adds whole-corpus stage `totals`
+#    (Creek-Vault#2147, #3795, `PIPELINE_TOTALS_SINCE_MINOR`) -- to a vault
+#    listing 0.37; `tests/test_creek_contract_0_37_pipeline_totals.py` pins it.
+#    The two praxis reads (`GET /v1/praxis` and `/v1/praxis/{praxis_id}`,
+#    Creek-Vault#2184, #3908) declare 0.49 only to a vault that advertises
+#    `praxis` and lists 0.49 (`PRAXIS_PAGES_SINCE_MINOR`); any other vault is
+#    asked nothing and Your Corpus keeps its praxis count alone.
+#    `tests/test_creek_contract_0_49_praxis.py` pins it.
+#    The access-log read (`GET /v1/access-log`, Creek-Vault#2210/#2213, #3886)
+#    declares 0.54 to a vault listing it and 0.53 otherwise, only to a vault that
+#    advertises `access-log`; `tests/test_creek_contract_0_53_access_log.py`
+#    pins it. The bundle upload (`POST /v1/upload-bundles`, Creek-Vault#2309,
+#    #3884) declares 0.58 only to a vault that advertises `upload-bundle` and
+#    lists 0.58 (`UPLOAD_BUNDLE_SINCE_MINOR`); any other vault is sent nothing.
+#    `tests/test_creek_contract_0_58_upload_bundle.py` pins it.
+#    The completion check (`POST /v1/completion-checks`, Creek-Vault#2392, #4159)
+#    declares 0.66 only to a vault that advertises `completion-checks` and lists
+#    0.66 (`COMPLETION_CHECKS_SINCE_MINOR`); any other vault is sent nothing and
+#    the entry reads as not checked.
+#    `tests/test_creek_contract_0_66_completion_checks.py` pins it.
 CONTRACT_VERSION = "0.22.0"
 
 
@@ -132,6 +177,16 @@ class CreekCapability(enum.StrEnum):
     admitted -- never an argument and never a result. ``EXPORT`` (contract
     0.27) is the owner's paged export of everything the vault holds of theirs,
     which "Export my data" hands back to a managed-vault writer (#3579).
+    ``PRAXIS`` (contract 0.49) is the writer's ``04-Praxis`` pages, listed and
+    opened on Your Corpus (#3908). ``ACCESS_LOG`` (contract 0.53, with
+    operator-grant reasons from 0.54) is the vault's content-free, separately
+    chained record of every call that reached it, which the app copies into
+    its own append-only table and shows the writer as "Who has read your
+    Corpus" (#3886). ``UPLOAD_BUNDLE`` (contract 0.58) is one ZIP of a
+    folder's small documents filed member by member, each exactly as a lone
+    ``UPLOAD`` of it would have been (#3884). ``COMPLETION_CHECKS`` (contract
+    0.66) is a model in the vault reading which tracked habits and practices an
+    entry says were done, so a vault-bound writer is offered them (#4159).
     """
 
     HANDSHAKE = "creek.handshake"
@@ -149,6 +204,11 @@ class CreekCapability(enum.StrEnum):
     AGENT_ACTIVITY = "creek.agent_activity"
     READING_RECOMMENDATIONS = "creek.reading_recommendations"
     EXPORT = "creek.export"
+    PRAXIS = "creek.praxis"
+    ACCESS_LOG = "creek.access_log"
+    UPLOAD_BUNDLE = "creek.upload_bundle"
+    VOICE_PROFILES = "creek.voice_profiles"
+    COMPLETION_CHECKS = "creek.completion_checks"
 
 
 class VaultTierCeiling(enum.StrEnum):
@@ -280,7 +340,7 @@ def resolve_vault_owner(raw: str | None) -> int | None:
 class VaultErrorCode(enum.StrEnum):
     """The machine-readable failure vocabulary a vault may answer an error with.
 
-    Eight of the eleven codes Creek publishes, and deliberately still closed: these
+    Nine of the eleven codes Creek publishes, and deliberately still closed: these
     are the *only* strings the adapter may ever parse out of a vault response.
     Anything else -- a newer code, a typo, or a hostile string smuggling control
     characters toward a log -- is dropped on the floor rather than stored or
@@ -293,9 +353,15 @@ class VaultErrorCode(enum.StrEnum):
     ``unauthenticated`` and ``internal_error``. Neither adds anything a member
     would be read for: a refused credential already classifies from its status
     class alone, and so does a server fault, so parsing either code would only
-    give two spellings of a decision already made. The third,
-    ``unsupported_source`` (0.8, ``POST /v1/uploads`` only), classifies from its
-    4xx status as a contract error and has never had a member.
+    give two spellings of a decision already made.
+
+    ``UNSUPPORTED_SOURCE`` (0.8, ``POST /v1/uploads`` only) is the #3771
+    addition: a ``415`` saying the file is not something the vault ingests as a
+    document. Before it had a member it classified from its 4xx status as an
+    uncoded contract error, which the upload path answered ``degraded`` -- an
+    invitation to resend a file the vault will refuse every time. It is a
+    contract code like ``invalid_request``, and last so the order of the others
+    does not move.
 
     ``RATE_LIMITED`` is the 0.19 addition, and the only member that is not
     about the request or the vault itself: it is the relayed model-call cap, a
@@ -314,6 +380,7 @@ class VaultErrorCode(enum.StrEnum):
     NOT_FOUND = "not_found"
     UNAVAILABLE = "unavailable"
     RATE_LIMITED = "rate_limited"
+    UNSUPPORTED_SOURCE = "unsupported_source"
 
 
 #: The static message a suspended vault send carries: content-free by design.
@@ -343,12 +410,25 @@ class CreekVaultUnavailableError(CreekVaultError):
     are the vault reporting on **itself** rather than faulting the call we made.
     It defaults to ``None``, which is what every purely transport-level failure
     leaves it as: nothing answered, so nothing named a reason.
+
+    ``retry_after_seconds`` is the wait the answer's ``Retry-After`` header
+    named, in whole seconds, when it named one this adapter could read (#3770).
+    Only a number survives: the header is read as delta-seconds and nothing
+    else, so no vault-chosen text rides on the exception. ``None`` means no wait
+    was named -- every transport failure, and every answer without the header.
     """
 
-    def __init__(self, message: str, *, code: VaultErrorCode | None = None) -> None:
-        """Store the static message and, when the vault named one we know, its code."""
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: VaultErrorCode | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        """Store the static message, the vault's known code, and any wait it named."""
         super().__init__(message)
         self.code = code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class CreekVaultRateLimitedError(CreekVaultUnavailableError):
@@ -624,35 +704,6 @@ class VaultKeyProvider(enum.StrEnum):
     OPENAI = "openai"
 
 
-#: Creek's published ``inference_source`` vocabulary (contract 0.19,
-#: Creek-Vault ADR-0016): the shared pool, an attested pool vendor, a writer's
-#: request key, or the vault's own local model. Matched whole, so a trailing newline is no value.
-INFERENCE_SOURCE_PATTERN: Final = re.compile(
-    r"(?:local|pool:creek|pool:attested:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
-    r"|request_key:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
-)
-
-#: The prefix of the one receipt that says a writer's relayed key paid.
-REQUEST_KEY_SOURCE_PREFIX: Final = "request_key:"
-
-
-def spent_request_key(inference_source: str | None) -> VaultKeyProvider | None:
-    """Return the vendor whose writer key the vault reports spending, else ``None`` (#3483).
-
-    ``request_key:<vendor>`` is the vault's own receipt that the request-scoped
-    key it was handed paid for this answer. Every other route -- the shared
-    pool, an attested pool, a local model, no receipt at all, or a vendor this
-    app never relays -- spent no writer key, so it answers ``None``. A key's
-    prefix and a handshake's advertisement are *not* this evidence: both are
-    known before the dial, and neither says the key was used.
-    """
-    if inference_source is None or not inference_source.startswith(REQUEST_KEY_SOURCE_PREFIX):
-        return None
-    vendor = inference_source.removeprefix(REQUEST_KEY_SOURCE_PREFIX)
-    known = {provider.value: provider for provider in VaultKeyProvider}
-    return known.get(vendor)
-
-
 #: What every rendering of a :class:`VaultProviderKey` shows in place of the key.
 REDACTED_KEY = "<redacted>"
 
@@ -740,6 +791,8 @@ class HandshakeResult:
     #: optional field declares that minor only to a vault that serves it. Empty
     #: on every degraded handshake.
     supported_contract_minors: frozenset[str] = frozenset()
+    #: Creek 0.52's ``journal_revisions: true``; see ``domain.vault_journal_revision``.
+    journal_revisions: bool = False
 
     def serves_minor(self, minor: str) -> bool:
         """Whether this usable vault listed ``minor`` among the ones it answers."""
@@ -789,6 +842,8 @@ class VaultIngestRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
+    #: The entry's revision for this write (Creek 0.52), sent only to a vault that orders them.
+    revision: int | None = None
 
 
 class VaultIngestAction(enum.StrEnum):
@@ -858,12 +913,68 @@ class VaultUploadStatus(enum.StrEnum):
     the user needs from the status is the same in both -- that no retry helps --
     and splitting it would add a fourth wire value every consumer of this enum
     would have to learn before it could render anything at all.
+
+    ``VAULT_BUSY`` (#3770) is the one outcome that is a wait rather than an
+    answer: the vault refused with a retryable ``503 temporarily_unavailable``
+    or a ``429`` -- a classify or link pass holding its lock, or a shed in
+    front of it -- kept nothing, and named (or was given) a wait. It is apart
+    from ``DEGRADED`` because the advice differs: "try again" after a mishap,
+    "wait this long, then send it" for a vault that is merely occupied. Last,
+    so the order of the others does not move.
+
+    ``UNSUPPORTED_SOURCE`` (#3771) is the vault refusing the file's type with
+    ``415 unsupported_source``: nothing was stored, and sending the same file
+    again is refused the same way. It is apart from ``DEGRADED`` because that
+    one says "try again", and from ``CAPABILITY_UNSUPPORTED`` because uploads
+    work -- only this file does not go. Last, after ``VAULT_BUSY``.
+
+    ``VAULT_UNRESPONSIVE`` (#3852) is the second wait. The call went out and
+    no answer came back: the upload timed out or its connection dropped, or the
+    capability probe before it timed out. It is ambiguous where ``VAULT_BUSY``
+    is not, because the vault may have kept the document and lost only its
+    reply. But the upload is idempotent by ``external_id``, so it is answered
+    as a wait, with ``retry_after_seconds``, and the caller sends the same
+    document again. It is apart from ``DEGRADED`` because that one settles
+    the document. A starved vault answers nothing at all, and settling each
+    document while sending the next at full pace is how the 2026-11-29
+    incident ran a vault into the ground. Last, after ``UNSUPPORTED_SOURCE``.
+
+    ``NAME_CONFLICT`` (#3869) is a question rather than an outcome: the upload
+    asked not to replace, and the name already holds a different document, so
+    nothing was stored and the writer chooses whether to replace it or keep
+    both. Nothing failed, so it is neither retried nor logged as a failure.
+    Last, after ``VAULT_UNRESPONSIVE``.
+
+    ``STAGED`` (#4006) is pending, never success: a busy vault serving Creek
+    0.59 kept the document to file once its pass lets go, and its job, not this
+    answer, says how it ended. Nothing is resent; the server follows the job
+    (:mod:`services.staged_uploads`) and keeps the receipt only once it
+    succeeds. Last, after ``NAME_CONFLICT``.
     """
 
     ACCEPTED = "accepted"
     VAULT_UNAVAILABLE = "vault_unavailable"
     CAPABILITY_UNSUPPORTED = "capability_unsupported"
     DEGRADED = "degraded"
+    VAULT_BUSY = "vault_busy"
+    UNSUPPORTED_SOURCE = "unsupported_source"
+    VAULT_UNRESPONSIVE = "vault_unresponsive"
+    NAME_CONFLICT = "name_conflict"
+    STAGED = "staged"
+
+
+class UploadIfExists(enum.StrEnum):
+    """What an upload asks Creek to do when its id holds a different document (0.57).
+
+    Creek's published ``UploadIfExists``, member for member. ``REPLACE`` updates
+    the held document in place, as every upload did before 0.57; ``REFUSE``
+    answers ``409 document_exists`` and writes nothing. Identical bytes are
+    never a conflict under either. Sent only to a vault that lists 0.57, and
+    only when the uploader's choice needs it (#3869).
+    """
+
+    REPLACE = "replace"
+    REFUSE = "refuse"
 
 
 @dataclass(frozen=True)
@@ -896,6 +1007,8 @@ class VaultUploadRequest:
     tier: VaultTierCeiling
     tier_ceiling: VaultTierCeiling
     created_at: datetime
+    #: Creek 0.57's ``if_exists``; ``None`` sends today's request, without it.
+    if_exists: UploadIfExists | None = None
 
 
 @dataclass(frozen=True)
@@ -917,6 +1030,18 @@ class VaultUploadResult:
     vault_ref: str | None
     action: VaultIngestAction | None = None
     tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class VaultStagedUpload:
+    """An upload a busy vault kept to file later, and the job that reports it (Creek 0.59).
+
+    Not a result: nothing is known to have landed. ``job_id`` is the handle
+    ``GET /v1/jobs/{job_id}`` reports the outcome under (#4006).
+    """
+
+    external_id: str
+    job_id: UUID
 
 
 @dataclass(frozen=True)
@@ -982,6 +1107,8 @@ class VaultLetterRequest:
     anchor_text: str = field(repr=False)
     kind: str
     tier: VaultTierCeiling
+    #: What a vault that lists 0.67 is told as well; no other vault is sent it.
+    beside: VaultLetterBeside | None = None
 
 
 @dataclass(frozen=True)
@@ -1000,6 +1127,14 @@ class VaultLetter:
     #: The route the vault says wrote it (contract 0.19), or ``None`` when it
     #: named none -- including an ``unchanged`` letter re-read without a model call.
     inference_source: str | None = None
+    #: Which voice wrote it (0.35), or ``None`` when the vault made no claim.
+    voice: VaultReplyVoice | None = None
+    #: The writer's own pages its entry touches (0.36); empty when none qualify.
+    related_praxis: tuple[VaultRelatedPraxis, ...] = ()
+    related_eddies: tuple[VaultRelatedEddy, ...] = ()
+    related_threads: tuple[VaultRelatedThread, ...] = ()
+    #: The pages of this journal among the past notes it was shown (0.67).
+    shown_entry_ids: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1034,44 +1169,14 @@ class VaultReflectionNote:
     nothing downstream has to know Creek's ontology or risk rendering a note as
     something the user never wrote. ``quote`` is carried verbatim, because the
     resonance pass anchors it character-for-character against the entry body.
+    ``past_note`` is the writer's own earlier note this one draws on (contract
+    0.63), or ``None`` when it draws on none.
     """
 
     kind: str
     quote: str
     note: str
-
-
-class VaultPraxisKind(enum.StrEnum):
-    """The five kinds a praxis page may be, spelled Creek's way.
-
-    Creek's vocabulary rather than one adepthood invented, for the reason
-    :class:`VaultReflectionStatus` is: these are wire strings a payload is
-    matched against, and a member spelled our way would never match anything a
-    vault sent. Unlike a margin note's kind there is no projection onto an
-    adepthood word, because adepthood has no praxis vocabulary of its own to
-    project onto -- a praxis page is the writer's own, named by their vault.
-    """
-
-    COMMITMENT = "commitment"
-    FRAMEWORK = "framework"
-    HABIT = "habit"
-    INSIGHT = "insight"
-    PRACTICE = "practice"
-
-
-class VaultPraxisStatus(enum.StrEnum):
-    """Where a praxis page sits in its lifecycle, spelled Creek's way.
-
-    A closed set for the same reason :class:`VaultPraxisKind` is: a status
-    outside it describes a lifecycle this app cannot render, and rendering a
-    released practice as an active one would tell the writer they are still
-    keeping a promise they deliberately let go.
-    """
-
-    ACTIVE = "active"
-    INTEGRATED = "integrated"
-    PROPOSED = "proposed"
-    RELEASED = "released"
+    past_note: VaultPastNote | None = None
 
 
 @dataclass(frozen=True)
@@ -1136,9 +1241,9 @@ class VaultReflection:
     verified against the ceiling the caller was willing to accept before this
     value is ever built.
 
-    ``related_praxis`` and ``related_eddies`` are the writer's own compiled
-    pages the entry touched. Both are optional on the wire and default to empty
-    here, so a vault that publishes neither -- an older bundle, an entry that
+    ``related_praxis``, ``related_eddies`` and ``related_threads`` (0.36) are
+    the writer's own compiled pages the entry touched. All are optional on the
+    wire and default to empty here, so a vault that publishes none -- an older bundle, an entry that
     touched nothing -- is an ordinary answer rather than a fault, and no consumer
     has to distinguish "absent" from "none".
     """
@@ -1150,6 +1255,7 @@ class VaultReflection:
     routed_tier: VaultTierCeiling
     related_praxis: tuple[VaultRelatedPraxis, ...] = ()
     related_eddies: tuple[VaultRelatedEddy, ...] = ()
+    related_threads: tuple[VaultRelatedThread, ...] = ()
     #: The route the vault says answered (contract 0.19), or ``None`` when it
     #: named none or named one outside the published vocabulary.
     inference_source: str | None = None
@@ -1170,45 +1276,34 @@ class VaultWheelAspect:
 
 
 class VaultClassificationMethod(enum.StrEnum):
-    """The classifier a whole-vault classification pass may ask for.
+    """The one classifier a classification pass may ask for, and be answered by.
 
-    Contract 0.14 serves both members and gives the long LLM pass a durable job
-    handle. Adepthood deliberately requests that semantic pass: rules alone can
-    leave a newly written fragment at ``unclassified`` even though the request
-    itself completed. Creek's router remains the authority that keeps intimate
-    material local when the configured model policy would otherwise use cloud.
+    Model-only (#3817): Creek's keyword ``rules`` method is not a member, and
+    an answer naming it is refused (:mod:`domain.vault_model_only`).
 
     Attributes:
-        RULES: Keyword classification. No model, no key, no consent, no egress.
         LLM: Semantic classification through Creek's durable job surface.
     """
 
-    RULES = "rules"
     LLM = "llm"
 
 
 class VaultLinkStage(enum.StrEnum):
-    """The linker stages a link pass may ask for, in the order Creek documents.
+    """The linker stages a link pass may ask for.
 
-    All four of Creek's published members. ``EMBEDDINGS`` is the deliberately
-    durable O(n²) pass and precedes the clustering stages so neither eddies nor
-    threads discovers a cold vector cache inside its synchronous response.
-
-    Values are the wire strings Creek reads out of ``LinkRequest.method``, which
-    is ``required`` and carries no default, so every link request names its stage
-    explicitly.
+    Creek's published members less ``temporal``, which wrote nothing and is
+    never requested (#3817, :mod:`domain.vault_model_only`). ``EMBEDDINGS`` is
+    the durable O(n²) pass and precedes the clustering stages so neither
+    discovers a cold vector cache inside its synchronous response. Values are
+    the wire strings of ``LinkRequest.method``, which carries no default.
 
     Attributes:
-        TEMPORAL: Same-window adjacency. The one genuinely cheap stage, and the
-            one that makes a freshly-seeded corpus navigable at all.
         EMBEDDINGS: Durable local vector preparation and similarity links.
         EDDIES: Topic clusters. Embeds on a cold cache.
         THREADS: Narrative currents. Embeds on a cold cache, and reads the
-            APTITUDE labels a classification pass writes -- so it is meaningless
-            before one has landed.
+            labels a classification pass writes.
     """
 
-    TEMPORAL = "temporal"
     EDDIES = "eddies"
     THREADS = "threads"
     EMBEDDINGS = "embeddings"
@@ -1217,21 +1312,22 @@ class VaultLinkStage(enum.StrEnum):
 class VaultPipelineStage(enum.StrEnum):
     """One rung of the ontologization ladder adepthood drives a vault through.
 
-    Adepthood's own vocabulary rather than Creek's: the wire has two routes and
-    this has five stages, because classification and each linker stage are
-    separately schedulable, separately debounced and separately recorded. The
-    three that also name a linker stage share :class:`VaultLinkStage`'s wire
-    spellings, and the mapping between the two vocabularies is a table rather
-    than a branch -- so "classification is not a link stage" is expressed by its
-    absence from that table instead of by a condition somebody could invert.
+    Adepthood's own vocabulary rather than Creek's: the wire has three routes
+    and this has five stages, because classification, the voice pass and each
+    linker stage are separately schedulable, separately debounced and separately
+    recorded. The three that also name a linker stage share
+    :class:`VaultLinkStage`'s wire spellings, and the mapping between the two
+    vocabularies is a table rather than a branch -- so "classification is not a
+    link stage" is expressed by its absence from that table instead of by a
+    condition somebody could invert.
 
     Values are stored, so they are a persisted vocabulary and must not be
-    reworded without a migration.
+    reworded without a migration; a retired one moves to
+    :data:`~domain.vault_model_only.RETIRED_PIPELINE_STAGES`.
 
     Attributes:
         CLASSIFY: The whole-vault classification pass. First, always: the two
             cluster stages read the labels it writes.
-        TEMPORAL: The cheap linker stage.
         EMBEDDINGS: Durable vector preparation before either clustering stage.
         EDDIES: The first of the two embedding stages.
         THREADS: The second, and the one that most wants classification to have
@@ -1239,10 +1335,10 @@ class VaultPipelineStage(enum.StrEnum):
     """
 
     CLASSIFY = "classify"
-    TEMPORAL = "temporal"
     EMBEDDINGS = "embeddings"
     EDDIES = "eddies"
     THREADS = "threads"
+    VOICE = "voice"
 
 
 class VaultPipelineJobState(enum.StrEnum):
@@ -1261,21 +1357,31 @@ JOB_FAILURE_CODE_SINCE_MINOR: Final = "0.26"
 
 
 class VaultJobFailureCode(enum.StrEnum):
-    """Why a ``failed`` pipeline job failed, when the writer can remedy it (contract 0.26).
+    """Why a ``failed`` pipeline job failed, when the vault publishes a reason (contract 0.26).
 
-    Creek's closed ``JobFailureCode`` vocabulary, member for member. A code is
-    published only for a failure the *caller* can act on; any other failure,
-    and every answer from a vault below 0.26, carries no code. Values are
-    persisted on :class:`~models.vault_pipeline_run.VaultPipelineRun`, so they
-    must not be reworded without a migration.
+    Creek's closed ``JobFailureCode`` vocabulary, member for member; not every
+    code is final (:mod:`domain.vault_job_failure`). Any other failure, and
+    every answer from a vault below 0.26, carries no code. Values are persisted
+    on :class:`~models.vault_pipeline_run.VaultPipelineRun`: rewording one, or
+    adding one, needs a migration of its ``failure_code`` CHECK.
 
     Attributes:
         REQUEST_KEY_REJECTED: The writer's own provider key, relayed for the
             pass, was refused by its vendor with ``401``/``403``. Retrying with
             the same key fails the same way: the writer has to replace it.
+        BUSY: Another writer held the vault content-mutation lock past its
+            bounded wait, so nothing was written. Transient: the same request
+            is resubmitted with backoff. Since contract 0.29.
+        INFERENCE_UNAVAILABLE: No model could run the pass (Creek-Vault#2152,
+            #3817). Final: see :mod:`domain.vault_job_failure`.
+        INTERRUPTED: A restarted vault gave the job up. Transient: resubmitted
+            after the lost-job cooldown. Since contract 0.56 (#3995).
     """
 
     REQUEST_KEY_REJECTED = "request_key_rejected"
+    BUSY = "busy"
+    INFERENCE_UNAVAILABLE = "inference_unavailable"
+    INTERRUPTED = "interrupted"
 
 
 @dataclass(frozen=True)
@@ -1288,7 +1394,8 @@ class VaultPipelineJob:
 
     ``failure_code`` is set only on a ``FAILED`` job whose vault published a
     reason adepthood knows (:class:`VaultJobFailureCode`); ``None`` means the
-    vault gave none, gave one this build cannot name, or is older than 0.26.
+    vault gave none, gave one this build cannot name, is older than 0.26, or
+    was asked at a minor older than the code's own (``busy`` needs 0.29).
     """
 
     job_id: UUID
@@ -1330,8 +1437,10 @@ class VaultClassificationPass:
         complete: Whether every visited fragment was processed without error.
             ``False`` is not a failure -- the pass is resumable, so it means the
             honest next step is to call again.
-        method: The classifier that actually ran. A managed rules fallback can
-            finish its own work while semantic LLM classification is still due.
+        method: The classifier that ran: always the model (#3817).
+        inference_source: The route the vault named, or ``None``.
+        split_route: Whether any fragment used another route; ``None`` is "not
+            said" (:mod:`domain.vault_inference_route` explains both).
     """
 
     total: int
@@ -1344,6 +1453,8 @@ class VaultClassificationPass:
     tags_extracted: int
     complete: bool
     method: VaultClassificationMethod = VaultClassificationMethod.LLM
+    inference_source: str | None = None
+    split_route: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -1365,7 +1476,7 @@ class VaultLinkPass:
             correlated with the request -- a response echoing another stage is
             refused rather than recorded under the one that was asked for.
         fragment_count: Fragments loaded from the vault.
-        link_count: The stage's own count: temporal links, eddies, or threads.
+        link_count: The stage's own count: similarity links, eddies, or threads.
         largest_cluster_fragments: Members of the biggest cluster emitted.
         clusters_split: Clusters re-clustered at a tighter parameter.
         oversized_discarded: Fragments dropped to noise because their cluster
@@ -1381,6 +1492,28 @@ class VaultLinkPass:
     largest_cluster_fragments: int
     clusters_split: int
     oversized_discarded: int
+
+
+@dataclass(frozen=True)
+class VaultVoicePass:
+    """What one voice pass did, in counts alone (Creek ``VoiceProfilesResponse``, #3816).
+
+    The pass copies each register's chosen passages verbatim into
+    ``07-Voice/Register-Samples/``, so a sample's name is a fragment id and its
+    body is the writing; Creek publishes neither, and nothing here could carry
+    them. ``status`` and ``tier_ceiling`` are verified on the way in and not
+    kept, for the reason :class:`VaultClassificationPass` gives.
+
+    Attributes:
+        profiles: Voice profiles written, one per register with exemplars.
+        samples_written: Register sample copies written this pass.
+        samples_removed: Stale copies deleted: their fragment was deleted, rose
+            above the ceiling, or no longer ranks.
+    """
+
+    profiles: int
+    samples_written: int
+    samples_removed: int
 
 
 @dataclass(frozen=True)
@@ -1475,10 +1608,12 @@ class CreekVaultClient(Protocol):
     async def ingest(self, request: VaultIngestRequest, /) -> VaultIngestResult:
         """Hand a piece of writing to the vault for durable storage."""
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, revision: int, /
+    ) -> VaultJournalWithdrawResult:
         """Retract one stable journal identity without sending its content."""
 
-    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult:
+    async def upload(self, request: VaultUploadRequest, /) -> VaultUploadResult | VaultStagedUpload:
         """Hand one user-supplied document to the vault for its ingestors to parse.
 
         Separate from :meth:`ingest` because the two carry different things and
@@ -1535,8 +1670,13 @@ class CreekVaultClient(Protocol):
         earlier pass already landed.
         """
 
-    async def reflect(self, body: str, tier_ceiling: VaultTierCeiling, /) -> VaultReflection:
+    async def reflect(
+        self, body: str, tier_ceiling: VaultTierCeiling, /, *, entry_id: int | None = None
+    ) -> VaultReflection:
         """Produce a Higher Self reflection grounded in the user's own corpus.
+
+        ``entry_id`` names the journal entry ``body`` is the text of, so a vault
+        that speaks 0.63 does not read the entry beside its own saved copy.
 
         Answers with a structured :class:`VaultReflection` so the vault's real
         outcome survives the seam. A vault that had nothing to say answers
@@ -1617,6 +1757,27 @@ class CreekVaultExportClient(CreekVaultClient, Protocol):
         """
 
 
+class CreekVaultPipelineStatusClient(CreekVaultClient, Protocol):
+    """The client surface the "Your vault" dashboard needs: pipeline status (0.34, #3775).
+
+    Separate from :class:`CreekVaultClient` for the reason
+    :class:`CreekVaultAgentActivityClient` is.
+    """
+
+    async def pipeline_status(self, limit: int, /) -> VaultPipelineStatus:
+        """Read the vault's folders, the caller's ``limit`` newest uploads, and its jobs.
+
+        Content-free and read-only: no stage is started. Fails as
+        :meth:`CreekVaultClient.wheel` does -- an off-schema answer as
+        :class:`CreekVaultPayloadError`, a refusal (an ``incompatible_version``
+        included) as :class:`CreekVaultContractError`, an absent or unlistable
+        vault as :class:`CreekVaultUnavailableError` -- and a vault whose
+        handshake did not list 0.34 raises :class:`CreekCapabilityUnsupportedError`
+        before any request is built. A vault listing 0.37 is asked at 0.37 and
+        its answer carries ``totals`` (#3795); an earlier one leaves it ``None``.
+        """
+
+
 class CreekVaultVoiceDraftClient(CreekVaultClient, Protocol):
     """The narrow client surface required by optional Voice Draft mirroring.
 
@@ -1656,7 +1817,13 @@ class CreekVaultLetterClient(CreekVaultVoiceDraftClient, Protocol):
 
 
 class CreekVaultPipelineClient(
-    CreekVaultLetterClient, CreekVaultAgentActivityClient, CreekVaultExportClient, Protocol
+    CreekVaultLetterClient,
+    CreekVaultAgentActivityClient,
+    CreekVaultExportClient,
+    CreekVaultPipelineStatusClient,
+    CreekVaultPraxisClient,
+    CreekVaultAccessLogClient,
+    Protocol,
 ):
     """The whole per-request surface: every narrower client, plus pipeline polling.
 
@@ -1672,5 +1839,5 @@ class CreekVaultPipelineClient(
 
     async def pipeline_job(
         self, job: VaultPipelineJob, /
-    ) -> VaultClassificationPass | VaultLinkPass | VaultPipelineJob:
+    ) -> VaultClassificationPass | VaultLinkPass | VaultVoicePass | VaultPipelineJob:
         """Poll a durable pipeline job, returning counts only once they land."""

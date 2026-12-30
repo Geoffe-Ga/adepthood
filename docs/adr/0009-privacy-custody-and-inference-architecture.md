@@ -57,6 +57,21 @@
   "Amendment 2026-10-27: reviewer gates waived by owner" below. No review has
   happened, every claim boundary stands, and this record still unlocks no
   public claim.
+- **Amended 2026-11-30 by the owner (decisions 5 and 5a,
+  [ADR 0011](0011-vault-use-case-and-capacity.md),
+  [#3877](https://github.com/Geoffe-Ga/adepthood/issues/3877)).** An
+  activated managed vault keeps working plaintext and is operator-readable,
+  as an explicit exception to Decision item 1, accepted only with the
+  safeguards of epic [#3885](https://github.com/Geoffe-Ga/adepthood/issues/3885);
+  see "Amendment 2026-11-30" below. Item 1 still governs Adepthood's own
+  stores, the selection stays Option BD, and this record still unlocks no
+  public claim.
+- **Amended 2026-12-22 by the owner
+  ([#3816](https://github.com/Geoffe-Ga/adepthood/issues/3816), open question
+  1, answered yes).** The vault's voice pass relays the writer's own provider
+  key exactly as classification does; see "Amendment 2026-12-22" below.
+  Custody, storage and deletion of the stored key are unchanged, and this
+  record still unlocks no public claim.
 
 ## Context
 
@@ -78,7 +93,7 @@ Measured on branch `w34/B12` (main plus wave 34d), 2026-10-07:
 
   Both are built to fail when B13 phase (c) moves a journal column to
   client-held ciphertext.
-- **That covers 21 columns across 11 tables.** The count comes from
+- **That covers 23 columns across 11 tables.** The count comes from
   `services/encryption_inventory.py::encrypted_columns()`. The comment in
   `models/_prose_repr.py`, "13 across 8 tables", is stale. B02's raw canary
   `test_every_encrypted_column_stores_ciphertext` proves that the env keys
@@ -90,7 +105,8 @@ Measured on branch `w34/B12` (main plus wave 34d), 2026-10-07:
   `feedbackreport.actual`, `feedbackreport.expected`, `feedbackreport.intent`,
   `feedbackreport.summary`, `journalentry.message`, `journalentry.title`,
   `journalentry.vault_tags`, `marginalia.anchor_text`, `marginalia.essay`,
-  `marginalia.note`, `practicesession.insight`, `practicesession.reflection`,
+  `marginalia.essay_related`, `marginalia.note`, `marginalia.past_note`,
+  `practicesession.insight`, `practicesession.reflection`,
   `promotedquote.anchor_text`, `promptresponse.response`,
   `uservaultconfig.api_key`, `vaultclassificationkey.api_key`.
 - **Content-derived plaintext sits beside them.** The `DERIVED_FROM_PROSE`
@@ -548,6 +564,11 @@ for exactly this work.
    and every non-classification call carry none. Reflections, letters and
    completion detection keep the per-request relay
    (`services/creek_vault_relay.py`) and never read the stored copy.
+
+   **Amended 2026-12-22 (#3816; see
+   [the amendment](#amendment-2026-12-22-the-voice-pass-relays-the-writers-key-as-classification-does)).**
+   The voice pass is now used the way classification is. The item above is
+   kept as decided.
 6. **When it is deleted.** Each of these deletes the stored copy, after which
    the next background submit is keyless:
    - The writer removes or replaces the key on their device. The device calls
@@ -601,6 +622,186 @@ account's key.
   delete the replacement. The failure is closed: the next keyed admission
   stores the replacement again, and background sorting is keyless until then.
 
+## Amendment 2026-11-30: an activated managed vault keeps working plaintext, under access safeguards
+
+- **Decider:** Geoff (owner), decisions 5 and 5a of 2026-11-30, recorded in
+  [ADR 0011](0011-vault-use-case-and-capacity.md)
+  ([#3877](https://github.com/Geoffe-Ga/adepthood/issues/3877)). The text of
+  item 1, the 2026-10-07 amendment on ADR 0007 Decision 4, the "Amended
+  records" bullet on Creek-Vault ADR 0014 and phases (c) and (d) is kept as
+  decided on 2026-10-07.
+- **Paired record:**
+  [Creek-Vault ADR-0019](https://github.com/Geoffe-Ga/Creek-Vault/blob/main/creek-tools/docs/architecture/ADR/0019-managed-vault-use-case-and-capacity-envelope.md)
+  ([Creek-Vault#2209](https://github.com/Geoffe-Ga/Creek-Vault/issues/2209)),
+  which amends Creek-Vault ADR-0014 to match.
+
+**The decision.** On 2026-11-30 the owner decided that a managed vault
+processes plaintext at any time, and that operator access to it is mitigated
+rather than excluded. Decision 5: the reading happens "in the vault, any
+time: the vault keeps a working plaintext copy (or its own key), so
+background passes run unattended". Decision 5a: "mitigate as far as
+possible", with the safeguards listed below.
+
+**What changes.**
+
+1. **Item 1's premise still governs Adepthood's own stores**: the in-scope
+   `EncryptedString` columns (item 9) and the `DERIVED_FROM_PROSE`
+   plaintext. Phases (a)-(c) keep their aim for those stores.
+2. **An activated managed vault is an explicit exception.** For a person who
+   has activated a managed vault, their content is stored in that vault
+   readable by the operator, under `provider_managed` custody as Creek-Vault
+   ADR 0014 describes it. The 2026-10-07 target that journal content reach a
+   managed vault only as ciphertext under the person's key is withdrawn for
+   the managed vault. The option's cost, in the decision sheet's own words:
+   "The operator cannot read your journal" is not true at rest in the vault.
+3. **The exception is accepted only together with the safeguards of epic
+   [#3885](https://github.com/Geoffe-Ga/adepthood/issues/3885)**, split as the
+   epic splits them.
+
+   *Now:*
+   1. Access log anchored outside the vault and on the owner's device:
+      [Creek-Vault#2210](https://github.com/Geoffe-Ga/Creek-Vault/issues/2210)
+      (the vault's content-free, separately hash-chained access log) and
+      [#3886](https://github.com/Geoffe-Ga/adepthood/issues/3886) (an
+      append-only copy here, shown to the owner, with a device-side check for
+      rewritten history).
+   2. Break-glass, consent first:
+      [#3887](https://github.com/Geoffe-Ga/adepthood/issues/3887) and
+      [Creek-Vault#2213](https://github.com/Geoffe-Ga/Creek-Vault/issues/2213)
+      (a time-boxed, read-only grant; a recorded reason; the owner notified;
+      every read under it logged).
+   3. No standing access:
+      [Creek-Vault#2212](https://github.com/Geoffe-Ga/Creek-Vault/issues/2212)
+      (the control plane's Fly API calls pinned),
+      [Creek-Vault#2214](https://github.com/Geoffe-Ga/Creek-Vault/issues/2214)
+      (no standing human access to vault Machines, `needs-spec`) and
+      [#3888](https://github.com/Geoffe-Ga/adepthood/issues/3888) (no standing
+      database console, `needs-spec`).
+   4. No plaintext in operator logs:
+      [Creek-Vault#2211](https://github.com/Geoffe-Ga/Creek-Vault/issues/2211);
+      Adepthood's side is B10
+      ([#3064](https://github.com/Geoffe-Ga/adepthood/issues/3064)).
+   5. Least privilege, reviewed:
+      [#3889](https://github.com/Geoffe-Ga/adepthood/issues/3889) (no admin
+      route returns journal or vault prose), with the role listing and
+      quarterly review in #3888.
+   6. Snapshots and deletion:
+      [Creek-Vault#2215](https://github.com/Geoffe-Ga/Creek-Vault/issues/2215)
+      (`needs-spec`), coordinated with B08
+      ([#3063](https://github.com/Geoffe-Ga/adepthood/issues/3063)).
+   7. Truthful wording:
+      [#3890](https://github.com/Geoffe-Ga/adepthood/issues/3890), through the
+      claim ledger (B01,
+      [#3057](https://github.com/Geoffe-Ga/adepthood/issues/3057)).
+
+   *Later (filed `needs-spec`, or listed in the epic only):*
+   - Per-vault data keys wrapped by an external, audited key service
+     ([Creek-Vault#2216](https://github.com/Geoffe-Ga/Creek-Vault/issues/2216)).
+     The owner's 5a list names per-vault keys for data at rest; the epic
+     schedules this form of them as later, and this amendment keeps the
+     epic's split.
+   - Reads that need the writer present (a device-signed proof per
+     content-returning request). Not filed.
+   - A quarterly transparency report. Not filed.
+   - A two-person rule for break-glass. Not filed; until then the 24-hour
+     delay and owner notification of #3887 stand in.
+   - Confidential computing for the vault Machine. Not filed; it would
+     reopen D05 for the vault.
+4. **Phase (c), re-read.** Its "Withdraw Creek copies (B04)" (first
+   paragraph of "Phase (c): migration and plaintext retirement" below) does not withdraw an activated managed vault's working copy,
+   which decision 5 keeps. It follows that such an account cannot meet phase
+   (c)'s exit test ("Creek reports a confirmed withdrawal") while its managed
+   vault is active. How phase (c) labels such an account is not decided here.
+5. **Phase (d), re-read** ([#3583](https://github.com/Geoffe-Ga/adepthood/issues/3583)).
+   For an account with an activated managed vault, a feature moved "to the
+   vault" runs over the vault's plaintext, under this exception, not under
+   item 1's premise. The device path is unchanged. #3583's spec stays open.
+6. **INTIMATE is unchanged.** A managed vault does not receive INTIMATE
+   content, as ADR 0002 Decision 1, ADR 0007 Decision 6 and Creek-Vault ADR
+   0014 say. This amendment adds no condition for lifting skip-only.
+
+**The honest limit.** Epic #3885's own words stand after every safeguard
+ships: a person with control of the platform account can still, in
+principle, read a running vault. What the safeguards change is that such
+access is no longer routine or invisible.
+
+Nothing here is a public claim. Each claim waits for B24
+([#3076](https://github.com/Geoffe-Ga/adepthood/issues/3076)).
+
+## Amendment 2026-12-22: the voice pass relays the writer's key, as classification does
+
+- **Decider:** Geoff (owner), on 2026-12-22, answering yes to open question 1
+  of [#3816](https://github.com/Geoffe-Ga/adepthood/issues/3816): "Should
+  voice relay the writer's stored key at 0.50, as classification does?"
+- **Paired record:** Creek-Vault ADR-0015 is unchanged. Creek 0.50
+  (Creek-Vault#2161) already accepts a relayed key on
+  `POST /v1/voice-profiles` (`VOICE_REQUEST_KEY_SINCE_MINOR` in
+  `creek-tools/creek_mcp/api/models.py`). Creek's custody is the same as for
+  classification: it holds the key for one request and keeps nothing.
+- **What it amends:** item 5 of the 2026-10-16 amendment and items 4 and 5 of
+  the 2026-11-01 amendment, which name the classification pass as the only
+  pipeline pass that spends the writer's key. That text is kept as decided and
+  carries a pointer here.
+
+**Why.** From contract 0.50 the voice pass is a model's judgment. Creek
+deleted the keyword ranking it ran before, and a pass that no model can judge
+fails with `inference_unavailable`. On a managed vault without a model of its
+own, a voice pass that carries no key always fails. The owner rule of
+2026-12-22 says that a feature without AI asks for an AI key and never stands
+in for the model. The writer brought a key for the vault's own model work, and
+the voice pass is that work.
+
+**What changes.**
+
+1. **The voice pass spends the key the way classification does.** The
+   pipeline's voice submit (`POST /v1/voice-profiles`, declared at 0.50)
+   carries the writer's key in Creek's `X-Creek-Provider` /
+   `X-Creek-Provider-Key` headers, through the same relay
+   (`services/creek_vault_relay.py`). The vault client still attaches the key
+   only when the vault's handshake lists that vendor in
+   `request_key_providers`.
+2. **Which key.** It is the request's own key when the submit happens inside
+   a request that relays one: a voice row pressed with the owner's agreement
+   for that press (#3815), which is spent and not kept. Otherwise it is the
+   account's stored copy, read at the moment of sending, for the run's own
+   account only, as in item 5 of the 2026-11-01 amendment
+   (`services/vault_classification_key.py::classification_submit_key`, whose
+   `KEYED_STAGES` now names classification and voice). A voice pass is never
+   run on a journal write. Its keyless continuation (`keyless_context`) is
+   unchanged.
+3. **No new storage.** The voice pass reads the same one encrypted row. A key
+   is still kept only under the conditions of item 4 of the 2026-11-01
+   amendment (a vendor the vault advertises, at-rest encryption configured),
+   and a pressed row's key is never kept.
+4. **Deletion is unchanged and now also covers voice.** A vendor's
+   `request_key_rejected` on a voice job ends the run as `failed`, and it
+   deletes the stored copy in the same transaction, exactly as it does for
+   classification. A refused key is not spent again on either pass.
+5. **Without a key the pass is not faked.** If no key is on file and the vault
+   has no model, the voice job fails with `inference_unavailable`. "Your
+   Corpus" then asks for a key, as it does for classification. Nothing stands
+   in for the model.
+6. **Linkers still spend no key.** Embeddings, eddies and threads, polling,
+   and every other call carry none, until Creek advertises keyed links
+   (Creek-Vault#2154).
+7. **INTIMATE is unchanged.** The voice pass reads only what the vault holds,
+   and a managed vault holds no INTIMATE content (item 8 of the 2026-11-01
+   amendment).
+
+**The honest limit.** It is the same as the 2026-11-01 amendment's. The
+operator can decrypt the stored copy, and that copy now pays for one more of
+the vault's passes. The writing the voice pass reads leaves the vault for the
+writer's provider, as classification's does, and that is labelled where the
+writer gives the key.
+
+**Tests.** `backend/tests/test_creek_contract_0_50_voice_profiles.py` pins
+that the voice submit carries the relayed key only to a vault that advertises
+its vendor. `backend/tests/test_vault_pipeline_voice_stage.py` pins that a
+background voice pass relays the stored key while the linkers carry none, that
+a pass with no key on file goes keyless, that a refused key is final and
+deleted, and that a pressed voice row spends the press's key without keeping
+it.
+
 ## Threat actors
 
 Each cell says whether the actor can recover **stored** journal prose under
@@ -637,7 +838,7 @@ history and future content stand or fall together.
 - **Inference location:** Pre-phase-(a) baseline: server-side cloud calls paid by the app's own LLM_API_KEY unless the person supplies a key; Creek reflection when a vault is bound. Phase (a)'s first slice (#3067) removed the app-key payer. (`repo:backend/src/services/botmason.py::resolve_chat_api_key`)
 - **Supported platforms:** Web only ships; native is configured but unshipped. (`repo:DEPLOYMENT.md`)
 - **Client delivery and update trust:** Operator-served web bundle with an enforced CSP and SRI; a modified bundle is undetectable to the person, because both are served by us. (`repo:frontend/nginx.conf`)
-- **Primary-copy and derivative removal:** Nothing removed: 21 EncryptedString columns across 11 tables, DERIVED_FROM_PROSE plaintext, backups, Creek copies and vendor copies all persist under operator control. (`repo:backend/src/services/encryption_inventory.py::encrypted_columns`)
+- **Primary-copy and derivative removal:** Nothing removed: 23 EncryptedString columns across 11 tables, DERIVED_FROM_PROSE plaintext, backups, Creek copies and vendor copies all persist under operator control. (`repo:backend/src/services/encryption_inventory.py::encrypted_columns`)
 - **Threat actors:** Defends a database or backup thief only while the env keys stay separate; nothing against operator, host, compelled update, subpoena or support pressure. (`repo:backend/tests/test_journal_text_at_rest.py::test_every_encrypted_column_stores_ciphertext`)
 - **Budget (USD per active account-month):** **unknown; owner input required.**
 - **Staffing:** **unknown; owner input required.**
@@ -739,7 +940,7 @@ history and future content stand or fall together.
 - **Inference location:** Device first; then the person's vault-local model, a managed no-retention runtime we run, or a vendor-attested runtime verified under Creek-Vault ADR-0016 Decision 3 (all paid by credits and labelled on each use; the first two are not operator-blind while they run, and the third is held to the operator-blind target, which is not met until B24 certifies it); cloud only with the person's own key, called from the device straight to the vendor. Today BYOK is server-proxied, a known gap until phase (a). (`owner:2026-10-07#B12-cloud-byok`)
 - **Supported platforms:** Web first, native later. Native apps carry the strongest guarantee; on web the guarantee rests on trusting the code we serve. Web accounts may not enrol until enforced CSP plus SRI is live; signed builds come later. (`owner:2026-10-07#B12-web`)
 - **Client delivery and update trust:** Native: store-signed builds (later). Web: enforced CSP plus SRI now (live since phase (b)'s first slice), signed builds later; CSP plus SRI cannot stop us serving a different bundle. (`repo:frontend/nginx.conf`)
-- **Primary-copy and derivative removal:** The 14 in-scope EncryptedString columns of journal_scope_proposal (of the 21; feedback and the two vault credentials stay out), DERIVED_FROM_PROSE plaintext, completion detection output, Creek copies, vendor copies and backups are re-encrypted client-side, withdrawn or expired before an account is labelled protected. (`repo:backend/src/services/encryption_inventory.py::encrypted_columns`)
+- **Primary-copy and derivative removal:** The 16 in-scope EncryptedString columns of journal_scope_proposal (of the 23; feedback and the two vault credentials stay out), DERIVED_FROM_PROSE plaintext, completion detection output, Creek copies, vendor copies and backups are re-encrypted client-side, withdrawn or expired before an account is labelled protected. (`repo:backend/src/services/encryption_inventory.py::encrypted_columns`)
 - **Threat actors:** Defeats DB thief, backup holder, host-storage access and stored-data subpoena. Defeats the privileged operator only on native while the signed build is honest; on web the operator can capture the key through a served bundle and read all stored history until signed builds ship. A compromised device remains; inference in a managed runtime we run is not operator-blind while it runs (labelled on each use); a vendor-attested runtime verified under Creek-Vault ADR-0016 Decision 3 excludes the host and the operator from its enclave by hardware, on the vendor's attestation chain, but only while Decision 3.3 condition (f) holds, which the owner waived on 2026-10-21 and which is therefore vendor-asserted rather than verified, and the vendor keeps request metadata under condition (g); until phase (a) our server relays BYOK calls and sees their plaintext; with a managed vault it relays the key and the writing to the vault per request (amendment 2026-10-16, #3437), and neither is operator-blind while that request runs. (`repo:backend/src/services/botmason.py::resolve_chat_api_key`)
 - **Budget (USD per active account-month):** **unknown; owner input required.**
 - **Staffing:** **unknown; owner input required.**
@@ -801,10 +1002,10 @@ certifies that claim for that platform.
 Every server-readable store that must reach "ciphertext under a user-held
 key, withdrawn, or expired" before an account may be labelled protected:
 
-1. **The 21 `EncryptedString` columns.** These are held by B02's inventory
+1. **The 24 `EncryptedString` columns.** These are held by B02's inventory
    (`encrypted_columns()`) and pinned by
    `test_every_encrypted_column_stores_ciphertext`. The default proposal,
-   per the owner's scope split (Decision item 9), puts 14 in scope:
+   per the owner's scope split (Decision item 9), puts 15 in scope:
    - **Journal content, in scope:** `journalentry.*`, `marginalia.*`,
      `promotedquote.anchor_text`, `corpusfragment.content`,
      `corpusfragment.embedding`, `completionsuggestion.*`,
@@ -814,7 +1015,9 @@ key, withdrawn, or expired" before an account may be labelled protected:
      which are written *to* the operator to be read, and
      `uservaultconfig.api_key` and `vaultclassificationkey.api_key`,
      credentials the server must present on the person's behalf (the second
-     only for an un-enrolled account; see the 2026-11-01 amendment).
+     only for an un-enrolled account; see the 2026-11-01 amendment), and
+     `vaultoperatorgrantnote.note`, an operator's note written *to* the person
+     on a request to read their vault (#3887).
 2. **`DERIVED_FROM_PROSE` plaintext** (`_PLAINTEXT_COLUMNS` in
    `backend/tests/test_column_classification.py`). The members are
    `corpusfragment.frequency_weights`, `corpusfragment.tier`,
@@ -1274,6 +1477,19 @@ The B13 epic body that carries this plan is drafted at
   independent reviews stop being phase gates, by the "Amendment 2026-10-27:
   reviewer gates waived by owner" section appended after it, with the original
   text kept. The reviews stay owed and every claim boundary stands.
+- **2026-11-30 (owner decisions 5 and 5a, [ADR 0011](0011-vault-use-case-and-capacity.md)):**
+  item 1's premise keeps governing Adepthood's own stores, and an activated
+  managed vault becomes an explicit exception that keeps working plaintext
+  under the safeguards of epic #3885, by the "Amendment 2026-11-30: an
+  activated managed vault keeps working plaintext, under access safeguards"
+  section, with the original text kept. Creek-Vault ADR 0014's supersession
+  for journal content is withdrawn for the managed vault; Creek-Vault
+  ADR-0019 records the vault's half.
+- **2026-12-22 (#3816, open question 1 answered yes):** the 2026-10-16
+  amendment's item 5 and the 2026-11-01 amendment's items 4 and 5 are widened
+  to the voice pass by the "Amendment 2026-12-22: the voice pass relays the
+  writer's key, as classification does" section, with the original text kept.
+  Creek-Vault ADR-0015 is unchanged.
 
 ## Reopen triggers
 

@@ -43,7 +43,7 @@ describe('confirmed resource reading state', () => {
     );
     await act(async () => fireEvent.press(view.getByLabelText('Mark as Read')));
     expect(course.markResourceRead).not.toHaveBeenCalled();
-    expect(view.queryByText('✓ Read')).toBeNull();
+    expect(view.queryByText('Read')).toBeNull();
   });
 
   it('sends the captured credential on a successful mark and refreshes only after confirmation', async () => {
@@ -60,7 +60,7 @@ describe('confirmed resource reading state', () => {
     await act(async () => fireEvent.press(view.getByLabelText('Mark as Read')));
     expect(course.markResourceRead).toHaveBeenCalledWith('about', mockSessionToken);
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(view.getByText('✓ Read')).toBeTruthy();
+    expect(view.getByText('Read')).toBeTruthy();
   });
 
   it('reopens a known read resource without offering a new mark', () => {
@@ -103,7 +103,7 @@ describe('confirmed resource reading state', () => {
     );
     await act(async () => resolve({ id: 1, slug: 'about', completed_at: '2026-10-14T00:00:00Z' }));
     expect(changed).not.toHaveBeenCalled();
-    expect(view.queryByText('✓ Read')).toBeNull();
+    expect(view.queryByText('Read')).toBeNull();
   });
 
   it.each([
@@ -133,7 +133,7 @@ describe('confirmed resource reading state', () => {
         resolve({ id: 1, slug: 'about', completed_at: '2026-10-14T00:00:00Z' }),
       );
       expect(changed).toHaveBeenCalledTimes(lands ? 1 : 0);
-      expect(view.queryByText('✓ Read') !== null).toBe(lands);
+      expect(view.queryByText('Read') !== null).toBe(lands);
       // Either way the button is released, not left spinning.
       expect(view.queryByTestId('resource-mark-read-loading')).toBeNull();
     },

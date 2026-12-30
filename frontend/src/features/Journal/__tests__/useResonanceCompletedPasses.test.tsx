@@ -2,7 +2,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react-native';
 
-import { TEST_TIMEZONE, note, resonancePayload } from './resonanceTestKit';
+import { TEST_TIMEZONE, carePayload, note, resonancePayload } from './resonanceTestKit';
 
 import type { Marginalia, ResonanceResponse } from '@/api';
 import { ApiError } from '@/api';
@@ -15,7 +15,8 @@ import { ApiError } from '@/api';
  * It must not move on a rejected pass (nothing was received) and must not move
  * on an intimate pass: the server never counts those, and a client that did
  * would fetch an offer and render "sent once to the language-model provider"
- * beneath the message that this entry never leaves the device.
+ * beneath the message that this entry never leaves the device. Nor on a pass
+ * that came back with the crisis-support card, which is no moment for an offer.
  */
 
 const mockList = jest.fn() as jest.MockedFunction<
@@ -108,5 +109,19 @@ describe('useResonance.completedPasses', () => {
     await pass(result);
 
     expect(passes(result)).toBe(0);
+  });
+
+  it('does not count a pass that raised the crisis-support card', async () => {
+    mockGenerate
+      .mockResolvedValueOnce(resonancePayload({ care: carePayload() }))
+      .mockResolvedValueOnce(resonancePayload({ marginalia: [note()] }));
+    const { result } = renderHook(() =>
+      useResonance({ routeEntryId: 7, flush, userTimezone: TEST_TIMEZONE }),
+    );
+
+    await pass(result);
+    expect(passes(result)).toBe(0);
+    await pass(result);
+    expect(passes(result)).toBe(1);
   });
 });

@@ -1,10 +1,10 @@
 /**
- * Where the vault screen's "Learn how to run one" link goes.
+ * Where the vault screen's "Learn how to run your own" link goes.
  *
  * Kept out of ``vaultCopy.ts`` on purpose: that module's promise deck may not
  * spell a transport, and only three named form strings may say ``https``. A URL
- * is not copy, so it lives here, and the screen opens it only through
- * ``openExternalUrl``, which refuses anything that is not ``https``.
+ * is not copy, so it lives here, and the screen draws it only through
+ * ``AppLink``, which checks the address before making a link of it.
  *
  * The guide is the "Running your own vault" section of ``docs/your-data.md``,
  * served the same way as the legal documents (see ``legalLinks.ts``): read in

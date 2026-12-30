@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { waitFor } from '@testing-library/react-native';
 import { validate as uuidValidate } from 'uuid';
 
@@ -30,6 +31,37 @@ jest.mock('../../../../api', () => ({
   },
   goalGroups: {
     list: jest.fn(() => Promise.resolve([])),
+  },
+  // The program-start seam (#3097): by default the server accepts the picked
+  // day and echoes it back as the local midnight it stored.
+  stages: {
+    setProgramStart: jest.fn((day: string) =>
+      Promise.resolve({
+        program_started_at: `${day}T12:00:00Z`,
+        calendar_stage: 1,
+        calendar_week: 1,
+        current_stage: 1,
+        cycle_number: 1,
+        program_start_window: { earliest: '2025-01-01', latest: '2026-12-31' },
+      }),
+    ),
+    // The pass seam (#3728): by default the server opens the pass on the
+    // picked day and echoes it back as the anchor in force.
+    openPass: jest.fn((day: string) =>
+      Promise.resolve({
+        program_started_at: `${day}T12:00:00Z`,
+        calendar_stage: 1,
+        calendar_week: 1,
+        current_stage: 1,
+        cycle_number: 2,
+        program_start_window: null,
+        days_until_start: 0,
+        pending_pass_starts_on: null,
+        pass_start_window: { earliest: '2025-01-01', latest: '2027-12-31' },
+      }),
+    ),
+    programCalendar: jest.fn(() => Promise.reject(new Error('not stubbed'))),
+    listAll: jest.fn(() => Promise.resolve([])),
   },
 }));
 
@@ -110,8 +142,14 @@ import {
   goalCompletions as goalCompletionsApi,
   goalGroups as goalGroupsApi,
   goals as goalsApi,
+  stages as stagesApi,
 } from '../../../../api';
 import { beginAuthSession } from '../../../../api/sessionToken';
+import { parseISODate, toISODate } from '../../../../components/DatePicker';
+import {
+  PASS_START_NOT_SAVED_COPY,
+  PROGRAM_START_PENDING_COPY,
+} from '../../../../features/Program/programAnchor';
 import type * as HabitStorageModule from '../../../../storage/habitStorage';
 import {
   saveHabits,
@@ -123,6 +161,8 @@ import {
   recordDroppedCheckIn,
   replacePendingCheckIns,
 } from '../../../../storage/habitStorage';
+import { loadPendingProgramStart } from '../../../../storage/pendingProgramStart';
+import { setActiveUser } from '../../../../storage/userScope';
 import type { DroppedCheckInState } from '../../../../store/useDroppedCheckInStore';
 import { useHabitStore } from '../../../../store/useHabitStore';
 import { programStage, programWeek, useProgramStore } from '../../../../store/useProgramStore';
@@ -140,7 +180,13 @@ import {
   stageAtIndex,
 } from '../../HabitUtils';
 import { cancelForHabit } from '../../hooks/useHabitNotifications';
-import { applyGoalUpdate, habitManager } from '../habitManager';
+import {
+  applyGoalUpdate,
+  HABIT_ORDER_NOT_SAVED_COPY,
+  HABIT_ROWS_NOT_MOVED_COPY,
+  habitManager,
+  PASS_HABITS_NOT_MOVED_COPY,
+} from '../habitManager';
 import { habitSyncScopeKey } from '../habitSyncScope';
 import { MAX_CHECK_IN_REPLAY_ATTEMPTS, MIN_POISON_AGE_MS, checkInIdentity } from '../replayPolicy';
 
@@ -293,7 +339,14 @@ const resetStore = () => {
   useHabitStore.setState({ habits: [], loading: false, error: null, serverSync: null });
   // ``buildAddedHabit`` now reads the program anchor, so an anchor derived by an
   // earlier test would leak forward and make every add test order-dependent.
-  useProgramStore.getState().hydrateProgramStartDate(null);
+  // Set directly: a storage hydrate is a no-op once a server anchor is adopted.
+  useProgramStore.setState({
+    programStartDay: null,
+    programStartDate: null,
+    anchorSource: null,
+    programStartWindow: null,
+    programStartLocked: false,
+  });
 };
 
 beforeEach(() => {
@@ -2116,9 +2169,52 @@ describe('habitManager', () => {
         .mockImplementationOnce(() => Promise.reject(new Error('boom')) as never)
         .mockImplementationOnce(() => Promise.reject(new Error('boom')) as never);
 
-      await expect(habitManager.saveHabitOrder([h2, h1])).resolves.toBeUndefined();
+      const { Alert } = jest.requireMock('react-native') as { Alert: { alert: jest.Mock } };
+      Alert.alert.mockClear();
+
+      // ``false``: the rows did not land. The refusal is still surfaced here,
+      // exactly once, so a caller with nothing to add only has to settle.
+      await expect(habitManager.saveHabitOrder([h2, h1])).resolves.toBe(false);
 
       expect(useHabitStore.getState().habits.map((h) => h.name)).toEqual(['First', 'Second']);
+      expect(Alert.alert).toHaveBeenCalledTimes(1);
+      expect(String(Alert.alert.mock.calls[0]![1])).toContain(HABIT_ORDER_NOT_SAVED_COPY);
+    });
+
+    it('a re-lay that follows a saved anchor restores silently and reports false (#3707)', async () => {
+      // The start date already moved this sitting, so "your previous order was
+      // restored" would hide it. The caller says the one honest thing
+      // (HABIT_ROWS_NOT_MOVED_COPY); this restores the rows and stays quiet.
+      const h1 = makeHabit({ id: 1, name: 'First' });
+      const h2 = makeHabit({ id: 2, name: 'Second' });
+      useHabitStore.setState({ habits: [h1, h2] });
+      (habitsApi.update as jest.Mock)
+        .mockImplementationOnce(() => Promise.reject(new Error('boom')) as never)
+        .mockImplementationOnce(() => Promise.reject(new Error('boom')) as never);
+      const { Alert } = jest.requireMock('react-native') as { Alert: { alert: jest.Mock } };
+      Alert.alert.mockClear();
+
+      await expect(
+        habitManager.saveHabitOrder([h2, h1], 'UTC', { anchorSaved: true }),
+      ).resolves.toBe(false);
+
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(useHabitStore.getState().habits.map((h) => h.name)).toEqual(['First', 'Second']);
+      expect(saveHabits).toHaveBeenLastCalledWith([
+        expect.objectContaining({ id: 1, name: 'First' }),
+        expect.objectContaining({ id: 2, name: 'Second' }),
+      ]);
+    });
+
+    it('reports true once every row has landed, saved anchor or not (#3707)', async () => {
+      const h1 = makeHabit({ id: 1, name: 'First' });
+      const h2 = makeHabit({ id: 2, name: 'Second' });
+      useHabitStore.setState({ habits: [h1, h2] });
+
+      await expect(habitManager.saveHabitOrder([h2, h1])).resolves.toBe(true);
+      await expect(
+        habitManager.saveHabitOrder([h1, h2], 'UTC', { anchorSaved: true }),
+      ).resolves.toBe(true);
     });
 
     it('resolves without a round trip when no row is server-backed', async () => {
@@ -2126,7 +2222,7 @@ describe('habitManager', () => {
       const d2 = makeHabit({ id: 2, name: 'Second', isDemoSeed: true });
       useHabitStore.setState({ habits: [d1, d2] });
 
-      await expect(habitManager.saveHabitOrder([d2, d1])).resolves.toBeUndefined();
+      await expect(habitManager.saveHabitOrder([d2, d1])).resolves.toBe(true);
 
       expect(habitsApi.update).not.toHaveBeenCalled();
     });
@@ -3648,9 +3744,13 @@ describe('habitManager', () => {
       expect(habitsApi.delete).toHaveBeenCalledWith(48);
       expect(habitsApi.create).toHaveBeenCalledTimes(1);
       const updated = (habitsApi.update as jest.Mock).mock.calls.map((c) => c[0] as number);
-      // 50 is retained: nothing it holds changed and its position did not
-      // move, so the pass has nothing to say to the server about it.
-      expect(updated.sort((a, b) => a - b)).toEqual([KEPT_HABIT_ID, 49]);
+      // 50 is retained, so only its position moves: it held no slot, which the
+      // server sorts first, ahead of the habits this pass laid (#3768).
+      expect(updated.sort((a, b) => a - b)).toEqual([KEPT_HABIT_ID, 49, 50]);
+      expect(habitsApi.update).toHaveBeenCalledWith(
+        50,
+        expect.objectContaining({ name: 'Stretch', start_date: '2025-01-01', sort_order: 2 }),
+      );
       expect(useHabitStore.getState().habits.map((h) => h.name)).toEqual([
         MEDITATE,
         EVENING_READ,
@@ -3712,11 +3812,11 @@ describe('habitManager', () => {
       expect(anchor.getDate()).toBe(1);
     });
 
-    it('a partial re-scaffold does not renumber the habits it never mentioned', async () => {
-      // Entering fewer than ten habits is not an edge case -- the modal offers
-      // "Continue anyway?" for exactly this, and clears its list on every
-      // finish, so a returning user rebuilds from scratch each pass. Habits
-      // they never typed must not have their position rewritten under them.
+    it('a partial re-scaffold seats its picks first and keeps the others in order behind them', async () => {
+      // The picks are laid from their index, so slots 0..2 are theirs (#3768):
+      // stored behind Alpha, Bravo and Charlie they would land three rungs late
+      // when their pass moves. The habits the pass never mentioned keep their
+      // order among themselves.
       useHabitStore.setState({
         habits: [
           makeServerHabit({ id: 1, name: 'Alpha', sort_order: 0 }),
@@ -3737,11 +3837,16 @@ describe('habitManager', () => {
       );
 
       const putIds = (habitsApi.update as jest.Mock).mock.calls.map((c) => c[0] as number);
-      expect(putIds.sort((a, b) => a - b)).toEqual([4, 5]);
-      const byId = new Map(useHabitStore.getState().habits.map((h) => [h.id, h]));
-      expect(byId.get(1)!.sort_order).toBe(0);
-      expect(byId.get(2)!.sort_order).toBe(1);
-      expect(byId.get(3)!.sort_order).toBe(2);
+      expect(putIds.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+      const slots = new Map(useHabitStore.getState().habits.map((h) => [h.name, h.sort_order]));
+      expect(Object.fromEntries(slots)).toEqual({
+        Delta: 0,
+        Echo: 1,
+        NewOne: 2,
+        Alpha: 3,
+        Bravo: 4,
+        Charlie: 5,
+      });
     });
 
     it('a kept habit that has already begun keeps its beginning, ratings and all', async () => {
@@ -3786,6 +3891,42 @@ describe('habitManager', () => {
           stage: 'Purple',
         }),
       );
+    });
+
+    it('locks a habit it lays again and asks for it to open on its new day (#4079)', async () => {
+      useHabitStore.setState({
+        habits: [
+          keptHabit({ streak: 0, completions: [], revealed: true }),
+          makeServerHabit({ id: 48, name: 'Walk', streak: 3, revealed: true }),
+        ],
+      });
+
+      await habitManager.onboardingSave(
+        [pick(), pick({ id: 'b', name: 'Walk', energy_cost: 7 })],
+        jest.fn(),
+      );
+
+      expect(habitsApi.update).toHaveBeenCalledWith(
+        KEPT_HABIT_ID,
+        expect.objectContaining({ revealed: false, offer_again: true }),
+      );
+      const begun = (habitsApi.update as jest.Mock).mock.calls.find((call) => call[0] === 48)!;
+      expect(begun[1]).toEqual(expect.objectContaining({ revealed: true }));
+      expect(begun[1]).not.toHaveProperty('offer_again');
+    });
+
+    it('leaves a lock set in habit settings a lock (#4079)', () => {
+      const unlocked = keptHabit({ streak: 0, completions: [], revealed: true });
+      useHabitStore.setState({ habits: [unlocked] });
+
+      habitManager.updateHabit(
+        { ...unlocked, revealed: false, start_date: new Date('2026-09-01') },
+        'UTC',
+      );
+
+      const [, payload] = (habitsApi.update as jest.Mock).mock.calls[0]!;
+      expect(payload).toEqual(expect.objectContaining({ revealed: false }));
+      expect(payload).not.toHaveProperty('offer_again');
     });
 
     describe('the cache the trailing reload reads back', () => {
@@ -5768,5 +5909,1076 @@ describe('dismissDroppedCheckIns', () => {
     const { entries } = droppedStore().getState();
     expect(entries).toHaveLength(1);
     expect(entries[0]!.goal_id).toBe(31);
+  });
+});
+
+/**
+ * Record each created row's ``start_date`` as POSTed beside the same row in the
+ * store at that moment, both as ``"<name> <YYYY-MM-DD>"`` read in ``zone``.
+ */
+const capturePosts = (zone: string) => {
+  const seen: { posted: string; stored: string | undefined }[] = [];
+  (habitsApi.create as jest.Mock).mockImplementation(((payload: {
+    name: string;
+    start_date: string;
+  }) => {
+    const row = useHabitStore.getState().habits.find((h) => h.name === payload.name);
+    seen.push({
+      posted: `${payload.name} ${payload.start_date}`,
+      stored: row === undefined ? undefined : `${row.name} ${dayKeyInTZ(row.start_date, zone)}`,
+    });
+    return Promise.resolve({});
+  }) as never);
+  return seen;
+};
+
+describe("the program start date is the server's (#3097)", () => {
+  const ZONE = 'America/New_York';
+  const DAYS_BACK = 10;
+  const { Alert } = jest.requireMock('react-native') as { Alert: { alert: jest.Mock } };
+
+  const daysAgo = (days: number): Date => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d;
+  };
+
+  const pick = (start: Date, name = 'Meditate'): OnboardingHabit => ({
+    id: name,
+    name,
+    icon: '\u{1F9D8}',
+    energy_cost: 1,
+    energy_return: 3,
+    stage: 'Beige',
+    start_date: start,
+  });
+
+  /** A promise the test settles by hand, so it decides when the PUT answers. */
+  function deferred<T>() {
+    let resolve!: (_value: T) => void;
+    const promise = new Promise<T>((settle) => {
+      resolve = settle;
+    });
+    return { promise, resolve };
+  }
+
+  const flushMicrotasks = () => new Promise<void>((done) => setImmediate(done));
+
+  const echo = (day: string) => ({
+    program_started_at: `${day}T12:00:00Z`,
+    calendar_stage: 1,
+    calendar_week: 1,
+    current_stage: 1,
+    cycle_number: 1,
+    program_start_window: { earliest: '2025-01-01', latest: '2026-12-31' },
+  });
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it("onboardingSave sends the picked start date to PUT /stages/program-calendar and adopts the server's anchor", async () => {
+    const PICKED = '2026-10-29';
+
+    await habitManager.onboardingSave([pick(parseISODate(PICKED))], undefined, ZONE, PICKED);
+
+    const put = stagesApi.setProgramStart as jest.Mock;
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0]![0]).toBe('2026-10-29');
+    expect(useProgramStore.getState().programStartDay).toBe('2026-10-29');
+    expect(useProgramStore.getState().anchorSource).toBe('server');
+  });
+
+  it('holds every habit write until the start date PUT has answered', async () => {
+    const PICKED = '2026-10-29';
+    const answer = deferred<unknown>();
+    (stagesApi.setProgramStart as jest.Mock).mockReturnValueOnce(answer.promise as never);
+
+    const saving = habitManager.onboardingSave(
+      [pick(parseISODate(PICKED))],
+      undefined,
+      ZONE,
+      PICKED,
+    );
+    await flushMicrotasks();
+
+    expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+    expect(habitsApi.create).not.toHaveBeenCalled();
+    answer.resolve(echo(PICKED));
+    await saving;
+    expect(habitsApi.create).toHaveBeenCalled();
+    expect(useProgramStore.getState().programStartDay).toBe(PICKED);
+  });
+
+  it('says a refusal before any habit is written, not after the modal has gone', async () => {
+    const PICKED = '2026-10-29';
+    const answer = deferred<unknown>();
+    (stagesApi.setProgramStart as jest.Mock).mockReturnValueOnce(
+      answer.promise.then(() => {
+        throw new ApiError(422, 'program_start_in_future');
+      }) as never,
+    );
+
+    const saving = habitManager.onboardingSave(
+      [pick(parseISODate(PICKED))],
+      undefined,
+      ZONE,
+      PICKED,
+    );
+    await flushMicrotasks();
+
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(habitsApi.create).not.toHaveBeenCalled();
+    answer.resolve(undefined);
+    await saving;
+    expect(Alert.alert).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/further ahead/i),
+    );
+    expect(habitsApi.create).toHaveBeenCalled();
+  });
+
+  describe('the picked day is sent as picked, whatever the device zone', () => {
+    // This suite's device clock is pinned to UTC (jest.config.js), which sits
+    // EAST of America/Los_Angeles: the device midnight the picker builds for a
+    // day is still the day before in that account zone -- the traveller's
+    // geometry (a device in Tokyo on a New York account behaves the same way).
+    const WEST_ZONE = 'America/Los_Angeles';
+    const PICKED = '2026-10-29';
+
+    it('PUTs the literal day the modal handed over', async () => {
+      await habitManager.onboardingSave([pick(parseISODate(PICKED))], undefined, WEST_ZONE, PICKED);
+
+      expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-10-29');
+      expect(useProgramStore.getState().programStartDay).toBe('2026-10-29');
+    });
+
+    it('with no day handed over, reads the pick on the device calendar it was built on', async () => {
+      await habitManager.onboardingSave([pick(parseISODate(PICKED))], undefined, WEST_ZONE);
+
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-10-29');
+    });
+
+    it('a second pass that leaves the date alone sends no PUT, so the date never drifts', async () => {
+      await habitManager.onboardingSave([pick(parseISODate(PICKED))], undefined, WEST_ZONE, PICKED);
+      (stagesApi.setProgramStart as jest.Mock).mockClear();
+
+      // The modal re-seeds its picker from the held anchor, as entryStateFor does.
+      const reseeded = toISODate(useProgramStore.getState().programStartDate!);
+      await habitManager.onboardingSave(
+        [pick(parseISODate(reseeded), 'Journal')],
+        undefined,
+        WEST_ZONE,
+        reseeded,
+      );
+      await habitManager.onboardingSave(
+        [pick(parseISODate(reseeded), 'Stretch')],
+        undefined,
+        WEST_ZONE,
+      );
+
+      expect(reseeded).toBe('2026-10-29');
+      expect(stagesApi.setProgramStart).not.toHaveBeenCalled();
+      expect(useProgramStore.getState().programStartDay).toBe('2026-10-29');
+    });
+
+    it('an earlier habit whose beginning is kept still anchors the program, read in the account zone', async () => {
+      const begun: OnboardingHabit = {
+        ...pick(new Date('2026-10-20T07:00:00Z'), 'Begun'),
+        keepsOwnBeginning: true,
+      };
+
+      await habitManager.onboardingSave(
+        [begun, pick(parseISODate(PICKED))],
+        undefined,
+        WEST_ZONE,
+        PICKED,
+      );
+
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-10-20');
+    });
+
+    it('a kept habit is read in an account zone EAST of the device, never on the device calendar', async () => {
+      // Local midnight of 2026-10-20 in Tokyo is still 2026-10-19 on this UTC
+      // device, so only an account-zone read gives the day the habit began.
+      const begun: OnboardingHabit = {
+        ...pick(new Date('2026-10-19T15:00:00Z'), 'Begun'),
+        keepsOwnBeginning: true,
+      };
+
+      await habitManager.onboardingSave(
+        [begun, pick(parseISODate(PICKED))],
+        undefined,
+        'Asia/Tokyo',
+        PICKED,
+      );
+
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-10-20');
+    });
+
+    it('lays the new habit rows from the very day that is PUT (#3097 re-review)', async () => {
+      const deviceStart = parseISODate(PICKED);
+
+      await habitManager.onboardingSave(
+        [
+          pick(calculateHabitStartDate(deviceStart, 0), 'Meditate'),
+          pick(calculateHabitStartDate(deviceStart, 1), 'Journal'),
+        ],
+        undefined,
+        WEST_ZONE,
+        PICKED,
+      );
+
+      const posted = (habitsApi.create as jest.Mock).mock.calls.map(
+        (call) => (call[0] as { start_date: string }).start_date,
+      );
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-10-29');
+      expect(posted).toEqual(['2026-10-29', '2026-11-19']);
+    });
+  });
+
+  it("hands a refused PUT and an offline first pick to the caller's notice (#3728)", async () => {
+    const notify = jest.fn();
+    (stagesApi.setProgramStart as jest.Mock)
+      .mockRejectedValueOnce(new ApiError(422, 'program_start_too_early') as never)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+
+    await habitManager.onboardingSave(
+      [pick(parseISODate('2026-10-29'))],
+      undefined,
+      ZONE,
+      '2026-10-29',
+      { notify },
+    );
+    useProgramStore.setState({ programStartDay: null, anchorSource: null });
+    useHabitStore.setState({ habits: [] });
+    await habitManager.onboardingSave(
+      [pick(parseISODate('2026-10-30'))],
+      undefined,
+      ZONE,
+      '2026-10-30',
+      { notify },
+    );
+
+    expect(notify.mock.calls.map((call) => call[0])).toEqual([
+      expect.stringMatching(/earliest/i),
+      PROGRAM_START_PENDING_COPY,
+    ]);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  describe('a refused PUT leaves the new habits on the running anchor (#3748)', () => {
+    const HELD = '2026-10-20';
+    const REFUSED = '2026-10-29';
+
+    beforeEach(() => {
+      useProgramStore
+        .getState()
+        .adoptServerProgramStart({ day: HELD, window: null, locked: false });
+    });
+
+    it('POSTs and stores the new rows laid from the held anchor, as if no day had been picked', async () => {
+      (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+        new ApiError(422, 'program_start_in_future') as never,
+      );
+      const notify = jest.fn();
+      const seen = capturePosts(ZONE);
+      const deviceStart = parseISODate(REFUSED);
+
+      await habitManager.onboardingSave(
+        [
+          pick(calculateHabitStartDate(deviceStart, 0), 'Meditate'),
+          pick(calculateHabitStartDate(deviceStart, 1), 'Journal'),
+        ],
+        undefined,
+        ZONE,
+        REFUSED,
+        { notify },
+      );
+
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe(REFUSED);
+      expect(seen).toEqual([
+        { posted: 'Meditate 2026-10-20', stored: 'Meditate 2026-10-20' },
+        { posted: 'Journal 2026-11-10', stored: 'Journal 2026-11-10' },
+      ]);
+      expect(useProgramStore.getState().programStartDay).toBe(HELD);
+      expect(notify).toHaveBeenCalledWith(expect.stringMatching(/further ahead/i));
+    });
+
+    it('leaves a habit whose beginning is kept on its own date', async () => {
+      (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+        new ApiError(422, 'program_start_too_early') as never,
+      );
+      const seen = capturePosts(ZONE);
+      const begun: OnboardingHabit = {
+        ...pick(new Date('2026-10-25T04:00:00Z'), 'Begun'),
+        keepsOwnBeginning: true,
+      };
+
+      await habitManager.onboardingSave(
+        [begun, pick(parseISODate(REFUSED))],
+        undefined,
+        ZONE,
+        REFUSED,
+        { notify: jest.fn() },
+      );
+
+      expect(seen).toEqual([
+        { posted: 'Begun 2026-10-25', stored: 'Begun 2026-10-25' },
+        { posted: 'Meditate 2026-10-20', stored: 'Meditate 2026-10-20' },
+      ]);
+    });
+
+    it('a PUT that is saved still lays the new rows from the picked day', async () => {
+      const seen = capturePosts(ZONE);
+
+      await habitManager.onboardingSave([pick(parseISODate(REFUSED))], undefined, ZONE, REFUSED);
+
+      expect(seen).toEqual([{ posted: 'Meditate 2026-10-29', stored: 'Meditate 2026-10-29' }]);
+    });
+  });
+
+  it('a refused pick still saves the habits, keeps the prior anchor and says so', async () => {
+    useProgramStore.getState().setProgramStartDay('2026-01-05');
+    (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+      new ApiError(422, 'program_start_in_future') as never,
+    );
+
+    await habitManager.onboardingSave([pick(daysAgo(DAYS_BACK))], undefined, ZONE);
+
+    expect(habitsApi.create).toHaveBeenCalled();
+    expect(useProgramStore.getState().programStartDay).toBe('2026-01-05');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/further ahead/i),
+    );
+  });
+
+  it('an offline pick keeps the prior anchor and says the date did not save', async () => {
+    useProgramStore.getState().setProgramStartDay('2026-01-05');
+    (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+      new TypeError('Failed to fetch') as never,
+    );
+
+    await habitManager.onboardingSave([pick(daysAgo(DAYS_BACK))], undefined, ZONE);
+
+    expect(useProgramStore.getState().programStartDay).toBe('2026-01-05');
+    expect(Alert.alert).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/didn.t save/i),
+    );
+    await expect(loadPendingProgramStart()).resolves.toBeNull();
+  });
+
+  describe('a first pick made offline, with no earlier date to keep', () => {
+    const PICKED = '2026-10-29';
+
+    beforeEach(() => {
+      (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+        new TypeError('Failed to fetch') as never,
+      );
+    });
+
+    it('says the pick will be sent again, never that an earlier date stands', async () => {
+      await habitManager.onboardingSave([pick(parseISODate(PICKED))], undefined, ZONE, PICKED);
+
+      expect(Alert.alert).toHaveBeenCalledWith(expect.any(String), PROGRAM_START_PENDING_COPY);
+      const said = (Alert.alert as jest.Mock).mock.calls.map((call) => String(call[1]));
+      expect(said.some((copy) => /earlier start date/i.test(copy))).toBe(false);
+    });
+
+    it('holds the pick for the next session and counts from it meanwhile', async () => {
+      await habitManager.onboardingSave(
+        [pick(parseISODate(PICKED))],
+        undefined,
+        'America/Los_Angeles',
+        PICKED,
+      );
+
+      await expect(loadPendingProgramStart()).resolves.toEqual({
+        owner: null,
+        day: PICKED,
+        priorServerDay: null,
+      });
+      expect(useProgramStore.getState().programStartDay).toBe(PICKED);
+      expect(useProgramStore.getState().anchorSource).toBe('local');
+      expect(habitsApi.create).toHaveBeenCalled();
+    });
+  });
+
+  describe('a first pick whose PUT outlives the session that made it (#3097 re-review)', () => {
+    const PICKED = '2026-10-29';
+    const OWNER = 41;
+    const NEXT_ACCOUNT = 42;
+
+    afterEach(() => {
+      setActiveUser(null);
+    });
+
+    /** Start an onboarding save whose PUT hangs until ``fail`` drops the connection. */
+    const startHangingSave = async () => {
+      const answer = deferred<unknown>();
+      (stagesApi.setProgramStart as jest.Mock).mockReturnValueOnce(
+        answer.promise.then(() => {
+          throw new TypeError('Failed to fetch');
+        }) as never,
+      );
+      const saving = habitManager.onboardingSave(
+        [pick(parseISODate(PICKED))],
+        undefined,
+        ZONE,
+        PICKED,
+      );
+      await flushMicrotasks();
+      expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+      return { saving, fail: () => answer.resolve(undefined) };
+    };
+
+    const expectNothingLeftForTheNextSession = async () => {
+      await expect(loadPendingProgramStart()).resolves.toBeNull();
+      expect(useProgramStore.getState().programStartDay).toBeNull();
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(habitsApi.create).not.toHaveBeenCalled();
+    };
+
+    it('a log-out while the PUT hangs holds nothing for whoever signs in next', async () => {
+      const { saving, fail } = await startHangingSave();
+
+      useProgramStore.getState().reset();
+      beginAuthSession();
+      fail();
+      await saving;
+
+      await expectNothingLeftForTheNextSession();
+    });
+
+    it('an account change while the PUT hangs holds nothing for the new account', async () => {
+      setActiveUser(OWNER);
+      const { saving, fail } = await startHangingSave();
+
+      setActiveUser(NEXT_ACCOUNT);
+      fail();
+      await saving;
+
+      await expectNothingLeftForTheNextSession();
+    });
+
+    it('the same session still holds its own pick, under its own account', async () => {
+      setActiveUser(OWNER);
+      const { saving, fail } = await startHangingSave();
+
+      fail();
+      await saving;
+
+      await expect(loadPendingProgramStart()).resolves.toEqual({
+        owner: OWNER,
+        day: PICKED,
+        priorServerDay: null,
+      });
+      expect(Alert.alert).toHaveBeenCalledWith(expect.any(String), PROGRAM_START_PENDING_COPY);
+    });
+  });
+
+  it('sends no PUT once begin-again has fixed the date, and opens a pass instead (#3728)', async () => {
+    useProgramStore.setState({ programStartLocked: true });
+
+    await habitManager.onboardingSave([pick(daysAgo(DAYS_BACK))], undefined, ZONE);
+
+    expect(stagesApi.setProgramStart).not.toHaveBeenCalled();
+    expect(stagesApi.openPass).toHaveBeenCalledTimes(1);
+    expect(habitsApi.create).toHaveBeenCalled();
+  });
+
+  describe('a scaffolding save that opens a pass (#3728)', () => {
+    const RUNNING_DAY = '2026-09-13';
+    const FUTURE_DAY = '2026-12-01';
+    const openPass = () => stagesApi.openPass as jest.Mock;
+
+    /** The echo of a future pick: the running pass keeps answering, the pick is held. */
+    const pendingEcho = (pending: string) => ({
+      program_started_at: `${RUNNING_DAY}T12:00:00Z`,
+      calendar_stage: 4,
+      calendar_week: 10,
+      current_stage: 4,
+      cycle_number: 1,
+      program_start_window: { earliest: '2025-01-01', latest: '2027-12-31' },
+      days_until_start: 0,
+      pending_pass_starts_on: pending,
+      pass_start_window: { earliest: RUNNING_DAY, latest: '2027-12-31' },
+    });
+
+    const holdRunningPass = () =>
+      useProgramStore
+        .getState()
+        .adoptServerProgramStart({ day: RUNNING_DAY, window: null, locked: false });
+
+    beforeEach(() => {
+      holdRunningPass();
+      useHabitStore.setState({
+        habits: [
+          makeServerHabit({ id: 7, name: 'Already here', start_date: new Date('2026-09-13') }),
+        ],
+      });
+    });
+
+    it('POSTs the picked day once, not the PUT, when habits already exist in the first cycle', async () => {
+      openPass().mockResolvedValueOnce(pendingEcho(FUTURE_DAY) as never);
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(stagesApi.setProgramStart).not.toHaveBeenCalled();
+      expect(openPass()).toHaveBeenCalledTimes(1);
+      expect(openPass().mock.calls[0]![0]).toBe(FUTURE_DAY);
+    });
+
+    it('holds every habit write until the POST has answered', async () => {
+      const answer = deferred<unknown>();
+      openPass().mockReturnValueOnce(answer.promise as never);
+
+      const saving = habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+      await flushMicrotasks();
+
+      expect(openPass()).toHaveBeenCalledTimes(1);
+      expect(habitsApi.create).not.toHaveBeenCalled();
+      answer.resolve(pendingEcho(FUTURE_DAY));
+      await saving;
+      expect(habitsApi.create).toHaveBeenCalled();
+    });
+
+    it('lays the new rows from the future day while every reader stays on the running pass', async () => {
+      openPass().mockResolvedValueOnce(pendingEcho(FUTURE_DAY) as never);
+      const deviceStart = parseISODate(FUTURE_DAY);
+
+      await habitManager.onboardingSave(
+        [
+          pick(calculateHabitStartDate(deviceStart, 0), 'Meditate'),
+          pick(calculateHabitStartDate(deviceStart, 1), 'Journal'),
+        ],
+        undefined,
+        'UTC',
+        FUTURE_DAY,
+      );
+
+      const posted = (habitsApi.create as jest.Mock).mock.calls.map(
+        (call) => (call[0] as { start_date: string }).start_date,
+      );
+      expect(posted).toEqual([FUTURE_DAY, '2026-12-22']);
+      expect(useProgramStore.getState().programStartDay).toBe(RUNNING_DAY);
+      expect(useProgramStore.getState().pendingPassStartsOn).toBe(FUTURE_DAY);
+    });
+
+    it('sends the day as picked, whatever the device zone', async () => {
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        'America/Los_Angeles',
+        FUTURE_DAY,
+      );
+
+      expect(openPass().mock.calls[0]![0]).toBe(FUTURE_DAY);
+    });
+
+    it('sends the picked day, never an earlier kept habit, which would start before the pass', async () => {
+      const begun: OnboardingHabit = {
+        ...pick(new Date('2026-09-20T04:00:00Z'), 'Begun'),
+        keepsOwnBeginning: true,
+      };
+
+      await habitManager.onboardingSave(
+        [begun, pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(openPass().mock.calls[0]![0]).toBe(FUTURE_DAY);
+    });
+
+    it('opens a pass even on the day the server already holds: every save opens one', async () => {
+      await habitManager.onboardingSave(
+        [pick(parseISODate(RUNNING_DAY))],
+        undefined,
+        ZONE,
+        RUNNING_DAY,
+      );
+
+      expect(openPass()).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens a pass while one is pending, even with no habits, replacing the held day', async () => {
+      useHabitStore.setState({ habits: [] });
+      useProgramStore.setState({ pendingPassStartsOn: FUTURE_DAY });
+      const REPLACED = '2026-12-08';
+
+      await habitManager.onboardingSave([pick(parseISODate(REPLACED))], undefined, ZONE, REPLACED);
+
+      expect(stagesApi.setProgramStart).not.toHaveBeenCalled();
+      expect(openPass().mock.calls[0]![0]).toBe(REPLACED);
+    });
+
+    it('a refused pass still saves the habits, keeps the running pass and says why', async () => {
+      openPass().mockRejectedValueOnce(
+        new ApiError(422, 'pass_start_before_current_pass') as never,
+      );
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(habitsApi.create).toHaveBeenCalled();
+      expect(useProgramStore.getState().programStartDay).toBe(RUNNING_DAY);
+      expect(Alert.alert).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringMatching(/before the pass you.re in/i),
+      );
+    });
+
+    describe('a refused POST leaves the new habits on the running pass (#3748)', () => {
+      const twoPicks = () => {
+        const deviceStart = parseISODate(FUTURE_DAY);
+        return [
+          pick(calculateHabitStartDate(deviceStart, 0), 'Meditate'),
+          pick(calculateHabitStartDate(deviceStart, 1), 'Journal'),
+        ];
+      };
+
+      it('POSTs and stores the new rows laid from the running pass, as if no day had been picked', async () => {
+        openPass().mockRejectedValueOnce(
+          new ApiError(422, 'pass_start_before_current_pass') as never,
+        );
+        const notify = jest.fn();
+        const seen = capturePosts(ZONE);
+
+        await habitManager.onboardingSave(twoPicks(), undefined, ZONE, FUTURE_DAY, { notify });
+
+        expect(openPass().mock.calls[0]![0]).toBe(FUTURE_DAY);
+        expect(seen).toEqual([
+          { posted: 'Meditate 2026-09-13', stored: 'Meditate 2026-09-13' },
+          { posted: 'Journal 2026-10-04', stored: 'Journal 2026-10-04' },
+        ]);
+        expect(notify).toHaveBeenCalledWith(expect.stringMatching(/before the pass you.re in/i));
+        expect(useProgramStore.getState().programStartDay).toBe(RUNNING_DAY);
+      });
+
+      it('leaves everything the kept rows hold but their slot as it was', async () => {
+        openPass().mockRejectedValueOnce(
+          new ApiError(422, 'pass_start_before_current_pass') as never,
+        );
+        const seen = capturePosts(ZONE);
+        const before = useHabitStore.getState().habits.find((h) => h.id === 7)!;
+        let keptAtCreate: Habit | undefined;
+        (habitsApi.create as jest.Mock).mockImplementationOnce(((payload: {
+          name: string;
+          start_date: string;
+        }) => {
+          keptAtCreate = useHabitStore.getState().habits.find((h) => h.id === 7);
+          seen.push({ posted: `${payload.name} ${payload.start_date}`, stored: undefined });
+          return Promise.resolve({});
+        }) as never);
+        const begun: OnboardingHabit = {
+          ...pick(new Date('2026-10-25T04:00:00Z'), 'Begun'),
+          keepsOwnBeginning: true,
+        };
+
+        await habitManager.onboardingSave([begun, ...twoPicks()], undefined, ZONE, FUTURE_DAY, {
+          notify: jest.fn(),
+        });
+
+        // Only its slot is written: behind the three habits this pass laid (#3768).
+        expect(keptAtCreate).toEqual({ ...before, sort_order: 3 });
+        expect(seen.map((entry) => entry.posted)).toEqual([
+          'Begun 2026-10-25',
+          'Meditate 2026-09-13',
+          'Journal 2026-10-04',
+        ]);
+      });
+
+      it('an offline POST keeps the picked day: the pass may yet open, and the person saves again', async () => {
+        openPass().mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+        const seen = capturePosts(ZONE);
+
+        await habitManager.onboardingSave(twoPicks(), undefined, ZONE, FUTURE_DAY, {
+          notify: jest.fn(),
+        });
+
+        expect(seen.map((entry) => entry.posted)).toEqual([
+          'Meditate 2026-12-01',
+          'Journal 2026-12-22',
+        ]);
+      });
+    });
+
+    it('an offline save says the pass did not open and holds nothing for replay', async () => {
+      openPass().mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(Alert.alert).toHaveBeenCalledWith(expect.any(String), PASS_START_NOT_SAVED_COPY);
+      await expect(loadPendingProgramStart()).resolves.toBeNull();
+      expect(useProgramStore.getState().programStartDay).toBe(RUNNING_DAY);
+    });
+
+    it("hands a refused pass to the caller's notice, not to Alert, which web never shows", async () => {
+      openPass().mockRejectedValueOnce(
+        new ApiError(422, 'pass_start_before_current_pass') as never,
+      );
+      const notify = jest.fn();
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+        { notify },
+      );
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(expect.stringMatching(/before the pass you.re in/i));
+      expect(Alert.alert).not.toHaveBeenCalled();
+    });
+
+    it('says nothing when the pass opens', async () => {
+      const notify = jest.fn();
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+        { notify },
+      );
+
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('corrects a first pass that has not begun through the PUT, never a zero-day pass', async () => {
+      const NOT_YET = '2026-12-01';
+      useProgramStore
+        .getState()
+        .adoptServerProgramStart({ day: NOT_YET, window: null, locked: false });
+      useProgramStore.setState({ daysUntilStart: 13 });
+
+      await habitManager.onboardingSave([pick(parseISODate(NOT_YET))], undefined, ZONE, NOT_YET);
+      await habitManager.onboardingSave(
+        [pick(parseISODate('2026-12-08'), 'Journal')],
+        undefined,
+        ZONE,
+        '2026-12-08',
+      );
+
+      expect(openPass()).not.toHaveBeenCalled();
+      // The same day is no write at all; a different one moves the unbegun pass.
+      expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+      expect((stagesApi.setProgramStart as jest.Mock).mock.calls[0]![0]).toBe('2026-12-08');
+    });
+
+    it('a save that keeps every habit and adds none still opens the pass on the picked day', async () => {
+      const carried = makeServerHabit({
+        id: 8,
+        name: 'Evening read',
+        is_carryover: true,
+        start_date: new Date('2019-03-04'),
+      });
+      useHabitStore.setState({ habits: [carried] });
+      const rows = buildReviewRows([carried]);
+
+      await habitManager.onboardingSave(
+        buildMergePlan([], rows, [carried]),
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(openPass()).toHaveBeenCalledTimes(1);
+      expect(openPass().mock.calls[0]![0]).toBe(FUTURE_DAY);
+    });
+
+    it('follows the decision the modal showed, not a fresh read of the store', async () => {
+      // The store holds a server habit, but the modal offered pass 1's own
+      // window: the save corrects pass 1, as the person was shown.
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+        { opensPass: false },
+      );
+      expect(openPass()).not.toHaveBeenCalled();
+      expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+
+      useHabitStore.setState({ habits: [] });
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY), 'Journal')],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+        { opensPass: true },
+      );
+      expect(openPass()).toHaveBeenCalledTimes(1);
+    });
+
+    it('a first save with no habits still corrects pass 1 through the PUT', async () => {
+      useHabitStore.setState({ habits: [] });
+
+      await habitManager.onboardingSave(
+        [pick(parseISODate(FUTURE_DAY))],
+        undefined,
+        ZONE,
+        FUTURE_DAY,
+      );
+
+      expect(openPass()).not.toHaveBeenCalled();
+      expect(stagesApi.setProgramStart).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('sends no PUT when the pick is the anchor the server already holds', async () => {
+    const HELD = '2026-10-29';
+    useProgramStore.getState().adoptServerProgramStart({ day: HELD, window: null, locked: false });
+
+    await habitManager.onboardingSave([pick(parseISODate(HELD))], undefined, ZONE, HELD);
+
+    expect(stagesApi.setProgramStart).not.toHaveBeenCalled();
+  });
+
+  describe('changeProgramStart', () => {
+    const DAY = '2026-03-02';
+
+    it('PUTs the day and re-lays the program rows through the reorder commit, never a create', async () => {
+      useHabitStore.setState({
+        habits: [
+          makeHabit({ id: 1, name: 'First', start_date: new Date('2026-05-01') }),
+          makeHabit({ id: 2, name: 'Second', start_date: new Date('2026-05-22') }),
+          makeHabit({
+            id: 3,
+            name: 'Before',
+            is_carryover: true,
+            start_date: new Date('2025-01-01'),
+          }),
+        ],
+      });
+
+      const outcome = await habitManager.changeProgramStart(DAY, 'UTC');
+
+      expect(outcome).toEqual({ kind: 'saved' });
+      expect(stagesApi.setProgramStart).toHaveBeenCalledWith(DAY, undefined);
+      expect(habitsApi.create).not.toHaveBeenCalled();
+      const byName = new Map(useHabitStore.getState().habits.map((h) => [h.name, h]));
+      expect(dayKeyInTZ(byName.get('First')!.start_date, 'UTC')).toBe(DAY);
+      expect(dayKeyInTZ(byName.get('Second')!.start_date, 'UTC')).toBe('2026-03-23');
+      // A carryover row's date is its own history, not a rung on the ladder.
+      expect(dayKeyInTZ(byName.get('Before')!.start_date, 'UTC')).toBe('2025-01-01');
+      expect(habitsApi.update).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not claim saved when the anchor moved but the habit rows could not follow', async () => {
+      useHabitStore.setState({
+        habits: [makeHabit({ id: 1, name: 'First', start_date: new Date('2026-05-01') })],
+      });
+      (habitsApi.update as jest.Mock).mockRejectedValueOnce(
+        new TypeError('Failed to fetch') as never,
+      );
+
+      const outcome = await habitManager.changeProgramStart(DAY, 'UTC');
+
+      expect(outcome).toEqual({ kind: 'rows_unsaved', message: HABIT_ROWS_NOT_MOVED_COPY });
+      expect(HABIT_ROWS_NOT_MOVED_COPY).toMatch(/habits/i);
+      // One message, from the screen that asked -- not a second "habit order" alert.
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(useProgramStore.getState().programStartDay).toBe(DAY);
+    });
+
+    it('re-lays nothing when the server refuses', async () => {
+      useHabitStore.setState({
+        habits: [makeHabit({ id: 1, start_date: new Date('2026-05-01') })],
+      });
+      (stagesApi.setProgramStart as jest.Mock).mockRejectedValueOnce(
+        new ApiError(409, 'program_start_fixed_after_first_cycle') as never,
+      );
+
+      const outcome = await habitManager.changeProgramStart(DAY, 'UTC');
+
+      expect(outcome.kind).toBe('refused');
+      expect(habitsApi.update).not.toHaveBeenCalled();
+      expect(dayKeyInTZ(useHabitStore.getState().habits[0]!.start_date, 'UTC')).toBe('2026-05-01');
+    });
+  });
+});
+
+describe('the habits waiting for a rescheduled pending pass move with it (#3762)', () => {
+  const ZONE = 'UTC';
+  const { Alert } = jest.requireMock('react-native') as { Alert: { alert: jest.Mock } };
+  const update = () => habitsApi.update as jest.Mock;
+  const openPass = () => stagesApi.openPass as jest.Mock;
+  const at = (day: string) => new Date(`${day}T00:00:00Z`);
+  const startsByName = () =>
+    Object.fromEntries(
+      useHabitStore.getState().habits.map((h) => [h.name, dayKeyInTZ(h.start_date, ZONE)]),
+    );
+  /** Ids of the rows PUT so far, in order. */
+  const putIds = () => update().mock.calls.map((call) => call[0]);
+  /** Where the unlocked rows stand before any move: they never move. */
+  const KEPT = { Running: '2026-09-13', 'Unlocked later': '2027-01-21' };
+
+  beforeEach(() => {
+    useHabitStore.setState({
+      habits: [
+        // Slot 0: unlocked, met every day -- it keeps its date.
+        makeServerHabit({ id: 11, name: 'Running', start_date: at('2026-09-13'), revealed: true }),
+        // Slots 1 and 2: locked, laid for the pending pass from Nov 19.
+        makeServerHabit({
+          id: 13,
+          name: 'Waiting 1',
+          start_date: at('2026-12-10'),
+          revealed: false,
+        }),
+        makeServerHabit({
+          id: 14,
+          name: 'Waiting 2',
+          start_date: at('2026-12-31'),
+          revealed: false,
+        }),
+        // Slot 3: unlocked although dated after the pending day -- it stays put.
+        makeServerHabit({
+          id: 15,
+          name: 'Unlocked later',
+          start_date: at('2027-01-21'),
+          revealed: true,
+        }),
+      ],
+    });
+  });
+
+  describe('movePassHabits', () => {
+    it('re-cascades the locked rows from a day 21 later at their slots, PUTs each once, and leaves unlocked rows', async () => {
+      const moved = await habitManager.movePassHabits('2026-12-10', ZONE);
+
+      expect(moved).toBe(true);
+      expect(startsByName()).toEqual({
+        ...KEPT,
+        'Waiting 1': '2026-12-31',
+        'Waiting 2': '2027-01-21',
+      });
+      expect(putIds()).toEqual([13, 14]);
+      expect(update().mock.calls[0]![1]).toMatchObject({ start_date: '2026-12-31' });
+      expect(habitsApi.create).not.toHaveBeenCalled();
+    });
+
+    it('re-cascades them from a day 7 earlier the same way', async () => {
+      await habitManager.movePassHabits('2026-11-12', ZONE);
+
+      expect(startsByName()).toEqual({
+        ...KEPT,
+        'Waiting 1': '2026-12-03',
+        'Waiting 2': '2026-12-24',
+      });
+      expect(putIds()).toEqual([13, 14]);
+    });
+
+    it('puts every row back, silently, when a PUT fails', async () => {
+      update().mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+
+      const moved = await habitManager.movePassHabits('2026-12-10', ZONE);
+
+      expect(moved).toBe(false);
+      expect(startsByName()).toEqual({
+        ...KEPT,
+        'Waiting 1': '2026-12-10',
+        'Waiting 2': '2026-12-31',
+      });
+      expect(Alert.alert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('movePendingPass', () => {
+    it('POSTs the new day, then writes the recalculated rows once', async () => {
+      const order: string[] = [];
+      openPass().mockImplementationOnce((day: unknown) => {
+        order.push(`POST ${String(day)}`);
+        return Promise.resolve({
+          program_started_at: '2026-09-13T00:00:00Z',
+          calendar_stage: 4,
+          calendar_week: 10,
+          current_stage: 4,
+          cycle_number: 1,
+          program_start_window: null,
+          days_until_start: 0,
+          pending_pass_starts_on: day,
+          pass_start_window: { earliest: '2026-09-13', latest: '2027-12-31' },
+        });
+      });
+      update().mockImplementation((id: unknown) => {
+        order.push(`PUT ${String(id)}`);
+        return Promise.resolve({});
+      });
+
+      const outcome = await habitManager.movePendingPass('2026-12-10', ZONE);
+
+      expect(outcome).toEqual({ kind: 'saved' });
+      expect(order).toEqual(['POST 2026-12-10', 'PUT 13', 'PUT 14']);
+      expect(startsByName()['Waiting 1']).toBe('2026-12-31');
+    });
+
+    it('starts the pass now and re-cascades the locked rows from the chosen day', async () => {
+      const outcome = await habitManager.movePendingPass('2026-11-15', ZONE);
+
+      expect(outcome).toEqual({ kind: 'saved' });
+      expect(openPass().mock.calls[0]![0]).toBe('2026-11-15');
+      expect(startsByName()).toEqual({
+        ...KEPT,
+        'Waiting 1': '2026-12-06',
+        'Waiting 2': '2026-12-27',
+      });
+    });
+
+    it('writes no row when the server refuses the move', async () => {
+      openPass().mockRejectedValueOnce(
+        new ApiError(422, 'pass_start_before_current_pass') as never,
+      );
+
+      const outcome = await habitManager.movePendingPass('2026-12-10', ZONE);
+
+      expect(outcome.kind).toBe('refused');
+      expect(update()).not.toHaveBeenCalled();
+      expect(startsByName()['Waiting 1']).toBe('2026-12-10');
+    });
+
+    it('writes no row when the move never reached the server', async () => {
+      openPass().mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+
+      const outcome = await habitManager.movePendingPass('2026-12-10', ZONE);
+
+      expect(outcome.kind).toBe('unsaved');
+      expect(update()).not.toHaveBeenCalled();
+      expect(startsByName()['Waiting 1']).toBe('2026-12-10');
+    });
+
+    it('says the pass moved but its habits did not when the rows are refused', async () => {
+      update().mockRejectedValueOnce(new TypeError('Failed to fetch') as never);
+
+      const outcome = await habitManager.movePendingPass('2026-12-10', ZONE);
+
+      expect(outcome).toEqual({ kind: 'rows_unsaved', message: PASS_HABITS_NOT_MOVED_COPY });
+      expect(startsByName()['Waiting 1']).toBe('2026-12-10');
+    });
   });
 });

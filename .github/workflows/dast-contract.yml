@@ -43,11 +43,12 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "frontend/e2e/habitGoblinServer.py"
       - ".github/workflows/dast-contract.yml"
-  # The path list is complete. Every input this gate consumes lives under
-  # backend/: src/, alembic.ini and the migrations, scripts/dast/, all four
-  # requirements files, and the tests this job runs. ``scripts/backend/**``,
-  # which backend-ci.yml must list, is deliberately absent -- it holds
+  # The path list is complete. The app, fuzzer, requirements and tests live
+  # under backend/, while frontend/e2e/habitGoblinServer.py composes the pinned
+  # independent service this adapter requires. ``scripts/backend/**``, which
+  # backend-ci.yml must list, is deliberately absent -- it holds
   # export_openapi.py, which writes the checked-in export, and this job reads
   # the document from the running app and never from that export. This
   # workflow's own path is listed so the gate cannot be edited, or narrowed,
@@ -55,6 +56,7 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "frontend/e2e/habitGoblinServer.py"
       - ".github/workflows/dast-contract.yml"
   workflow_dispatch:
 
@@ -79,7 +81,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: aptitude
-          POSTGRES_PASSWORD: aptitude  # pragma: allowlist secret
+          POSTGRES_PASSWORD: aptitude # pragma: allowlist secret
           POSTGRES_DB: aptitude
         ports:
           - 5432:5432
@@ -90,22 +92,30 @@ jobs:
           --health-retries=5
 
     env:
-      DATABASE_URL: postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude  # pragma: allowlist secret
-      SECRET_KEY: ci-only-secret-do-not-use-in-prod  # pragma: allowlist secret
+      DATABASE_URL: postgresql+asyncpg://aptitude:aptitude@localhost:5432/aptitude # pragma: allowlist secret
+      SECRET_KEY: ci-only-secret-do-not-use-in-prod # pragma: allowlist secret
       BASE_URL: http://127.0.0.1:8000
       UVICORN_LOG: /tmp/uvicorn.log
       REPORT_DIR: /tmp/dast-contract-report
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out pinned Habit Goblin service
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rubotpaul-assistant/habit-goblin
+          ref: 4f07a239c1e75ec2790166e7699efc52f27f330a
+          path: habit-goblin-service
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           enable-cache: true
           cache-dependency-glob: backend/requirements*.txt
@@ -117,6 +127,39 @@ jobs:
           # Schemathesis is pinned on its own; that file's header says why it is
           # not in requirements-dev.txt.
           uv pip install --system -r backend/requirements-dast.txt
+
+      - name: Install pinned Habit Goblin runtime
+        run: |
+          uv venv habit-goblin-service/.venv --python 3.12
+          uv pip install --python habit-goblin-service/.venv/bin/python -r habit-goblin-service/requirements.txt
+
+      - name: Start pinned Habit Goblin service
+        run: |
+          TOKEN_SECRET=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+          echo "::add-mask::$TOKEN_SECRET"
+          printf '%s' "$TOKEN_SECRET" > /tmp/habit-goblin-token
+          chmod 600 /tmp/habit-goblin-token
+          HABIT_GOBLIN_E2E_DATABASE=/tmp/habit-goblin.sqlite3 \
+          HABIT_GOBLIN_E2E_TOKEN_FILE=/tmp/habit-goblin-token \
+          PYTHONPATH=habit-goblin-service \
+            habit-goblin-service/.venv/bin/python frontend/e2e/habitGoblinServer.py \
+            > /tmp/habit-goblin.log 2>&1 &
+          echo "$!" > /tmp/habit-goblin.pid
+          for _ in $(seq 1 45); do
+            READY_LINE=$(grep -m1 '^HABIT_GOBLIN_E2E_READY port=' /tmp/habit-goblin.log || true)
+            if [ -n "$READY_LINE" ]; then
+              PORT=${READY_LINE##*=}
+              if curl -fsS "http://127.0.0.1:$PORT/health/ready" > /dev/null; then
+                echo "HABIT_GOBLIN_URL=http://127.0.0.1:$PORT" >> "$GITHUB_ENV"
+                echo "HABIT_GOBLIN_TOKEN_SECRET=$TOKEN_SECRET" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          echo "::error::Habit Goblin never became ready"
+          cat /tmp/habit-goblin.log
+          exit 1
 
       # Prove the fuzzer catches a bug before trusting it to report on the real
       # application. The pinned Schemathesis is run against a deliberately
@@ -205,7 +248,7 @@ jobs:
       # so an upgrade that stopped doing it fails the build.
       - name: Upload the report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dast-contract-report
           path: ${{ env.REPORT_DIR }}
@@ -213,7 +256,11 @@ jobs:
 
       - name: Stop the instance
         if: always()
-        run: pkill -f "uvicorn main:app" || echo "no instance left to stop"
+        run: |
+          pkill -f "uvicorn main:app" || echo "no Adepthood instance left to stop"
+          if [ -f /tmp/habit-goblin.pid ]; then
+            kill "$(cat /tmp/habit-goblin.pid)" || true
+          fi
 
       - name: Server log
         if: always()

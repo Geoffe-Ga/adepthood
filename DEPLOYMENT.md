@@ -112,16 +112,13 @@ service, and the frontend service.
 automatically injects `DATABASE_URL` as an environment variable into linked
 services — you never need to copy/paste connection strings.
 
-### Connecting locally (optional)
+### No standing database console
 
-To inspect the production database:
-```bash
-# Via Railway CLI
-railway connect postgres
-
-# Or copy the connection string from the Railway dashboard:
-# PostgreSQL service → Variables → DATABASE_URL
-```
+There is no standing way to inspect the production database: nobody runs
+`railway connect`, or copies a connection string out of the dashboard, as a
+matter of routine. When a step genuinely needs a console, it goes through
+[docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass), with its reason recorded
+first.
 
 ---
 
@@ -151,6 +148,11 @@ The backend deploys via the existing `backend/Dockerfile` and `railway.toml`:
 > `backend/Dockerfile`, you do **not** need to set a custom root directory.
 > Railway reads `railway.toml` from the repo root.
 
+> **From January 1, 2027** Railway no longer reads `railway.toml`. The same
+> settings are saved on each service in Railway and written down in
+> `.railway/railway.ts`, which changes nothing until someone runs
+> `railway config apply`. A new service needs them set by hand.
+
 ### 3c. Link PostgreSQL to the backend
 
 1. Click on the **backend** service → **Variables**
@@ -175,8 +177,16 @@ In the backend service's **Variables** tab, add:
 | `TRUSTED_PROXY_CIDRS` | *(Railway's ingress range)* | Recommended — without it every client shares one rate-limit bucket and https redirects break; the per-client 600/minute ceiling then becomes a site-wide 600/minute across the whole API |
 | `GOOGLE_OAUTH_CLIENT_IDS` | *(comma-separated Google client IDs)* | Only for Google sign-in — unset means every Google token is rejected |
 | `APPLE_OAUTH_CLIENT_IDS` | *(the iOS bundle identifier)* | Only for Apple sign-in — unset means every Apple token is rejected |
+| `CLERK_ISSUER_URL` | *(the Workshop account's Clerk issuer)* | No — unset means no Workshop session is accepted and nothing changes for anyone. See the reference table below |
+| `CLERK_PERMITTED_ORIGINS` | *(this deployment's web origin)* | With `CLERK_ISSUER_URL`, for the web app — unset means no browser's Workshop session is accepted |
+| `CLERK_OAUTH_CLIENT_ID` | *(the client ID of Adepthood's OAuth application in Clerk)* | With `CLERK_ISSUER_URL`, to let people link from Settings — unset means Settings offers no linking |
+| `WORKSHOP_ASSERTION_ISSUER_URL` | `https://auth.geoffe-gallinger.com` | With `CLERK_ISSUER_URL`, to let Habit Goblin show the habits of people who allow it — unset means Settings offers no switch and `/agents/habits/*` answers 404. See the reference table below |
 | `OAUTH_ISSUER_URL` | `https://api.yourdomain.example` | Yes, for vault agents — the public https origin of this API, with no trailing slash. It is the `iss` of every agent token and the issuer in `/.well-known/oauth-authorization-server`, and is read from configuration, never from the request's Host header. Unset in production means the agent OAuth endpoints answer 503 |
 | `OAUTH_SIGNING_KEYS` | *(see below)* | Yes, for vault agents — ES256 (P-256) PEM private keys, newest first; the first signs and all are published at `/.well-known/jwks.json`. Unset in production means the token endpoint and the key set answer 503 and nothing is signed |
+| `HABIT_GOBLIN_URL` | `https://habit-goblin.yourdomain.example` | Yes, for authoritative Habit controls — the independently deployed Habit Goblin base URL. Unset leaves the adapter off and Habit routes answer 503 |
+| `HABIT_GOBLIN_TOKEN_SECRET` | *(generate a shared random secret)* | With `HABIT_GOBLIN_URL` — at least 16 bytes; shared only with Habit Goblin and used to sign short-lived owner tokens |
+| `HABIT_GOBLIN_TOKEN_ISSUER` | `habit-goblin` | No — must match Habit Goblin's configured token issuer |
+| `HABIT_GOBLIN_TOKEN_AUDIENCE` | `habit-goblin` | No — must match Habit Goblin's configured token audience |
 
 **Generate a SECRET_KEY:**
 ```bash
@@ -426,7 +436,11 @@ alembic upgrade head
 - **On deploy:** the Dockerfile `CMD` runs `python -m alembic upgrade head`
   before starting uvicorn, so every deploy applies any pending migrations
   automatically.
-- **Manually against Railway:** `railway run alembic upgrade head`.
+- **Manually, outside a deploy:** there is no standing way to. Running
+  `alembic upgrade head` against production by hand needs the database URL, so
+  it is **break-glass, reason `data_repair`**
+  ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)). During a restore it is
+  part of the restore session, reason `restore`.
 
 ### CI safety net
 
@@ -543,41 +557,59 @@ that confirmation.
 
 ### Restoring, step by step
 
-The single most important rule: **restore into a fresh, empty database.** Never
-into one that already has tables. See the failure table below for what that
-costs.
+The only backup is Railway's platform backup (see the table above). It is
+restored from the Postgres service's **Backups** tab, and only **into the same
+project and environment**. There is no dump to decrypt or `pg_restore`, and no
+other database to restore into.
+
+Every program the restore runs is a [One-off maintenance job](#one-off-maintenance-job): a temporary service from the
+backend's image, holding the backend's own variables, so the database URL and
+the journal key never leave Railway and the public TCP proxy stays off (#3998).
+Only the SQL checks in "Verifying a restore" still need a database console, and
+those are break-glass with reason `restore`
+([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)).
 
 1. **Stop writes.** Take the backend service down from the Railway dashboard
    (removing the active deployment is enough) before touching the data.
    Restoring under live traffic produces a database that disagrees with itself.
-2. **Provision an empty target**, and name it once so every later step reaches
-   the same database. For a new Railway Postgres these come from its
-   `DATABASE_PUBLIC_URL`; locally they are your own cluster's.
+2. **Create the restore job** as [One-off maintenance job](#one-off-maintenance-job) says, referencing the backend's
+   `DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` (reapply reads journal pages
+   through the app's models, which decrypt on read). Attach one volume to it,
+   mounted at `/run/adepthood-secrets`: it holds the tombstone file from step 3
+   to step 7, because the restore replaces the database it came from. The
+   image prepares that mount point for its runtime identity, owner-only, and
+   the volume is deleted with the job in step 9.
+3. **Export the tombstones**, while the live database can still be read. A
+   restore in place replaces what is there, so this is the last chance to
+   record the deletions made since the backup. Set the job's start command to
    ```bash
-   HOST=localhost; PORT=5432; USER="$(whoami)"; TARGET_DB=adepthood_restored
-
-   createdb -h "$HOST" -p "$PORT" -U "$USER" "$TARGET_DB"
+   python -m scripts.restore_suppression export --out /run/adepthood-secrets/tombstones.json
    ```
-3. **Decrypt the dump** (an encrypted dump only): `gpg --decrypt adepthood-<stamp>.dump.gpg > restore.dump`
-4. **Restore.** `--exit-on-error` is not optional: without it `pg_restore`
-   reports success-ish while skipping objects it could not create.
+   and deploy it. Its deploy log reads `exported accounts=<n> entries=<n>
+   intimate=<n> obligations=<n>` on exit `0`. If the live database cannot be
+   read, there is nothing to export; see step 7.
+4. **Restore the backup.** Railway dashboard → Postgres service → **Backups** →
+   choose the backup → restore it. Railway restores it into the same project
+   and environment. `[HUMAN ACTION]` This path has not been rehearsed on
+   Railway (see the drill record below): the operator must confirm in the
+   dashboard what the restore replaces before confirming it.
+5. **Check the schema revision the backup carried.** The `alembic_version`
+   table travels inside the backup, so a restored database announces its own
+   revision. Set the job's start command to
    ```bash
-   pg_restore -h "$HOST" -p "$PORT" -U "$USER" -d "$TARGET_DB" \
-     --no-owner --no-privileges --exit-on-error restore.dump
+   python -m alembic current
    ```
-5. **Check the schema revision the dump carried.** The `alembic_version` table
-   travels inside the dump, so a restored database announces its own revision:
-   ```bash
-   psql -h "$HOST" -p "$PORT" -U "$USER" -d "$TARGET_DB" \
-     -c "SELECT version_num FROM alembic_version;"
-   ```
-   Compare it to the deployed code's head (`alembic heads` in `backend/`).
-6. **Reconcile the revision** — see "When the backup and the code disagree".
-7. **Supply the keys.** Set `JOURNAL_ENCRYPTION_KEYS` on the service that will
-   read this database, listing **every key that could have encrypted a row in
-   this dump**, newest first. The current production key alone is not enough if
-   the dump predates a rotation.
-8. **Suppress resurrected deletions.** *DRAFT for owner review (#3063); not yet
+   and deploy it; its deploy log names the revision. Compare it to the deployed
+   code's head (`alembic heads` in `backend/`), and reconcile the two as "When
+   the backup and the code disagree" says.
+6. **Supply the keys.** `JOURNAL_ENCRYPTION_KEYS` on the service that will read
+   this database must list **every key that could have encrypted a row in this
+   backup**, newest first. The current production key alone is not enough if
+   the backup predates a rotation. The variable is sealed and cannot be read
+   back, so the list comes from the offline escrow
+   ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules)).
+   Set it, and seal it again.
+7. **Suppress resurrected deletions.** *DRAFT for owner review (#3063); not yet
    a ratified step of this procedure.* A backup taken before an account or a
    journal page was deleted still holds it, and the deletion's own record is
    restored away with it, so the deleted account could sign in again. The
@@ -589,32 +621,29 @@ costs.
    re-stamps the Intimate tier and re-records each obligation; the background
    sweep then finishes the withdrawals once the app is serving. A file from
    an earlier format is refused: export a fresh one. Before cutting over,
-   reapply the tombstones to the restored database:
+   reapply the tombstones to the restored database. Set the restore job's start
+command to the line below, with `--restore-id` naming THIS restore: choose it
+once (e.g. after the backup you restored) and reuse the same value on any
+rerun, because a completed id is refused, which is what stops a second reapply
+after cutover. Without a tombstone file (where one is kept is undecided, #3063
+AC17), deletions made after the backup cannot be suppressed and must be treated
+as resurrected.
    ```bash
-   # From backend/, with DATABASE_URL pointing at the RESTORED database.
-   # TOMBSTONES is the content-free file exported with `export --out` from the
-   # live database before the restore (or from wherever it is kept -- where it
-   # lives is undecided, #3063 AC17; without one, deletions made after the
-   # backup cannot be suppressed and must be treated as resurrected).
-   # RESTORE_ID names THIS restore. Choose it once (e.g. after the backup you
-   # restored) and paste the same value on any rerun: a completed id is refused,
-   # which is what stops a second reapply after cutover.
-   TOMBSTONES=tombstones.json; RESTORE_ID=restore-of-backup-YYYYMMDD
-   PYTHONPATH=src python -m scripts.restore_suppression reapply \
-     --in "$TOMBSTONES" --restore-id "$RESTORE_ID"
+   python -m scripts.restore_suppression reapply --in /run/adepthood-secrets/tombstones.json --restore-id restore-of-backup-YYYYMMDD
    ```
    Exit 0 prints the counts; exit 1 is a refusal (a policy gap, or a restore
    already marked complete -- never rerun a completed restore after cutover);
    exit 2 is an unreadable file. Before the restored service starts at all,
-   set `RESTORE_SUPPRESSION_REQUIRED=1` and `RESTORE_ID` (the same value) on
-   it: the app then refuses to boot until that restore's reapply completed, so
+   set `RESTORE_SUPPRESSION_REQUIRED=1` and `RESTORE_ID=restore-of-backup-YYYYMMDD`
+   (the same value as `--restore-id`) on it: the app then refuses to boot until that restore's reapply completed, so
    nothing writes to a resurrected page first. Both are unset by default in the
    code and change nothing until set here.
-9. **Verify before cutting over** (next section). A restore is not finished when
-   `pg_restore` exits; it is finished when a journal entry decrypts.
-10. **Point the app at it** and bring the backend service back up. Watch the boot
-    log for `journal_encryption_enabled=True` and `/health` for
-    `{"status": "healthy", "database": "connected", ...}`.
+8. **Verify before cutting over** (next section). A restore is not finished when
+   the dashboard says it is done; it is finished when a journal entry decrypts.
+9. **Delete the job, then bring the app back.** Delete the restore job service
+   and its volume, which holds the tombstone file. Then bring the backend
+   service back up. Watch the boot log for `journal_encryption_enabled=True`
+   and `/health` for `{"status": "healthy", "database": "connected", ...}`.
 
 ### Verifying a restore
 
@@ -652,9 +681,9 @@ all agree. An entry that raises is proof they do not.
 
 | Situation | What you see | What to do |
 | --- | --- | --- |
-| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database *before* pointing the app at it. Forward migration of restored data is the supported path and was exercised in the drill below. |
+| Backup **older** than the deployed code | `column "display_name" of relation "user" does not exist` (or any `UndefinedColumnError`) the moment the app writes | Run `alembic upgrade head` against the restored database, as the restore job's start command (`python -m alembic upgrade head`), *before* bringing the app back. Forward migration of restored data is the supported path and was exercised in the drill below. |
 | Backup **newer** than the deployed code | `alembic_version` names a revision absent from `migrations/versions/` | Deploy the commit that contains that revision first. Do **not** `alembic downgrade` to make it fit — that discards columns, and the data in them. |
-| Restored into a **non-empty** database | `relation "…" already exists`, then `pg_restore: warning: errors ignored on restore: N`, exit code 1 | Do not try to salvage it. Drop the database, create an empty one, restore again. A partially-merged restore can look plausible and be wrong. |
+| A dump restored into a **non-empty** database (no dump exists today; this row is for the next one) | `relation "…" already exists`, then `pg_restore: warning: errors ignored on restore: N`, exit code 1 | Do not try to salvage it. Drop the database, create an empty one, restore again. A partially-merged restore can look plausible and be wrong. |
 | Keys missing | `encrypted journal content found but JOURNAL_ENCRYPTION_KEYS is not configured` | Set the variable and restart. The data is fine; the reader is not. |
 | Keys wrong or incomplete | `journal ciphertext failed to decrypt (key rotated out?)` | A key that encrypted some rows is missing from the list. Add the retired key. There is no other fix. |
 
@@ -699,7 +728,7 @@ What was run, and what was observed:
     dangerous — it looks fine and is not trustworthy.
 
 **What this drill did not prove.** It ran against a local cluster, so the
-Railway-side restore path (steps 1 and 2 of the procedure) and the platform
+Railway-side restore path (the restore job and steps 4 and 9 of the procedure) and the platform
 Backups tab are documented from Railway's
 reference and from the local drill's logic — not from a production rehearsal.
 The next drill should be run against a Railway staging database restored from a
@@ -774,7 +803,11 @@ The `walletaudit` table is the forensic record for every wallet mutation
 **not** include a role-specific `GRANT`/`REVOKE` — role names differ
 between CI (`aptitude`) and production (`adepthood`) and a hardcoded name
 would break one of them. Apply the append-only lock manually once per
-environment, immediately after the first deploy that creates the table:
+environment, immediately after the first deploy that creates the table.
+Running it needs a database console, so it is **break-glass, reason
+`one_time_hardening`** ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)):
+record the reason first, run the two statements below in the same session,
+and record the evidence after.
 
 ```sql
 -- Run as the database owner / superuser, substituting your app role:
@@ -793,6 +826,59 @@ WHERE table_name = 'walletaudit' AND grantee = 'adepthood';
 
 Issue #272 tracks the decision to keep this as a deploy-time recipe rather
 than a migration.
+
+## Vault Access Log Copy (Append-Only)
+
+`vaultaccessrow` is the app's copy of each vault's content-free access log
+(#3886): the record a writer is promised the app cannot quietly rewrite.
+Unlike `walletaudit`, its append-only lock **is** in the migration
+(`f2b8d4a6c1e9`), written role-agnostically:
+
+- it revokes `UPDATE`, `DELETE` and `TRUNCATE` on the table from the
+  migrating role (`CURRENT_USER`, whatever it is named);
+- it creates the `NOLOGIN` role `vault_access_eraser`, grants it `SELECT` and
+  `DELETE` on the table, and makes the migrating role a member;
+- it installs a trigger that refuses every `UPDATE`, and every `DELETE` not
+  made as `vault_access_eraser`. A superuser bypasses privileges but not the
+  trigger.
+
+Account deletion is the one sanctioned removal: it runs `SET LOCAL ROLE
+vault_access_eraser` for its one `DELETE` on the table and `RESET ROLE`
+straight after. Creating the role needs `CREATEROLE` (or a superuser). If the
+deploy role has neither, create the role once before deploying, as an owner.
+That is a database console, so it is **break-glass, reason
+`one_time_hardening`** ([docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass)):
+
+```sql
+CREATE ROLE vault_access_eraser NOLOGIN;
+```
+
+Otherwise the upgrade stops with that instruction rather than leaving the
+table writable. Verify after deploy:
+
+```sql
+SELECT privilege_type FROM information_schema.role_table_grants
+WHERE table_name = 'vaultaccessrow' AND grantee = current_user;
+-- Expect INSERT, SELECT (and REFERENCES / TRIGGER) -- no UPDATE, DELETE or TRUNCATE.
+```
+
+**When a copy is taken (#4151).** Only after something reaches the vault, so a
+managed vault nobody is using hears nothing from Adepthood and can stop itself
+after its five quiet minutes. `vaultaccesscopy` holds who is owed one:
+
+- one copy follows a stretch of use, about three minutes after the last call,
+  while the vault is still awake from it; in use without a pause, one every
+  quarter of an hour. None starts beside a call known to be in progress;
+- a call an agent or an operator grant makes straight to a managed vault counts
+  as use when the vault checks agent tokens on every call (Creek's
+  `agent-token-status` settings, off by default), because it asks Adepthood
+  first;
+- a call Adepthood neither makes nor is asked about (a vault that does not check
+  tokens, a self-hosted vault's own keys, a shell on the vault) is copied with
+  the next owed copy, or when the owner opens "Who has read your Corpus". Until
+  then the vault holds the only record of it;
+- a vault that does not answer is tried again after 1 minute, then 2, 4 and so
+  on, up to 6 hours.
 
 ## Journal Encryption at Rest
 
@@ -854,8 +940,11 @@ the operator out.
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Paste the output as the value. Treat it exactly like `SECRET_KEY`: it is held
-only in the platform's variable store, never committed, never logged (the
+Put the output in the offline escrow first, then paste it as the value and seal
+the variable ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules)):
+a sealed value cannot be read back, so escrow is its only other copy. Treat it
+exactly like `SECRET_KEY`: it is held in the platform's variable store and the
+escrow, never committed, never logged (the
 startup failure names the variable and never its contents), and never shared
 across environments — a staging key that reaches production means one leak
 compromises both.
@@ -876,8 +965,12 @@ was written under indefinitely, and a row written before any key was configured
 stays plaintext. Dropping a key that some row still needs does not degrade to
 plaintext and does not return the ciphertext as if it were the user's text — the
 read raises. There is no recovery from a discarded key: the ciphertext is the
-only copy. So a rotation is finished by a sweep, run from `backend/` with
-`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` set exactly as the service has them:
+only copy. So a rotation is finished by a sweep, run as a [One-off maintenance job](#one-off-maintenance-job) with
+`DATABASE_URL` and `JOURNAL_ENCRYPTION_KEYS` referenced from the backend, so the
+job holds exactly what the service has and neither leaves Railway. Steps 2 to 5
+are each one start command on that job, deployed and read from its deploy log;
+delete the job service after step 5. No console and no public TCP proxy is
+involved (#3998).
 
 1. Generate a new key, put it in escrow, prepend it, redeploy. The new key0
    must be **deployed and escrowed before** `--apply`: the sweep encrypts the
@@ -885,31 +978,31 @@ only copy. So a rotation is finished by a sweep, run from `backend/` with
    a corpus production cannot read and nobody can recover. Each worker's boot
    log then carries `journal_encryption_primary_fingerprint=<12 hex>` — a
    non-secret fingerprint of key0, never the key.
-2. `PYTHONPATH=src python -m scripts.journal_encryption_sweep audit` — prints
-   `primary_key_fingerprint=<12 hex>` for the key0 in *your* shell, then, per
+2. `python -m scripts.journal_encryption_sweep audit` — prints
+   `primary_key_fingerprint=<12 hex>` for the key0 the *job* holds, then, per
    `table.column`, how many values are NULL, plaintext, readable by each key
    position (`key0` is the new primary), and readable by none. Counts and names
    only: never a value or a key. The fingerprint must equal the boot log's; if
-   it does not, your shell does not hold the deployed keys — stop.
-3. `PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt` — a dry
+   it does not, the job does not hold the deployed keys — stop.
+3. `python -m scripts.journal_encryption_sweep reencrypt` — a dry
    run that reports what would be rewritten and writes nothing.
-4. `PYTHONPATH=src python -m scripts.journal_encryption_sweep reencrypt --apply --primary-fingerprint <12 hex>`,
+4. `python -m scripts.journal_encryption_sweep reencrypt --apply --primary-fingerprint <12 hex>`,
    passing the fingerprint from the deployed service's boot log — the command
-   refuses (exit `3`, nothing written) unless it matches this shell's key0. It
+   refuses (exit `3`, nothing written) unless it matches the job's key0. It
    rewrites every plaintext and old-key value under the primary key, in
    batches committed one at a time. Each write is compare-and-swap, so a value a
    user edits meanwhile is skipped rather than overwritten. A value no listed key
    can read stops the run before anything in its batch is written; plaintext is
    never written. An interrupted run can be rerun (rows already on the primary
-   key are skipped) or resumed from the last line it printed with
-   `--start-after table.column:ID`.
+   key are skipped) or resumed from the last line in the job's deploy log with
+   `--start-after table.column:ID` (a content row's id, never an account's).
 5. Repeat the audit until it exits `0`.
 
 Exit codes, for both commands: `0` clean; `1` rows remain (plaintext or
 old-key values, or rows a user edited during the sweep — run it again); `2` a
 malformed command line; `3` an integrity stop (no key, a malformed key, a
 missing or mismatched `--primary-fingerprint` on `--apply`, or a value no
-listed key can read); `4` a database stop (a timeout, deadlock or lost
+listed key can read); `4` a database stop (a failed connect, a timeout, deadlock or lost
 connection mid-run — the batch in flight is rolled back, and the error is
 reported by class, column and resume point only, never with the values it was
 writing).
@@ -956,6 +1049,10 @@ are being written in the clear.
 | `TRUSTED_PROXY_CIDRS` | Recommended in prod | *(empty)* | Comma-separated IPs/CIDRs of the reverse proxies you operate, e.g. the platform ingress range. Until it is set, `X-Forwarded-For` is ignored (every client behind the ingress shares one rate-limit bucket and one audited IP) and `X-Forwarded-Proto` is untrusted, so redirects and absolute URLs stay `http://`. Unset, the per-client overall ceiling (`CLIENT_CEILING_LIMIT`, 600/minute) is shared by every client too, which makes it a site-wide 600/minute across the whole API. Never list a public range you do not control. |
 | `GOOGLE_OAUTH_CLIENT_IDS` | For Google sign-in | *(empty)* | Comma-separated Google OAuth client IDs the backend will accept ID tokens for (web + iOS + Android). Empty means every Google token is rejected, which is why the buttons appear to do nothing. |
 | `APPLE_OAUTH_CLIENT_IDS` | For Apple sign-in | *(empty)* | Comma-separated audiences accepted on Apple identity tokens — for this app the iOS bundle identifier, since Apple sign-in is offered only on iOS. Empty means every Apple token is rejected. |
+| `CLERK_ISSUER_URL` | No | *(empty)* | The Clerk issuer whose Workshop sessions this backend accepts ([ADR 0016](docs/adr/0016-sign-in-own-or-clerk.md)), exactly as its tokens spell `iss`: `https`, no path, no trailing slash. Its keys are read from `/.well-known/jwks.json` under it. Empty, the feature is off and every route behaves as before. Any other unusable value leaves it off with one boot warning, `clerk_issuer_unusable`. A plain `http` loopback issuer is the test lanes' stand-in: a deployment that names one refuses to boot. No Clerk secret key is needed or read. |
+| `CLERK_PERMITTED_ORIGINS` | With `CLERK_ISSUER_URL` | *(empty)* | Comma-separated web origins a browser's Workshop session may have been made for (the token's `azp`), compared exactly. Empty means no browser session is accepted. A session from a phone names no origin and is unaffected. |
+| `CLERK_OAUTH_CLIENT_ID` | With `CLERK_ISSUER_URL` | *(empty)* | The client ID of the OAuth application registered for Adepthood in Clerk's dashboard, which is how Settings links a Workshop account ([ADR 0016](docs/adr/0016-sign-in-own-or-clerk.md)). Empty, Settings offers no linking. Register it as a public application that requires PKCE, with the `openid` scope and two redirect addresses: this deployment's web origin followed by `/workshop-link`, and `adepthood://workshop-link` for the phone app. An identifier, not a secret; no client secret is used. |
+| `WORKSHOP_ASSERTION_ISSUER_URL` | With `CLERK_ISSUER_URL` | *(empty)* | The Workshop account service whose one-minute notes let Habit Goblin act for a linked person who allowed it ([ADR 0017](docs/adr/0017-habit-goblin-for-linked-accounts.md)), exactly as its notes spell `iss`: `https`, no path, no trailing slash. Its keys are read from `/.well-known/workshop-assertion-keys.json` under it. Empty, `/agents/habits/*` answers `404 agent_habits_not_found` and Settings offers no switch. Any other unusable value does the same with one boot warning, `workshop_assertion_issuer_unusable`. A plain `http` loopback value is the test lanes' stand-in: a deployment that names one refuses to boot. No secret is shared with the account service or with Habit Goblin. To check it is on without an account: `curl -i $API/agents/habits/access` answers `401 unauthorized` when it is and `404` when it is not. Unsetting it switches Habit Goblin off for everybody at once and keeps each person's choice. |
 | `IPV6_THROTTLE_PREFIX_LEN` | No | `64` | Bit length of the IPv6 prefix that throttle keys (the rate limiter and the invalid-license throttle) group on, so one subscriber's delegated address range can't mint one bucket per address. Audit rows always keep the full address regardless. Valid range `1`-`128`; anything else falls back to the default rather than being clamped. A smaller number covers a larger delegation: lower it to `56`/`48` if you see IPv6 abuse, raise it to `128` to restore per-address keying (which reopens the bypass). |
 | `BOTMASON_SYSTEM_PROMPT` | No | Built-in | Path to prompt file or inline text |
 | `EMAIL_BACKEND` | Yes in prod | `console` | `console` (logs the email locally), `resend` (delivers over the provider's HTTPS API on 443), or `smtp` (delivers via an SMTP relay on 587). `ENV=production` refuses to boot on anything else, because the console fallback writes every password-reset link to the application log while the endpoint still answers 202. **On Railway use `resend`** — Railway blocks outbound SMTP below the Pro plan, so `smtp` there hangs on every send instead of failing. |
@@ -974,6 +1071,10 @@ are being written in the clear.
 | `CREEK_PROVISIONING_HANDOFF_AUTH_FILE` | With provisioning | *(empty)* | Must be the exact mounted path `/run/adepthood-secrets/creek-handoff-bearer`, containing a distinct, separately rotated bearer used to authenticate Creek's one-time connection handoff callback. |
 | `CREEK_MANAGED_VAULT_ALERT_EMAIL` | With managed-vault activation | *(empty)* | Monitored operator mailbox for content-free fleet alerts. Managed-vault rollout remains unavailable unless this is a valid email address. |
 | `CREEK_MANAGED_VAULT_ACTIVATION_ENABLED` | With managed-vault activation | *(unset = off)* | Switch for **new** managed-vault activations. Unset, empty, `0`, `false`, `no` or `off` turns them off; `1`, `true`, `yes` or `on` turns them on, subject to the other rollout settings; any other value leaves the rollout incomplete, so no new activation is admitted. It gates new activations only: vaults that already exist keep replicating and reflecting. To stop content reaching existing vaults during an incident, use `PRIVACY_SUSPEND_VAULT_SEND`. |
+| `HABIT_GOBLIN_URL` | For authoritative Habit controls | *(empty)* | Base URL of the independently deployed Habit Goblin service. Empty disables the adapter; Habit routes fail closed with `503 habit_goblin_unavailable`. |
+| `HABIT_GOBLIN_TOKEN_SECRET` | With `HABIT_GOBLIN_URL` | *(empty)* | Shared signing secret for short-lived owner-scoped bearer tokens. It must contain at least 16 bytes and must match Habit Goblin's secret. |
+| `HABIT_GOBLIN_TOKEN_ISSUER` | No | `habit-goblin` | Issuer placed in Habit Goblin owner tokens; must match the service configuration. |
+| `HABIT_GOBLIN_TOKEN_AUDIENCE` | No | `habit-goblin` | Audience placed in Habit Goblin owner tokens; must match the service configuration. |
 | `PRIVACY_SUSPEND_EXTERNAL_AI` | No | *(unset = off)* | Operator privacy-incident switch (#3075). On, it refuses every cloud language-model call, server-paid **and** BYOK, before any provider client is built. Resonance, essay letters, completion detection and page transcription answer `503 ai_suspended` and charge nothing. Journal create, read and edit, export and account deletion keep working; frequency classification on a write degrades to unclassified, and the entry is still saved. A cached essay letter and the care surface for an intimate entry are still served. **Only unset, empty or `false` (case- and whitespace-insensitive) is off; every other value, including `0`, `off` and `no`, suspends.** An unrecognised value is also logged once at boot by variable name, never by value. Read at call time; the boot log line `privacy_suspension_state` and `GET /admin/privacy-suspensions` confirm the state. The two switches are independent: this one does not stop vault sends, and `PRIVACY_SUSPEND_VAULT_SEND` does not stop cloud calls, so flip both for zero external egress of content. |
 | `PRIVACY_SUSPEND_VAULT_SEND` | No | *(unset = off)* | Operator privacy-incident switch (#3075). On, it refuses every content-bearing Creek vault request (any request with a body, and any `POST`, `PUT` or `PATCH`: journal ingest, reflection, upload, Voice Draft upsert, and pipeline classify/link) before it reaches the wire. The journal write, reflection and upload paths treat it as an unavailable vault, so writing is still saved locally. A pipeline stage it refuses ends on that attempt without further retries. It is recorded `failed` when no attempt could have reached the vault, and `ambiguous` when an earlier, unanswered attempt may have. Body-free requests continue: the capability probe, job polls, the wheel read, and the content-free journal withdrawal and Voice Draft deletion. Teardown reconciliation through the provisioning client is not affected. Same parsing as `PRIVACY_SUSPEND_EXTERNAL_AI`: only unset, empty or `false` is off. Confirm with `GET /admin/privacy-suspensions`. |
 | `ACCOUNT_EGRESS_BARRIER_CROSS_WORKER_ENABLED` | No | *(unset = on)* | Switch for the **cross-worker** half of the per-account egress barrier. Unset or `true` is on; `false` suppresses the PostgreSQL advisory statements and nothing else. Any other value is refused and reported as a defect rather than read as either answer. See "Per-account egress barrier" below — this is not a feature flag for the barrier itself, which cannot be turned off. |
@@ -989,7 +1090,7 @@ transaction.
 **Outward means both destinations.** The rule is *transport-neutral*: a path
 takes the barrier where it transmits content adepthood has stored for this
 account, whether the recipient is the account's Creek vault or the language
-model behind `services.botmason`. The eight routes it covers are
+model behind `services.botmason`. The nine routes it covers are
 
 | Route | Transmits |
 | --- | --- |
@@ -1000,9 +1101,10 @@ model behind `services.botmason`. The eight routes it covers are
 | `POST /journal/{entry_id}/suggestions/detect` | the entry body, to the cloud |
 | `POST /journal/marginalia/{marginalia_id}/essay` | the entry body **and every prior letter**, to the cloud; then the mirror to the vault |
 | `POST /corpus/import` | the uploaded document, to the vault and the classifier |
+| `POST /corpus/import/bundle` | the uploaded ZIP of a folder's documents, to the vault |
 | `PUT /corpus/consent/{source}` | the grant's backfill sweep, to the classifier |
 
-plus the detached ontologization continuation, which belongs to no route.
+plus the vault pass tick, which belongs to no route.
 `POST /journal/transcribe-page` is deliberately outside: its bytes are supplied
 by the caller in the same request, so there is nothing stored to leak and no row
 an erasure could orphan. `GET /stages/wheel` and `GET /invitations` resolve a
@@ -1044,13 +1146,17 @@ be opened at all, an egress site refuses with `503 egress_ordering_unavailable`
 and sends nothing, while `DELETE /users/me` proceeds and erases. Erasure only
 ever reduces exposure and must never be blocked by the ordering mechanism.
 
-**The background ladder takes it per dial.** The detached ontologization
-continuation orders each of its own outbound calls rather than holding the
-barrier for the whole climb. A climb is bounded only by a per-stage budget plus
-status polling, and a background task holding one account's barrier for that
-long would make that account's *own* next journal write, and its own deletion,
-wait out a ladder nobody asked about. The cost is one short acquisition per
-background dial instead of one per climb.
+**The vault pass tick takes it per dial.** No ontologization pass lives in a
+web request or in any one process's memory (#3994): every entry point records
+its first stage as a durable row, takes at most one step on it, commits and
+returns, and every later step is the vault pass tick's, which each worker runs
+over whichever rows are due. A pass therefore outlives the request, the worker
+and a deploy; a restarted worker simply ticks the rows it finds. The tick orders
+each of its own outbound calls rather than holding the barrier for a whole step,
+because a step may run a synchronous linker for minutes, and holding one
+account's barrier for that long would make that account's *own* next journal
+write, and its own deletion, wait out a step nobody asked about. The cost is one
+short acquisition per tick dial instead of one per step.
 
 **Pool pressure.** The barrier borrows no connection from the application pool —
 waiting for it must not be able to exhaust the pool it would then need — but it
@@ -1425,13 +1531,9 @@ Before the first scheduled run, look at what it would do:
 4. Restore the start command to `python -m scripts.retention_sweep`. From then
    on, the schedule runs it every night.
 
-To run it by hand from a checkout instead, from `backend/`, with
-`DATABASE_URL` set to the database's **public** URL (Postgres service →
-Variables → `DATABASE_PUBLIC_URL`; paste it, do not persist it):
-
-```bash
-PYTHONPATH=src python -m scripts.retention_sweep --dry-run
-```
+This is the only way to dry-run the sweep: on the platform, with the cron
+service's own referenced variables. It is never run from a checkout with a
+pasted database URL (#3998).
 
 ### Reading the counts
 
@@ -1463,6 +1565,57 @@ retention_sweep_done mode=apply stores=13 failed=1
 
 A second run straight after a successful one reports `eligible=0 deleted=0`
 for every store.
+
+---
+
+## One-off maintenance job
+
+Two programs that change production data run once, on demand: the journal-key
+rotation sweep ([Journal Encryption at Rest](#journal-encryption-at-rest)) and
+restore suppression ([Restoring, step by step](#restoring-step-by-step)). Each
+needs the production database URL, and the sweep and the reapply also need the
+journal key. Neither is ever run from an operator's machine: each runs as a
+one-off job on Railway, a temporary service built from the backend's image that
+references the backend's own variables, so neither secret leaves the platform
+and the public TCP proxy stays off (#3998). The retention dry run needs no job:
+it runs on the cron service ([First run](#first-run-dry-run-then-apply)).
+
+1. **Create a temporary service** exactly as steps 1, 3 and 4 of "Create the
+   cron service" say: same repository, root directory unset, Dockerfile
+   `backend/Dockerfile`, and **no** config file (the backend's
+   `backend/railway.toml` sets a `/health` healthcheck a job never answers).
+   Name it for the work, e.g. `key-rotation-job`. Set **Restart Policy:
+   Never**, set no cron schedule, and give it no public domain.
+2. **Reference only what the program needs**, from the backend service
+   (**Variables** → **"+ New Variable"** → **"Add Reference"**):
+
+   | Program | References |
+   |---------|------------|
+   | `scripts.journal_encryption_sweep` | `DATABASE_URL`, `JOURNAL_ENCRYPTION_KEYS` |
+   | `scripts.restore_suppression export` | `DATABASE_URL` |
+   | `scripts.restore_suppression reapply` | `DATABASE_URL`, `JOURNAL_ENCRYPTION_KEYS` |
+
+   `[HUMAN ACTION]` Railway's documentation (read 2026-12-11) does not say
+   whether a reference to a sealed variable resolves. If the job's
+   `JOURNAL_ENCRYPTION_KEYS` comes through empty, the sweep refuses with exit
+   `3` before it opens a database session, and says the variable is not
+   configured. In that case the operator must set the value on the job service
+   itself, from the escrow, and seal it there. Either way, the sweep's
+   fingerprint check confirms the job holds the keys the backend deployed.
+3. **Set the start command** to the program, as the procedure gives it (for
+   example `python -m scripts.journal_encryption_sweep audit`), and deploy. The
+   image's working directory is `/app` and it presets `PYTHONPATH`, so no
+   prefix is needed. Do **not** add `alembic upgrade head`: the backend owns
+   migrations.
+4. **Read the deploy log.** The program runs once and exits. Each one prints
+   counts and closed status words only: never row content, key material, a
+   connection string or an account identifier. It exits non-zero on any
+   failure, and a failed connection is named by its class alone. The exit
+   codes are given with each program.
+5. **Run the next step** by changing the start command and deploying again.
+6. **Delete the service**, and any volume attached to it, as soon as the last
+   step has run. A standing service that holds the key is a standing way to run
+   code with it.
 
 ---
 
@@ -1646,25 +1799,39 @@ deployment is in.
 
 Sentry is therefore a **third-party recipient of adepthood error reports**, and
 the privacy policy has to say so. What a report carries is deliberately narrow:
+each side builds the event from an allowlist, so anything not named below is
+never copied, whatever the SDK or a future change attaches.
 
-- **Backend** — exception type, a credential-redacted and length-capped
-  message, the stack (file, function, line, source context), and the request
-  id / path / method. Every automatic capture channel is switched off:
-  no ASGI, logging, or HTTP instrumentation is installed at all, local
-  variables are not captured, request bodies are never captured, and the
-  breadcrumb buffer is sized to zero. A `before_send` scrubber then deletes
-  `request`, `extra`, `breadcrumbs` and frame `vars` wherever they appear.
-- **Frontend** — exception type, a credential-redacted and length-capped
-  message, the React component stack, and which error boundary caught it. The
-  payload is built field by field, so there is no channel for anything else;
-  there are no breadcrumbs anywhere in the design.
-- **Neither** — no journal, transcription or reflection content, no request
-  bodies, no credentials, and no user identity (not even an opaque id today).
+- **Backend** (`backend/src/sentry.py`, `scrub_event`, run as `before_send`).
+  The event is rebuilt, not filtered. It keeps `event_id`, `timestamp`,
+  `platform`, `level`, `environment` and `release`; the SDK's name and version;
+  the `request_id` tag; and the request context (request id, path and method).
+  Per exception, it keeps the type and module, the mechanism's type and
+  `handled` flag, and each frame's file name, function, line number and
+  `in_app` flag. The exception's message is **not** sent: its value is replaced
+  by a content-free reason code the exception declares, or `message_withheld`.
+  Source context, local variables, `abs_path`, request bodies, log entries,
+  `extra` and breadcrumbs are never copied. Credential redaction then runs over
+  the strings that survived, as a second lock. If an event cannot be rebuilt,
+  a minimal event naming only the environment and release is sent instead. The
+  SDK is also started with `default_integrations=False`,
+  `include_local_variables=False`, `max_breadcrumbs=0`,
+  `attach_stacktrace=False`, `send_default_pii=False` and
+  `traces_sample_rate=0.0`.
+- **Frontend** (`frontend/src/observability/sentryEnvelope.ts`, `buildEvent`).
+  Every key is written by hand: `event_id`, `timestamp`, `platform`, `level`,
+  `environment`, `release`, the exception type (from a closed list, else a
+  fallback), the value `message_withheld`, and which error boundary caught it
+  (boundary and feature name, each from a closed list). The message and the
+  React component stack are not sent. There are no breadcrumbs anywhere in the
+  design.
+- **Neither** sends journal, transcription or reflection content, request
+  bodies, credentials, or user identity (not even an opaque id today).
 
-The one field neither side can close by configuration is an exception message,
-because it is authored at the throw site. Keep raised messages static and
-capability-named, the way `backend/src/dependencies/creek_vault.py` does; the
-length cap is a bound on that discipline slipping, not a substitute for it.
+Who can read these reports is whoever is a member of the Sentry organisation;
+the quarterly review in
+[docs/ops/platform-access.md](docs/ops/platform-access.md#6-quarterly-review)
+checks that list.
 
 ### Logs
 
@@ -1677,9 +1844,8 @@ railway logs
 
 ### Database access
 
-```bash
-railway connect postgres   # Opens a psql shell
-```
+There is no standing console. See
+[docs/ops/platform-access.md, Break-glass](docs/ops/platform-access.md#5-break-glass).
 
 ### Restarting a service
 
@@ -1720,6 +1886,8 @@ This runs:
 **Manual checklist:**
 - [ ] `SECRET_KEY` is a cryptographically random string (not `replace-me`)
 - [ ] `JOURNAL_ENCRYPTION_KEYS` holds a freshly generated Fernet key, unique to this environment
+- [ ] `JOURNAL_ENCRYPTION_KEYS`, `SECRET_KEY` and every provider secret are in offline escrow, then
+      sealed; the Postgres public TCP proxy is off ([docs/ops/platform-access.md](docs/ops/platform-access.md#4-standing-rules))
 - [ ] `ENV=production` on the backend
 - [ ] `PROD_DOMAIN` matches your frontend URL(s) exactly, with `https://`
 - [ ] `EXPO_PUBLIC_API_BASE_URL` on the frontend matches your backend URL

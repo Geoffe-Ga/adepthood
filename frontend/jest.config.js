@@ -58,6 +58,12 @@ module.exports = {
     '^@react-native-community/netinfo$': '<rootDir>/src/__mocks__/netinfo.js',
     '^rn-emoji-keyboard$': '<rootDir>/src/__mocks__/rn-emoji-keyboard.js',
   },
+  // Bundled bell recordings resolve the way bundled images do: to a module
+  // naming the file, so a test can tell which recording a player was given.
+  // Merged with the preset's own transforms rather than replacing them.
+  transform: {
+    '^.+\\.mp3$': require.resolve('@react-native/jest-preset/jest/assetFileTransformer.js'),
+  },
   transformIgnorePatterns: [
     'node_modules/(?!(' +
       'react-native|' +
@@ -73,7 +79,19 @@ module.exports = {
       '@noble/.*|' +
       '@scure/.*|' +
       'react-native-markdown-display|' +
-      'uuid' +
+      'uuid|' +
+      // css-select 7 and its tree (pinned for react-native-svg in the
+      // package.json overrides, GHSA-42h4-gpjh-8xhf) are ESM-only, so
+      // `react-native-svg/css` cannot load under Jest untransformed.
+      'css-select|' +
+      'css-what|' +
+      'nth-check|' +
+      'boolbase|' +
+      'domutils|' +
+      'domhandler|' +
+      'domelementtype|' +
+      'dom-serializer|' +
+      'entities' +
       ')/)',
   ],
   // Bound what a worker may hold before Jest recycles it, so the suite's

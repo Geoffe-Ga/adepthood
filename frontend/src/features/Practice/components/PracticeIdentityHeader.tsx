@@ -25,6 +25,7 @@ import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import {
+  dialogColumn,
   BORDER_RADIUS,
   SPACING,
   accent,
@@ -227,6 +228,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
   },
   pickerCard: {
+    ...dialogColumn,
     backgroundColor: surface.raised,
     borderRadius: BORDER_RADIUS.lg,
     padding: SPACING.md,

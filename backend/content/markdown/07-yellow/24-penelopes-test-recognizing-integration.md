@@ -2,7 +2,7 @@
 id: yellow-24
 stage: 7
 chapter: 24
-order: 24
+order: 25
 slug: penelopes-test-recognizing-integration
 title: "Penelope's Test: Recognizing Integration"
 content_type: chapter

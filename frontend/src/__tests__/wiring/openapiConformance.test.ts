@@ -145,6 +145,11 @@ const SCHEMA_VERDICTS: Readonly<Record<string, SchemaVerdict>> = {
     reason:
       'Named for the vault rather than the field for the same reason the kind is, and mapped so a lifecycle Creek adds or retires cannot pass unnoticed while a released page still renders as active.',
   },
+  relatedThreadStatusSchema: {
+    component: 'VaultThreadStatus',
+    reason:
+      "The wire names Creek's thread lifecycle VaultThreadStatus and the client names it for the field that carries it; mapping it pins the three lifecycles to the published set (#3778).",
+  },
 
   // --- No counterpart on the wire -----------------------------------------
   careKindSchema: {
@@ -232,6 +237,12 @@ const SCHEMA_VERDICTS: Readonly<Record<string, SchemaVerdict>> = {
         'Optional for the same reason as window_start; the pair is read together or not at all.',
       anchor_status:
         'Optional so a feed from a server that predates the field still validates, and so a value outside the enum is caught to undefined rather than failing the whole feed. Undefined reads as the ordinary empty feed, which is the safer thing to say when the reason for a missing window is unknown. Only the OPTIONALITY is waived here: the member list itself is pinned against the wire, because anchorStatusSchema is compared to the CycleAnchorStatus component above.',
+    },
+  },
+  workshopLinkStatusSchema: {
+    lax: {
+      habits:
+        'Optional so the Workshop account row survives a server from before Habit Goblin (#4186), which leaves it out; an absent field reads as a switch that is not offered.',
     },
   },
 };

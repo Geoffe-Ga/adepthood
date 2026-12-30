@@ -16,7 +16,7 @@ import { newStepUid } from './types';
 import type { PracticeRecipe, RecipeMode, UserPractice } from '@/api';
 import { practiceRecipes } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
-import { BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
+import { contentColumn, BORDER_RADIUS, SPACING, colors, shadows } from '@/design/tokens';
 
 export interface RecipePickerModalProps {
   visible: boolean;
@@ -540,6 +540,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    ...contentColumn,
     backgroundColor: colors.background.primary,
     borderTopLeftRadius: BORDER_RADIUS.xl,
     borderTopRightRadius: BORDER_RADIUS.xl,

@@ -1,5 +1,6 @@
 /* eslint-env jest */
 /* global describe, it, expect, beforeEach, jest */
+import { Lock } from 'lucide-react-native';
 import React from 'react';
 import { Image, ScrollView, StyleSheet, Text } from 'react-native';
 import { act, create } from 'react-test-renderer';
@@ -40,6 +41,12 @@ import {
   mockMakeCanonicalStage,
 } from './stageVocabularyGolden';
 
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
+import '@/testing/loadReactNative';
+
+// The Return entry owns its state through ``useReturnMode`` and is pinned in
+// ``MapReturnEntry.test.tsx``; here it would only need a navigator (#3950).
+jest.mock('../MapReturnEntry', () => ({ __esModule: true, default: () => null }));
 jest.mock('react-native/Libraries/Interaction/InteractionManager', () =>
   jest.requireActual('./mapTestHarness').mockInteractionManagerModule(),
 );
@@ -51,6 +58,9 @@ jest.mock('@react-navigation/bottom-tabs', () =>
 );
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('./mapTestHarness').mockSafeAreaModule(),
+);
+jest.mock('@/context/AuthContext', () =>
+  jest.requireActual('./mapTestHarness').mockAuthContextModule(),
 );
 jest.mock('../hooks/useWheelBalance', () =>
   jest.requireActual('./mapTestHarness').mockWheelBalanceModule(),
@@ -73,9 +83,18 @@ jest.mock('../../../store/useStageStore', () =>
 );
 
 // react-test-renderer ships no node types, so structurally type just the props.
-type TestNode = { props: Record<string, unknown> };
+type TestNode = { type: unknown; props: Record<string, unknown> };
 
-const isLockIcon = (node: TestNode): boolean => node.props.children === '🔒';
+const isLockIcon = (node: TestNode): boolean => node.type === Lock;
+
+/** Stands in for the drawn padlock in a reading-order list of a node's text. */
+const PADLOCK = '<padlock>';
+
+/** A node's strings and padlocks, in the order they are drawn. */
+const readingOrder = (root: ReturnType<typeof create>['root']): string[] =>
+  root
+    .findAll((node: TestNode) => isLockIcon(node) || typeof node.props.children === 'string')
+    .map((node: TestNode) => (isLockIcon(node) ? PADLOCK : (node.props.children as string)));
 
 /** Whether the first hotspot of ``stageNumber`` renders a padlock overlay. */
 const hotspotHasLock = (tree: ReturnType<typeof create>, stageNumber: number): boolean => {
@@ -160,6 +179,85 @@ describe('MapScreen', () => {
       tree.root.findByProps({ testID: 'practice-link' }).props.onPress();
     });
     expect(mockNavigate).toHaveBeenCalledWith('Practice', { stageNumber: 1 });
+  });
+
+  it('offers no Journal link while the Journal screen is turned off (#4017)', () => {
+    useDepthPreferencesStore.setState({ enable_journal: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'journal-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'practice-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_journal: true });
+    }
+  });
+
+  it('offers no Practice link while the Practice screen is turned off', () => {
+    useDepthPreferencesStore.setState({ enable_practices: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'practice-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'course-link' })).toBeTruthy();
+      expect(tree.root.findByProps({ testID: 'journal-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_practices: true });
+    }
+  });
+
+  it('offers no Continue link into the Course while the Course screen is turned off', () => {
+    useDepthPreferencesStore.setState({ enable_course: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'course-link' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'practice-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_course: true });
+    }
+  });
+
+  it('drops the stage actions entirely when Practice, Course and Journal are all off', () => {
+    useDepthPreferencesStore.setState({
+      enable_practices: false,
+      enable_course: false,
+      enable_journal: false,
+    });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'stage-actions' })).toHaveLength(0);
+      expect(tree.root.findAllByProps({ testID: 'stage-secondary-actions' })).toHaveLength(0);
+    } finally {
+      useDepthPreferencesStore.setState({
+        enable_practices: true,
+        enable_course: true,
+        enable_journal: true,
+      });
+    }
+  });
+
+  it('keeps the secondary row only while one of its links is shown', () => {
+    useDepthPreferencesStore.setState({ enable_practices: false, enable_journal: false });
+    try {
+      const tree = create(<MapScreen />);
+      act(() => {
+        tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+      });
+      expect(tree.root.findAllByProps({ testID: 'stage-secondary-actions' })).toHaveLength(0);
+      expect(tree.root.findByProps({ testID: 'course-link' })).toBeTruthy();
+    } finally {
+      useDepthPreferencesStore.setState({ enable_practices: true, enable_journal: true });
+    }
   });
 
   it('navigates to the Journal tab when Journal is tapped', () => {
@@ -448,6 +546,42 @@ describe('MapScreen', () => {
     expect(
       tree.root.findAll((n: TestNode) => n.props.testID === 'begin-again-button'),
     ).toHaveLength(0);
+  });
+
+  // --- the grid's floor under the Return entry (#3950) ---
+
+  /** Report the scroller's own height, as its first layout pass does. */
+  const layOutScroller = (tree: ReturnType<typeof create>, height: number): void => {
+    act(() => {
+      tree.root
+        .findByProps({ testID: 'map-scroll' })
+        .props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } });
+    });
+  };
+
+  const frameMinHeight = (tree: ReturnType<typeof create>): unknown =>
+    (
+      StyleSheet.flatten(tree.root.findByProps({ testID: 'map-grid-frame' }).props.style) as {
+        minHeight?: unknown;
+      }
+    ).minHeight;
+
+  it('mid-cycle, holds the grid to the viewport so the Return entry below never squeezes it', () => {
+    mockMapState.isEndOfCycle = jest.fn<boolean, [Record<number, { progress: number }>, number]>(
+      () => false,
+    );
+    const tree = create(<MapScreen />);
+    layOutScroller(tree, 727);
+    expect(frameMinHeight(tree)).toBe(727);
+  });
+
+  it('at the end of the arc, sets no floor, so Begin again stays in view', () => {
+    mockMapState.isEndOfCycle = jest.fn<boolean, [Record<number, { progress: number }>, number]>(
+      () => true,
+    );
+    const tree = create(<MapScreen />);
+    layOutScroller(tree, 727);
+    expect(frameMinHeight(tree)).toBeUndefined();
   });
 
   // --- cycle-indicator ---
@@ -802,6 +936,38 @@ describe('MapScreen stage-expressions modal integration', () => {
       0,
     );
   });
+
+  it('states the Neither/Both Mode and its chord, not a scale, for a stage that holds all Modes', () => {
+    const neitherBoth = {
+      name: 'Be (Neither/Both)',
+      description: 'Holds the healthy expression of all the other Modes.',
+      holds_all_modes: true,
+    };
+    const chord = [{ phase: 'Rising', notes: [{ stage_number: 2, name: 'Rising medicine' }] }];
+    mockMapState.stages = Array.from({ length: 10 }, (_, i) => {
+      const stageNumber = 10 - i;
+      return stageNumber === 1
+        ? mockMakeCanonicalStage(1, { manifestations: [], mode: neitherBoth, chord })
+        : mockMakeCanonicalStage(stageNumber);
+    });
+    const tree = create(<MapScreen />);
+    act(() => {
+      tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+    });
+    expect(tree.root.findByProps({ testID: 'stage-mode' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'stage-chord-rising-note-2' })).toBeTruthy();
+    expect(tree.root.findAll((n: TestNode) => n.props.testID === 'stage-expressions')).toHaveLength(
+      0,
+    );
+  });
+
+  it('omits the Mode section for a stage that states no Mode', () => {
+    const tree = create(<MapScreen />);
+    act(() => {
+      tree.root.findByProps({ testID: 'stage-hotspot-1-0' }).props.onPress();
+    });
+    expect(tree.root.findAll((n: TestNode) => n.props.testID === 'stage-mode')).toHaveLength(0);
+  });
 });
 
 describe('MapScreen stage words follow the served stage (#2666)', () => {
@@ -994,11 +1160,9 @@ describe('MapScreen center-cell overlay layout', () => {
     expect(flat.alignItems).toBe('center');
 
     // The lock renders before the persona text (far left of the row).
-    const texts = leftHotspot
-      .findAll((node: TestNode) => typeof node.props.children === 'string')
-      .map((node: TestNode) => node.props.children as string);
-    expect(texts.indexOf('🔒')).toBeGreaterThanOrEqual(0);
-    expect(texts.indexOf('🔒')).toBeLessThan(texts.indexOf(goldenStage(8).persona));
+    const texts = readingOrder(leftHotspot);
+    expect(texts.indexOf(PADLOCK)).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf(PADLOCK)).toBeLessThan(texts.indexOf(goldenStage(8).persona));
   });
 
   it('centers the three text lines of an unlocked left block across its height', () => {
@@ -1016,21 +1180,17 @@ describe('MapScreen center-cell overlay layout', () => {
   it('rides the padlock beside the countdown on the outer edge of a locked center cell', () => {
     mockMapState.daysUntilStage = 42;
     const tree = create(<MapScreen />);
-    const textOrder = (testID: string): string[] =>
-      tree.root
-        .findByProps({ testID })
-        .findAll((node: TestNode) => typeof node.props.children === 'string')
-        .map((node: TestNode) => node.props.children as string);
+    const textOrder = (testID: string): string[] => readingOrder(tree.root.findByProps({ testID }));
 
     // Stage 8 hugs the right corner: the countdown, then the padlock at the edge.
     const right = textOrder('stage-hotspot-8-1');
     const rightCountdown = right.findIndex((text) => text.startsWith('Opens'));
     expect(rightCountdown).toBeGreaterThanOrEqual(0);
-    expect(rightCountdown).toBeLessThan(right.indexOf('🔒'));
+    expect(rightCountdown).toBeLessThan(right.indexOf(PADLOCK));
     // Stage 7 hugs the left corner: the padlock at the edge, then the countdown.
     const left = textOrder('stage-hotspot-7-1');
-    expect(left.indexOf('🔒')).toBeGreaterThanOrEqual(0);
-    expect(left.indexOf('🔒')).toBeLessThan(left.findIndex((text) => text.startsWith('Opens')));
+    expect(left.indexOf(PADLOCK)).toBeGreaterThanOrEqual(0);
+    expect(left.indexOf(PADLOCK)).toBeLessThan(left.findIndex((text) => text.startsWith('Opens')));
   });
 
   it('groups stage 1 (Agency) label in the left corner, unlocked with no countdown', () => {

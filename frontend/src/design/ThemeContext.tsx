@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
-import { Appearance } from 'react-native';
 import type { ViewStyle } from 'react-native';
 
 import {
@@ -46,23 +45,31 @@ export const themeTokensFor = (mode: ThemeMode): ThemeTokens =>
 // light language without needing a wrapper.
 const ThemeContext = createContext<ThemeContextValue>({ ...LIGHT_TOKENS, setMode: () => {} });
 
-/** The system color scheme at mount, mapped to a mode (defaults to light). */
-const initialSystemMode = (): ThemeMode =>
-  Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';
+/**
+ * The mode the app ships in, whatever the system prefers (#3834).
+ *
+ * Screen bodies still read the light tokens directly, so following a dark
+ * system reskinned only what reads the theme: the navigation header went dark
+ * under a light page, with its title still in dark ink. ``app.json`` already
+ * declares ``userInterfaceStyle: light``, but only native honours that, so the
+ * app states it here for every platform. Follow the system again once the
+ * screens themselves can go dark.
+ */
+const SHIPPED_MODE: ThemeMode = 'light';
 
 interface ThemeProviderProps {
   children: React.ReactNode;
-  /** Force a mode (tests / explicit override); otherwise follows the system. */
+  /** Force a mode (tests / explicit override); otherwise the shipped light mode. */
   initialMode?: ThemeMode;
 }
 
 /**
- * Provides the warm-mode token set. Initialises from the system color scheme
+ * Provides the warm-mode token set. Starts in the shipped light mode
  * (overridable via ``initialMode``); ``setMode`` reskins the tree by swapping
  * the resolved tokens without touching layout or testIDs (#804).
  */
 export const ThemeProvider = ({ children, initialMode }: ThemeProviderProps): React.JSX.Element => {
-  const [mode, setMode] = useState<ThemeMode>(initialMode ?? initialSystemMode());
+  const [mode, setMode] = useState<ThemeMode>(initialMode ?? SHIPPED_MODE);
   const value = useMemo<ThemeContextValue>(() => ({ ...themeTokensFor(mode), setMode }), [mode]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };

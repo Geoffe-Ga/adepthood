@@ -29,7 +29,14 @@ To feel through the Wavelength is to develop a kind of emotional literacy—not 
 
 This internal awareness becomes especially crucial in the bottom half of the wave—where the tendency is to label experience as “bad” or “wrong” and to scramble back toward the Peak. But what if the Diminishing, the Bottoming Out, the stillness at the bottom of the exhale… what if all that wasn’t failure? What if it was part of the sacred cycle?
 
-In fact, the Purple version of the Wavelength teaches exactly that. As depicted in the “Inhabit (Feel)” PDF from your materials, each of the six phases has its own energetic signature, both in its healing “prescribed” dosage and its toxic “overdose” form.
+In fact, the Purple version of the Wavelength teaches exactly that. Each of the six phases has its own energetic signature, both in its healing “prescribed” dosage and its toxic “overdose” form.
+
+![Inhabit (Feel). A six-phase wave drawn as lavender arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Grandiosity, Rx Inspiration. Peaking: OD Ecstasy, Rx Joy. Withdrawal: OD Anxiety, Rx Introspectivity. Diminishing: OD Self-Doubt, Rx Tranquility. Bottoming Out: OD Self-Loathing, Rx Convalescence. Restoration: OD Selfishness, Rx Recuperation.](assets/purple-mode-inhabit-feel.png)
+
+These are the same six phases you met at Beige, and this time every word is a feeling. Read the drawing the way you’d read a weather map. The Rx is a mood at a dose you can live in. The OD is that mood once it’s taken over the house: Joy tips into Ecstasy, and Introspectivity sours into Anxiety.
+
+You’re not being asked to pick the good ones. You’re being asked to notice which one you’re in.
+
 Let’s just preview them here:
 
 Rising Rx: Inspiration — Guided by subtle symbols, dreams, or intuitive nudges.

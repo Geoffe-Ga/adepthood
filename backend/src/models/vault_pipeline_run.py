@@ -15,7 +15,7 @@ compared: it is retained for a window, it cannot be read back by the code that
 has to decide, and no surface can query it.
 
 **The row is content-free.** A stage, original trigger and optional follow-up
-trigger, an outcome, attempt count, opaque job and lease UUIDs, three counts and
+trigger, an outcome, attempt count, opaque job and lease UUIDs, four counts and
 two instants. Nothing from any fragment, nothing from any document, and nothing
 a reader could reconstruct one from. Creek's job surface and pipeline responses
 publish counts and opaque correlation only: no fragment id, path, title,
@@ -30,12 +30,12 @@ terminalizer to see it even while PostgreSQL makes the run-row update wait.
 Terminalizing that row and inserting one ``queued`` successor then share a
 transaction. The partial unique index spans both queued and attempted
 user/stage pairs, closing concurrent admission across workers; a durable job id
-lets startup resume the accepted pass instead of submitting a duplicate after
-a process restart. Startup itself takes a content-free UUID and timestamp lease
-on the row before it schedules recovery. A live process renews that timestamp,
-another process cannot release an owner it did not claim, and a hard-killed
-process's lease becomes stale so the next healthy boot can recover the same
-durable handle.
+lets a restarted process carry on the accepted pass instead of submitting a
+duplicate. The vault pass tick takes a content-free UUID and timestamp lease on
+a row whose ``next_check_at`` has come before it advances it (#3879). A live
+process renews that timestamp, another process cannot release an owner it did
+not claim, and a hard-killed process's lease becomes stale so any healthy
+worker's tick can recover the same durable handle.
 
 It also keeps a persistently failing linker from starving the rungs behind it:
 after bounded retries its terminal or ambiguous result closes its interval and
@@ -54,10 +54,11 @@ from __future__ import annotations
 import enum
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, text
 from sqlmodel import Field, SQLModel
 
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
+from domain.vault_model_only import RETIRED_PIPELINE_STAGES
 
 # A stage reaches fragments or it reaches none; it cannot reach a negative
 # number of them, and a negative count would read as a sentinel nobody defined.
@@ -74,14 +75,37 @@ _JOB_ID_WIDTH = 36
 _FAILURE_CODE_WIDTH = 32
 _MIN_ATTEMPTS = 1
 
+#: A run starts with every admission it has made answered: nothing to doubt yet.
+_NO_UNANSWERED_ADMISSION = "0"
+
+#: The rows the vault pass tick reads (#3879): a rung still in flight that has
+#: been handed a time to be advanced at. Frozen as literals because the
+#: migration that builds the index must keep meaning the same thing.
+DUE_ROW_CONDITION = "outcome IN ('queued', 'attempted') AND next_check_at IS NOT NULL"
+
+#: Every occasion a pass may be recorded under, as stored. Mirrors
+#: :class:`services.creek_vault_pipeline.VaultPipelineTrigger`, which a model may
+#: not import; ``tests/test_corpus_import_complete.py`` pins the two together.
+#: ``bulk_import`` is one whole pass after a bulk upload drains (#3773);
+#: ``on_demand`` is the same pass, pressed by the owner from the dashboard;
+#: ``on_demand_stage`` is one stage alone, pressed from that stage's own row.
+PIPELINE_TRIGGERS: tuple[str, ...] = (
+    "journal_write",
+    "document_import",
+    "bulk_import",
+    "on_demand",
+    "on_demand_stage",
+)
+
 
 class VaultPipelineOutcome(enum.StrEnum):
     """Where one durable rung is in its admission lifecycle.
 
-    Six members, separating promised work, uncertain admission, incomplete work,
-    failure, and ambiguity.
-    ``INCOMPLETE`` covers Creek's ``complete: false`` and a managed rules
-    fallback: semantic classification still has work to do. The labels already
+    Seven members, separating promised work, uncertain admission, incomplete
+    work, failure, ambiguity, and work deliberately not started.
+    ``INCOMPLETE`` is Creek's ``complete: false``: the model's pass still has
+    work to do. A keyword sort is never recorded as one (#3817) -- it is
+    ``FAILED``, with the reason ``inference_unavailable``. The labels already
     written are real and the stages that read them may run. Folding this into
     ``COMPLETED`` would lose the reason to come back; folding it into ``FAILED``
     would stand down a stage that in fact wrote usable labels.
@@ -102,15 +126,21 @@ class VaultPipelineOutcome(enum.StrEnum):
             unknown": it holds the interval closed, and it does not count as a
             classification having landed.
         COMPLETED: The vault ran the stage and reported it clean.
-        INCOMPLETE: Classification skipped some fragments or used only the
-            rules floor instead of the requested semantic pass. Only a
-            classification pass can report this; the linker has no
-            per-fragment error accumulator to collapse.
+        INCOMPLETE: The model's classification pass skipped some fragments.
+            Only a classification pass can report this; the linker has no
+            per-fragment error accumulator to collapse. Rows written before
+            #3817 may also record a keyword sort this way.
         FAILED: The stage definitively failed or was refused after its bounded
             retry path. A timeout or lost answer alone is not sufficient.
         AMBIGUOUS: Bounded retries were exhausted without a terminal answer.
             The vault may still have landed an idempotent pass, so this outcome
             must never be promoted into proof that it failed.
+        DEFERRED: The ladder chose not to send this stage at all: the vault
+            was still running another pass that would have answered it
+            ``busy``, or the clustering stage's embeddings did not finish in
+            this pass and a cold cache would have timed it out. No socket was
+            opened, so the row carries no attempt, and it closes no window --
+            the stage stays due for the next pass.
     """
 
     QUEUED = "queued"
@@ -119,6 +149,7 @@ class VaultPipelineOutcome(enum.StrEnum):
     INCOMPLETE = "incomplete"
     FAILED = "failed"
     AMBIGUOUS = "ambiguous"
+    DEFERRED = "deferred"
 
 
 def _quoted(values: tuple[str, ...]) -> str:
@@ -126,10 +157,21 @@ def _quoted(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{value}'" for value in values)
 
 
+#: The rungs a new row may name: the live ladder.
+LIVE_STAGES: tuple[str, ...] = tuple(stage.value for stage in VaultPipelineStage)
+
+#: Every word the ``stage`` column admits, in the order the deployed CHECK lists
+#: them: the live rungs, and ``temporal`` where it always stood. Retiring a rung
+#: (#3817) leaves its rows in the table, so the CHECK keeps admitting the word
+#: and no migration rewrites it; :data:`LIVE_STAGES` is what every read filters
+#: on, so a retired row is never shown, resumed or counted as going.
+STORED_STAGES: tuple[str, ...] = (LIVE_STAGES[0], *RETIRED_PIPELINE_STAGES, *LIVE_STAGES[1:])
+
+
 def _stage_check() -> CheckConstraint:
-    """CHECK that a row names a rung of the ladder and not some other word."""
+    """CHECK that a row names a rung the ladder has, or once had, and no other word."""
     return CheckConstraint(
-        f"stage IN ({_quoted(tuple(stage.value for stage in VaultPipelineStage))})",
+        f"stage IN ({_quoted(STORED_STAGES)})",
         name="ck_vaultpipelinerun_stage_valid",
     )
 
@@ -166,10 +208,19 @@ def _fragments_lost_check() -> CheckConstraint:
     )
 
 
+def _praxis_marked_check() -> CheckConstraint:
+    """CHECK that a praxis count is a count, and is kept on a classification row alone."""
+    return CheckConstraint(
+        f"praxis_marked IS NULL OR (stage = '{VaultPipelineStage.CLASSIFY.value}'"
+        f" AND praxis_marked >= {_MIN_FRAGMENTS})",
+        name="ck_vaultpipelinerun_praxis_marked_range",
+    )
+
+
 def _trigger_check() -> CheckConstraint:
     """CHECK the trigger when a new durable run records one."""
     return CheckConstraint(
-        "trigger IS NULL OR trigger IN ('journal_write', 'document_import')",
+        f"trigger IS NULL OR trigger IN ({_quoted(PIPELINE_TRIGGERS)})",
         name="ck_vaultpipelinerun_trigger_valid",
     )
 
@@ -177,7 +228,7 @@ def _trigger_check() -> CheckConstraint:
 def _follow_up_trigger_check() -> CheckConstraint:
     """CHECK the content-free scope requested by a write that joined this run."""
     return CheckConstraint(
-        "follow_up_trigger IS NULL OR follow_up_trigger IN ('journal_write', 'document_import')",
+        f"follow_up_trigger IS NULL OR follow_up_trigger IN ({_quoted(PIPELINE_TRIGGERS)})",
         name="ck_vaultpipelinerun_follow_up_trigger_valid",
     )
 
@@ -191,11 +242,20 @@ def _failure_code_check() -> CheckConstraint:
     )
 
 
+#: The outcomes recorded before any wire attempt: a promised follow-up, and a
+#: stage the ladder deliberately did not send.
+UNATTEMPTED_OUTCOMES: tuple[str, ...] = (
+    VaultPipelineOutcome.QUEUED.value,
+    VaultPipelineOutcome.DEFERRED.value,
+)
+
+
 def _attempt_count_check() -> CheckConstraint:
-    """CHECK that only a durably queued follow-up has no wire attempt yet."""
+    """CHECK that only an unsent row -- queued or deferred -- has no wire attempt."""
+    unattempted = _quoted(UNATTEMPTED_OUTCOMES)
     return CheckConstraint(
-        "(outcome = 'queued' AND attempt_count = 0) OR "
-        f"(outcome != 'queued' AND attempt_count >= {_MIN_ATTEMPTS})",
+        f"(outcome IN ({unattempted}) AND attempt_count = 0) OR "
+        f"(outcome NOT IN ({unattempted}) AND attempt_count >= {_MIN_ATTEMPTS})",
         name="ck_vaultpipelinerun_attempt_count_range",
     )
 
@@ -215,10 +275,13 @@ class VaultPipelineRun(SQLModel, table=True):
     The three counts are the two pipeline responses read through one vocabulary,
     because the scheduler that writes them does not care which route answered.
     For a classification pass they are fragments visited, fragments whose
-    frontmatter was rewritten, and zero — that pass loses nothing. For a linker
+    frontmatter was rewritten, and zero — that pass loses nothing — plus
+    ``praxis_marked``, the one count only that pass carries. For a linker
     stage they are fragments loaded, links (or eddies, or threads) emitted, and
     fragments dropped to noise because their cluster stayed oversized after the
-    split budget was spent.
+    split budget was spent. For the voice pass (#3816) they are voice profiles
+    written, register samples written, and stale samples removed -- copies whose
+    fragment left the corpus.
 
     ``fragments_lost`` is the one worth reading twice. Creek publishes it rather
     than folding it away because a caller who cannot see it reads a lossy pass as
@@ -246,6 +309,15 @@ class VaultPipelineRun(SQLModel, table=True):
     __table_args__ = (
         Index("ix_vaultpipelinerun_user_id_stage_id", "user_id", "stage", "id"),
         Index("ix_vaultpipelinerun_outcome_id", "outcome", "id"),
+        # The tick's one read: active rows whose check is due, oldest due first.
+        # Partial, because a settled row is never due again and the table is
+        # mostly settled history.
+        Index(
+            "ix_vaultpipelinerun_due_next_check_at",
+            "next_check_at",
+            postgresql_where=text(DUE_ROW_CONDITION),
+            sqlite_where=text(DUE_ROW_CONDITION),
+        ),
         Index(
             "ix_vaultpipelinerun_active_user_stage_unique",
             "user_id",
@@ -264,6 +336,7 @@ class VaultPipelineRun(SQLModel, table=True):
         _fragments_seen_check(),
         _fragments_touched_check(),
         _fragments_lost_check(),
+        _praxis_marked_check(),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -284,9 +357,32 @@ class VaultPipelineRun(SQLModel, table=True):
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    #: When the vault pass tick should next advance this row (#3879): read the
+    #: job it holds, resubmit it after a cooldown, or submit it if it is queued.
+    #: ``NULL`` on a row no tick has been handed -- one a request or an
+    #: in-process continuation is still driving -- and meaningless once the row
+    #: is settled. Zoned for the reason ``ran_at`` is.
+    next_check_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    #: Whether an admission of this run went unanswered, so the vault may have
+    #: landed it (#3879). The tick advances a run across many processes and
+    #: cannot carry that doubt in memory between two steps, and it decides how
+    #: a run that spends its attempts is closed: ``ambiguous``, never ``failed``.
+    admission_unanswered: bool = Field(
+        default=False,
+        sa_column=Column(Boolean(), nullable=False, server_default=_NO_UNANSWERED_ADMISSION),
+    )
     fragments_seen: int = Field(nullable=False)
     fragments_touched: int = Field(nullable=False)
     fragments_lost: int = Field(nullable=False)
+    #: Fragments a classification pass raised to a stronger praxis potential,
+    #: as the model judged it (#3814). ``NULL`` on every linker row, on every
+    #: row recorded before the column, and on a pass from a vault whose count
+    #: may be keyword-made (:data:`~domain.vault_model_only.PRAXIS_BY_MODEL_SINCE_MINOR`).
+    #: Zero is an answer: the model read the writing and marked nothing new.
+    praxis_marked: int | None = Field(default=None, nullable=True)
     ran_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),

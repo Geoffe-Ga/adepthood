@@ -12,6 +12,12 @@ media: []
 
 ## The Practice of Red: Paced Breathing
 
+![Confidence is a Practice that can be pursued formally or conjured in the moment. A six-phase red wave. Rising: hand on belly while breathing, directing attention to the diaphragm. Peaking: awareness of belly movement, projecting a confident, resonant voice. Withdrawal: distraction from the belly breath, insecurity and uncertainty. Diminishing: forgetting the breath entirely, a weak, nasally voice. Bottoming Out: mind wandering or unconscious movement, compromised dignity, values or integrity. Restoration: remembering and refocusing.](assets/red-practice-confidence.png)
+
+Confidence rises and falls like everything else, and this drawing shows it happening in two places at once. From the Peak on, the first line in each box is what’s going on with your breath, and the second is what’s going on out in your life. When the belly breath is there, your voice carries. When you’ve forgotten it, your voice goes thin and up into your nose.
+
+The way back is the same in both places. You remember, and you refocus. Box 6 is the rep that builds the muscle.
+
 If Beige gave us grounding, and Purple gave us resonance, Red gives us spine. The Practice of Red is about standing in your selfhood—not with force or performance, but with embodied confidence. And there’s no better place to build that kind of strength than in your breath.
 
 

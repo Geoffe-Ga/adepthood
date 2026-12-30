@@ -125,7 +125,7 @@ describe('validateIntervalBell', () => {
     duration_minutes: 20,
     interval_minutes: 5,
     cue_offsets_minutes: null,
-    bell_tone: 'bowl',
+    bell_tone: 'tibetan_bell',
   };
 
   it('accepts even-interval config', () => {
@@ -185,7 +185,7 @@ describe('validateIntervalBell', () => {
       ...evenBase,
       bell_tone: 'kazoo' as IntervalBellConfig['bell_tone'],
     });
-    expect(errors.some((e) => e.includes('Unknown bell tone'))).toBe(true);
+    expect(errors.some((e) => e.includes('Unknown bell sound'))).toBe(true);
   });
 });
 
@@ -616,7 +616,7 @@ describe('validateModeConfig dispatch', () => {
         duration_minutes: 20,
         interval_minutes: 5,
         cue_offsets_minutes: null,
-        bell_tone: 'bowl',
+        bell_tone: 'tibetan_bell',
       }),
     ).toEqual([]);
     expect(

@@ -21,6 +21,8 @@ const MODULES = [
   'writingTimerView.ts',
   'writingTimerCopy.ts',
   'WritingTimer.tsx',
+  'useTimerDrag.ts',
+  'webBox.ts',
   'WritingSessionBanner.tsx',
   'WritingSessionSurface.tsx',
 ];

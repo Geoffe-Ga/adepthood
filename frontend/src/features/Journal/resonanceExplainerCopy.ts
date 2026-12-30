@@ -115,9 +115,7 @@ export function keyNeededCost(noun: string = READING): string {
   return `${KEY_NEEDED_LEAD} Add one in Settings to ask for this ${noun}.`;
 }
 
-/** The action that replaces the charged arm while only a key can pay. */
-export const KEY_NEEDED_SETTINGS = 'Open Settings';
-export const KEY_NEEDED_SETTINGS_A11Y = 'Open Settings to add your own API key';
+// The reading's keyless ask and its action live in ``resonanceKeyAskCopy.ts`` (#4001).
 
 /** Whether the known payer snapshot can fund a pass; unknown reads stay retryable. */
 export function resonanceExplainerCanContinue(
@@ -166,11 +164,13 @@ export const PAYER_CHANGED_NOTICE =
 
 /**
  * What asking does, and everything that leaves the device to do it: the
- * entry, the note, and the short excerpts of earlier letters the backend sends
- * as anti-repetition context (`_prior_letter_essays`).
+ * entry, the note, up to three other pieces of the writer's own writing for the
+ * letter to remember with (`read_for_letter`, the same `gather_grounding` pieces
+ * a reading gets), and the short excerpts of earlier letters the backend sends as
+ * anti-repetition context (`_prior_letter_essays`).
  */
 export const ESSAY_ASK_WHAT =
-  'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, and short excerpts of your earlier letters are sent to an AI model.';
+  'A letter expands this margin note into a longer reflection. To write it, the text of this entry, this margin note, up to three other pieces of your own writing and the days you wrote them, and short excerpts of your earlier letters are sent to an AI model.';
 
 /** That either answer is fine, and that a written letter is never charged again. */
 export const ESSAY_ASK_CHOICE =
@@ -185,7 +185,7 @@ export const ESSAY_ASK_CANCEL_A11Y = 'Not now — do not write this letter';
 /**
  * Why a saved key does not help an empty wallet pay for a first letter: the
  * vault writes it and never uses the key (#3281/#3346). The letter's half of the
- * refill dialog's "Readings your vault answers use BotMason credits".
+ * refill dialog's "Readings your Corpus writes use BotMason credits".
  */
 export const ESSAY_VAULT_USES_CREDITS =
-  'Letters your vault writes use BotMason credits, even when an API key is saved.';
+  'Letters your Corpus writes use BotMason credits, even when an API key is saved.';

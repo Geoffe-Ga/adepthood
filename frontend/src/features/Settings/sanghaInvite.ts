@@ -14,6 +14,7 @@
  * an absent invitation rather than a broken one.
  */
 
+import { DEPTHS_SECTION_TITLE } from '@/features/Depth/screens';
 import { httpsLinkOrNull } from '@/utils/httpsLink';
 
 /**
@@ -44,8 +45,7 @@ export const SANGHA_LEAD =
  * means no one has to hunt for it, and it stays a single mechanism rather than
  * a second, competing one.
  */
-export const SANGHA_DECLINE_HINT =
-  'Not for you? Turn Sangha off in Choose your depths, and this door stops being offered.';
+export const SANGHA_DECLINE_HINT = `Not for you? Turn Sangha off in ${DEPTHS_SECTION_TITLE}, and this door stops being offered.`;
 
 /** Row label. A place, not an instruction. */
 export const SANGHA_ROW_LABEL = 'Company on Discord';

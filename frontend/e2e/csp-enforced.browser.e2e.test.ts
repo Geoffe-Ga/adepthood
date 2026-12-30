@@ -21,7 +21,7 @@ import { backendUrl, logIn, signUp } from './journalHabitsBrowserSupport';
  *
  * Web accounts may not enrol in user-held keys until this protection is live,
  * so it has to be live without breaking the app. Every other browser spec
- * drives the Expo dev server, which never runs the build steps under test. This
+ * drives a development export, which never runs the build steps under test. This
  * one exports the production bundle, stamps it with `web-hardening/sri.js`, renders
  * `nginx.conf` with `web-hardening/csp.js`, and serves it with the headers that
  * rendered conf sends (see `enforcedWebBuild.ts`). Then it drives sign-up,

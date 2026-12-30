@@ -108,6 +108,29 @@ const SKIPPED_ROUTES: readonly { name: string; reason: string }[] = [
       'unsorted (#3499); the walking account has neither, and granting would send its ' +
       'writing to the provider -- the screen is pinned by CorpusSweepScreen.test.tsx',
   },
+  {
+    name: 'VaultDashboard',
+    reason:
+      'its door on Where your writing lives shows only for an account with a vault (#3776); ' +
+      'the walking account has none -- the screen is opened by the vault owner in ' +
+      'vault-dashboard.browser.e2e.test.ts and pinned by VaultDashboardScreen.test.tsx',
+  },
+  {
+    name: 'VaultPraxisPage',
+    reason:
+      'it opens only from a Praxis row on the Your Corpus dashboard, which needs a vault ' +
+      'advertising praxis at contract 0.49 (#3908); the walking account has no vault -- the ' +
+      'screen is opened in vault-dashboard-praxis.browser.e2e.test.ts and pinned by ' +
+      'VaultPraxisPageScreen.test.tsx',
+  },
+  {
+    name: 'ReturnPracticeDetail',
+    reason:
+      'it opens only from the Practice drawer while a Return arc runs (#3973), which needs ' +
+      'an account seeded into Return eligibility; the walking account has no arc -- the ' +
+      'screen is opened at 1280 and 390 in return-daily-sit.browser.e2e.test.ts and ' +
+      'pinned by ReturnPracticeDetailScreen.test.tsx',
+  },
 ];
 
 /**
@@ -153,11 +176,11 @@ const SPEAKING_READINESS = {
   state: 'not_consented',
   message:
     'Sorting your journal is a separate decision, yours to make whenever you like. ' +
-    'Say yes to sorting, and ' +
-    'everything you write here, apart from Intimate entries and including what you have ' +
-    'already written, is sorted by Aspect. Each reflection from your Higher Self can then ' +
-    'draw on a few of those passages, leaning toward where you stand in the course, rather ' +
-    'than only on your last few entries. Perfectly fine to leave as it is.',
+    'With sorting on, a reflection from your Simulated Higher Self Voice can reach beyond ' +
+    'your last few entries into what you have already written. When it draws from sorted ' +
+    'writing, it uses a few passages at a time and can lean toward where you stand in the ' +
+    'course, never using an Intimate one. Everything else you write here is sorted by ' +
+    'Aspect. Perfectly fine to leave as it is.',
   grounding_source: 'recent_entries',
   classified_fragment_count: 0,
 } as const;
@@ -176,7 +199,7 @@ const EXTRA_ROUTES: readonly Route[] = [
   },
   {
     name: 'Progress',
-    label: 'Your progress',
+    label: 'Stats and progress',
     anchor: 'progress-screen',
     open: async (page) => {
       await page.goto(`${frontendUrl()}/map`);

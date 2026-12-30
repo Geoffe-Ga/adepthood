@@ -32,6 +32,11 @@ def per_user_rate_limit_key(request: Request) -> str:
     fallback is purely a throttle key and is never audited, so it takes the
     prefix-grouped form: leaving it on the full address would reopen the same
     rotation bypass on exactly the pre-auth traffic it exists to throttle.
+
+    A Workshop session (ADR 0016) takes the same fallback. Which account it is
+    can only be known by verifying it and asking the database, neither of which
+    this synchronous function can do, and its claims must not choose a bucket
+    before they are verified: anyone could then spend somebody else's budget.
     """
     try:
         return user_throttle_key(

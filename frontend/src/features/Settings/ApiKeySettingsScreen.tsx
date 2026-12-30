@@ -3,7 +3,6 @@ import React, { useCallback, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import {
   ActivityIndicator,
-  Linking,
   StyleSheet,
   Text,
   TextInput,
@@ -43,6 +42,7 @@ import { useSettingsFormState, useSettingsSubmit } from './shared/useSettingsFor
 import { useVaultConnectionState } from './useVaultConnectionState';
 
 import { vaultClassificationKey } from '@/api';
+import { AppLink } from '@/components/AppLink';
 import { ScreenScaffold } from '@/components/layout/ScreenScaffold';
 import { LOCAL_MODEL_AVAILABLE } from '@/constants/localModel';
 import type {
@@ -334,14 +334,13 @@ const ProviderDirectory = (): React.JSX.Element => (
           <Text style={styles.providerName}>{provider.label}</Text>
           <Text style={styles.providerHint}>{provider.hint}</Text>
         </View>
-        <TouchableOpacity
-          onPress={() => void Linking.openURL(provider.keyPageUrl)}
+        <AppLink
+          href={provider.keyPageUrl}
           testID={`get-key-link-${provider.id}`}
           accessibilityLabel={`Get your ${provider.label} API key`}
-          accessibilityRole="link"
         >
           <Text style={settingsFormStyles.link}>Get your API key</Text>
-        </TouchableOpacity>
+        </AppLink>
       </View>
     ))}
   </View>
@@ -388,25 +387,19 @@ const ScreenFooter = ({
 }): React.JSX.Element => (
   <>
     {onOpenTimezone && (
-      <TouchableOpacity
+      <AppLink
         onPress={onOpenTimezone}
         style={settingsFormStyles.linkRow}
         testID="open-timezone-settings"
         accessibilityLabel="Time zone settings"
-        accessibilityRole="link"
       >
         <Text style={settingsFormStyles.link}>Time zone settings</Text>
-      </TouchableOpacity>
+      </AppLink>
     )}
     {onBack && (
-      <TouchableOpacity
-        onPress={onBack}
-        style={settingsFormStyles.linkRow}
-        accessibilityLabel="Go back"
-        accessibilityRole="link"
-      >
+      <AppLink onPress={onBack} style={settingsFormStyles.linkRow} accessibilityLabel="Go back">
         <Text style={settingsFormStyles.link}>Back</Text>
-      </TouchableOpacity>
+      </AppLink>
     )}
   </>
 );

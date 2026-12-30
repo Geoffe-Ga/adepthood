@@ -36,6 +36,9 @@ interface MockState {
   enable_practices: boolean;
   enable_course: boolean;
   enable_sangha: boolean;
+  enable_journal: boolean;
+  enable_prompts: boolean;
+  enable_map: boolean;
 }
 
 let mockStoreState: MockState = {
@@ -43,6 +46,9 @@ let mockStoreState: MockState = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 jest.mock('@/store/useDepthPreferencesStore', () => ({
@@ -66,6 +72,9 @@ beforeEach(() => {
     enable_practices: true,
     enable_course: true,
     enable_sangha: true,
+    enable_journal: true,
+    enable_prompts: true,
+    enable_map: true,
   };
 });
 

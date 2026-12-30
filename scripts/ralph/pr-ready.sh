@@ -36,6 +36,9 @@
 #   pending          CI still running → wait for a later wake
 #   ci-failed        CI has a failing/errored check, CORROBORATED by the rollup
 #                    naming it → Step 2 (ci-debugging)
+#   review-failed    the ONLY failing check is `claude-review`: the reviewer
+#                    returned nothing usable, which says nothing about the code →
+#                    re-run that review once; do NOT dispatch a debugger
 #   transport-error  `gh` could not be asked, or answered non-zero with no failing
 #                    check to corroborate it (no network, TLS, expired token,
 #                    rate limit, 5xx, a PR with no checks at all) → RETRY on a
@@ -44,7 +47,8 @@
 #   changes-requested  a FRESH verdict (posted after the PR's HEAD commit) that
 #                    is CHANGES_REQUESTED → Step 2 (address-feedback): Gate 4 has
 #                    spoken and wants changes
-#   awaiting-review  no verdict yet, or only a stale one (predates HEAD) → wait
+#   awaiting-review  no verdict yet, only a stale one (predates HEAD), or a latest
+#                    one that is placeholder text rather than a review → wait
 #   review-self-skipped  this PR edits the review workflow, so claude-code-action
 #                    self-skipped (anti-tamper) and no verdict will EVER arrive →
 #                    terminal: hand it to a human. The loop must stop re-checking
@@ -181,7 +185,7 @@ set -euo pipefail
 # `gh pr checks` exit code that means "checks still pending" (gh's documented
 # contract: 0 = pass, 8 = pending, other = failure). "Failure" there covers the
 # command failing as well as a check failing, which is why the other end of that
-# mapping needs corroborating — see `failing_checks_confirmed`.
+# mapping needs corroborating — see `confirmed_failure_token`.
 readonly CHECKS_PENDING_EC=8
 
 # The rollup conclusions that constitute a genuinely red lane. FAILURE is the
@@ -270,6 +274,26 @@ done
 readonly VERDICT_RE='(?im)^\\s*(?:#{1,6}\\s+|\\*\\*)?verdict[:*\\s]'
 readonly VERDICT_LGTM_RE="${VERDICT_RE}+lgtm"
 readonly VERDICT_COMMENTS_RE="${VERDICT_RE}+comments"
+
+# Who may post a verdict. The verdict line is a public, documented literal, so
+# without an author check anyone who can comment on the PR could post
+# `## Verdict: LGTM` and clear a merge. Only the two identities
+# `claude-code-review.yml`'s `Post review` step can post as qualify: `Geoffe-Ga`
+# (its GEOFFE_GA_PAT) and `github-actions` (the GITHUB_TOKEN fallback — spelled
+# with no `[bot]` because `gh pr view --json comments` reads GraphQL, and the
+# account name is not registrable by a user). Matched exactly, case-insensitively
+# (GitHub logins are), so a login merely CONTAINING one of these is not on the
+# list; a null author (deleted account) is unattributable and never matches.
+# `.claude/skills/address-feedback/SKILL.md` names the same two accounts; change
+# them together. Lowercase here because the comparison lowercases the login.
+readonly VERDICT_AUTHORS_JQ='["geoffe-ga","github-actions"]'
+
+# A right-looking author and verdict line are not enough: a review run has posted
+# `test`, the LGTM heading, `test` (#3551). `is_placeholder_review` lives in one
+# file shared with `claude-code-review.yml`, which refuses to post such output.
+REVIEW_SUBSTANCE_JQ="$(cat "$(dirname "${BASH_SOURCE[0]}")/review_substance.jq")" ||
+  die "could not read review_substance.jq; refusing to trust a verdict unchecked"
+readonly REVIEW_SUBSTANCE_JQ
 
 # `${arr[@]+"${arr[@]}"}` expands to nothing when the array is empty instead of
 # tripping `set -u` on bash 3.2 (stock /bin/bash on macOS).
@@ -408,14 +432,24 @@ fi
 # first would call a genuinely red PR a network blip. jq's `//` handles the
 # absent/null field for us. LAZY — only a lane whose `gh pr checks` already went
 # non-zero pays for it, so a green or pending lane costs exactly what it did.
-failing_checks_confirmed() {
-  local failures
-  failures="$(gh pr view "${gh_args[@]}" --json statusCheckRollup \
-    --jq "[.statusCheckRollup[]? | ((.conclusion // .state // \"\") | ascii_upcase)
-           | select(test(\"^($FAILING_CONCLUSIONS_RE)$\"))] | length" \
+#
+# Prints the verdict it can support: `review-failed` when every failing check is
+# the review itself, `ci-failed` when anything else failed too. A failed review
+# is a reviewer that returned nothing usable, so a debugger would find no fault
+# in the code; a real failure alongside it still wins.
+confirmed_failure_token() {
+  local answer failures others
+  answer="$(gh pr view "${gh_args[@]}" --json statusCheckRollup \
+    --jq "[.statusCheckRollup[]?
+           | select((.conclusion // .state // \"\") | ascii_upcase | test(\"^($FAILING_CONCLUSIONS_RE)$\"))
+           | .name // \"\"]
+           | \"\(length)|\(map(select(. != \"$REVIEW_CHECK_NAME\")) | length)\"" \
     2>/dev/null)" || return 1
-  [[ "$failures" =~ ^[0-9]+$ ]] || return 1
-  [[ "$failures" -gt 0 ]]
+  [[ "$answer" =~ ^[0-9]+\|[0-9]+$ ]] || return 1
+  failures="${answer%%|*}"
+  others="${answer#*|}"
+  [[ "$failures" -gt 0 ]] || return 1
+  if [[ "$others" -eq 0 ]]; then echo "review-failed"; else echo "ci-failed"; fi
 }
 
 # --- CI state from the exit code, not the text table -----------------------
@@ -436,8 +470,8 @@ elif [[ "$ci_ec" -ne 0 ]]; then
   # happened, on a PR that was often about to go green. So the verdict is only
   # believed when a second query corroborates it by naming a failing check;
   # otherwise the honest answer is "I could not tell", which is its own token.
-  if failing_checks_confirmed; then
-    echo "ci-failed"; exit 0
+  if failure_token="$(confirmed_failure_token)"; then
+    echo "$failure_token"; exit 0
   fi
   [[ -z "$ci_err" ]] ||
     printf 'pr-ready: gh pr checks exited %s: %s\n' "$ci_ec" "${ci_err%%$'\n'*}" >&2
@@ -446,7 +480,9 @@ fi
 
 # --- CI is green: check mergeability + a FRESH LGTM verdict -----------------
 # One call yields "<mergeStateStatus>|<HEAD committedDate>|<HEAD author login>",
-# another the latest top-level verdict as "<createdAt>|<isLGTM>|<isCOMMENTS>". gh applies --jq
+# another the latest top-level verdict from an allowlisted author as "<createdAt>|<isLGTM>|<isCOMMENTS>". A latest
+# verdict that is placeholder text blanks the whole answer, so the lane waits; it
+# never falls back to an older verdict the placeholder superseded. gh applies --jq
 # server-side. The HEAD author rides along here rather than in its own call: it is
 # only needed by `review_gate_absent`, and `gh` already hands us the commit.
 # (`gh` caps `commits` at 100. That is already how `head_date` is derived, and it
@@ -463,7 +499,12 @@ IFS='|' read -r merge_state head_date head_author merge_rest <<<"$merge_line"
 
 verdict_line="$(gh pr view "${gh_args[@]}" \
   --json comments \
-  --jq "([.comments[] | select(.body != null and (.body | test(\"$VERDICT_RE\")))] | last) as \$v
+  --jq "$REVIEW_SUBSTANCE_JQ
+        $VERDICT_AUTHORS_JQ as \$authors
+        | ([.comments[]
+            | select((.author.login // \"\" | ascii_downcase) as \$a | \$authors | index([\$a]))
+            | select(.body != null and (.body | test(\"$VERDICT_RE\")))] | last
+           | if . != null and (.body | is_placeholder_review) then null else . end) as \$v
         | ((\$v.createdAt // \"\") + \"|\" + ((\$v.body // \"\" | test(\"$VERDICT_LGTM_RE\")) | tostring)
            + \"|\" + ((\$v.body // \"\" | test(\"$VERDICT_COMMENTS_RE\")) | tostring))")"
 # Split by field count, as for merge_line: a surplus field means the answer is

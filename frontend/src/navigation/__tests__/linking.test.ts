@@ -119,6 +119,55 @@ describe('Notification Center deep link (#3142)', () => {
   });
 });
 
+describe('Practice details address (#3570)', () => {
+  /** The state the app itself resolves a path to, through the config's own resolver. */
+  const resolve = (path: string) => linking.getStateFromPath?.(path, linking.config);
+  const details = (path: string) => resolve(path)?.routes[1];
+
+  it('round-trips a practice through its address', () => {
+    const path = getPathFromState(
+      {
+        routes: [{ name: 'Tabs' }, { name: 'PracticeDetail', params: { practiceId: 42 } }],
+        index: 1,
+      },
+      linking.config,
+    );
+    expect(path).toBe('/practices/42');
+    expect(details(path)).toMatchObject({ name: 'PracticeDetail', params: { practiceId: 42 } });
+  });
+
+  it('opens over the Practice tab, so Back has somewhere to go', () => {
+    const state = resolve('practices/42');
+    expect(state?.index).toBe(1);
+    expect(state?.routes.map((route) => route.name)).toEqual(['Tabs', 'PracticeDetail']);
+    expect(state?.routes[0]?.state?.routes[0]?.name).toBe('Practice');
+  });
+
+  it.each(['practices', 'practices/0', 'practices/-3', 'practices/abc', 'practices/2.5'])(
+    'still reaches the details route from %s, with no practice named',
+    (path) => {
+      const route = details(path);
+      expect(route?.name).toBe('PracticeDetail');
+      expect((route?.params as { practiceId?: number } | undefined)?.practiceId).toBeUndefined();
+    },
+  );
+
+  it('never puts text from the address on the screen', () => {
+    expect(details('practices/42?assignError=Call%20this%20number')?.params).toEqual({
+      practiceId: 42,
+      assignError: undefined,
+    });
+  });
+
+  it('leaves shared-practice links and every other path as they were', () => {
+    expect(resolve('practices/share/abc')?.routes).toMatchObject([
+      { name: 'SharePreview', params: { token: 'abc' } },
+    ]);
+    expect(resolve('settings')?.routes).toMatchObject([{ name: 'Settings' }]);
+    expect(resolve('no-such-page')).toBeUndefined();
+  });
+});
+
 it('opens Prompts as a primary destination from its own path', () => {
   const state = getStateFromPath('prompts', linking.config);
   expect(state?.routes[0]?.name).toBe('Tabs');

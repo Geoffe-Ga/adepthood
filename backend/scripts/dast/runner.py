@@ -79,12 +79,15 @@ from scripts.dast.references import (
 from scripts.dast.report import MatrixReport
 from scripts.dast.seeds import (
     REPLAY_BODIES,
+    REPLAY_HEADERS,
+    ROUTE_SEED_OVERRIDES,
     SEED_REGISTRY,
     SHARED_SEED_ROUTES,
     UNIQUE_FIELD,
     SeedSpec,
     create_bodies,
     read_seed_id,
+    render_payload,
     render_text,
     replay_body,
     seed_order,
@@ -151,6 +154,8 @@ _FORWARDED_OCTETS = 3
 _OCTET_RANGE = 256
 
 ReplayBodies = Mapping[tuple[str, str], Mapping[str, object]]
+ReplayHeaders = Mapping[tuple[str, str], Mapping[str, str]]
+RouteSeedOverrides = Mapping[tuple[str, str], Mapping[str, SeedSpec]]
 
 
 class LiveTargetError(Exception):
@@ -227,7 +232,10 @@ class MatrixConfig:
 
     Attributes:
         seed_registry: Seed strategies, keyed by path-parameter name.
+        route_seed_overrides: Route-local replacements for ambiguous parameter
+            names that belong to different storage authorities.
         replay_bodies: Valid request bodies for the mutating replays.
+        replay_headers: Required headers for mutating replays.
         reference_registry: Probes for the ids carried in bodies and query
             strings, keyed by ``(method, path)``.
         allowlist: The loaded opt-out entries.
@@ -244,7 +252,9 @@ class MatrixConfig:
     # Both constants are ``MappingProxyType``, which Python 3.11 rejects as a
     # dataclass default; the factories hand back those same shared objects.
     seed_registry: Mapping[str, SeedSpec] = field(default_factory=lambda: SEED_REGISTRY)
+    route_seed_overrides: RouteSeedOverrides = field(default_factory=lambda: ROUTE_SEED_OVERRIDES)
     replay_bodies: ReplayBodies = field(default_factory=lambda: REPLAY_BODIES)
+    replay_headers: ReplayHeaders = field(default_factory=lambda: REPLAY_HEADERS)
     reference_registry: ReferenceRegistry = field(default_factory=lambda: REFERENCE_REGISTRY)
     allowlist: tuple[AllowlistEntry, ...] = ()
     auth_probe_path: str = DEFAULT_AUTH_PROBE_PATH
@@ -369,6 +379,7 @@ class _Request:
         body: The JSON body, or ``None`` for a verb that takes none.
         params: Query parameters, or ``None`` when the URL carries everything.
         form: A form-encoded body instead of JSON, as an HTML form sends it.
+        headers: Additional protocol headers required by the operation.
     """
 
     method: str
@@ -376,11 +387,13 @@ class _Request:
     body: Mapping[str, object] | None = None
     params: Mapping[str, str] | None = None
     form: Mapping[str, object] | None = None
+    headers: Mapping[str, str] | None = None
 
 
 async def _dispatch(session: _Session, request: _Request, *, token: str | None) -> Response:
     """Issue one request from a fresh forwarded address, recording nothing."""
-    headers = {"X-Forwarded-For": forwarded_for()}
+    headers = dict(request.headers or {})
+    headers["X-Forwarded-For"] = forwarded_for()
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     return await session.client.request(
@@ -450,6 +463,8 @@ async def _seed_one(
     the control's object and every path id the route interpolates belong to the
     caller.
     """
+    if spec.literal is not None:
+        return spec.literal
     fields = _render_fields(values)
     body, form = create_bodies(spec, fields)
     request = _Request(
@@ -457,6 +472,7 @@ async def _seed_one(
         path=render_text(spec.create_path, fields),
         body=body,
         form=form,
+        headers={key: render_text(value, fields) for key, value in spec.headers.items()},
     )
     send = _send_paced if spec.paced else _send
     response = await send(session, request, token=identity.token)
@@ -471,6 +487,7 @@ async def _seed_keys(
     *,
     identity: Identity,
     values: dict[str, str] | None = None,
+    registry: Mapping[str, SeedSpec] | None = None,
 ) -> dict[str, str] | None:
     """Create a fresh object for every key, dependencies first, all as one identity.
 
@@ -480,6 +497,8 @@ async def _seed_keys(
         identity: Who creates the objects, and therefore who owns them.
         values: Ids already seeded for this cell, extended in place by the
             caller's copy; dependencies resolve against them.
+        registry: Optional route-local registry. The global registry is used
+            when the parameter is omitted.
 
     Returns:
         The seeded ids keyed by seed key, or ``None`` when any create failed --
@@ -487,10 +506,11 @@ async def _seed_keys(
         probing against ids that do not exist.
     """
     seeded_values = dict(values or {})
-    for key in seed_order(keys, session.config.seed_registry):
+    active_registry = session.config.seed_registry if registry is None else registry
+    for key in seed_order(keys, active_registry):
         seeded = await _seed_one(
             session,
-            session.config.seed_registry[key],
+            active_registry[key],
             seeded_values,
             identity=identity,
         )
@@ -502,7 +522,14 @@ async def _seed_keys(
 
 async def _seed_cell(session: _Session, route: RouteSpec) -> dict[str, str] | None:
     """Create a fresh object for every path parameter of one route, as the owner."""
-    return await _seed_keys(session, route.params, identity=session.owner)
+    registry = dict(session.config.seed_registry)
+    registry.update(session.config.route_seed_overrides.get((route.method, route.path), {}))
+    return await _seed_keys(
+        session,
+        route.params,
+        identity=session.owner,
+        registry=registry,
+    )
 
 
 def _token_for(session: _Session, cell: Cell) -> str | None:
@@ -531,12 +558,20 @@ async def _run_cell(
     if values is None:
         return None
     resolved = render_text(route.path, values)
+    fields = _render_fields(values)
+    body = replay_body(route, session.config.replay_bodies)
+    rendered_body = render_payload(body, fields) if body is not None else None
+    headers = {
+        key: render_text(value, fields)
+        for key, value in session.config.replay_headers.get((route.method, route.path), {}).items()
+    }
     response = await _send(
         session,
         _Request(
             method=route.method,
             path=resolved,
-            body=replay_body(route, session.config.replay_bodies),
+            body=rendered_body,
+            headers=headers,
         ),
         token=_token_for(session, cell),
     )

@@ -26,7 +26,7 @@ export const DEFAULT_TIER: PrivacyTier = 'personal';
 
 /** One-line copy shown under the control when ``intimate`` is selected. */
 const INTIMATE_EXPLAINER =
-  'Intimate pages stay in your Adepthood journal and are not shared with AI for new readings or copied to Creek. Earlier vault copies are requested for removal; they may remain until that vault confirms. Adepthood retries pending removal when it can reach that vault.';
+  'Intimate pages stay in your Adepthood journal and are not shared with AI for new readings or copied to your Corpus. Earlier copies kept outside Adepthood are requested for removal; they may remain until the storage that holds them confirms. Adepthood retries pending removal when it can reach that storage.';
 
 interface TierOption {
   tier: PrivacyTier;
@@ -64,6 +64,10 @@ export interface PrivacyTierControlProps {
    * capture flow's transcription gate) passes ``false`` to avoid a duplicate.
    */
   showExplainer?: boolean;
+  /** What a screen reader calls the group; a host judging a file names the file. */
+  groupLabel?: string;
+  /** Prefix of each option's test id, for a host that shows more than one control. */
+  testIDPrefix?: string;
 }
 
 /**
@@ -75,10 +79,12 @@ function PrivacyTierControl({
   onChange,
   disabled = false,
   showExplainer = true,
+  groupLabel = 'Entry privacy',
+  testIDPrefix = 'privacy-tier',
 }: PrivacyTierControlProps): React.JSX.Element {
   return (
     <View style={styles.privacyTierControl}>
-      <RadioGroup style={styles.privacyTierRow} accessibilityLabel="Entry privacy">
+      <RadioGroup style={styles.privacyTierRow} accessibilityLabel={groupLabel}>
         {TIER_OPTIONS.map((option) => (
           <RadioOption
             key={option.tier}
@@ -88,7 +94,7 @@ function PrivacyTierControl({
               if (!disabled) onChange(option.tier);
             }}
             disabled={disabled}
-            testID={`privacy-tier-${option.tier}`}
+            testID={`${testIDPrefix}-${option.tier}`}
             accessibilityHint={option.hint}
             style={styles.privacyTierOption}
             selectedStyle={styles.privacyTierOptionSelected}

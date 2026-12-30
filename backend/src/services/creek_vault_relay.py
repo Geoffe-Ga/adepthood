@@ -8,8 +8,9 @@ only asks one question per send: :func:`relay_headers`.
 
 Three conditions, all required, decide whether a send carries the key:
 
-* the route spends a key -- reflections, letters, and the classification pass,
-  and nothing else (the caller says so per send);
+* the route spends a key -- reflections, letters, the classification pass, from
+  Creek 0.50 the voice pass (ADR 0009, amendment 2026-12-22) and from 0.66 the
+  completion check (#4159), and nothing else (the caller says so per send);
 * a dial set one with :func:`forwarding_provider_key`;
 * the vault's handshake advertised that vendor in ``request_key_providers``, so a
   self-connected or older vault is never sent a key it would not use.
@@ -45,20 +46,33 @@ _FORWARDED_PROVIDER_KEY: ContextVar[VaultProviderKey | None] = ContextVar(
     "creek_vault_forwarded_provider_key", default=None
 )
 
+# Whether the key being relayed may also be kept for background classification
+# (R1-1). ``False`` only around an upload run's press (#3815), whose owner agreed
+# to their key for that one upload: it is spent inside the request and then
+# gone, never written to the database.
+_FORWARDED_KEY_RETAINABLE: ContextVar[bool] = ContextVar(
+    "creek_vault_forwarded_key_retainable", default=True
+)
+
 
 @contextmanager
-def forwarding_provider_key(key: VaultProviderKey | None) -> Iterator[None]:
+def forwarding_provider_key(key: VaultProviderKey | None, *, retain: bool = True) -> Iterator[None]:
     """Relay ``key`` on the keyed vault calls made inside this block.
 
     ``None`` relays nothing, so a caller can wrap its dial unconditionally.
+    ``retain=False`` relays the key without letting the classification
+    admission keep a copy of it (:func:`forwarded_provider_key` answers
+    ``None`` inside the block), for a consent that covers one request only.
 
     Yields:
         Control to the dial.
     """
     token = _FORWARDED_PROVIDER_KEY.set(key)
+    retainable = _FORWARDED_KEY_RETAINABLE.set(retain)
     try:
         yield
     finally:
+        _FORWARDED_KEY_RETAINABLE.reset(retainable)
         _FORWARDED_PROVIDER_KEY.reset(token)
 
 
@@ -73,6 +87,12 @@ def keyless_context() -> Context:
     un-enrolled writer's background classification relays their *stored* key
     instead, read per submit from its encrypted row by the pipeline (R1-1, ADR
     0009 amendment 2026-11-01); nothing reaches it through this context.
+
+    One task is the deliberate exception: a journal Finish's own scoped pass
+    (:func:`services.journal_finish_classify.classify_finished_entry`, #4038)
+    runs in a copy of the request's context, because the key it relays was
+    sent for exactly that pass, which only moved off the request. It is
+    bounded end to end by ``FINISH_PASS_DEADLINE_SECONDS``.
 
     Returns:
         The caller's context, copied, with the forwarded key cleared.
@@ -98,9 +118,10 @@ def forwarded_provider_key() -> VaultProviderKey | None:
     :func:`services.vault_classification_key.retain_forwarded_key`, which keeps
     an un-enrolled writer's key encrypted for their vault's background
     classification (ADR 0009, amendment 2026-11-01). Every send still reads the
-    key through :func:`relay_headers`.
+    key through :func:`relay_headers`. ``None`` inside a block that relays the
+    key without retaining it (an upload run's press, #3815).
     """
-    return _FORWARDED_PROVIDER_KEY.get()
+    return _FORWARDED_PROVIDER_KEY.get() if _FORWARDED_KEY_RETAINABLE.get() else None
 
 
 def forwarded_key_vendor() -> VaultKeyProvider | None:

@@ -12,6 +12,12 @@ media: []
 
 ## The Mode of the Wavelength of Orange: Collaborate (Do)
 
+![Collaborate (Do). A six-phase wave drawn as orange arrows, each phase with its overdose (OD) and medicine (Rx). Rising: OD Assert, Rx Hypothesize. Peaking: OD Crusade, Rx Experiment. Withdrawal: OD Overlook Details, Rx Collect Data. Diminishing: OD Force it, Rx Analyze. Bottoming Out: OD Fail, Rx Synthesize. Restoration: OD Presume, Rx Question.](assets/orange-mode-collaborate-do.png)
+
+If you ever did a science fair project, you already know this wave: Hypothesize, Experiment, Collect Data, Analyze, Synthesize, Question, and around again. The OD in each box is what that step turns into when you need to be right. The hypothesis becomes an assertion, and the experiment becomes a crusade.
+
+Look at Bottoming Out, where the two doses are Fail and Synthesize. The result might be identical. What you do with it is the difference.
+
 Orange introduces a new Mode in the APTITUDE framework: **Collaborate**. Where Inhabit (Beige, Purple) was about building your own foundation and Express (Red, Blue) was about externalizing your selfhood, Collaborate is about *co-creation*. You're no longer working in isolation or simply broadcasting your will. You're entering into dynamic relationship with other agents—people, systems, ideas—and learning to generate something *together* that none of you could create alone.
 
 But here's the twist: Orange is **Collaborate (Do)**. It's the Divine Masculine expression of collaboration—active, strategic, experimental. You're not just feeling your way into connection (that's Green's job). You're *building* it. You're asking: What can we create if we pool our skills? What problems can we solve if we work together? What's the optimal configuration for this team, this project, this system?

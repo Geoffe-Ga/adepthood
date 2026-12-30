@@ -21,6 +21,9 @@ const ALL_ON: DepthPreferences = {
   enable_practices: true,
   enable_course: true,
   enable_sangha: true,
+  enable_journal: true,
+  enable_prompts: true,
+  enable_map: true,
 };
 
 beforeEach(() => {
@@ -56,6 +59,9 @@ describe('depthPreferences.get', () => {
         enable_practices: true,
         enable_course: true,
         enable_sangha: true,
+        enable_journal: true,
+        enable_prompts: true,
+        enable_map: true,
       }),
     );
     await expect(depthPreferences.get('tok')).rejects.toBeInstanceOf(ApiValidationError);
@@ -69,6 +75,9 @@ describe('depthPreferences.update', () => {
       enable_practices: true,
       enable_course: false,
       enable_sangha: true,
+      enable_journal: true,
+      enable_prompts: true,
+      enable_map: true,
     };
     mockFetch.mockReturnValueOnce(jsonResponse(fullResponse));
 
@@ -91,6 +100,9 @@ describe('depthPreferences.update', () => {
       enable_practices: false,
       enable_course: true,
       enable_sangha: true,
+      enable_journal: true,
+      enable_prompts: true,
+      enable_map: true,
     };
     mockFetch.mockReturnValueOnce(jsonResponse(fullResponse));
 
@@ -111,5 +123,36 @@ describe('depthPreferences.update', () => {
       name: 'ApiError',
       status: 422,
     });
+  });
+});
+
+describe('depthPreferences screen flags (#4017)', () => {
+  test('reads Journal, Prompts and Map flags off the wire', async () => {
+    mockFetch.mockReturnValueOnce(
+      jsonResponse({ ...ALL_ON, enable_journal: false, enable_prompts: true, enable_map: false }),
+    );
+
+    const result = await depthPreferences.get('tok');
+
+    expect(result.enable_journal).toBe(false);
+    expect(result.enable_prompts).toBe(true);
+    expect(result.enable_map).toBe(false);
+  });
+
+  test('rejects a payload missing a screen flag with ApiValidationError', async () => {
+    const withoutMap: Partial<DepthPreferences> = { ...ALL_ON };
+    delete withoutMap.enable_map;
+    mockFetch.mockReturnValueOnce(jsonResponse(withoutMap));
+
+    await expect(depthPreferences.get('tok')).rejects.toBeInstanceOf(ApiValidationError);
+  });
+
+  test('PATCHes a single screen flag', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse({ ...ALL_ON, enable_prompts: false }));
+
+    const result = await depthPreferences.update({ enable_prompts: false }, 'tok');
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ enable_prompts: false });
+    expect(result.enable_prompts).toBe(false);
   });
 });

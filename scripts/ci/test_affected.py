@@ -276,9 +276,16 @@ class WorkflowWiring(unittest.TestCase):
     def test_backend_quality_is_independent_of_the_selector(self):
         root = Path(__file__).resolve().parents[2]
         text = (root / ".github/workflows/backend-ci.yml").read_text()
-        job = text.split("  backend-quality:\n", 1)[1].split("    steps:\n", 1)[0]
-        self.assertNotIn("needs:", job)
-        self.assertNotIn("if:", job)
+
+        def header(name):
+            return text.split(f"  {name}:\n", 1)[1].split("    steps:\n", 1)[0]
+
+        for name in ["backend-static", "backend-tests"]:
+            with self.subTest(job=name):
+                self.assertNotIn("needs:", header(name))
+                self.assertNotIn("if:", header(name))
+        self.assertIn("needs: [backend-static, backend-tests]\n", header("backend-quality"))
+        self.assertIn("if: ${{ always() }}\n", header("backend-quality"))
 
     def test_every_runtime_job_depends_on_the_selector(self):
         root = Path(__file__).resolve().parents[2]

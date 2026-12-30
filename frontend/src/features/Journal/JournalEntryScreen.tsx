@@ -63,10 +63,7 @@ import QuoteInclusionHint from './QuoteInclusionHint';
 import QuoteSelectionSurface, { type CodePointSpan } from './QuoteSelectionSurface';
 import { readingScrollStyle } from './readingSurfaceStyles';
 import { formatQuotePrefill } from './reflectionCopy';
-import ReflectionSourcesPanel, {
-  SIDE_PANE_BREAKPOINT,
-  SOURCES_PANE_OCCUPIED_WIDTH,
-} from './ReflectionSourcesPanel';
+import ReflectionSourcesPanel from './ReflectionSourcesPanel';
 import { useRefreshAfterEdit } from './refreshAfterEdit';
 import { isStoredAs, replayReconcilePatch, type SentPage } from './replayReconcile';
 import ResonanceEssayModal from './ResonanceEssayModal';
@@ -122,6 +119,7 @@ import {
   useScreenDrawer,
   type ScreenDrawerState,
 } from '@/components/drawer';
+import { ContentContainer } from '@/components/layout/ContentContainer';
 import { useApiKey } from '@/context/ApiKeyContext';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -136,6 +134,7 @@ import DepthGate from '@/features/Depth/DepthGate';
 import { useEntrance } from '@/hooks/useEntrance';
 import { useIdle } from '@/hooks/useIdle';
 import { useRestoreFocusOnClose } from '@/hooks/useRestoreFocusOnClose';
+import { navigateToLanding } from '@/navigation/navigateToTab';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { useCapturedTranscriptStore } from '@/store/useCapturedTranscriptStore';
 import { selectGoalUnitById, useHabitStore } from '@/store/useHabitStore';
@@ -201,13 +200,13 @@ const BLANK_HINT = ' ';
  */
 const WEEK_TAKEN_HINT = 'Already answered this week — copy this into a new page to keep it.';
 const VAULT_WITHDRAWAL_PENDING_HINT =
-  'Intimate here. Removal of the copy in your vault has not been confirmed yet. Adepthood will retry when that vault is reachable.';
+  'Intimate here. Removal of the copy from where your Corpus is kept has not been confirmed yet. Adepthood will retry when it can reach there.';
 // DRAFT copy (#3094 review), pending owner review. The copy is in a vault this
 // account is no longer connected to, so choosing Intimate again cannot reach it.
 const VAULT_WITHDRAWAL_RECONNECT_HINT =
-  'Intimate here. A copy of this page is in a Creek vault you’re no longer connected to — reconnect that vault in Settings so it can remove the copy.';
+  'Intimate here. A copy of this page is in storage you’re no longer connected to — reconnect it in Settings so the copy can be removed.';
 const VAULT_WITHDRAWAL_UNRECORDED_HINT =
-  'Intimate here. Adepthood cannot identify the vault that received this older copy, so removal cannot be confirmed. It may remain in a vault you connected earlier.';
+  'Intimate here. Adepthood cannot identify the storage that received this older copy, so removal cannot be confirmed. It may remain in storage you connected earlier.';
 // A recorded DELETE locks edits. Its 409 omits the destination, so no known
 // vault or eventual confirmation can be promised for an older unrecorded copy.
 const DELETION_PENDING_HINT =
@@ -4315,10 +4314,10 @@ function EntryNotices({
   autosave: Pick<AutosaveApi, 'loadError' | 'carryWaitingTier'>;
 }): React.JSX.Element {
   return (
-    <>
+    <ContentContainer testID="journal-entry-notices">
       <LoadErrorBanner message={autosave.loadError} />
       <CarryWaitingNote tier={autosave.carryWaitingTier} />
-    </>
+    </ContentContainer>
   );
 }
 
@@ -4449,7 +4448,9 @@ function CloseEntryLink({
   const onPress = useCallback(async () => {
     if (closing) return;
     setClosing(true);
-    const toJournal = () => navigation.navigate('Tabs', { screen: 'Journal' });
+    // Home is the Journal shelf -- or, with the Journal turned off, the first
+    // screen still shown (#4017), so Close never points at a removed route.
+    const toJournal = () => navigateToLanding(navigation);
     // While words are held the flush is never durable, so Close cannot report the
     // page saved; the guard asks instead of closing silently or sticking.
     const durable = await flush();
@@ -4630,10 +4631,10 @@ function EntryExitControls({
 }
 
 /**
- * The rereadable sources panel, docked in the compose row beside the writing
- * sheet: a side pane where both fit, else a bottom sheet over the page (#2883).
- * Renders nothing unless a reflection's sources are open, so the plain and
- * weekly-prompt paths are untouched.
+ * The rereadable sources panel, mounted in the compose row but drawn in its own
+ * ``Modal``: a bottom sheet over the page, or from laptop widths a card centred
+ * over the desk (#2883, #3133). Renders nothing unless a reflection's sources
+ * are open, so the plain and weekly-prompt paths are untouched.
  */
 function ReflectionSourcesDock({
   reflection,
@@ -4664,9 +4665,9 @@ function ReflectionSourcesDock({
 }
 
 /**
- * The writing sheet and, beside it where there is room, the open sources pane
- * (#2883). Below the side-pane width the dock renders a Modal sheet instead, and
- * the row holds the page alone, laid out exactly as it always was.
+ * The writing sheet, and the dock for the open sources panel (#2883). The panel
+ * draws in its own Modal at every width (#3133), so the row holds the page
+ * alone, laid out exactly as it always was.
  */
 function EntryComposeRow({
   ctl,
@@ -4716,6 +4717,7 @@ interface EntryScreenDrawer {
   onSelectEntry: (_id: number) => void;
   onNewEntry: () => void;
   onOpenCorpus: (_destination: CorpusDestination) => void;
+  onOpenVaultDashboard: () => void;
   onOpenVoiceDrafts: () => void;
   onOpenPromotedQuotes: () => void;
 }
@@ -4745,6 +4747,11 @@ function useEntryScreenDrawer(
     (destination: CorpusDestination) => navigation.navigate(destination),
     [navigation],
   );
+  // The dashboard is a place beside the entry, so it navigates in place too.
+  const onOpenVaultDashboard = useCallback(() => {
+    navigation.navigate('VaultDashboard');
+    drawer.close();
+  }, [navigation, drawer]);
   // The shelf sits beside the entry rather than above it, so it navigates in
   // place like the corpus door: pushing would stack a second Journal history.
   const onOpenVoiceDrafts = useCallback(() => {
@@ -4765,6 +4772,7 @@ function useEntryScreenDrawer(
     onSelectEntry,
     onNewEntry,
     onOpenCorpus,
+    onOpenVaultDashboard,
     onOpenVoiceDrafts,
     onOpenPromotedQuotes,
   };
@@ -4851,17 +4859,34 @@ function useOpenSettingsFromEssay(onCloseNote: () => void, onOpenApiKey: () => v
   }, [onCloseNote, onOpenApiKey]);
 }
 
+/** Leave the open note for the past page its words are from. */
+function useOpenPastPage(
+  onCloseNote: () => void,
+  onSelectEntry: EntryScreenDrawer['onSelectEntry'],
+): (_entryId: number) => void {
+  return useCallback(
+    (entryId: number) => {
+      onCloseNote();
+      onSelectEntry(entryId);
+    },
+    [onCloseNote, onSelectEntry],
+  );
+}
+
 /** A note's letter, priced for whoever pays, with the pass's own refill remedy. */
 function EssayOverlay({
   modal,
   explainer,
   onOpenApiKey,
+  onSelectEntry,
 }: {
   modal: Controller['modal'];
   explainer: Controller['explainer'];
   onOpenApiKey: () => void;
+  onSelectEntry: EntryScreenDrawer['onSelectEntry'];
 }): React.JSX.Element {
   const { apiKey } = useApiKey();
+  const onOpenPage = useOpenPastPage(modal.onCloseNote, onSelectEntry);
   const onEssayFundingRequired = useEssayFundingRequired(
     modal.onCloseNote,
     explainer.showRefillFor,
@@ -4876,6 +4901,7 @@ function EssayOverlay({
       ownKeyVendor={vaultKeyVendorFor(apiKey)}
       onFundingRequired={onEssayFundingRequired}
       onOpenSettings={openSettingsFromEssay}
+      onOpenPage={onOpenPage}
     />
   );
 }
@@ -4900,7 +4926,12 @@ function EntryOverlays({
   return (
     <>
       <ResonanceOverlays explainer={explainer} onOpenApiKey={onOpenApiKey} />
-      <EssayOverlay modal={modal} explainer={explainer} onOpenApiKey={onOpenApiKey} />
+      <EssayOverlay
+        modal={modal}
+        explainer={explainer}
+        onOpenApiKey={onOpenApiKey}
+        onSelectEntry={entryDrawer.onSelectEntry}
+      />
       <EditConfirmDialog
         visible={editGate.confirmOpen}
         carriedWords={editGate.carriedWords}
@@ -4914,6 +4945,7 @@ function EntryOverlays({
         onSelectEntry={entryDrawer.onSelectEntry}
         onNewEntry={entryDrawer.onNewEntry}
         onOpenCorpus={entryDrawer.onOpenCorpus}
+        onOpenVaultDashboard={entryDrawer.onOpenVaultDashboard}
         onOpenVoiceDrafts={entryDrawer.onOpenVoiceDrafts}
         onOpenPromotedQuotes={entryDrawer.onOpenPromotedQuotes}
       />
@@ -4993,6 +5025,12 @@ const renderLaunchedSessionNote = (): React.ReactNode => (
 /** The launch this page was opened with, when it was opened to run a practice. */
 type WritingLaunchParam = NonNullable<RootStackParamList['JournalEntry']>['writingSession'];
 
+/** What a finished session's note offers; a practice with its own habit needs no pointer to one. */
+function sessionNote(launch: WritingLaunchParam) {
+  if (launch === undefined) return renderSessionOffer;
+  return launch.linkedHabitId === undefined ? renderLaunchedSessionNote : undefined;
+}
+
 /**
  * A page opened by the quick launch runs the practice's session instead of
  * offering to make one: the timer opens at the practice's length and already
@@ -5014,20 +5052,18 @@ function EntryWritingSurfaces({
   onIdleDockHeightChange: (_height: number) => void;
 }): React.JSX.Element | null {
   const session = useQuickLaunchedSession(launch);
-  const width = useWindowDimensions().width;
-  const rightInset =
-    ctl.reflection.active && ctl.reflection.sourcesOpen && width >= SIDE_PANE_BREAKPOINT
-      ? SOURCES_PANE_OCCUPIED_WIDTH
-      : 0;
   // Above the edit-mode return, beside the practice hook it wraps: both kinds
   // of page finish through this one handler, so a linked habit is checked off
   // on either (#2861).
   const [loggedSession, setLoggedSession] = useState<LoggedWritingSession>();
-  const onSession = useLinkedHabitCheckOff(session.onSession, setLoggedSession);
+  const onSession = useLinkedHabitCheckOff(
+    session.onSession,
+    setLoggedSession,
+    launch?.linkedHabitId,
+  );
   if (!ctl.editGate.editMode) return null;
   return (
     <WritingSessionSurface
-      rightInset={rightInset}
       initialMinutes={session.initialMinutes}
       autoStart={session.autoStart}
       onSession={onSession}
@@ -5035,7 +5071,7 @@ function EntryWritingSurfaces({
       onClearanceChange={onWritingClearanceChange}
       onIdleDockHeightChange={onIdleDockHeightChange}
       stow={ctl.timerStow}
-      renderOffer={session.launched ? renderLaunchedSessionNote : renderSessionOffer}
+      renderOffer={sessionNote(launch)}
     />
   );
 }
@@ -5082,24 +5118,37 @@ function EntryWritingCanvas({
  * the acute-distress support surface first, then the warmer foundation reflection,
  * so a distress signal always reads before the gentler nudge. Both are siblings of
  * the page — never nested in the margin column — and hide on a healthy pass.
+ *
+ * They scroll within a share of the screen: at 200% text on a phone the support
+ * card is taller than the screen, which cannot scroll, so its last resources
+ * were cut off with no way to reach them (#3480).
  */
 function EntryCareSurfaces({ ctl }: { ctl: Controller }): React.JSX.Element {
   return (
-    <>
+    <ScrollView
+      style={styles.careSurfaces}
+      contentContainerStyle={styles.careSurfacesContent}
+      keyboardShouldPersistTaps="handled"
+      testID="journal-care-surfaces"
+    >
       <CareSupportNote care={ctl.resonance.care} />
       {/* Names a thinning habit foundation, so a declined habits ring quiets it
           here as well as on the server (#3073). */}
       <DepthGate ring="habits">
         <ContractionReflectionNote contraction={ctl.resonance.contraction} />
       </DepthGate>
-    </>
+    </ScrollView>
   );
 }
 
 /** Corpus-level vault pages sit beside the journal page, never in its margin. */
 function EntryCreekSurface({ ctl }: { ctl: Controller }): React.JSX.Element | null {
   return (
-    <FromYourCreekPanel praxis={ctl.resonance.relatedPraxis} eddies={ctl.resonance.relatedEddies} />
+    <FromYourCreekPanel
+      praxis={ctl.resonance.relatedPraxis}
+      eddies={ctl.resonance.relatedEddies}
+      threads={ctl.resonance.relatedThreads}
+    />
   );
 }
 
@@ -5155,6 +5204,18 @@ function EntryCorpusInvitation({
 }
 
 /**
+ * Nothing is offered beside the crisis-support card. The invitation is also long
+ * enough to push the page off a screen that cannot scroll (#3480). Unmounted
+ * rather than hidden, so an offer that returns asks the server again first.
+ */
+function EntryCorpusOffers(props: {
+  ctl: Controller;
+  navigation: ScreenNavigation;
+}): React.JSX.Element | null {
+  return props.ctl.resonance.care === null ? <EntryCorpusInvitation {...props} /> : null;
+}
+
+/**
  * This page's end of the Promoted quotes hand-off (#2885). A selection folds
  * only into a review (the server marks a quote included nowhere else, #1458),
  * and only while that review is hydrated and editable. Returns the drawer's
@@ -5206,7 +5267,7 @@ function JournalEntryScreen({
     <SafeAreaView style={styles.safeArea} testID="journal-screen">
       <EntryCareSurfaces ctl={ctl} />
       <EntryCreekSurface ctl={ctl} />
-      <EntryCorpusInvitation ctl={ctl} navigation={navigation} />
+      <EntryCorpusOffers ctl={ctl} navigation={navigation} />
       <EntryNotices autosave={ctl.autosave} />
       <EntryExits
         ctl={ctl}

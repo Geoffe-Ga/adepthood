@@ -5,9 +5,12 @@ import { SEED_STATUS_LINES } from '../seedCopy';
 import type { SeedItemStatus } from '../seedRun';
 
 import {
+  vaultBundleMemberStatusSchema,
   corpusImportStatusSchema,
   documentImportSchema,
   importDestinationSchema,
+  uploadBundleMemberSchema,
+  uploadBundleSchema,
 } from '@/api/schemas';
 import { backendPath, readBackendSource } from '@/testing/backendSource';
 
@@ -90,5 +93,44 @@ describe('the import response this client parses', () => {
     expect(() =>
       documentImportSchema.parse({ stored: true, tags: [], message: 'something honest' }),
     ).toThrow();
+  });
+});
+
+describe('the answer to a name already taken (#3992)', () => {
+  test("is the server's own message, word for word", () => {
+    const source = readBackendSource('src', 'schemas', 'journal_upload.py');
+    const entry = /VaultUploadStatus\.NAME_CONFLICT: \(((?:\s*"[^"]*")+)\s*\)/u.exec(source);
+    if (entry === null) throw new Error('journal_upload.py has no NAME_CONFLICT message');
+    const message = [...(entry[1] ?? '').matchAll(/"([^"]*)"/gu)].map((part) => part[1]).join('');
+
+    expect(SEED_STATUS_LINES.name_conflict).toBe(message);
+  });
+});
+
+describe('the bundle answer this client parses (#3993)', () => {
+  test('accepts exactly the member statuses the server exports', () => {
+    expect([...vaultBundleMemberStatusSchema.options].sort()).toEqual(
+      [...enumFromSchema('VaultBundleMemberStatus')].sort(),
+    );
+  });
+
+  test('gives every member outcome but deferred its own sentence, as a lone upload has', () => {
+    for (const wire of enumFromSchema('VaultBundleMemberStatus')) {
+      if (wire === 'deferred') continue;
+      expect(SEED_STATUS_LINES[asSeedStatus(wire, VAULT_RENAMES)]).toBeTruthy();
+    }
+  });
+
+  test.each([
+    ['UploadBundleResponse', uploadBundleSchema],
+    ['UploadBundleMemberResponse', uploadBundleMemberSchema],
+  ] as const)('%s: requires exactly the fields the server declares required', (name, schema) => {
+    const document = JSON.parse(readBackendSource('openapi.json')) as {
+      components: { schemas: Record<string, { required?: string[] }> };
+    };
+    const required = document.components.schemas[name]?.required ?? [];
+
+    expect(required.length).toBeGreaterThan(0);
+    for (const field of required) expect(Object.keys(schema.shape)).toContain(field);
   });
 });

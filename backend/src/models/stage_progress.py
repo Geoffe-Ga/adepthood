@@ -1,7 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, CheckConstraint, Column, DateTime, Integer
+from sqlalchemy import JSON, CheckConstraint, Column, Date, DateTime, Integer
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -17,6 +17,14 @@ class StageProgress(SQLModel, table=True):
         CheckConstraint(
             "highest_stage_reached >= 1",
             name="ck_stageprogress_highest_stage_reached_positive",
+        ),
+        CheckConstraint(
+            "highest_drip_day >= 0",
+            name="ck_stageprogress_highest_drip_day_non_negative",
+        ),
+        CheckConstraint(
+            "course_held_through >= 1",
+            name="ck_stageprogress_course_held_through_positive",
         ),
     )
 
@@ -60,9 +68,33 @@ class StageProgress(SQLModel, table=True):
     past_cycle_anchors: list[str | None] | None = Field(
         default=None, sa_column=Column(JSON, nullable=True)
     )
+    # The day a pass opened by ``POST /stages/passes`` will start, while that
+    # day is still ahead in the account's zone (issue #3725). NULL when no pass
+    # is pending. Until the day comes the pass already running keeps running
+    # and keeps driving every reader; on or after it, the first read closes
+    # that pass the day before and opens this one
+    # (``domain.pass_rescaffold.settle_pending_pass``). At most one pass is
+    # pending: a later save overwrites it, and begin-again and the first-cycle
+    # PUT clear it.
+    pending_pass_starts_on: date | None = Field(default=None, sa_column=Column(Date, nullable=True))
     # Lifetime high-water mark: the highest stage ever reached by advancement.
     # Monotone — bumped on advance, never cleared by begin-again — so a Return
     # stays eligible from any current stage once Blue was ever passed.
     highest_stage_reached: int = Field(default=1, ge=1)
+    # The highest stage the Course had open when a reset last held it (issue
+    # #3753). It can sit above ``highest_stage_reached``: the calendar opens
+    # stages the person never entered, and a reset must not shut them. Kept
+    # apart because that field also decides Return eligibility and the
+    # contraction invitation, which only entered stages may feed. The Course
+    # reads the further of the two, ``domain.stage_authority.course_mark``.
+    course_held_through: int = Field(default=1, ge=1)
+    # How far the Course had dripped inside its mark's own stage when a reset
+    # last held it (issue #3744). The Course holds every stage below the mark
+    # fully open and the mark itself open to at least this day, through
+    # begin-again, a rescaffold and a first-cycle re-pick, so a reset never
+    # takes back a chapter the person already had. 0 while nothing is held (the
+    # live drip answers) and whenever the record rises past the mark onto a new
+    # stage. Written by ``domain.course.hold_course_high_water``.
+    highest_drip_day: int = Field(default=0, ge=0)
     user_id: int = Field(foreign_key="user.id", unique=True, ondelete="CASCADE")
     user: "User" = Relationship(back_populates="stage_progress")

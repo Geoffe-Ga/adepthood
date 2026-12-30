@@ -114,3 +114,30 @@ test('unanswered past questions page alongside saved answers and open a plain en
     }),
   ]);
 });
+
+test('coming back from an older prompt keeps its page and place in the history', async ({
+  page,
+}) => {
+  const email = await signUp(page, 'prompts-history-return');
+  // Week 24: 23 past weeks, so week 1 sits on the second page.
+  setProgramAnchorDaysAgo(email, 23 * 7);
+  await page.reload();
+  await openPrompts(page);
+  const past = page.getByTestId('journal-notification-section-past-prompts');
+  await past.getByTestId('prompt-history-more').click();
+  const oldest = past.getByTestId('prompt-history-write-1');
+  await oldest.scrollIntoViewIfNeeded();
+  await expect(oldest).toBeInViewport();
+
+  await oldest.click();
+  await expect(page.getByTestId('journal-body-input')).toBeVisible();
+  const reread = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/prompts/history',
+  );
+  await page.goBack();
+  expect((await reread).ok()).toBe(true);
+
+  // No re-paging and no scrolling: the card is where the writer left it.
+  await expect(past.getByTestId(/^prompt-history-row-/u)).toHaveCount(23);
+  await expect(oldest).toBeInViewport();
+});

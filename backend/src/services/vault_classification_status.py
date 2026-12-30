@@ -5,19 +5,27 @@ content-free :class:`~models.vault_pipeline_run.VaultPipelineRun` row; this
 module answers two questions from those rows, in one round trip, and they are
 about two different rows on purpose.
 
-**Was the writer's key refused?** (#3595) Read from the latest *settled* pass.
+**Was the writer's key refused?** (#3595) Read from the latest *settled* pass
+of any rung that spends the key (:data:`KEYED_STAGES`): classification, and
+voice since ADR 0009's amendment of 2026-12-22, so a key refused on a voice
+pass reads the same as one refused on a sort, and a later pass on either rung
+is the newer verdict.
 "Settled" excludes ``queued`` and ``attempted`` rows: a pass still in flight has
 not answered, so it neither raises nor clears the notice. Any later pass that
 lands -- completed, incomplete, failed for another reason, or ambiguous --
 supersedes the refusal, because it is newer evidence about the key in use now.
+The one exception is a pass that failed for a *transient* reason -- Creek 0.29's
+``busy``, another writer holding the vault's lock -- which stopped before it
+reached any provider and so says nothing about the key either way: it is
+skipped, and the verdict stays with the pass before it.
 
 **Has the writing had its full sort?** (#3577) Read from the latest pass that
 *landed labels*: ``completed`` or ``incomplete``. A failed or ambiguous pass
-wrote nothing, so it must not mask the sort the writing really has -- a rough
-rules sort followed by a refused key is still a rough sort. A managed rules
-fallback is persisted ``incomplete`` by
-:func:`~services.creek_vault_pipeline_results.classification_outcome`, so it can
-only ever read ``incomplete`` here.
+wrote nothing, so it must not mask the sort the writing really has -- a partial
+sort followed by a refused key is still a partial sort. A classification no
+model answered is persisted ``failed`` (#3817), so it lands nothing and never
+reads as a sort here; a keyword sort an older build recorded ``incomplete``
+still does.
 
 The two can both be true at once and never contradict: one describes the work
 already done, the other why the latest attempt at more of it stopped. Each is
@@ -30,13 +38,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from domain.creek_vault import VaultJobFailureCode, VaultPipelineStage
+from domain.vault_job_failure import TRANSIENT_JOB_FAILURE_CODES
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from schemas.vault_config import VaultClassificationState
+from services.vault_classification_key import KEYED_STAGES
 
 #: Outcomes whose pass wrote labels the writing now carries.
 _LANDED: Final = frozenset(
@@ -55,8 +65,10 @@ class VaultClassificationStatus:
     """The two facts, each read from its own row.
 
     Attributes:
-        key_rejected: The latest settled pass failed because the writer's own
-            provider key was refused (Creek contract 0.26).
+        key_rejected: The latest settled keyed pass (classify or voice) failed
+            because the writer's own provider key was refused (Creek contract
+            0.26). A pass that failed ``busy`` (0.29) never reached a provider
+            and is not counted.
         landed_outcome: The outcome of the latest pass that landed labels, or
             ``None`` when none has.
     """
@@ -79,6 +91,14 @@ class VaultClassificationStatus:
         return VaultClassificationState.INCOMPLETE
 
 
+#: Reasons whose pass stopped before reaching a provider, so they say nothing about the key.
+_SILENT_ON_THE_KEY: Final = tuple(code.value for code in TRANSIENT_JOB_FAILURE_CODES)
+
+
+#: The rungs whose pass tests the writer's key, as stored stage values.
+_KEYED_STAGE_VALUES: Final = tuple(sorted(stage.value for stage in KEYED_STAGES))
+
+
 def _classify_rows_in(user_id: int, outcomes: frozenset[str]) -> tuple[ColumnElement[bool], ...]:
     """The filter selecting ``user_id``'s own classify rows whose outcome is in ``outcomes``."""
     return (
@@ -88,12 +108,27 @@ def _classify_rows_in(user_id: int, outcomes: frozenset[str]) -> tuple[ColumnEle
     )
 
 
+def _keyed_rows_settled(user_id: int) -> tuple[ColumnElement[bool], ...]:
+    """The filter selecting ``user_id``'s own settled rows on any rung that spends the key."""
+    return (
+        col(VaultPipelineRun.user_id) == user_id,
+        col(VaultPipelineRun.stage).in_(_KEYED_STAGE_VALUES),
+        col(VaultPipelineRun.outcome).in_(_SETTLED),
+    )
+
+
 async def classification_status(session: AsyncSession, user_id: int) -> VaultClassificationStatus:
-    """Read both facts about ``user_id``'s own classification rows in one statement."""
+    """Read both facts about ``user_id``'s own pipeline rows in one statement."""
     newest_first = col(VaultPipelineRun.id).desc()
     settled_code = (
         select(col(VaultPipelineRun.failure_code))
-        .where(*_classify_rows_in(user_id, _SETTLED))
+        .where(
+            *_keyed_rows_settled(user_id),
+            or_(
+                col(VaultPipelineRun.failure_code).is_(None),
+                col(VaultPipelineRun.failure_code).not_in(_SILENT_ON_THE_KEY),
+            ),
+        )
         .order_by(newest_first)
         .limit(1)
         .scalar_subquery()

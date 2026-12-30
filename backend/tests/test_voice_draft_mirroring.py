@@ -240,7 +240,9 @@ class _RecordingDraftVault(LocalFallbackCreekVaultClient):
     def supports(self, capability: CreekCapability, /) -> bool:
         return capability in self._capabilities()
 
-    async def withdraw_journal_entry(self, entry_id: int, /) -> VaultJournalWithdrawResult:
+    async def withdraw_journal_entry(
+        self, entry_id: int, _revision: int, /
+    ) -> VaultJournalWithdrawResult:
         if self.session is not None:
             assert not self.session.in_transaction(), "withdraw held a pooled DB connection"
         self.withdrawals.append(entry_id)

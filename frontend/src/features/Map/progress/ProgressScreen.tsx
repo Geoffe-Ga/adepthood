@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import {
+  arcRows,
   arcSummary,
   birthMarkers,
   CYCLE_CAPTION,
@@ -24,6 +25,9 @@ import {
   rhythmVisible,
   RHYTHM_EARLY_LINE,
   youAreHere,
+  type ArcRow,
+  type PassRow,
+  type ReturnRow,
 } from './progressPresentation';
 import { useProgressOverview } from './useProgressOverview';
 
@@ -52,18 +56,81 @@ function useText() {
   };
 }
 
+function PassRibbon({ row }: { row: PassRow }) {
+  return (
+    <Ribbon
+      testID={`progress-${row.key}`}
+      title={row.label}
+      blocks={row.blocks}
+      drawnWeeks={row.drawnWeeks}
+      currentWeek={row.currentWeek}
+      markers={row.markers}
+      summary={row.summary}
+      showKey={false}
+    />
+  );
+}
+
+/** A Metta Return arc (#3746): five weeks at a pass row's week width, read week by week. */
+function ReturnRibbon({ row }: { row: ReturnRow }) {
+  return (
+    <Ribbon
+      testID={`progress-${row.key}`}
+      title={row.label}
+      blocks={row.blocks}
+      drawnWeeks={row.drawnWeeks}
+      currentWeek={row.currentWeek}
+      scaleWeeks={row.scaleWeeks}
+      blockNotes={row.weekNotes}
+      tableHeader="In this Return"
+      summary={row.summary}
+      showKey={false}
+    />
+  );
+}
+
+/**
+ * One ribbon per pass (#3727), oldest on top so time reads downward, with each
+ * Metta Return arc as its own row in time order among them (#3746).
+ */
+function PassRibbons({ rows, lead }: { rows: readonly ArcRow[]; lead?: React.ReactNode }) {
+  return (
+    <View style={styles.passes}>
+      {lead}
+      {rows.map((entry) =>
+        entry.kind === 'pass' ? (
+          <PassRibbon key={entry.row.key} row={entry.row} />
+        ) : (
+          <ReturnRibbon key={entry.row.key} row={entry.row} />
+        ),
+      )}
+    </View>
+  );
+}
+
+/** The single ribbon of an older server or a habits-off account, unchanged. */
+function SingleRibbon({ overview }: { overview: Overview }) {
+  return (
+    <Ribbon
+      testID="progress-ribbon"
+      title={youAreHere(overview) ?? undefined}
+      blocks={ribbonBlocks(overview)}
+      currentWeek={overview.arc.current_week ?? undefined}
+      markers={birthMarkers(overview)}
+      summary={arcSummary(overview)}
+      showKey={false}
+    />
+  );
+}
+
 function ArcSection({ overview }: { overview: Overview }) {
+  const rows = arcRows(overview);
+  const passes = rows.some((row) => row.kind === 'pass');
+  // No recorded pass: the single ribbon stays, with any Return arcs stacked under it.
+  const lead = passes ? undefined : <SingleRibbon overview={overview} />;
   return (
     <EditorialSection title="The arc" testID="progress-arc">
-      <Ribbon
-        testID="progress-ribbon"
-        title={youAreHere(overview) ?? undefined}
-        blocks={ribbonBlocks(overview)}
-        currentWeek={overview.arc.current_week ?? undefined}
-        markers={birthMarkers(overview)}
-        summary={arcSummary(overview)}
-        showKey={false}
-      />
+      {rows.length > 0 ? <PassRibbons rows={rows} lead={lead} /> : lead}
     </EditorialSection>
   );
 }
@@ -108,7 +175,9 @@ function HabitsSection({ overview, onOpenStory }: { overview: Overview; onOpenSt
   const habits = habitHistories(overview);
   const range = habitRange(overview);
   const program = habits.filter((habit) => !habit.carryover);
-  const brought = habits.filter((habit) => habit.carryover);
+  // Served nearest-first (-1, -2, ...); shown deepest-first so this list reads
+  // forward in time, in the same order as the Habits screen's negative pages.
+  const brought = habits.filter((habit) => habit.carryover).reverse();
   return (
     <EditorialSection title="Your habits" testID="progress-habits">
       <Text style={text.caption}>{range ?? 'Nothing logged yet.'}</Text>
@@ -235,6 +304,7 @@ const styles = StyleSheet.create({
   body: { color: ink.soft },
   caption: { color: ink.muted },
   error: { marginTop: rhythm.sectionGap },
+  passes: { gap: rhythm.blockGap },
   rows: { gap: rhythm.blockGap, marginTop: rhythm.blockGap },
   subsection: { marginTop: rhythm.sectionGap },
 });

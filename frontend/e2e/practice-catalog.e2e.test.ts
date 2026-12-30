@@ -6,6 +6,7 @@ import { freshLicenseKey } from './licenseKey';
 
 import { auth, practices, setTokenGetter, userPractices } from '@/api';
 import type { PracticeItem } from '@/api';
+import { DEFAULT_BELL_SOUND } from '@/features/Practice/engine/bells';
 
 // `@example.test` is a reserved TLD the signup validator rejects with 422.
 const EMAIL_DOMAIN = '@example.com';
@@ -30,6 +31,10 @@ const NORMALISED_CONFIG = {
   start_bell: true,
   halfway_bell: false,
   end_bell: true,
+  // The server fills in each place's default bell, the same table the app rings.
+  start_bell_sound: DEFAULT_BELL_SOUND.start,
+  halfway_bell_sound: DEFAULT_BELL_SOUND.halfway,
+  end_bell_sound: DEFAULT_BELL_SOUND.end,
 };
 
 const email = `e2e-practice-catalog-${randomUUID()}${EMAIL_DOMAIN}`;

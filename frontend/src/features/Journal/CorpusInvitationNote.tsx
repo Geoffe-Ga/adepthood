@@ -32,6 +32,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import ReflectionDismiss from './ReflectionDismiss';
 
 import { corpusInvitation } from '@/api';
+import { ContentContainer } from '@/components/layout/ContentContainer';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -167,6 +168,30 @@ function useCorpusInvitation(
   return { offer, decline };
 }
 
+/** The two ways to decline: for now, and for good. */
+const InvitationDeclines = ({
+  onNotNow,
+  onNever,
+}: {
+  onNotNow: () => void;
+  onNever: () => void;
+}): React.JSX.Element => (
+  <View style={styles.declines}>
+    <ReflectionDismiss
+      label={CORPUS_INVITATION_NOT_NOW_LABEL}
+      accessibilityLabel={CORPUS_INVITATION_NOT_NOW_A11Y}
+      testID={`${TEST_ID}-dismiss`}
+      onPress={onNotNow}
+    />
+    <ReflectionDismiss
+      label={CORPUS_INVITATION_NEVER_LABEL}
+      accessibilityLabel={CORPUS_INVITATION_NEVER_A11Y}
+      testID={`${TEST_ID}-never`}
+      onPress={onNever}
+    />
+  </View>
+);
+
 function CorpusInvitationNote({
   completedPasses,
   onOpen,
@@ -188,38 +213,27 @@ function CorpusInvitationNote({
   // A plain container, not a pressable, so the open and the two decline
   // controls stay independently reachable by assistive tech.
   return (
-    <View style={styles.note} testID={TEST_ID}>
-      <Text style={styles.label}>{CORPUS_CONSENT_ROW_LABEL}</Text>
-      <Text style={styles.body}>{CORPUS_CONSENT_LEAD}</Text>
-      <Text style={styles.body} testID={`${TEST_ID}-gain`}>
-        {CORPUS_CONSENT_GAIN}
-      </Text>
-      <Text style={styles.body}>{CORPUS_CONSENT_CONSEQUENCE_SENDING}</Text>
-      <Text style={styles.body}>{CORPUS_INVITATION_REACH}</Text>
-      <TouchableOpacity
-        style={styles.openArea}
-        onPress={open}
-        accessibilityRole="button"
-        accessibilityLabel={CORPUS_INVITATION_OPEN_A11Y}
-        testID={`${TEST_ID}-open`}
-      >
-        <Text style={styles.cta}>{CORPUS_INVITATION_OPEN_LABEL}</Text>
-      </TouchableOpacity>
-      <View style={styles.declines}>
-        <ReflectionDismiss
-          label={CORPUS_INVITATION_NOT_NOW_LABEL}
-          accessibilityLabel={CORPUS_INVITATION_NOT_NOW_A11Y}
-          testID={`${TEST_ID}-dismiss`}
-          onPress={notNow}
-        />
-        <ReflectionDismiss
-          label={CORPUS_INVITATION_NEVER_LABEL}
-          accessibilityLabel={CORPUS_INVITATION_NEVER_A11Y}
-          testID={`${TEST_ID}-never`}
-          onPress={never}
-        />
+    <ContentContainer testID={`${TEST_ID}-column`}>
+      <View style={styles.note} testID={TEST_ID}>
+        <Text style={styles.label}>{CORPUS_CONSENT_ROW_LABEL}</Text>
+        <Text style={styles.body}>{CORPUS_CONSENT_LEAD}</Text>
+        <Text style={styles.body} testID={`${TEST_ID}-gain`}>
+          {CORPUS_CONSENT_GAIN}
+        </Text>
+        <Text style={styles.body}>{CORPUS_CONSENT_CONSEQUENCE_SENDING}</Text>
+        <Text style={styles.body}>{CORPUS_INVITATION_REACH}</Text>
+        <TouchableOpacity
+          style={styles.openArea}
+          onPress={open}
+          accessibilityRole="button"
+          accessibilityLabel={CORPUS_INVITATION_OPEN_A11Y}
+          testID={`${TEST_ID}-open`}
+        >
+          <Text style={styles.cta}>{CORPUS_INVITATION_OPEN_LABEL}</Text>
+        </TouchableOpacity>
+        <InvitationDeclines onNotNow={notNow} onNever={never} />
       </View>
-    </View>
+    </ContentContainer>
   );
 }
 

@@ -35,6 +35,8 @@ export interface LedgerUpload {
   action?: string;
   /** Set only when the vault kept the upload and then spoiled its own reply. */
   reply?: string;
+  /** For a bundle's member (#3993): which bundle, in the order the vault filed them. */
+  bundle?: number;
 }
 
 export interface LedgerFragment {
@@ -59,12 +61,15 @@ export interface SentRequest {
 }
 
 const UPLOAD_PATH = '/v1/uploads';
+/** Where the fake records each member of a bundle it filed (#3993). */
+const BUNDLE_PATH = '/v1/upload-bundles';
 export const IMPORT_ROUTE = '/corpus/import';
+export const BUNDLE_ROUTE = '/corpus/import/bundle';
 const SETTINGS_ROW = 'settings-row-seed-corpus';
 
 /** The run's own words, read from the screen. */
-const LANDED_LINE = 'In your vault. It will show up in reflections from here on.';
-export const DEGRADED_LINE_START = "We couldn't confirm this reached your vault.";
+const LANDED_LINE = 'In your Corpus. It will show up in reflections from here on.';
+export const DEGRADED_LINE_START = "We couldn't confirm this reached your Corpus.";
 
 /** A spec's scratch space: folders written under it go with it. */
 export interface ScratchSpace {
@@ -145,6 +150,35 @@ export function uploadCount(ledger: VaultLedger): number {
   return ledger.received.filter((entry) => entry.path === UPLOAD_PATH).length;
 }
 
+/** The bundle members the vault filed (or deferred) since it had filed `from` (#3993). */
+export function bundledSince(ledger: VaultLedger, from: number): LedgerUpload[] {
+  return ledger.received.filter((entry) => entry.path === BUNDLE_PATH).slice(from);
+}
+
+export function bundledCount(ledger: VaultLedger): number {
+  return ledger.received.filter((entry) => entry.path === BUNDLE_PATH).length;
+}
+
+/**
+ * Let the lane's vault take bundles for the length of `run` (#3993), and
+ * withdraw them afterwards whatever happens: every other journey's folder goes
+ * one file per request, and the vault is shared across the lane.
+ */
+export async function withUploadBundles(page: Page, run: () => Promise<void>): Promise<void> {
+  const state = lane();
+  const advertised = await page.request.post(`${state.vaultUrl}/__lane/advertise-upload-bundle`, {
+    headers: bearer(state.vaultApiKey),
+  });
+  expect(advertised.status()).toBe(200);
+  try {
+    await run();
+  } finally {
+    await page.request.post(`${state.vaultUrl}/__lane/withdraw-upload-bundle`, {
+      headers: bearer(state.vaultApiKey),
+    });
+  }
+}
+
 export function uploadFragments(ledger: VaultLedger): LedgerFragment[] {
   return ledger.fragments.filter((fragment) => fragment.kind === 'upload');
 }
@@ -192,6 +226,19 @@ export function importPosts(sent: readonly SentRequest[]): SentRequest[] {
   );
 }
 
+/** The page's `POST /corpus/import/bundle` requests, in order (#3993). */
+export function bundlePosts(sent: readonly SentRequest[]): SentRequest[] {
+  return sent.filter(
+    (entry) => entry.method === 'POST' && new URL(entry.url).pathname === BUNDLE_ROUTE,
+  );
+}
+
+/** The members a bundle request declared, in order. */
+export function membersOf(entry: SentRequest): string[] {
+  if (entry.body === null) return [];
+  return (JSON.parse(entry.body) as { members?: string[] }).members ?? [];
+}
+
 export function sourcePathOf(entry: SentRequest): string | null {
   if (entry.body === null) return null;
   const body = JSON.parse(entry.body) as { source_relative_path?: string };
@@ -218,6 +265,41 @@ export async function loginVaultOwner(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'Open Journal menu' })).toBeVisible();
 }
 
+/** The bulk-import notices route (#3878), read and set aside through the API. */
+const IMPORT_NOTICES_ROUTE = '/corpus/import/notices';
+
+/**
+ * Set aside every bulk-import notice the lane's vault owner has waiting.
+ *
+ * Every seed spec signs in as the same vault owner, and each upload run that
+ * ends leaves that account one notice (#3878), so a spec that counts notices
+ * would otherwise count every earlier spec's runs too. Calling this before the
+ * run under test leaves exactly that run's notice to count. It goes through the
+ * real list and dismiss routes, so nothing is stubbed, and it proves the list
+ * reads empty afterwards.
+ */
+export async function clearImportNotices(page: Page): Promise<void> {
+  const state = lane();
+  const login = await page.request.post(`${backendUrl()}/auth/login`, {
+    data: { email: state.vaultOwnerEmail, password: state.vaultOwnerPassword },
+  });
+  expect(login.status()).toBe(200);
+  const headers = bearer(((await login.json()) as { token: string }).token);
+  const listed = await page.request.get(`${backendUrl()}${IMPORT_NOTICES_ROUTE}`, { headers });
+  expect(listed.status()).toBe(200);
+  const { notices } = (await listed.json()) as { notices: { finished_at: string }[] };
+  const newest = notices[0]?.finished_at;
+  if (newest !== undefined) {
+    const dismissed = await page.request.post(`${backendUrl()}${IMPORT_NOTICES_ROUTE}/dismiss`, {
+      headers,
+      data: { through: newest },
+    });
+    expect(dismissed.status()).toBe(204);
+  }
+  const reread = await page.request.get(`${backendUrl()}${IMPORT_NOTICES_ROUTE}`, { headers });
+  expect(await reread.json()).toEqual({ notices: [] });
+}
+
 /**
  * What `GET /vault/connection` answers the lane's vault-bound account, which is
  * bound by the deployment-wide `CREEK_VAULT_OWNER_USER_ID` (the pre-per-user
@@ -233,14 +315,34 @@ const DEPLOYMENT_VAULT_CONNECTION = {
   mcp_address: null,
 } as const;
 
+/** The path of the Settings screen, which reads the vault's connection on load. */
+const SETTINGS_PATH = '/settings';
+
+/**
+ * Whether `request` is Settings' own read of the vault connection: a GET of
+ * `/vault/connection` made by the document loaded at {@link SETTINGS_PATH}.
+ *
+ * The document matters. The screen a login lands on reads the same route, and
+ * its read can still be in flight when `goto` replaces that document; matching
+ * its response then waits on a body the browser discarded with the old page
+ * ("Response body is not available … navigated away", or a read that never
+ * returns). The frame's URL is read when the request is made, so a request from
+ * the document being left is never the one awaited.
+ */
+function isSettingsVaultRead(request: Request): boolean {
+  return (
+    request.method() === 'GET' &&
+    request.url().endsWith('/vault/connection') &&
+    new URL(request.frame().url()).pathname === SETTINGS_PATH
+  );
+}
+
 /** Open "Bring in what you've written" from Settings, as a person would. */
 export async function openSeedScreen(page: Page): Promise<void> {
-  const vaultRead = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/vault/connection') && response.request().method() === 'GET',
-  );
-  await page.goto(`${frontendUrl()}/settings`);
-  const connection = await vaultRead;
+  const vaultRead = page.waitForRequest(isSettingsVaultRead);
+  await page.goto(`${frontendUrl()}${SETTINGS_PATH}`);
+  const connection = await (await vaultRead).response();
+  if (connection === null) throw new Error('Settings read the vault connection and got no answer');
   // The real server's answer, unaltered: the binding is reported as the
   // deployment source and the operator's vault address is never in it.
   expect(connection.status()).toBe(200);
@@ -281,12 +383,40 @@ export async function startImport(page: Page): Promise<void> {
   await expect(page.getByTestId('seed-folder-review')).toHaveCount(0);
 }
 
+/** The four counts a run reports, each zero unless named (#3771). */
+export interface RunCounts {
+  landed?: number;
+  failed?: number;
+  remaining?: number;
+  skipped?: number;
+}
+
+/** The summary line the screen shows for `counts`: landed · failed · remaining · skipped. */
+export function countsLine({
+  landed = 0,
+  failed = 0,
+  remaining = 0,
+  skipped = 0,
+}: RunCounts): string {
+  return `${landed} landed · ${failed} failed · ${remaining} remaining · ${skipped} skipped`;
+}
+
 /** The run row naming `relativePath`; rows are named by path, so two Index.md differ. */
 export function runRow(page: Page, relativePath: string): Locator {
   return page
     .getByTestId(/^seed-item-seed-\d+$/u)
     .filter({ hasText: relativePath })
     .last();
+}
+
+/**
+ * Show every batch's skipped files row by row (#3882): a folder's files left on
+ * the device fold into one line by reason under their batch until asked for.
+ */
+export async function showSkippedFiles(page: Page): Promise<void> {
+  const folded = page.getByTestId(/^seed-batch-skipped-toggle-/u).filter({ hasText: /^Show /u });
+  await expect(folded.first()).toBeVisible();
+  while ((await folded.count()) > 0) await folded.first().click();
 }
 
 export async function expectLanded(page: Page, relativePath: string): Promise<void> {
@@ -313,4 +443,52 @@ export function expectNoneIn(haystack: readonly string[], needles: readonly stri
       expect(text.includes(needle), `"${needle}" surfaced in ${text.slice(0, 80)}`).toBe(false);
     }
   }
+}
+
+/**
+ * Record, in the page, every `File` the app reads, by the path the browser gave
+ * it. Installed before the app loads, over every way a script can read a Blob.
+ */
+export async function recordFileReads(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const reads: string[] = [];
+    (window as unknown as { __seedReads: string[] }).__seedReads = reads;
+    const note = (blob: unknown): void => {
+      if (blob instanceof File) reads.push(blob.webkitRelativePath || blob.name);
+    };
+    const blobMethods = ['arrayBuffer', 'text', 'stream', 'slice', 'bytes'] as const;
+    for (const method of blobMethods) {
+      const original = (Blob.prototype as unknown as Record<string, unknown>)[method];
+      if (typeof original !== 'function') continue;
+      Object.defineProperty(Blob.prototype, method, {
+        configurable: true,
+        writable: true,
+        value(this: Blob, ...args: unknown[]) {
+          note(this);
+          return (original as (...rest: unknown[]) => unknown).apply(this, args);
+        },
+      });
+    }
+    const readerMethods = [
+      'readAsArrayBuffer',
+      'readAsText',
+      'readAsDataURL',
+      'readAsBinaryString',
+    ] as const;
+    for (const method of readerMethods) {
+      const original = FileReader.prototype[method] as (...rest: unknown[]) => void;
+      Object.defineProperty(FileReader.prototype, method, {
+        configurable: true,
+        writable: true,
+        value(this: FileReader, blob: Blob, ...args: unknown[]) {
+          note(blob);
+          original.call(this, blob, ...args);
+        },
+      });
+    }
+  });
+}
+
+export async function fileReads(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...(window as unknown as { __seedReads: string[] }).__seedReads]);
 }

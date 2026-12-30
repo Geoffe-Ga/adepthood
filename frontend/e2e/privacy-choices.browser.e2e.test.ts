@@ -11,6 +11,9 @@ import {
 import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 import { runBackendModule } from './laneDatabase';
 import { readLaneState } from './laneState';
+import { giveBackOwnerSpending } from './ownerWallet';
+
+giveBackOwnerSpending();
 
 /** Real persistence/withdrawal observations are separate from explicitly controlled client refusals. */
 const BODY = 'The heron stood in the shallows.';
@@ -379,7 +382,7 @@ for (const width of [390, 1280]) {
       await remove.click();
       await page.getByTestId('journal-delete-confirm').click();
       await expect(page.getByTestId('journal-delete-error')).toContainText(
-        'cannot identify the vault',
+        'cannot identify the storage',
       );
       await expect(page.getByTestId('journal-delete-error')).toBeInViewport();
       await expect(page.getByTestId('journal-unreachable-reconnect')).toHaveCount(0);
@@ -407,7 +410,7 @@ for (const width of [390, 1280]) {
         await erase.click();
       }
       await expect(page.getByTestId('journal-erasure-receipt')).toContainText(
-        'a copy may still be in a Creek vault you connected earlier',
+        'a copy may still be in storage you connected earlier',
       );
       expect(copyOrigin('show', id)).toMatchObject({
         deleted_here: true,
@@ -438,7 +441,7 @@ for (const width of [390, 1280]) {
       await page.goto(`${frontendUrl()}/journal`);
       await page.getByTestId(`journal-shelf-delete-${id}`).click();
       await expect(page.getByTestId('journal-delete-dialog-body')).toContainText(
-        'may remain until the vault confirms',
+        'may remain until the storage that holds them confirms',
       );
       const removed = page.waitForResponse(
         (r) => r.request().method() === 'DELETE' && new URL(r.url()).pathname === `/journal/${id}`,
@@ -508,7 +511,7 @@ for (const width of [390, 1280]) {
     const notice = page.getByTestId('journal-delete-error');
     // A refusal must come into view without asking someone to guess where it went.
     await expect(notice).toBeInViewport();
-    await expect(notice).toContainText('cannot identify the vault');
+    await expect(notice).toContainText('cannot identify the storage');
     await expect(notice).toContainText('removal cannot be confirmed');
     await expect(page.getByTestId('journal-unreachable-reconnect')).toHaveCount(0);
     await expect(page.getByTestId(`journal-shelf-card-${id}`)).toBeVisible();
@@ -580,9 +583,9 @@ for (const width of [390, 1280]) {
       await tier(page).click();
       const hint = page.getByTestId('journal-save-hint');
       if (detail === 'vault_withdrawal_unrecorded_vault') {
-        await expect(hint).toContainText('cannot identify the vault');
-        await expect(hint).not.toContainText('reconnect that vault');
-      } else await expect(hint).toContainText('reconnect that vault in Settings');
+        await expect(hint).toContainText('cannot identify the storage');
+        await expect(hint).not.toContainText('reconnect it in Settings');
+      } else await expect(hint).toContainText('reconnect it in Settings');
       await expect(page.getByTestId('journal-body-input')).toBeEditable();
       await expect(tier(page)).toHaveAttribute('aria-checked', 'true');
       await enlargeText(page);
@@ -618,9 +621,11 @@ for (const width of [390, 1280]) {
       await page.getByTestId('save-key-button').click();
       await expect(page.getByTestId('stored-key-card')).toBeVisible();
       await openPage(page, id);
-      const invitationRead = page.waitForResponse(
-        (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/corpus/invitation',
-      );
+      const invitationReads: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/corpus/invitation')
+          invitationReads.push(request.method());
+      });
       const answered = page.waitForResponse(
         (r) =>
           r.request().method() === 'POST' &&
@@ -631,17 +636,6 @@ for (const width of [390, 1280]) {
       const response = await answered;
       expect(response.status()).toBe(200);
       const result = await response.json();
-      const invitation = await invitationRead;
-      expect(invitation.status()).toBe(200);
-      if ((await invitation.json()).offer) {
-        const declined = page.waitForResponse(
-          (r) =>
-            r.request().method() === 'PUT' && new URL(r.url()).pathname === '/corpus/invitation',
-        );
-        await page.getByTestId('journal-corpus-invitation-dismiss').click();
-        expect((await declined).status()).toBe(200);
-        await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
-      }
       expect(result.care).not.toBeNull();
       expect(result.provenance.paid_by).toBe('own_key');
       expect(result.provenance.notes).toMatchObject({
@@ -653,6 +647,9 @@ for (const width of [390, 1280]) {
       await expect(page.getByTestId('care-support-card')).toBeVisible();
       const receipt = page.getByTestId('resonance-pass-receipt');
       await expect(receipt.getByTestId('resonance-pass-payer')).toHaveText('Your provider key');
+      // A pass that raises the crisis card is no moment for an offer.
+      expect(invitationReads).toEqual([]);
+      await expect(page.getByTestId('journal-corpus-invitation')).toHaveCount(0);
       await frame(page, `care-and-receipt-${width}-care`);
       await page.getByTestId('care-dismiss').click();
       await expect(page.getByTestId('care-reopen')).toBeVisible();

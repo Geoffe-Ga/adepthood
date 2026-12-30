@@ -330,7 +330,9 @@ async function expectTileTextFits(page: Page, label: string): Promise<void> {
       const ownerName = owner.getAttribute('data-testid') ?? 'owner';
       return Array.from(owner.querySelectorAll('*')).flatMap((node) => {
         const text = ownTextOf(node);
-        if (text === '') return [];
+        // Words that are never painted (a star's hold hint, read by a screen
+        // reader through aria-describedby) have no box to fit anywhere.
+        if (text === '' || node.getClientRects().length === 0) return [];
         const reasons = [
           leaves(node.getBoundingClientRect(), ownerBox) ? 'outside its owner' : '',
           isClipped(node) ? 'clipped' : '',

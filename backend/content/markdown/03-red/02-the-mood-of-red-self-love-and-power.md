@@ -12,6 +12,12 @@ media: []
 
 ## The Mood of Red: Self-Love and Power
 
+> Where love reigns, there is no will to power; and where the will to power is paramount, love is lacking. The one is but the shadow of the other …
+>
+> ~ Carl Jung, “On the Psychology of the Unconscious,” in *Two Essays on Analytical Psychology* (*Collected Works*, volume 7), paragraph 78
+
+Jung isn’t scolding anybody here. He’s describing how a psyche balances: push love out, and the need for power moves into the space. Red is where you put the love back, starting with yourself.
+
 Red falls within the second category of APTITUDE:
 Love. If Beige was about Agency and Purple about Receptivity, Red begins the long arc of rehumanizing our relationship with love. But we’re not talking about Hallmark-card love.
 Not yet. This isn’t communion, or altruism, or even romance. No, this is something much more primal—and far more difficult for many of us to embody. This is Self-Love.

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 import { readBrowserLaneState } from './browserState';
 import { runBackendModule } from './laneDatabase';
@@ -137,8 +137,8 @@ export function setProgramAnchorSixDaysAgo(email: string): void {
 /**
  * Decline the welcome and wait until the server has recorded it (#3481).
  *
- * Skip closes the welcome at once and writes `has_seen_welcome` with a PATCH it
- * does not wait for. A `goto` or reload sent before that PATCH lands cancels it,
+ * Skip leads to the closing step (#4017); Begin there closes the welcome and
+ * writes `has_seen_welcome` with a PATCH it does not wait for. A `goto` or reload sent before that PATCH lands cancels it,
  * and the app then boots the welcome over whatever screen it was opening.
  */
 export async function skipWelcome(page: Page): Promise<void> {
@@ -147,6 +147,7 @@ export async function skipWelcome(page: Page): Promise<void> {
       response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/ui-flags',
   );
   await page.getByRole('button', { name: 'Skip the welcome' }).click();
+  await page.getByRole('button', { name: 'Begin the journey' }).click();
   expect((await saved).status()).toBe(HTTP_OK);
 }
 
@@ -337,7 +338,7 @@ async function postHabit(
 export async function openHabits(page: Page): Promise<void> {
   await page.getByRole('button', { name: JOURNAL_MENU }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Habits', exact: true }).click();
-  await expect(page.getByTestId('habits-list')).toBeVisible();
+  await expect(page.getByTestId(/habits-(?:list|zero-state-scroll)/)).toBeVisible();
 }
 
 /**
@@ -365,10 +366,19 @@ export async function openJournal(page: Page): Promise<void> {
   await expect(page.getByTestId('journal-habits-tile')).toBeVisible();
 }
 
+/**
+ * Open the reorder modal from a habit's settings, reached in edit mode. The
+ * tile pressed is the first unlocked one: a locked tile only offers to unlock,
+ * and habits waiting for a pass can stand ahead of the one being lived (#3768).
+ */
 export async function openReorder(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Open Habits menu' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByTestId('habit-tile').first().click();
+  await page
+    .getByTestId('habit-tile')
+    .filter({ hasNot: page.getByTestId('unlock-label') })
+    .first()
+    .click();
   await page.getByTestId('habit-settings-reorder').click();
   await expect(page.getByTestId('reorder-modal-card')).toBeVisible();
 }
@@ -407,6 +417,10 @@ export interface ReturnArc {
   week: number;
   focus: string;
   complete: boolean;
+  /** The user-local day of the arc's most recent sit, or null before the first (#3951). */
+  last_sat_on: string | null;
+  /** Whether the habit triage was asked yet, set aside, or answered (#3953). */
+  triage?: 'pending' | 'deferred' | 'answered';
 }
 
 /** One habit the caller set down in a Return, as `GET /metta-return` projects it. */
@@ -425,6 +439,8 @@ export interface ReturnState {
   arc: ReturnArc | null;
   offer_dismissed: boolean;
   released_habits: ReleasedHabit[];
+  /** Habits marked "Re-weigh later" whose re-weigh has not run (#3953). */
+  rescore_habit_ids?: number[];
 }
 
 /** Read the Return surface out of band, so the browser's own state is never the witness. */
@@ -466,4 +482,11 @@ export async function openPrompts(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Open Journal menu' }).click();
   await page.getByTestId('drawer-nav-Prompts').click();
   await expect(center).toBeVisible();
+}
+
+/** Reach a link as a keyboard does, and follow it with Enter (#3477). */
+export async function pressEnter(link: Locator): Promise<void> {
+  await link.focus();
+  await expect(link).toBeFocused();
+  await link.press('Enter');
 }

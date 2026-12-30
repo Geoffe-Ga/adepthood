@@ -19,7 +19,7 @@ from datetime import date
 
 from domain.care import MEDICATION_GUARDRAIL
 from domain.detection_facts import DetectionClock, facts_from_model
-from domain.resonance import ResonanceLLM, _load_json_list, _overlaps, _quote_span, resonance_prompt
+from domain.resonance import ResonanceLLM, _load_json_list, _quote_span, resonance_prompt
 from security import TextTooLongError, sanitize_user_text
 
 # Domain-level literals so this module stays free of DB/model imports (mirrors
@@ -221,15 +221,6 @@ def _anchor_hit(
     )
 
 
-def _is_duplicate(
-    hit: CompletionDetected, kept: list[CompletionDetected], seen_targets: set[tuple[str, int]]
-) -> bool:
-    """True when ``hit`` repeats a kept target or overlaps a kept span."""
-    if (hit.target_type, hit.target_id) in seen_targets:
-        return True
-    return any(_overlaps(hit, other) for other in kept)
-
-
 def _collect_hits(
     body: str,
     drafts: list[_HitDraft],
@@ -237,12 +228,16 @@ def _collect_hits(
     clock: DetectionClock,
     max_hits: int,
 ) -> list[CompletionDetected]:
-    """Resolve drafts to anchored hits, dropping dupes and capping at ``max_hits``."""
+    """Resolve drafts to anchored hits, one per target, capped at ``max_hits``.
+
+    Two targets may share a span: "stretched and drank a glass of water" is two
+    things done in one sentence, unlike two literary notes on one passage (#4162).
+    """
     kept: list[CompletionDetected] = []
     seen_targets: set[tuple[str, int]] = set()
     for draft in drafts:
         hit = _anchor_hit(body, draft, by_index, clock)
-        if hit is None or _is_duplicate(hit, kept, seen_targets):
+        if hit is None or (hit.target_type, hit.target_id) in seen_targets:
             continue
         kept.append(hit)
         seen_targets.add((hit.target_type, hit.target_id))
@@ -263,8 +258,8 @@ async def detect_completions(
 
     With no candidates the LLM is never called and ``[]`` is returned — a hard
     cost guard the endpoint relies on. Otherwise hits are resolved against the
-    supplied candidates (bad index/quote dropped), de-duplicated by target and by
-    overlapping span, and capped at ``max_hits``.
+    supplied candidates (bad index/quote dropped), de-duplicated by target, and
+    capped at ``max_hits``.
     """
     if not candidates:
         return []

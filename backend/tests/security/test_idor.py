@@ -38,6 +38,7 @@ from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import jwt
@@ -48,8 +49,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select, update
 
 from content_config import content_ref
+from dependencies.creek_vault import vault_destination_fingerprint
 from domain.frequencies import Frequency
 from models.agent_grant import AgentGrant
+from models.auth_identity import AuthIdentity
 from models.completion_suggestion import (
     CompletionSuggestion,
     CompletionTargetType,
@@ -70,6 +73,7 @@ from models.journal_withdrawal_obligation import JournalWithdrawalObligation
 from models.marginalia import Marginalia, MarginaliaKind
 from models.metta_return_arc import MettaReturnArc
 from models.metta_return_habit_release import MettaReturnHabitRelease
+from models.metta_return_habit_rescore import MettaReturnHabitRescore
 from models.oauth_authorization_code import OAuthAuthorizationCode
 from models.oauth_refresh_token import OAuthRefreshToken
 from models.practice import Practice
@@ -79,13 +83,19 @@ from models.prompt_dismissal import PromptDismissal
 from models.prompt_response import PromptResponse
 from models.stage_content import StageContent
 from models.stage_progress import StageProgress
+from models.upload_receipt import RECEIPT_VAULT_STATUSES, UploadReceipt
 from models.user import User
 from models.user_practice import UserPractice
 from models.user_ui_flags import UserUiFlags
 from models.user_vault_config import UserVaultConfig
+from models.vault_access_row import VaultAccessRow
 from models.vault_activation import VaultActivation, VaultActivationState
+from models.vault_bulk_import_run import VaultBulkImportRun
+from models.vault_operator_grant import VaultOperatorGrantEvent
+from models.vault_pipeline_run import VaultPipelineRun
+from routers.auth import get_current_user
 from security.idempotency import hash_idem_key
-from services import corpus_sort_run
+from services import clerk_sessions, corpus_sort_run, vault_bulk_import_run
 from services import frequency_classification as fc
 from services.content_repository import (
     ContentRepository,
@@ -98,6 +108,7 @@ from services.journal_retention import PURGE_MIN_RETENTION_DAYS
 from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
 from services.user_vault_config import store_vault_config
 from services.vault_agent_activity_copy import ACTIVITY_SOMETHING_ELSE
+from services.workshop_assertions import WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR
 from tests.helpers import oauth as oauth_flow
 from tests.helpers.feedback_triage import (
     DRAFT_BODY,
@@ -106,6 +117,8 @@ from tests.helpers.feedback_triage import (
     row_count,
     seed_report,
 )
+from tests.support.account_service_stand_in import running_account_service
+from tests.support.clerk_stand_in import running_stand_in
 
 # Severity: probe attempts use a sentinel id well above any seeded row so
 # the missing-row branch is the same code path as a malicious enumeration.
@@ -1476,6 +1489,8 @@ async def test_no_user_id_in_owned_resource_responses(
 
 
 _RETURN_RECOMMIT_URL = "/metta-return/arc/recommit"
+_RETURN_TRIAGE_URL = "/metta-return/arc/triage"
+_RETURN_SETTLE_URL = "/metta-return/rescore/settle"
 
 
 async def _seed_return_arc(db_session: AsyncSession, user_id: int) -> MettaReturnArc:
@@ -3591,3 +3606,750 @@ async def test_idor_vault_export_reads_only_the_callers_own_vault(
         await db_session.execute(select(func.count()).select_from(UserVaultConfig))
     ).scalar_one()
     assert configs_after == configs_before
+
+
+@pytest.mark.asyncio
+async def test_idor_a_bulk_import_batch_id_reaches_only_the_callers_own_run(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Alice's batch id names no run of Bob's, and pressing it touches nothing of hers (#3773).
+
+    ``batch_id`` is the client's own random ``upload_run`` id, never a row id:
+    every read and write is scoped by the bearer's account *and* the id. So Bob
+    reading Alice's batch is told no run exists, and Bob pressing it records a
+    run of his own -- Alice's row is neither joined, nor rewritten, nor
+    duplicated under her account.
+    """
+    batch_id = "c3" * 16
+    alice_headers, alice_id = await _signup(async_client, "alice_bulk_import")
+    bob_headers, bob_id = await _signup(async_client, "bob_bulk_import")
+    pressed = await async_client.post(
+        "/corpus/import/complete",
+        json={"batch_id": batch_id, "landed": 2},
+        headers=alice_headers,
+    )
+    assert pressed.status_code == HTTPStatus.ACCEPTED
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+
+    read = await async_client.get(f"/corpus/import/complete/{batch_id}", headers=bob_headers)
+    bob_press = await async_client.post(
+        "/corpus/import/complete",
+        json={"batch_id": batch_id, "landed": 7},
+        headers=bob_headers,
+    )
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+
+    assert read.status_code == HTTPStatus.OK
+    assert read.json() == {"run": None}
+    assert bob_press.status_code == HTTPStatus.ACCEPTED
+    assert bob_press.json()["run"]["landed"] == 7
+    assert "user_id" not in bob_press.text
+    rows = (
+        (await db_session.execute(select(VaultBulkImportRun).order_by(col(VaultBulkImportRun.id))))
+        .scalars()
+        .all()
+    )
+    assert [(row.user_id, row.batch_id, row.landed) for row in rows] == [
+        (alice_id, batch_id, 2),
+        (bob_id, batch_id, 7),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_idor_an_import_notice_reaches_only_its_own_account(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Bob never sees Alice's import notice, and his dismissal never sets hers aside (#3878).
+
+    A notice is read and dismissed by the bearer's account alone, and nothing
+    names it by id. So Bob's list is empty, Bob setting aside everything up to
+    now touches only his own, and Alice's notice is still waiting afterwards.
+    """
+    batch_id = "d4" * 16
+    alice_headers, alice_id = await _signup(async_client, "alice_import_notice")
+    bob_headers, _ = await _signup(async_client, "bob_import_notice")
+    pressed = await async_client.post(
+        "/corpus/import/complete",
+        json={"batch_id": batch_id, "landed": 2},
+        headers=alice_headers,
+    )
+    assert pressed.status_code == HTTPStatus.ACCEPTED
+    await vault_bulk_import_run.wait_for_bulk_import_tasks()
+
+    bob_list = await async_client.get("/corpus/import/notices", headers=bob_headers)
+    bob_dismiss = await async_client.post(
+        "/corpus/import/notices/dismiss",
+        json={"through": datetime.now(UTC).isoformat()},
+        headers=bob_headers,
+    )
+    alice_list = await async_client.get("/corpus/import/notices", headers=alice_headers)
+
+    assert bob_list.status_code == HTTPStatus.OK
+    assert bob_list.json() == {"notices": []}
+    assert bob_dismiss.status_code == HTTPStatus.NO_CONTENT
+    assert [n["batch_id"] for n in alice_list.json()["notices"]] == [batch_id]
+    row = (
+        await db_session.execute(
+            select(VaultBulkImportRun)
+            .where(col(VaultBulkImportRun.user_id) == alice_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert row.notice_at is not None
+    assert row.notice_dismissed_at is None
+
+
+_PIPELINE_STATUS_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_pipeline_status_v034"
+#: Alice's classification's praxis count, which Bob's dashboard must never carry.
+_ALICE_PRAXIS_MARKED = 7
+_ALICE_RECEIPT_NAME = "alice-only-divorce-notes-7c3e.md"
+
+
+@pytest.mark.asyncio
+async def test_idor_vault_pipeline_shows_only_the_callers_receipts_runs_and_vault(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's dashboard is his receipts, runs and vault, and nothing of Alice's (#3775).
+
+    ``GET /vault/pipeline`` takes no account or vault id. Its one id-shaped
+    parameter, ``before``, is a cursor compared only against rows already
+    filtered to the caller, so Bob naming a cursor past Alice's receipt -- with
+    her ``user_id`` smuggled in beside it -- still reads only his own (none).
+    Her receipt is in none of his whole-account counts (#3795). Her stage runs
+    are not his, the only vault dialled is his, under his key,
+    and the read writes no row.
+    """
+    alice_key = "alice-pipeline-key-0123456789"  # pragma: allowlist secret
+    bob_key = "bob-pipeline-key-9876543210"  # pragma: allowlist secret
+    _alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_pipeline")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_pipeline")
+    await _ready_managed_vault(db_session, alice_id, "alice-pipeline", alice_key)
+    await _ready_managed_vault(db_session, bob_id, "bob-pipeline", bob_key)
+    alice_receipt = UploadReceipt(
+        user_id=alice_id,
+        filename=_ALICE_RECEIPT_NAME,
+        external_id="adepthood-upload-" + "a" * 32,
+        vault_ref="frag-alice",
+        destination="vault",
+        vault_status="accepted",
+    )
+    db_session.add(alice_receipt)
+    db_session.add(
+        VaultPipelineRun(
+            user_id=alice_id,
+            stage="eddies",
+            outcome="completed",
+            trigger="document_import",
+            fragments_seen=1,
+            fragments_touched=1,
+            fragments_lost=0,
+        )
+    )
+    # Her praxis count (#3814) is a count of her writing: none of it reaches Bob.
+    db_session.add(
+        VaultPipelineRun(
+            user_id=alice_id,
+            stage="classify",
+            outcome="completed",
+            trigger="bulk_import",
+            fragments_seen=_ALICE_PRAXIS_MARKED,
+            fragments_touched=_ALICE_PRAXIS_MARKED,
+            fragments_lost=0,
+            praxis_marked=_ALICE_PRAXIS_MARKED,
+        )
+    )
+    await db_session.commit()
+    await db_session.refresh(alice_receipt)
+    assert alice_receipt.id is not None
+    capabilities = json.loads(
+        (_PIPELINE_STATUS_SLICE / "examples" / "capabilities" / "success.json").read_bytes()
+    )
+    empty = json.loads((_PIPELINE_STATUS_SLICE / "pipeline-status" / "empty.json").read_bytes())
+    dialled: list[tuple[str, str | None]] = []
+
+    def _vault(request: httpx.Request) -> httpx.Response:
+        dialled.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path.endswith("/capabilities"):
+            return httpx.Response(HTTPStatus.OK, json=capabilities)
+        return httpx.Response(HTTPStatus.OK, json=empty)
+
+    def _build(url: str, api_key: str, *, managed: bool) -> HttpCreekVaultClient:
+        return HttpCreekVaultClient(
+            url,
+            api_key,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_vault)),
+            managed=managed,
+        )
+
+    async def _dialable(_session: AsyncSession, _vault_url: str) -> bool:
+        return False
+
+    monkeypatch.setattr("services.creek_vault_stored_client.build_connected_vault_client", _build)
+    monkeypatch.setattr("services.creek_vault_stored_client.stored_host_is_undialable", _dialable)
+
+    async def _counts() -> tuple[int, int]:
+        receipts = (
+            await db_session.execute(select(func.count()).select_from(UploadReceipt))
+        ).scalar_one()
+        runs = (
+            await db_session.execute(select(func.count()).select_from(VaultPipelineRun))
+        ).scalar_one()
+        return int(receipts), int(runs)
+
+    before_counts = await _counts()
+
+    response = await async_client.get(
+        "/vault/pipeline",
+        params={"user_id": alice_id, "before": alice_receipt.id + 1},
+        headers=bob_headers,
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert body["recent_uploads"] == []
+    assert body["stage_runs"] == []
+    assert "praxis_marked" not in response.text
+    assert body["vault_status"] == "ok"
+    # Alice's accepted receipt is in no count of Bob's (#3795): every outcome is zero.
+    assert set(body["totals"]["sent"]) == set(RECEIPT_VAULT_STATUSES)
+    assert set(body["totals"]["sent"].values()) == {0}
+    assert _ALICE_RECEIPT_NAME not in response.text
+    assert set(dialled) == {("v-bob-pipeline.vaults.example", f"Bearer {bob_key}")}
+    assert await _counts() == before_counts
+
+
+_PRAXIS_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_praxis_v049"
+
+
+@pytest.mark.asyncio
+async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_their_entries(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's Praxis pages are his vault's, and never link to Alice's journal (#3908).
+
+    ``GET /vault/praxis`` takes no account or vault id, and the one id
+    ``GET /vault/praxis/{praxis_id}`` carries names a page *in the caller's own
+    vault*. So Alice's page id, asked for by Bob, reaches only Bob's vault --
+    which refuses it as any unknown id -- and is ``404 praxis_not_available``.
+    Even a vault that attributes one of Alice's journal-entry ids to a source
+    on Bob's page gets no link out of it: the id is checked against Bob's own
+    rows, the denial is audited, and the source is shown by its title alone.
+    Only Bob's vault is dialled, under Bob's key, and no row is written.
+    """
+    alice_key = "alice-praxis-key-0123456789"  # pragma: allowlist secret
+    bob_key = "bob-praxis-key-9876543210"  # pragma: allowlist secret
+    _alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_praxis")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_praxis")
+    await _ready_managed_vault(db_session, alice_id, "alice-praxis", alice_key)
+    await _ready_managed_vault(db_session, bob_id, "bob-praxis", bob_key)
+    alice_entry = JournalEntry(sender="user", user_id=alice_id, message="alice's morning sit")
+    db_session.add(alice_entry)
+    await db_session.commit()
+    await db_session.refresh(alice_entry)
+    assert alice_entry.id is not None
+    capabilities = json.loads(
+        (_PRAXIS_SLICE / "examples" / "capabilities" / "success.json").read_bytes()
+    )
+    listing = json.loads((_PRAXIS_SLICE / "examples" / "praxis" / "success.json").read_bytes())
+    first, second = listing["pages"]
+    stolen = first["sources"][0] | {"external_id": str(alice_entry.id)}
+    listing["pages"] = [first | {"sources": [stolen]}, second]
+    refusal = json.loads((_PRAXIS_SLICE / "examples" / "praxis" / "refusal.json").read_bytes())
+    dialled: list[tuple[str, str | None]] = []
+
+    def _vault(request: httpx.Request) -> httpx.Response:
+        dialled.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path.endswith("/capabilities"):
+            return httpx.Response(HTTPStatus.OK, json=capabilities)
+        if request.url.path == "/v1/praxis":
+            return httpx.Response(HTTPStatus.OK, json=listing)
+        return httpx.Response(HTTPStatus.FORBIDDEN, json=refusal)
+
+    def _build(url: str, api_key: str, *, managed: bool) -> HttpCreekVaultClient:
+        return HttpCreekVaultClient(
+            url,
+            api_key,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_vault)),
+            managed=managed,
+        )
+
+    async def _dialable(_session: AsyncSession, _vault_url: str) -> bool:
+        return False
+
+    monkeypatch.setattr("services.creek_vault_stored_client.build_connected_vault_client", _build)
+    monkeypatch.setattr("services.creek_vault_stored_client.stored_host_is_undialable", _dialable)
+    entries_before = (
+        await db_session.execute(select(func.count()).select_from(JournalEntry))
+    ).scalar_one()
+
+    with patch("services.vault_praxis_pages.log_ownership_denied") as denied:
+        listed = await async_client.get(
+            "/vault/praxis", params={"user_id": alice_id}, headers=bob_headers
+        )
+    opened = await async_client.get(
+        "/vault/praxis/praxis-alice", params={"user_id": alice_id}, headers=bob_headers
+    )
+
+    assert listed.status_code == HTTPStatus.OK
+    assert listed.json()["pages"][0]["sources"] == [
+        {"title": stolen["title"], "journal_entry_id": None}
+    ]
+    denied.assert_called_once_with("journal_entry", alice_entry.id, bob_id)
+    assert opened.status_code == HTTPStatus.NOT_FOUND
+    assert opened.json()["detail"] == "praxis_not_available"
+    assert set(dialled) == {("v-bob-praxis.vaults.example", f"Bearer {bob_key}")}
+    entries_after = (
+        await db_session.execute(select(func.count()).select_from(JournalEntry))
+    ).scalar_one()
+    assert entries_after == entries_before
+
+
+_ACCESS_LOG_SLICE = Path(__file__).parent.parent / "fixtures" / "creek_access_log_v054"
+
+
+@pytest.mark.asyncio
+async def test_idor_vault_access_log_reads_and_copies_only_the_callers_own_log(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bob's "Who has read your Corpus" is his vault's log, copied into his rows only (#3886).
+
+    ``GET /vault/access-log`` takes no account or vault id; ``before`` and
+    ``since`` are positions in the caller's own log. So Bob naming Alice's id,
+    or a ``since`` that is a position in Alice's copy, reaches only Bob's vault
+    under Bob's key, copies its rows into Bob's account, and answers Bob's rows
+    and Bob's chain. Alice's copied rows are neither returned nor changed.
+    """
+    alice_key = "alice-access-key-0123456789"  # pragma: allowlist secret
+    bob_key = "bob-access-key-9876543210"  # pragma: allowlist secret
+    _alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_access")
+    bob_headers, bob_id = await oauth_flow.signup(async_client, "bob_access")
+    await _ready_managed_vault(db_session, alice_id, "alice-access", alice_key)
+    await _ready_managed_vault(db_session, bob_id, "bob-access", bob_key)
+    alice_destination = await vault_destination_fingerprint(db_session, alice_id)
+    assert alice_destination is not None
+    db_session.add(
+        VaultAccessRow(
+            user_id=alice_id,
+            destination=alice_destination,
+            seq=1,
+            at=datetime(2026, 11, 30, 9, tzinfo=UTC),
+            consumer="adepthood",
+            tool="creek.wheel",
+            outcome="admitted",
+            returns_content=True,
+            on_behalf_of="background",
+            prev="0" * 64,
+            hash="a" * 64,
+        )
+    )
+    await db_session.commit()
+    capabilities = json.loads(
+        (_ACCESS_LOG_SLICE / "examples" / "capabilities" / "success.json").read_bytes()
+    )
+    bobs_log = json.loads(
+        (_ACCESS_LOG_SLICE / "examples" / "access-log" / "success.json").read_bytes()
+    )
+    dialled: list[tuple[str, str | None]] = []
+
+    def _vault(request: httpx.Request) -> httpx.Response:
+        dialled.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path.endswith("/capabilities"):
+            return httpx.Response(HTTPStatus.OK, json=capabilities)
+        return httpx.Response(HTTPStatus.OK, json=bobs_log)
+
+    def _build(url: str, api_key: str, *, managed: bool) -> HttpCreekVaultClient:
+        return HttpCreekVaultClient(
+            url,
+            api_key,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_vault)),
+            managed=managed,
+        )
+
+    async def _dialable(_session: AsyncSession, _vault_url: str) -> bool:
+        return False
+
+    monkeypatch.setattr("services.creek_vault_stored_client.build_connected_vault_client", _build)
+    monkeypatch.setattr("services.creek_vault_stored_client.stored_host_is_undialable", _dialable)
+
+    response = await async_client.get(
+        "/vault/access-log", params={"user_id": alice_id, "since": 1}, headers=bob_headers
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert [row["seq"] for row in body["rows"]] == [4, 1]
+    assert body["vault"] != alice_destination
+    assert body["check"]["link"]["tool"] == "creek.reflect"
+    assert set(dialled) == {("v-bob-access.vaults.example", f"Bearer {bob_key}")}
+    owners = await db_session.execute(
+        select(VaultAccessRow.user_id, func.count()).group_by(col(VaultAccessRow.user_id))
+    )
+    assert {(owner, count) for owner, count in owners.all()} == {(alice_id, 1), (bob_id, 4)}
+    alice_row = (
+        await db_session.execute(
+            select(VaultAccessRow)
+            .where(col(VaultAccessRow.user_id) == alice_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert alice_row.tool == "creek.wheel"
+
+
+@pytest.mark.asyncio
+async def test_idor_operator_grant_steps_reach_only_the_callers_own_grant(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob cannot approve, decline or stop Alice's operator grant, nor read it (#3887).
+
+    Approve and decline take no id: each acts on the caller's own standing
+    grant, so Bob, with none of his own, gets 404 whatever he names in the
+    query. Stop names its grant, and Alice's id is the same 404 a missing one
+    is, audited. Alice's grant is untouched: no event is written, Bob's list
+    does not carry it, and hers is still open.
+    """
+    alice_headers, alice_id = await oauth_flow.signup(async_client, "alice_grant")
+    bob_headers, _bob_id = await oauth_flow.signup(async_client, "bob_grant")
+    await store_vault_config(
+        db_session,
+        alice_id,
+        vault_url="https://alice-grant.vaults.example",
+        api_key="alice-grant-key-0123456789",  # pragma: allowlist secret
+    )
+    await db_session.commit()
+    given = await async_client.post(
+        "/vault/operator-grants", json={"hours": 2}, headers=alice_headers
+    )
+    grant_id = given.json()["grant_id"]
+    events_before = (
+        await db_session.execute(select(func.count()).select_from(VaultOperatorGrantEvent))
+    ).scalar_one()
+
+    responses = [
+        await async_client.post(
+            f"/vault/operator-grants/standing/{step}",
+            params={"grant_id": grant_id, "user_id": alice_id},
+            headers=bob_headers,
+        )
+        for step in ("approve", "decline")
+    ]
+    with patch("dependencies.ownership.log_ownership_denied") as denied:
+        responses.append(
+            await async_client.post(f"/vault/operator-grants/{grant_id}/stop", headers=bob_headers)
+        )
+    listed = await async_client.get(
+        "/vault/operator-grants", params={"user_id": alice_id}, headers=bob_headers
+    )
+
+    assert [r.status_code for r in responses] == [HTTPStatus.NOT_FOUND] * 3
+    denied.assert_called_once()
+    assert listed.json() == []
+    events_after = (
+        await db_session.execute(select(func.count()).select_from(VaultOperatorGrantEvent))
+    ).scalar_one()
+    assert events_after == events_before
+    alice_list = await async_client.get("/vault/operator-grants", headers=alice_headers)
+    assert alice_list.json()[0]["state"] == "open"
+
+
+# ── Return relaunch: the endpoint takes no ids, so it may only ever move the caller (#3952) ──
+
+
+_RETURN_RELAUNCH_URL = "/metta-return/arc/relaunch"
+_RELAUNCH_STAGE = 6
+
+
+async def _finished_return(db_session: AsyncSession, user_id: int) -> MettaReturnArc:
+    """Put ``user_id`` at stage 6 with a Return arc whose five weeks have closed."""
+    progress = StageProgress(
+        user_id=user_id,
+        current_stage=_RELAUNCH_STAGE,
+        completed_stages=list(range(1, _RELAUNCH_STAGE)),
+        highest_stage_reached=_RELAUNCH_STAGE,
+    )
+    arc = MettaReturnArc(user_id=user_id, started_at=datetime.now(UTC) - timedelta(days=40))
+    db_session.add_all([progress, arc])
+    await db_session.commit()
+    await db_session.refresh(arc)
+    return arc
+
+
+@pytest.mark.asyncio
+async def test_idor_return_relaunch_moves_only_the_callers_progress(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob's relaunch leaves Alice's stage, cycle and arc exactly where they were.
+
+    ``POST /metta-return/arc/relaunch`` reads no id from the request; both the
+    arc and the progress row it rewrites are resolved from the JWT. The
+    regression this pins is a lookup that ever drifts off the caller: Alice,
+    with her own finished arc, must see nothing move when Bob accepts his.
+    """
+    _alice_headers, alice_id = await _signup(async_client, "return_relaunch_alice")
+    bob_headers, bob_id = await _signup(async_client, "return_relaunch_bob")
+    alice_arc_id = (await _finished_return(db_session, alice_id)).id
+    await _finished_return(db_session, bob_id)
+
+    resp = await async_client.post(_RETURN_RELAUNCH_URL, headers=bob_headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert "user_id" not in resp.json()
+    db_session.expire_all()
+    rows = {
+        row.user_id: row
+        for row in (
+            await db_session.execute(
+                select(StageProgress).where(col(StageProgress.user_id).in_([alice_id, bob_id]))
+            )
+        ).scalars()
+    }
+    assert rows[bob_id].current_stage == 1
+    assert rows[alice_id].current_stage == _RELAUNCH_STAGE
+    assert rows[alice_id].completed_stages == list(range(1, _RELAUNCH_STAGE))
+    alice_arc = await db_session.get(MettaReturnArc, alice_arc_id)
+    assert alice_arc is not None
+    assert alice_arc.left_at is None
+
+
+_RESTART_URL = "/stages/restart"
+
+
+@pytest.mark.asyncio
+async def test_idor_restart_moves_only_the_callers_progress_and_arc(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Bob's Restart leaves Alice's stage, cycle and running Return exactly where they were.
+
+    ``POST /stages/restart`` reads no id from the request; the arc it sets down
+    and the progress row it rewrites are both resolved from the JWT. Alice, mid
+    Return and mid program, must see nothing move when Bob restarts his.
+    """
+    _alice_headers, alice_id = await _signup(async_client, "restart_alice")
+    bob_headers, bob_id = await _signup(async_client, "restart_bob")
+    alice_arc_id = (await _finished_return(db_session, alice_id)).id
+    bob_arc_id = (await _finished_return(db_session, bob_id)).id
+
+    resp = await async_client.post(_RESTART_URL, headers=bob_headers)
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["user_id"] == bob_id
+    db_session.expire_all()
+    rows = {
+        row.user_id: row
+        for row in (
+            await db_session.execute(
+                select(StageProgress).where(col(StageProgress.user_id).in_([alice_id, bob_id]))
+            )
+        ).scalars()
+    }
+    assert rows[bob_id].current_stage == 1
+    assert rows[alice_id].current_stage == _RELAUNCH_STAGE
+    assert rows[alice_id].completed_stages == list(range(1, _RELAUNCH_STAGE))
+    alice_arc = await db_session.get(MettaReturnArc, alice_arc_id)
+    bob_arc = await db_session.get(MettaReturnArc, bob_arc_id)
+    assert alice_arc is not None
+    assert bob_arc is not None
+    assert alice_arc.left_at is None
+    assert bob_arc.left_at is not None
+
+
+async def _seed_live_habit(db_session: AsyncSession, user_id: int, name: str) -> int:
+    """Insert one unlocked habit for ``user_id``; return its id."""
+    habit = Habit(
+        name=name,
+        icon="🕯️",
+        start_date=date(2024, 1, 1),
+        energy_cost=1,
+        energy_return=2,
+        user_id=user_id,
+        revealed=True,
+    )
+    db_session.add(habit)
+    await db_session.commit()
+    await db_session.refresh(habit)
+    assert habit.id is not None
+    return habit.id
+
+
+async def _rescore_marks_for_user(
+    db_session: AsyncSession, user_id: int
+) -> list[MettaReturnHabitRescore]:
+    """Return every re-score mark owned by a user, read fresh from the DB."""
+    db_session.expire_all()
+    result = await db_session.execute(
+        select(MettaReturnHabitRescore).where(col(MettaReturnHabitRescore.user_id) == user_id)
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bucket", ["lock", "let_go", "rescore"])
+async def test_idor_return_triage_cannot_reach_another_users_habit(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+    bucket: str,
+) -> None:
+    """Bob's triage naming Alice's habit in any bucket changes nothing and is audited (#3953).
+
+    The habit ids arrive in the body, so every bucket resolves ownership through
+    ``resolve_owned_habits``. Alice's habit stays unlocked and unarchived, no
+    release or re-score mark is written for either account, and the
+    ``resource_access_denied`` audit row names Bob and Alice's habit.
+    """
+    _alice_headers, alice_id = await _signup(async_client, f"triage_{bucket}_alice")
+    bob_headers, bob_id = await _signup(async_client, f"triage_{bucket}_bob")
+    alice_habit_id = await _seed_live_habit(db_session, alice_id, "Sit")
+    await _seed_return_arc(db_session, bob_id)
+
+    with caplog.at_level(logging.WARNING):
+        resp = await async_client.post(
+            _RETURN_TRIAGE_URL, json={bucket: [alice_habit_id]}, headers=bob_headers
+        )
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["rescore_habit_ids"] == []
+    assert resp.json()["released_habits"] == []
+    db_session.expire_all()
+    alice_habit = await db_session.get(Habit, alice_habit_id)
+    assert alice_habit is not None
+    assert (alice_habit.revealed, alice_habit.archived_at) == (True, None)
+    for owner in (alice_id, bob_id):
+        assert await _releases_for_user(db_session, owner) == []
+        assert await _rescore_marks_for_user(db_session, owner) == []
+
+    denials = _denial_records(caplog)
+    assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
+    assert getattr(denials[0], "resource_id", None) == alice_habit_id
+    assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bob settling Alice's habit leaves her re-score mark pending and is audited (#3953)."""
+    alice_headers, alice_id = await _signup(async_client, "settle_alice")
+    bob_headers, bob_id = await _signup(async_client, "settle_bob")
+    alice_habit_id = await _seed_live_habit(db_session, alice_id, "Sit")
+    await _seed_return_arc(db_session, alice_id)
+    marked = await async_client.post(
+        _RETURN_TRIAGE_URL, json={"rescore": [alice_habit_id]}, headers=alice_headers
+    )
+    assert marked.status_code == HTTPStatus.OK
+
+    with caplog.at_level(logging.WARNING):
+        resp = await async_client.post(
+            _RETURN_SETTLE_URL, json={"habit_ids": [alice_habit_id]}, headers=bob_headers
+        )
+
+    assert resp.status_code == HTTPStatus.OK
+    marks = await _rescore_marks_for_user(db_session, alice_id)
+    assert [(mark.habit_id, mark.settled_at) for mark in marks] == [(alice_habit_id, None)]
+    assert await _rescore_marks_for_user(db_session, bob_id) == []
+    denials = _denial_records(caplog)
+    assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
+    assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_workshop_link_is_scoped_to_the_caller(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One person cannot take, move or remove another's Workshop link (#4057).
+
+    Bob holds a valid Workshop session for the Clerk user Alice linked, and names
+    an account id wherever a request can carry one. Her link stands, he gets none,
+    and that Workshop session still opens only her account.
+    """
+    alice, alice_id = await oauth_flow.signup(async_client, "alice")
+    bob, bob_id = await oauth_flow.signup(async_client, "bob")
+    monkeypatch.setenv("ENV", "development")
+
+    with running_stand_in() as workshop:
+        monkeypatch.setenv(clerk_sessions.CLERK_ISSUER_URL_ENV_VAR, workshop.issuer)
+        proof = {"session_token": workshop.session_token("user_alices")}
+        linked = await async_client.post("/auth/workshop-link", json=proof, headers=alice)
+        assert linked.status_code == HTTPStatus.NO_CONTENT
+
+        taken = await async_client.post("/auth/workshop-link", json=proof, headers=bob)
+        moved = await async_client.post(
+            "/auth/workshop-link", json={**proof, "user_id": bob_id}, headers=bob
+        )
+        removed = await async_client.delete(
+            "/auth/workshop-link", params={"user_id": alice_id}, headers=bob
+        )
+        opened = await get_current_user(db_session, f"Bearer {proof['session_token']}")
+
+    assert taken.status_code == moved.status_code == HTTPStatus.CONFLICT
+    assert taken.json() == {"detail": "workshop_account_in_use"}
+    # Bob has no link of his own, so his removal succeeds and touches nothing.
+    assert removed.status_code == HTTPStatus.NO_CONTENT
+    rows = await db_session.execute(select(AuthIdentity.user_id, AuthIdentity.subject))
+    assert [(row[0], row[1]) for row in rows] == [(alice_id, "user_alices")]
+    assert opened == alice_id
+
+
+@pytest.mark.asyncio
+async def test_idor_habit_goblin_reaches_only_the_habits_of_the_person_it_names(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A note for Bob, with Alice's habit id, reads and records nothing of hers (#4184).
+
+    Both linked their Workshop accounts and allowed Habit Goblin, so permission is
+    not what stops it. The answer is the 404 of an id that does not exist, because
+    the caller is another service, and each probe is audited.
+    """
+    monkeypatch.setenv("ENV", "development")
+    ids: dict[str, int] = {}
+    with running_stand_in() as workshop, running_account_service(workshop.issuer) as accounts:
+        monkeypatch.setenv(clerk_sessions.CLERK_ISSUER_URL_ENV_VAR, workshop.issuer)
+        monkeypatch.setenv(WORKSHOP_ASSERTION_ISSUER_URL_ENV_VAR, accounts.issuer)
+        for name in ("alice", "bob"):
+            headers, ids[name] = await oauth_flow.signup(async_client, name)
+            proof = {"session_token": workshop.session_token(f"user_{name}")}
+            await async_client.post("/auth/workshop-link", json=proof, headers=headers)
+            allowed = await async_client.put("/auth/workshop-link/habits", headers=headers)
+            assert allowed.status_code == HTTPStatus.NO_CONTENT
+        hers = await _seed_live_habit(db_session, ids["alice"], "Sit")
+        bobs = {"Authorization": f"Bearer {accounts.note('user_bob')}"}
+        yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+
+        listed = await async_client.get(
+            "/agents/habits/today", params={"user_id": ids["alice"]}, headers=bobs
+        )
+        with caplog.at_level(logging.WARNING):
+            read = await async_client.get(
+                "/agents/habits/days",
+                params={"from": yesterday, "to": yesterday, "habit_id": hers},
+                headers=bobs,
+            )
+            recorded = await async_client.post(
+                f"/agents/habits/{hers}/completions",
+                json={"occurred_at": datetime.now(UTC).isoformat()},
+                headers=bobs | {"Idempotency-Key": "probe"},
+            )
+        missing = await async_client.get(
+            "/agents/habits/days",
+            params={"from": yesterday, "to": yesterday, "habit_id": hers + 999},
+            headers=bobs,
+        )
+
+    assert listed.json()["habits"] == []
+    assert read.status_code == recorded.status_code == HTTPStatus.NOT_FOUND
+    assert read.json() == recorded.json() == missing.json() == {"detail": "habit_not_found"}
+    denials = _denial_records(caplog)
+    assert [getattr(row, "user_id", None) for row in denials] == [ids["bob"]] * 2
+    assert (await db_session.execute(select(GoalCompletion))).first() is None

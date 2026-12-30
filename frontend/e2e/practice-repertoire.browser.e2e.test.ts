@@ -389,6 +389,21 @@ async function createDefault(page: Page, mode: Mode): Promise<Practice> {
   await expect(page.getByTestId('practice-detail-name')).toHaveText(name);
   return practice;
 }
+/**
+ * After a refresh, back to the player. Creating a practice ends on its details
+ * page, which keeps its place through the refresh (#3570) and has no screen
+ * drawer, so the way on is the header's Back control: a link on the web, leading
+ * to the Practice tab. A preset is chosen in place, on the tab itself.
+ */
+async function returnToPractice(page: Page, practice: Practice, family: Family): Promise<void> {
+  if (!family.preset) {
+    await expect(page.getByTestId('practice-detail-name')).toHaveText(practice.name);
+    await expect(page).toHaveURL(new RegExp(`/practices/${practice.id}$`, 'u'));
+    await page.getByRole('link', { name: /back$/iu }).click();
+    await expect(page.getByRole('button', { name: 'Open Practice menu' })).toBeVisible();
+  }
+  await openPractice(page);
+}
 /** An early cancellation is optional and records no completed sitting. */
 async function cancelAndRestart(page: Page, mode: Mode): Promise<void> {
   await press(page, startControl(mode));
@@ -628,7 +643,7 @@ for (const [mode, family] of Object.entries(FAMILIES) as Array<[Mode, Family]>) 
     expect(practice.mode).toBe(mode);
     const adoption = await currentAdoption(page, token, practice);
     await page.reload();
-    await openPractice(page);
+    await returnToPractice(page, practice, family);
     await expect(page.getByTestId('practice-identity-title')).toHaveText(practice.name);
     await expect(page.getByTestId(family.view)).toBeVisible();
     expect(await currentAdoption(page, token, practice)).toEqual(adoption);

@@ -20,6 +20,8 @@ from typing import Any, Final
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from services.content_images import ContentImage, images_in
+
 # The manifest's schema ships with the app (it is code, not content), so a
 # mis-vendored content directory cannot substitute a permissive schema.
 _SCHEMA_PATH = Path(__file__).resolve().parents[2] / "content" / "manifest.schema.json"
@@ -102,11 +104,12 @@ class StageIntroMeta:
 
 @dataclass(frozen=True)
 class ContentBody:
-    """A rendered-ready body: raw Markdown plus the metadata the UI shows."""
+    """A rendered-ready body: raw Markdown, its pictures and the metadata the UI shows."""
 
     body: str
     title: str
     content_type: str
+    images: tuple[ContentImage, ...] = ()
 
 
 def _content_dir_from_env() -> Path:
@@ -300,6 +303,16 @@ class ContentRepository:
             msg = f"manifest references a missing file: {rel_path!r}"
             raise ContentRepositoryError(msg) from exc
 
+    def _body(self, rel_path: str, *, title: str, content_type: str) -> ContentBody:
+        """The page at ``rel_path`` with the pictures its own Markdown shows."""
+        markdown = self._read_markdown(rel_path)
+        return ContentBody(
+            body=markdown,
+            title=title,
+            content_type=content_type,
+            images=images_in(markdown, rel_path, self._content_dir),
+        )
+
     def list_chapters(self) -> list[ChapterMeta]:
         """Every chapter, ordered by (stage, order, chapter, id)."""
         return sorted(
@@ -323,11 +336,7 @@ class ContentRepository:
         if meta is None:
             msg = f"unknown content id: {content_id!r}"
             raise ContentNotFoundError(msg)
-        return ContentBody(
-            body=self._read_markdown(meta.path),
-            title=meta.title,
-            content_type=meta.content_type,
-        )
+        return self._body(meta.path, title=meta.title, content_type=meta.content_type)
 
     def list_resources(self) -> list[SiteResourceMeta]:
         """Every site resource in Start Here reading order (issue #3148).
@@ -355,10 +364,8 @@ class ContentRepository:
         if resource is None:
             msg = f"unknown site resource slug: {slug!r}"
             raise ContentNotFoundError(msg)
-        return ContentBody(
-            body=self._read_markdown(resource["path"]),
-            title=resource["title"],
-            content_type=_RESOURCE_CONTENT_TYPE,
+        return self._body(
+            resource["path"], title=resource["title"], content_type=_RESOURCE_CONTENT_TYPE
         )
 
     def get_stage_intro(self, stage: int) -> StageIntroMeta | None:
@@ -376,11 +383,7 @@ class ContentRepository:
         if intro is None:
             msg = f"no stage introduction for stage {stage}"
             raise ContentNotFoundError(msg)
-        return ContentBody(
-            body=self._read_markdown(intro["path"]),
-            title=intro["title"],
-            content_type=_INTRO_CONTENT_TYPE,
-        )
+        return self._body(intro["path"], title=intro["title"], content_type=_INTRO_CONTENT_TYPE)
 
 
 # Mutable container so the instance can be replaced without ``global``

@@ -5,6 +5,7 @@ import type {
 } from '@react-navigation/native-stack';
 import {
   BookOpen,
+  CalendarDays,
   Download,
   FileText,
   FolderSync,
@@ -58,8 +59,10 @@ import {
 } from '@/features/Seed/seedCopy';
 import ChooseDepthsSection from '@/features/Settings/ChooseDepthsSection';
 import JournalSection from '@/features/Settings/JournalSection';
+import RestartProgramRow from '@/features/Settings/RestartProgramRow';
 import SanghaSection from '@/features/Settings/SanghaSection';
 import { VAULT_ROW_DESCRIPTION, VAULT_ROW_LABEL } from '@/features/Settings/vaultCopy';
+import WorkshopLinkRow from '@/features/Settings/WorkshopLinkRow';
 import { useScrollIntoViewOnce } from '@/hooks/useScrollIntoViewOnce';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { openExternalUrl } from '@/utils/openExternalUrl';
@@ -91,14 +94,16 @@ const PRIVACY_A11Y_LABEL = `${PRIVACY_VISIBILITY_LINE} ${PRIVACY_INTIMATE_LINE}`
 interface AccountSectionProps {
   onApiKey: () => void;
   onTimezone: () => void;
+  onProgramStart: () => void;
   /** The writer's provider refused their key on the last vault sort (#3595). */
   keyRejected: boolean;
 }
 
-/** Account group: the bring-your-own-key and time-zone destinations. */
+/** Account group: the bring-your-own-key, time-zone and program-start destinations, the Workshop link (#4058), and Restart (#3954). */
 const AccountSection = ({
   onApiKey,
   onTimezone,
+  onProgramStart,
   keyRejected,
 }: AccountSectionProps): React.JSX.Element => (
   <EditorialSection title="Account" testID="settings-group-account">
@@ -116,6 +121,15 @@ const AccountSection = ({
       onPress={onTimezone}
       testID="settings-row-timezone"
     />
+    <SettingsRow
+      icon={CalendarDays}
+      label="Program start date"
+      description="The day your 36 weeks count from. Change it any time in your first cycle."
+      onPress={onProgramStart}
+      testID="settings-row-program-start"
+    />
+    <WorkshopLinkRow />
+    <RestartProgramRow />
   </EditorialSection>
 );
 
@@ -387,6 +401,7 @@ function useHubNavigation(navigation: NativeStackNavigationProp<RootStackParamLi
   return {
     openApiKey: useCallback(() => navigation.navigate('ApiKeySettings'), [navigation]),
     openTimezone: useCallback(() => navigation.navigate('TimezoneSettings'), [navigation]),
+    openProgramStart: useCallback(() => navigation.navigate('ProgramStartSettings'), [navigation]),
     openSupportCare: useCallback(() => navigation.navigate('SupportCare'), [navigation]),
     openExportData: useCallback(() => navigation.navigate('ExportData'), [navigation]),
     openCorpusConsent: useCallback(() => navigation.navigate('CorpusConsent'), [navigation]),
@@ -419,6 +434,7 @@ const SettingsHubScreen = ({ route }: SettingsHubScreenProps = {}): React.JSX.El
       <AccountSection
         onApiKey={nav.openApiKey}
         onTimezone={nav.openTimezone}
+        onProgramStart={nav.openProgramStart}
         keyRejected={vaultRead.keyRejected}
       />
       <View testID="settings-journal-anchor" onLayout={journalInView.onTargetLayout}>

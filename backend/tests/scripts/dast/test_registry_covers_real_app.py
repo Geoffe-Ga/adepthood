@@ -36,7 +36,13 @@ from scripts.dast.runner import (
     DEFAULT_MIN_REFERENCES,
     DEFAULT_MIN_ROUTES,
 )
-from scripts.dast.seeds import REPLAY_BODIES, SEED_REGISTRY, seed_order
+from scripts.dast.seeds import (
+    REPLAY_BODIES,
+    REPLAY_HEADERS,
+    ROUTE_SEED_OVERRIDES,
+    SEED_REGISTRY,
+    seed_order,
+)
 from scripts.dast.verdict import require_allowlist_bounded, require_allowlist_is_live
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -177,6 +183,32 @@ def test_every_replay_body_targets_a_real_mutating_route() -> None:
     for method, path in REPLAY_BODIES:
         assert method in MUTATING_METHODS, f"{method} {path} takes no request body"
         assert (method, path) in live, f"{method} {path} is not a route of this app"
+
+
+def test_habit_goblin_routes_seed_the_authoritative_store() -> None:
+    """A shared ``habit_id`` name must not send proxy probes to the legacy table."""
+    live_routes = discover_routes(app.openapi())
+    live = {(spec.method, spec.path) for spec in live_routes}
+    authoritative = {
+        (spec.method, spec.path)
+        for spec in live_routes
+        if spec.path.startswith("/habit-goblin/") and "habit_id" in spec.params
+    }
+
+    assert set(ROUTE_SEED_OVERRIDES) == authoritative
+    for route, overrides in ROUTE_SEED_OVERRIDES.items():
+        assert route in live
+        assert overrides["habit_id"].create_path == "/habit-goblin/habits"
+        assert overrides["habit_id"].headers["Idempotency-Key"]
+
+
+def test_habit_goblin_mutation_replays_carry_retry_keys() -> None:
+    """The matrix must reach ownership checks through required idempotency headers."""
+    live = {(spec.method, spec.path) for spec in discover_routes(app.openapi())}
+
+    for route, headers in REPLAY_HEADERS.items():
+        assert route in live
+        assert headers["Idempotency-Key"]
 
 
 # --- The same obligation for ids carried in a body or a query string ---------

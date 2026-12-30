@@ -61,6 +61,7 @@ import {
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
 
 import ConnectedAgentsSection from './ConnectedAgentsSection';
+import CorpusReadersList from './CorpusReadersList';
 import { ManagedVaultReachability } from './ManagedVaultReachability';
 import { SettingsFeedbackBanner } from './shared/SettingsFeedbackBanner';
 import {
@@ -71,6 +72,7 @@ import {
 } from './shared/settingsFormLayout';
 import type { SettingsFormState } from './shared/useSettingsForm';
 import { useSettingsFormState, useSettingsSubmit } from './shared/useSettingsForm';
+import SupportAccessSection from './SupportAccessSection';
 import { useVaultConnectionState } from './useVaultConnectionState';
 import {
   NOTHING_CONNECTED,
@@ -119,6 +121,7 @@ import {
   VAULT_MANAGED_UNAVAILABLE_BODY,
   VAULT_MANAGED_UNKNOWN_BODY,
   VAULT_NONE_CONNECTED,
+  VAULT_ACTIVATION_TITLE,
   VAULT_PROMISE,
   VAULT_REPLACE_BUTTON,
   VAULT_REPLACE_CONFIRM_BODY,
@@ -132,10 +135,12 @@ import {
   VAULT_WHAT_IT_IS,
   HIGHER_SELF_GAIN,
 } from './vaultCopy';
+import { VAULT_DASHBOARD_OPEN_LABEL } from './vaultDashboardCopy';
 import { VAULT_RUN_YOUR_OWN_DOC_URL } from './vaultLinks';
 
 import { ApiError, vault, vaultActivation, type VaultActivation } from '@/api';
 import { decorativeHidden } from '@/components/a11yHidden';
+import { AppLink } from '@/components/AppLink';
 import { Button } from '@/components/Button';
 import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
 import { ScreenHeader } from '@/components/layout/ScreenHeader';
@@ -153,7 +158,6 @@ import {
   type as typeRamp,
 } from '@/design/tokens';
 import type { RootStackParamList } from '@/navigation/RootStack';
-import { openExternalUrl } from '@/utils/openExternalUrl';
 
 /** The status every refusal on this seam arrives with; other faults are generic. */
 const HTTP_UNPROCESSABLE = 422;
@@ -317,15 +321,14 @@ const VaultAdvancedExplanation = (): React.JSX.Element => {
       </Text>
       {/* A pressable around the words, as the app's other links are, so the
           target meets touchTarget.minimum rather than one line of text. */}
-      <TouchableOpacity
+      <AppLink
         style={styles.linkTarget}
-        accessibilityRole="link"
         accessibilityLabel={VAULT_ADVANCED_LEARN_MORE}
-        onPress={() => void openExternalUrl(VAULT_RUN_YOUR_OWN_DOC_URL)}
+        href={VAULT_RUN_YOUR_OWN_DOC_URL}
         testID="vault-advanced-learn-more"
       >
         <Text style={styles.link}>{VAULT_ADVANCED_LEARN_MORE}</Text>
-      </TouchableOpacity>
+      </AppLink>
       <Text style={[t.caption, styles.caption]} testID="vault-connect-intro">
         {VAULT_CONNECT_INTRO}
       </Text>
@@ -388,7 +391,7 @@ interface ConnectedVaultCardProps {
 
 /**
  * The server's own sentence saying the vault's sort is not finished (#3577),
- * or nothing. A rules-only or partial sort must never read as the full one; a
+ * or nothing. A partial sort must never read as the full one; a
  * finished sort is the norm and says nothing. No badge, no count, no button:
  * nothing is waiting on the person.
  */
@@ -841,19 +844,20 @@ const ManagedActivationOffer = ({
 }): React.JSX.Element => (
   <View style={styles.activationOffer} testID="managed-vault-offer">
     <Text style={styles.formHeading}>
-      {continuing ? 'Continue managed vault setup' : 'Let Adepthood create one'}
+      {continuing ? 'Continue managed storage setup' : 'Let Adepthood set it up'}
     </Text>
     <Text style={settingsFormStyles.body}>
-      Ask Adepthood to set up an optional vault for you, kept on Fly's servers. Fly and the people
-      who run Adepthood and Creek can read what is stored there; anything you mark Intimate never
-      goes there. Your journal stays open the whole time it is being set up.
+      Ask Adepthood to set up optional storage for you, on Fly's servers. Fly, the people who run
+      Adepthood, and the people at Creek (the software behind it) can read what is stored there;
+      anything you mark Intimate never goes there. Your journal stays open the whole time it is
+      being set up.
     </Text>
     <Button
-      label={continuing ? 'Continue setup' : 'Create a managed vault'}
+      label={continuing ? 'Continue setup' : VAULT_ACTIVATION_TITLE}
       onPress={onOpen}
       testID="open-vault-activation"
       accessibilityLabel={
-        continuing ? 'Continue managed vault setup' : 'Create an optional managed vault'
+        continuing ? 'Continue managed storage setup' : 'Set up optional managed storage'
       }
     />
   </View>
@@ -867,8 +871,8 @@ const ManagedActivationUnavailable = ({ unknown }: { unknown: boolean }): React.
   >
     <Text style={styles.formHeading}>
       {unknown
-        ? 'Adepthood could not check whether a managed vault is on offer'
-        : 'Managed vaults are opening gradually'}
+        ? 'Adepthood could not check whether managed storage is on offer'
+        : 'Managed storage is opening gradually'}
     </Text>
     <Text style={settingsFormStyles.body}>
       {unknown ? VAULT_MANAGED_UNKNOWN_BODY : VAULT_MANAGED_UNAVAILABLE_BODY}
@@ -909,6 +913,35 @@ const ManagedActivationState = ({
   }
   return <ManagedActivationOffer continuing={activation.active} onOpen={onOpen} />;
 };
+
+/** The vault kinds there is something to see in: any vault this account writes to. */
+const HAS_A_VAULT: ReadonlySet<VaultConnectionState['kind']> = new Set([
+  'connected',
+  'managed',
+  'deployment',
+]);
+
+/**
+ * The door to "Your vault" (#3776): what landed, what Creek did with it, and
+ * the vault's shape. Only for an account that has a vault; an unread or absent
+ * one has nothing to show there.
+ */
+const VaultDashboardDoor = ({
+  state,
+  navigation,
+}: {
+  state: VaultConnectionState;
+  navigation?: VaultNavigation;
+}): React.JSX.Element | null =>
+  HAS_A_VAULT.has(state.kind) ? (
+    <Button
+      label={VAULT_DASHBOARD_OPEN_LABEL}
+      variant="secondary"
+      onPress={() => navigation?.navigate?.('VaultDashboard')}
+      testID="vault-open-dashboard"
+      style={styles.dashboardDoor}
+    />
+  ) : null;
 
 /** A vault of your own, and the form that connects or replaces one. */
 const VaultBringYourOwn = ({ controller }: { controller: VaultController }) => {
@@ -956,6 +989,7 @@ const VaultConnectionSection = ({
   return (
     <>
       <VaultConnectionNotice state={state} />
+      <VaultDashboardDoor state={state} navigation={navigation} />
       {state.kind === 'none' ? (
         <ManagedActivationState
           activation={managedActivation}
@@ -990,6 +1024,11 @@ const VaultConfirmDialog = ({ controller }: { controller: VaultController }): Re
   );
 };
 
+/** Whether the account has a vault whose readers there could be a record of (#3886). */
+function hasAVault(state: VaultConnectionState): boolean {
+  return state.kind === 'managed' || state.kind === 'deployment' || state.kind === 'connected';
+}
+
 const VaultSettingsScreen = ({
   navigation,
 }: {
@@ -1012,6 +1051,12 @@ const VaultSettingsScreen = ({
             managedActivation={managedActivation}
           />
           <ConnectedAgentsSection vault={controller.state} />
+          {hasAVault(controller.state) ? (
+            <>
+              <SupportAccessSection />
+              <CorpusReadersList />
+            </>
+          ) : null}
         </>
       )}
       <VaultConfirmDialog controller={controller} />
@@ -1031,6 +1076,10 @@ const styles = StyleSheet.create({
   loading: {
     alignItems: 'center',
     paddingVertical: rhythm.sectionGap,
+  },
+  dashboardDoor: {
+    alignSelf: 'flex-start',
+    marginBottom: SPACING.xl,
   },
   empty: {
     fontSize: 14,

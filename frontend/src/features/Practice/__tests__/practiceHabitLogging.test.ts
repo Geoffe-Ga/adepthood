@@ -39,10 +39,9 @@ const ctx = {
   serverGoalId: 25,
   isDemoSeed: false,
 } as LogUnitContext;
-function input(): PracticeHabitLogInput {
+type SessionInput = Extract<PracticeHabitLogInput, { session: PracticeSessionResponse }>;
+function habitOptions(): Omit<SessionInput, 'session' | 'payload'> {
   return {
-    session,
-    payload,
     habit: { id: 5, name: 'Metta', unit: 'minutes' },
     timezone: 'UTC',
     isCurrent: () => true,
@@ -61,6 +60,9 @@ function input(): PracticeHabitLogInput {
       ),
     },
   };
+}
+function input(): SessionInput {
+  return { ...habitOptions(), session, payload };
 }
 beforeEach(() => {
   jest.restoreAllMocks();
@@ -196,4 +198,20 @@ it('never resends a context prepared for minutes to a habit that now counts sess
   expect(p.manager.reserveLogUnitContext).not.toHaveBeenCalled();
   expect(p.manager.commitLogUnitContext).not.toHaveBeenCalled();
   expect(p.onNotice).not.toHaveBeenCalled();
+});
+
+it('logs a Return sit from its own window, with no practice session behind it (#4158)', async () => {
+  const options = habitOptions();
+  const sit = { started_at: payload.started_at, ended_at: payload.ended_at };
+  await expect(logCompletedPracticeHabit({ ...options, sit })).resolves.toBe('logged');
+  expect(options.manager.prepareLogUnit).toHaveBeenCalledWith(5, 20, 'UTC', new Date(sit.ended_at));
+  expect(options.onNotice).toHaveBeenCalledWith('Logged 20 minutes to Metta');
+});
+it('never logs a Return sit once its owner or practice has changed', async () => {
+  const options = habitOptions();
+  const sit = { started_at: payload.started_at, ended_at: payload.ended_at };
+  await expect(
+    logCompletedPracticeHabit({ ...options, sit, isCurrent: () => false }),
+  ).resolves.toBe('ignored');
+  expect(options.manager.prepareLogUnit).not.toHaveBeenCalled();
 });

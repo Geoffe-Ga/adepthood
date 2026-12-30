@@ -12,6 +12,12 @@ media: []
 
 ## Blue's Shadow: The Drama Triangle (Victim, Villain, Savior)
 
+> … our sneers always tell us who we feel we are.
+>
+> ~ Gabor Maté, *In the Realm of Hungry Ghosts* (2008)
+
+Maté wrote that about a powerful man and the contempt he packed into one word, "little." Keep it handy for this chapter, because every Villain we cast says something about how we feel in our own skin.
+
 Every light casts a shadow. And Blue's shadow is one of the most insidious, because it *looks* like love but *feels* like poison.
 
 Welcome to the **Drama Triangle**—a concept developed by psychologist Stephen Karpman to describe the toxic relational dynamics that keep people stuck in cycles of blame, resentment, and codependency.
