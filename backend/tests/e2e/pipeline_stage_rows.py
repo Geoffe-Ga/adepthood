@@ -176,12 +176,8 @@ async def _unpressed_upload_runs(session: AsyncSession, user_id: int) -> list[st
 def _stage_rows(user_id: int, *, voice: bool, keyed_pass: str | None) -> list[VaultPipelineRun]:
     """The rows one ``arrange`` writes, oldest first."""
     chosen = ARRANGED_ROWS + ((VOICE_ROW,) if voice else ())
-    # #4156 adds a ``keyed`` column that says which passes carried the writer's
-    # key. SQLModel ignores the value until the model has that column.
-    noted: dict[str, bool] = {}
     if keyed_pass is not None:
         chosen = (KEYED_PASSES[keyed_pass],)
-        noted = {"keyed": True}
     return [
         VaultPipelineRun(
             user_id=user_id,
@@ -192,7 +188,8 @@ def _stage_rows(user_id: int, *, voice: bool, keyed_pass: str | None) -> list[Va
             fragments_seen=made,
             fragments_touched=made,
             fragments_lost=0,
-            **noted,
+            # Only a pass that carried the writer's key says so (#4156).
+            keyed=True if keyed_pass is not None else None,
         )
         for stage, outcome, made, reason in chosen
     ]

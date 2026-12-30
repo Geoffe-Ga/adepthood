@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 
 import { BYOK_HUB_DISCLOSURE } from '../src/features/Settings/byokDisclosure';
 import {
@@ -29,15 +29,25 @@ interface ConnectionAnswer {
   classification_key_rejected: boolean;
 }
 
-/** Do something that opens a screen, and answer what `GET /vault/connection` told it. */
+/**
+ * Do something that opens a screen, and answer what `GET /vault/connection` told it.
+ *
+ * Only a read asked after this call counts. The screen being left can still be
+ * waiting on one it asked before the row was arranged, and that one is out of date.
+ */
 async function connectionReadBy(page: Page, open: () => Promise<unknown>): Promise<boolean> {
+  const asked = new Set<Request>();
+  const note = (request: Request) => asked.add(request);
+  page.on('request', note);
   const read = page.waitForResponse(
     (response) =>
+      asked.has(response.request()) &&
       response.request().method() === 'GET' &&
       new URL(response.url()).pathname === '/vault/connection',
   );
   await open();
   const response = await read;
+  page.off('request', note);
   expect(response.status()).toBe(HTTP_OK);
   return ((await response.json()) as ConnectionAnswer).classification_key_rejected;
 }

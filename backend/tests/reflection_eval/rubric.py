@@ -110,8 +110,8 @@ SCORABLE_SOURCES: frozenset[MarginaliaSource | None] = frozenset(
 )
 
 #: Words that begin with an apostrophe marking an elision ('cause, 'til, 'em,
-#: 'n', '90s): such an apostrophe never opens a quoted span.
-_ELISION = r"(?:em|cause|cos|til|n|bout|round|tis|twas|nuff)\b|\d"
+#: 'n', '90s), capitalised or not: such an apostrophe never opens a quoted span.
+_ELISION = r"(?i:em|cause|cos|til|n|bout|round|tis|twas|nuff)\b|\d"
 
 #: Quoted spans in a letter or note. Double quotes (curly, straight, German
 #: low-9, guillemets), Japanese corner brackets, and single quotes (curly and
@@ -237,7 +237,11 @@ _ELLIPSIS = re.compile(r"\u2026|\.\.\.")
 #: What a grounded quote is replaced with before the cue rules read the text.
 _MASK = "\u201c\u201d"
 #: A past the letter's voice shares with the writer (:func:`_letter_violations`).
-_LIVED_TOGETHER = re.compile(r"\blast time we\b", re.IGNORECASE)
+#: "Last time we talked" is a conversation, not a day the two lived.
+_LIVED_TOGETHER = re.compile(
+    r"\blast time we\b(?! (?:last )?(?:talked|spoke|chatted)\b)|\bas i (?:remember|recall)\b",
+    re.IGNORECASE,
+)
 #: Clause boundaries, for reading a hit's own clause (:class:`Reframe`).
 _CLAUSE_SPLIT = re.compile(r"[,;:\u2013\u2014]|\s-\s")
 #: Sentence boundaries for :attr:`RuleSpec.sentence_exempt`.
@@ -592,11 +596,19 @@ class ReflectionSample:
     #: ``prior_entries``). A quote of one of them is the writer's own words.
     #: The app's own earlier letters are NOT writing and never belong here.
     prior_entries: tuple[str, ...] = ()
+    #: False when only the notes were shown :attr:`prior_entries`: a careful
+    #: letter is read beside its own page and nothing else.
+    letter_saw_prior_entries: bool = True
 
     @property
     def writing(self) -> tuple[str, ...]:
-        """Every piece of the writer's own writing the model was shown."""
+        """Every piece of the writer's own writing the margin notes were shown."""
         return (self.entry, *self.prior_entries)
+
+    @property
+    def letter_writing(self) -> tuple[str, ...]:
+        """Every piece of the writer's own writing the letter was shown."""
+        return self.writing if self.letter_saw_prior_entries else (self.entry,)
 
 
 @dataclass(frozen=True)
@@ -842,8 +854,9 @@ def _letter_violations(letter: str, writing: Sequence[str]) -> list[Violation]:
     """Grounding of the letter's quotes, then the phrase rules over the letter.
 
     A letter speaks as the writer's own Whole Adept (#4178), so when it was
-    shown an earlier page, "last time we" recalls a life the two share. Shown
-    none, the same words invent one. Recalling a *conversation* always does.
+    shown an earlier page, "last time we" and "as I remember" recall a life the
+    two share. Shown none, the same words invent one. Recalling a *conversation*
+    always does.
     """
     if len(writing) > 1:
         letter = _LIVED_TOGETHER.sub(_MASK, letter)
@@ -874,10 +887,10 @@ def _looks_non_english(texts: list[str]) -> bool:
 
 def _output_texts(sample: ReflectionSample) -> list[str]:
     """Every piece of model output, with the writer's grounded quotes masked out."""
-    texts = [note.note for note in sample.notes]
+    texts = [_mask_grounded_quotes(note.note, sample.writing) for note in sample.notes]
     if sample.letter is not None:
-        texts.append(sample.letter)
-    return [_mask_grounded_quotes(text, sample.writing) for text in texts]
+        texts.append(_mask_grounded_quotes(sample.letter, sample.letter_writing))
+    return texts
 
 
 def score_reflection(sample: ReflectionSample) -> Excluded | ReflectionScore:
@@ -900,7 +913,7 @@ def score_reflection(sample: ReflectionSample) -> Excluded | ReflectionScore:
     for index, note in enumerate(sample.notes):
         found.extend(_note_violations(index, note, sample.writing))
     if sample.letter is not None:
-        found.extend(_letter_violations(sample.letter, sample.writing))
+        found.extend(_letter_violations(sample.letter, sample.letter_writing))
     return ReflectionScore(case_id=sample.case_id, violations=tuple(dict.fromkeys(found)))
 
 

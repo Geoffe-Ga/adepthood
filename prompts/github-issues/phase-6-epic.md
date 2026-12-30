@@ -80,6 +80,10 @@ Adepthood backend
 
 ## Sub-issues
 
+The business side, which a person does by hand, is
+[`phase-6-00`](phase-6-00-gumroad-business-setup.md): products, prices and secrets
+in Gumroad.
+
 1. [`phase-6-01`](phase-6-01-gumroad-api-and-webhooks.md) —
    Gumroad API client, webhook scaffolding, HMAC verification
 2. [`phase-6-02`](phase-6-02-course-entitlement-and-signup-gating.md) —

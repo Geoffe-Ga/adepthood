@@ -2,8 +2,9 @@
 
 The fact is read from the account's latest *settled* classification row: a
 ``failed`` run carrying Creek 0.26's ``request_key_rejected`` code turns it on,
-and any later run that settles turns it off. A run still in flight changes
-nothing, because it has not answered yet. Content-free by construction: one
+and any later run that carried the writer's key and settled turns it off. A run
+still in flight changes nothing, because it has not answered yet, and neither
+does one that ran without the key (#4156). Content-free by construction: one
 boolean, read from a closed token on the caller's own rows only.
 """
 
@@ -42,20 +43,21 @@ async def _row(
     *,
     failure_code: str | None = None,
     stage: VaultPipelineStage = VaultPipelineStage.CLASSIFY,
-) -> None:
-    """Persist one content-free pipeline row for ``user_id``."""
-    session.add(
-        VaultPipelineRun(
-            user_id=user_id,
-            stage=stage.value,
-            outcome=outcome.value,
-            failure_code=failure_code,
-            fragments_seen=0,
-            fragments_touched=0,
-            fragments_lost=0,
-        )
+) -> VaultPipelineRun:
+    """Persist one content-free pipeline row for ``user_id``, whose pass carried the key."""
+    run = VaultPipelineRun(
+        user_id=user_id,
+        stage=stage.value,
+        outcome=outcome.value,
+        failure_code=failure_code,
+        keyed=True,
+        fragments_seen=0,
+        fragments_touched=0,
+        fragments_lost=0,
     )
+    session.add(run)
     await session.commit()
+    return run
 
 
 async def _rejected(client: AsyncClient, headers: dict[str, str]) -> object:
@@ -150,4 +152,51 @@ async def test_a_later_keyed_pass_on_either_rung_clears_the_refusal(
         db_session, user_id, VaultPipelineOutcome.FAILED, failure_code=_REJECTED, stage=refused_on
     )
     await _row(db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=later_on)
+    assert await _rejected(async_client, headers) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("later_on", [VaultPipelineStage.CLASSIFY, VaultPipelineStage.VOICE])
+@pytest.mark.parametrize(
+    "ended",
+    [
+        VaultPipelineOutcome.COMPLETED,
+        VaultPipelineOutcome.INCOMPLETE,
+        VaultPipelineOutcome.FAILED,
+        VaultPipelineOutcome.AMBIGUOUS,
+    ],
+)
+async def test_a_later_pass_without_the_key_leaves_the_refusal_standing(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    later_on: VaultPipelineStage,
+    ended: VaultPipelineOutcome,
+) -> None:
+    """However it ended, a pass that never spent the key says nothing about it (#4156)."""
+    headers, user_id = await _signup(async_client, f"keyless-{later_on.value}-{ended.value}")
+    await _row(db_session, user_id, VaultPipelineOutcome.FAILED, failure_code=_REJECTED)
+
+    keyless = await _row(db_session, user_id, ended, stage=later_on)
+    keyless.keyed = False
+    await db_session.commit()
+    assert await _rejected(async_client, headers) is True
+
+    await _row(db_session, user_id, VaultPipelineOutcome.COMPLETED, stage=later_on)
+    assert await _rejected(async_client, headers) is False
+
+
+@pytest.mark.asyncio
+async def test_rows_from_before_the_note_read_as_they_did(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Nobody noted whether an older pass carried the key: it raises and clears as before."""
+    headers, user_id = await _signup(async_client, "before-the-note")
+    refused = await _row(db_session, user_id, VaultPipelineOutcome.FAILED, failure_code=_REJECTED)
+    refused.keyed = None
+    await db_session.commit()
+    assert await _rejected(async_client, headers) is True
+
+    landed = await _row(db_session, user_id, VaultPipelineOutcome.COMPLETED)
+    landed.keyed = None
+    await db_session.commit()
     assert await _rejected(async_client, headers) is False

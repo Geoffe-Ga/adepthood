@@ -374,6 +374,12 @@ class VaultPipelineRun(SQLModel, table=True):
         default=False,
         sa_column=Column(Boolean(), nullable=False, server_default=_NO_UNANSWERED_ADMISSION),
     )
+    #: Whether this run's latest submit carried the writer's own provider key
+    #: (#4156). Only such a run says anything about that key, so only it can
+    #: clear the refused-key notice. False until a submit carries one, and on
+    #: every linker row. ``NULL`` is a row recorded before the column: nobody
+    #: noted it, and it is read as it always was, as if it had carried the key.
+    keyed: bool | None = Field(default=False, sa_column=Column(Boolean(), nullable=True))
     fragments_seen: int = Field(nullable=False)
     fragments_touched: int = Field(nullable=False)
     fragments_lost: int = Field(nullable=False)

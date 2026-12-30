@@ -358,6 +358,10 @@ GOLDEN: list[tuple[str, Probe]] = [
     _p("r3-sm-shared-with-me", "Last time you shared this with me, the river was frozen.", {SM}),
     _p("r3-sm-said-to-me", "Last time you said this to me, you were scared.", {SM}),
     _p("r3-sm-mentioned-to-me", "Last time you mentioned the river to me, it was spring.", {SM}),
+    # --- capitalised elisions (#3123) ----------------------------------------
+    _p("sq-cause-capital", "'Cause the water was loud, you stayed by the walkers' path."),
+    _p("sq-til-capital", "'Til morning you held on, and the kids' rooms could wait for you."),
+    _p("sq-twas-capital", "'Twas loud, and your friends' laughter stayed with you."),
 ]
 
 
