@@ -36,7 +36,9 @@ import { useAuth } from '@/context/AuthContext';
 import {
   getWritingHabitLinkGeneration,
   isWritingHabitLinkReadInFlight,
+  markWritingHabitLinkPicks,
   useWritingHabitLinkStore,
+  wasLinkPickedAfter,
 } from '@/store/useWritingHabitLinkStore';
 
 type SessionHandler = (_result: WritingSessionResult) => void;
@@ -44,13 +46,16 @@ type SessionHandler = (_result: WritingSessionResult) => void;
 /**
  * The linked habit as the server says it, or ``null`` when none or unknowable:
  * wait for the read already on the wire, and if no read has answered, ask once.
+ * A habit the writer picks while this waits is for the next session, as it is
+ * when the link was known all along, so it answers ``null`` too.
  */
 async function linkOnceKnown(token: string | undefined): Promise<number | null> {
   const store = useWritingHabitLinkStore;
+  const picksBefore = markWritingHabitLinkPicks();
   if (isWritingHabitLinkReadInFlight()) await store.getState().hydrate(token);
   if (!store.getState().hydrated) await store.getState().hydrate(token);
   const { hydrated, habitId } = store.getState();
-  return hydrated ? habitId : null;
+  return hydrated && !wasLinkPickedAfter(picksBefore) ? habitId : null;
 }
 
 /** Whether the page that owns the hook is still mounted, read at any moment. */
