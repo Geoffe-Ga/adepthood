@@ -224,6 +224,13 @@ _REQUIRED_GUARDS: Final = frozenset(
         ("services.folded_quote_privacy", "fold_source_admits_egress"),
         # #3658: promoting a letter span holds it to its entry's tier.
         ("services.folded_quote_privacy", "refuse_unquotable_letter_span"),
+        # #3214: a restore keeps an Intimate request and an owed withdrawal.
+        ("services.restore_suppression", "_reapply_intimate"),
+        ("services.restore_suppression", "_reapply_obligation"),
+        # Another page may not go on quoting, or start quoting, a withdrawn one.
+        ("services.past_notes", "forget_past_note"),
+        ("services.past_notes", "forget_if_restricted"),
+        ("services.quotable_pages", "quotable_pages"),
     }
 )
 
