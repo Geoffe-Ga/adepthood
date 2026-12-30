@@ -63,6 +63,8 @@
   "journal-fold-selected-promoted-quotes.browser.e2e.test.ts": 35,
   "journal-format-toolbar-scroll.browser.e2e.test.ts": 16,
   "journal-idle-timer-obstruction.browser.e2e.test.ts": 12,
+  "journal-intimate-page-never-read.browser.e2e.test.ts": 12,
+  "journal-intimate-quote-refused.browser.e2e.test.ts": 16,
   "journal-inline-marks.browser.e2e.test.ts": 13,
   "journal-keyless-free-answers.browser.e2e.test.ts": 15,
   "journal-letter-care-escalation.browser.e2e.test.ts": 11,

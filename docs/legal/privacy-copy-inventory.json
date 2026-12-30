@@ -237,14 +237,7 @@
     {
       "file": "frontend/src/features/Seed/seedCopy.ts",
       "text": "Marked Intimate, so it stayed on this device and nothing was stored. Placing a document among the frequencies means an AI reads it, and Intimate writing never goes to one. Choose a different privacy level if you want this kept with your writing.",
-      "promises": ["intimate-file-is-not-kept", "intimate-never-read-by-ai"],
-      "known_gap": "The file does reach Adepthood's server, which refuses it and keeps nothing; the sentence says it stays on the device."
-    },
-    {
-      "file": "frontend/src/features/Seed/seedCopy.ts",
-      "text": "Marked Intimate? That stays on this device — pick a different privacy level if you want this in your Corpus. Otherwise Adepthood can't send to where your Corpus is kept just yet; keep this one and try again later.",
-      "promises": ["intimate-file-is-not-kept"],
-      "known_gap": "The file does reach Adepthood's server, which refuses it and keeps nothing; the sentence says it stays on the device."
+      "promises": ["intimate-file-is-not-kept", "intimate-never-read-by-ai"]
     },
     {
       "file": "frontend/src/features/Seed/seedCopy.ts",

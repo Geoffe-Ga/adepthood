@@ -51,18 +51,13 @@ export const SEED_STATUS_LINES: Record<SeedItemStatus, string> = {
   ingested: 'In your Corpus. It will show up in reflections from here on.',
   vault_unavailable:
     "Where your Corpus is kept didn't answer. Check that it's running, then send this again.",
-  // One status, three causes: a vault without uploads, a vault whose version
-  // this app cannot negotiate with, and a document marked Intimate, which has no
-  // spelling on the vault wire at all. Nothing here can tell which, and the
-  // backend answers a single status for all three — so the tier goes first,
-  // because it is the only one of the three with a remedy the person holding the
-  // file controls. Naming only the vault would send someone to update software
-  // that may already be current, or leave someone re-sending a tier that can
-  // never go.
+  // One status, two causes: a vault without uploads, and a vault whose version
+  // this app cannot negotiate with. Nothing here can tell which, so the line
+  // names neither as the thing to fix. A document marked Intimate never gets
+  // this far: it is settled on the device as `tier_refused` (#4197).
   capability_unsupported:
-    'Marked Intimate? That stays on this device — pick a different privacy level if you want ' +
-    "this in your Corpus. Otherwise Adepthood can't send to where your Corpus is kept just yet; keep this one " +
-    'and try again later.',
+    "Adepthood can't send to where your Corpus is kept just yet. Keep this one and try again " +
+    'later.',
   // Answered after the document went over, so it cannot promise the vault is
   // unchanged: the vault may have kept it and lost only its reply (#3052).
   // Sending again is safe — the same file updates in place.

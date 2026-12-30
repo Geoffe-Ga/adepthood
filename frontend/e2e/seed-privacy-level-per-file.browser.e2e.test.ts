@@ -85,8 +85,12 @@ test('a file marked with a level of its own reaches the vault at it, and an Inti
     expect(uploadOf(alone, digestOf(talk)).tier).toBe('open');
     expect(bundlePosts(sent).flatMap(membersOf)).toEqual(['Home/Index.md', 'Work/Index.md']);
 
-    // Then the absence: nothing of the Intimate note reached the vault.
+    // Then the absence: nothing of the Intimate note reached the vault, or left
+    // the browser at all (#4197).
+    expect(JSON.stringify(sent)).not.toContain('Diary.md');
     expect(after.received.map((entry) => entry.digest)).not.toContain(digestOf(diary));
-    await expect(runRow(page, 'Private/Diary.md')).toContainText('Marked Intimate?');
+    await expect(runRow(page, 'Private/Diary.md')).toContainText(
+      'Marked Intimate, so it stayed on this device',
+    );
   });
 });

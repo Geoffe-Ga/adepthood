@@ -225,11 +225,11 @@ describe('choosing a tier before committing', () => {
     mockFetch.mockReturnValue(vaultReply('accepted'));
     const { getByTestId } = render(<SeedCorpusScreen />);
 
-    fireEvent.press(getByTestId('privacy-tier-intimate'));
+    fireEvent.press(getByTestId('privacy-tier-public'));
     await chooseFiles(getByTestId);
 
     await waitFor(() => {
-      expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('intimate');
+      expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('public');
     });
   });
 });
@@ -442,7 +442,6 @@ describe('a corpus answer, for an account the screen did not see as vault-less',
     // A guarantee rather than an error: placing writing among the frequencies
     // means showing it to a language model, and this tier never goes to one.
     getDocumentAsync.mockResolvedValue({ canceled: false, assets: [asset('diary.md')] });
-    mockFetch.mockReturnValue(corpusReply('tier_refused'));
     const { getByTestId, getByText } = render(<SeedCorpusScreen />);
 
     fireEvent.press(getByTestId('privacy-tier-intimate'));
@@ -451,7 +450,10 @@ describe('a corpus answer, for an account the screen did not see as vault-less',
     await waitFor(() => {
       expect(getByText(SEED_STATUS_LINES.tier_refused)).toBeTruthy();
     });
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('intimate');
+    // Not a line about what the server kept: nothing was sent to it (#4197).
+    expect(mockFetch.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+      expect.stringContaining('/corpus/import'),
+    );
   });
 });
 

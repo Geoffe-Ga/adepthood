@@ -208,9 +208,10 @@ A `.json` that is not a conversation export is turned away.
   under [If you use a Creek Vault](#if-you-use-a-creek-vault) and [Operator
   access to a managed vault](#operator-access-to-a-managed-vault). If no vault
   is ready for your account, the file is not read, sorted or kept anywhere.
-- **An Intimate file is not brought in.** It goes no further than Adepthood's
-  server, which refuses it before your vault is contacted and keeps nothing of
-  it, not even a receipt. To bring it in, choose another level.
+- **An Intimate file is not brought in.** The app leaves it on your device
+  without opening it. If one ever reached Adepthood's server, the server would
+  refuse it before your vault is contacted and keep nothing of it, not even a
+  receipt. To bring it in, choose another level.
 - **Adepthood keeps a receipt.** It holds the file's name, when you sent it and
   how your vault answered, and none of what the file says. The name is stored
   as you typed it, not encrypted. Your receipts are in your export, under
