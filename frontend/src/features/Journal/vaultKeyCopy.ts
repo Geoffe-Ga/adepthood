@@ -31,6 +31,16 @@ export function vaultKeyCost(vendor: VaultKeyVendor, noun: string): string {
 }
 
 /**
+ * Where the words go when the app itself asks with the writer's key (#3057).
+ *
+ * The server picks the provider from the same key prefix, so a known vendor is
+ * the one that receives them. It follows the price line, which says who pays.
+ */
+export function ownKeyDestination(vendor: VaultKeyVendor): string {
+  return `What is sent goes to ${VENDOR_NAMES[vendor]}.`;
+}
+
+/**
  * What the owner is asked a key for (#3815): a new upload run, a sort pressed
  * again from its row on the Corpus dashboard, or the Voice row pressed again
  * (#3816; ADR 0009, amendment 2026-12-22).

@@ -588,6 +588,28 @@ When photography is used (rare — mostly testimonials), avatars crop to perfect
 6. Cream + coral + dark navy is the trinity. Don't introduce a fourth surface tone (no purple cards, no green sections).
 7. When in doubt about emphasis: bigger Copernicus serif before bolder weight.
 
+## How writing from elsewhere comes in
+
+This section is about Adepthood itself and is not part of the analysis above. `NORTH-STAR.md` section 2 says why a person may seed their corpus with writing they already have. This is how it travels. What the person is told is in `docs/your-data.md`, under "Bringing in writing from elsewhere".
+
+| Source | Way in | Vault capability | State |
+| --- | --- | --- | --- |
+| Files on your device | Chosen one by one | `upload` | now |
+| A folder of notes | Chosen whole, on the web; its small notes travel together | `upload`, `upload-bundle` | now |
+| ChatGPT | Export archive | `upload` | now |
+| Claude | Export archive | `upload` | now |
+| Discord | Export archive | `upload` | now |
+| Substack | Export archive | `upload` | now |
+| Google Drive | Connected once, read-only | `drive-connector` | forthcoming |
+
+- **One file, one JSON request.** The app sends `POST /corpus/import` with the filename, the privacy level and the document as base64. Adepthood's server passes it to the vault's `POST /v1/uploads` in the same shape. A folder's small notes are packed on the device and go over as one archive, through `POST /corpus/import/bundle` and `POST /v1/upload-bundles`; the vault files each note as if it had come alone.
+- **No form uploads.** A form-encoded upload is spooled to a temporary file on the server's disk. Base64 in a JSON body stays in memory for the length of the request, so a document is never written down on its way through. `backend/tests/test_transcription_privacy.py` fails if a form-upload surface appears in the source tree.
+- **Adepthood's side.** Who is sending, the level they chose, a stable id so that sending again updates in place, and a receipt with the file's name. An Intimate document is refused before the vault is contacted. The server checks that the base64 decodes and never opens the document. The one thing opened on the device is an export too large to send whole, which is regrouped into smaller archives.
+- **Creek's side.** Which file types it reads, how a document is split and sorted, and where it is kept. The file types the app offers are Creek's list, repeated in `frontend/src/features/Seed/seedDocumentTypes.ts`.
+- **What is not wired.** Google Drive is forthcoming: Creek publishes a read-only connector, and Adepthood recognises its name in a vault's handshake but nothing calls it.
+
+`backend/tests/test_seeding_docs.py` compares the table with the capabilities the code uses. The boundary itself is decided in `docs/adr/0004-creek-vault-http-application-boundary.md`.
+
 ## Known Gaps
 
 - Copernicus and StyreneB are licensed Anthropic typefaces and not available as public web fonts. Substitutes (Tiempos Headline / Cormorant Garamond / EB Garamond for serif; Inter / Söhne for sans) are documented in the typography section.

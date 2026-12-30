@@ -14,6 +14,11 @@ const VIEWPORTS = [
   { width: 1280, height: 720 },
 ];
 
+/**
+ * ``contentLayout.maxWidth`` from src/design/tokens.ts, repeated because this
+ * runner cannot load that module: it imports react-native, whose Flow syntax
+ * Playwright's TypeScript transform does not parse.
+ */
 const READING_CAP = 900;
 
 /** A phone uses its whole width; a laptop keeps an even margin either side of the cap. */

@@ -176,7 +176,11 @@ export function CreatePracticeWizard(props: CreatePracticeWizardProps): React.JS
         testID="create-practice-keyboard-avoider"
       >
         <StepIndicator step={state.step} steps={state.steps} />
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="handled"
+          testID="create-practice-form"
+        >
           <StepView
             state={state}
             setState={setState}

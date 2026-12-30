@@ -1,7 +1,7 @@
 """Keep which praxis pages were shown beside a journal entry (#4210).
 
 Revision ID: c4b9e6d2f718
-Revises: f1c6a8e3d2b9
+Revises: e5b2d8f4a917
 Create Date: 2026-12-30 12:00:00.000000
 
 A reflection names the writer's praxis pages that go with an entry. They were in
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c4b9e6d2f718"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "f1c6a8e3d2b9"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "e5b2d8f4a917"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

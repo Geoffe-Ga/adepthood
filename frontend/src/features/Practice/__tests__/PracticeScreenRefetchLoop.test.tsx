@@ -4,8 +4,10 @@
 // stage service and mocks only the network, so a re-fetch on the next mount is counted.
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import type { Stage } from '../../../api';
+import { contentColumn } from '../../../design/tokens';
 import { tabParamsFromPath } from '../../../navigation/__tests__/deepLinkTestKit';
 import { useProgramStore } from '../../../store/useProgramStore';
 import { useStageStore } from '../../../store/useStageStore';
@@ -270,6 +272,16 @@ describe('PracticeScreen — a spent stage load is named, not answered with stag
     // Named, and named as a placeholder — the number on screen is not a claim
     // about where this person actually is.
     expect(getByTestId('practice-stage-unconfirmed-body').props.children).toContain('placeholder');
+  });
+
+  it('holds the notice to the shared reading margin on a laptop', async () => {
+    mockListAll.mockRejectedValue(new Error(LOAD_ERROR_MESSAGE));
+
+    const { getByTestId } = renderPractice();
+    await flushRounds();
+
+    const column = getByTestId('practice-stage-notice-column');
+    expect(StyleSheet.flatten(column.props.style)).toMatchObject(contentColumn);
   });
 
   it('says so for a load that came back empty, not only for one that failed', async () => {

@@ -1,7 +1,9 @@
 /* eslint-env jest */
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { StyleSheet } from 'react-native';
 
 import type { PracticeSessionCreate, PracticeSessionResponse } from '@/api';
+import { contentColumn } from '@/design/tokens';
 
 const mockCreate = jest.fn() as jest.MockedFunction<
   (_payload: PracticeSessionCreate) => Promise<PracticeSessionResponse>
@@ -182,6 +184,12 @@ describe('LogPracticeSessionSheet payload', () => {
 
     expect(getByTestId('log-session-save').props.accessibilityState.disabled).toBe(false);
     expect(queryByText(DURATION_PROBLEM_COPY)).toBeNull();
+  });
+
+  it('keeps to the shared reading margin on a laptop', () => {
+    const { getByTestId } = renderSheet(handlers());
+    const sheet = getByTestId('log-session-sheet');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(contentColumn);
   });
 
   it('names the practice being logged', () => {

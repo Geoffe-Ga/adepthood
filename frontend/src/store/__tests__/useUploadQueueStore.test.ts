@@ -222,7 +222,7 @@ describe('queueing more while a batch is going over', () => {
 
     const one = store.enqueue([note('a.md', 'One'), note('b.md', 'One')], 'personal');
     await flush();
-    const two = store.enqueue([note('c.md', 'Two')], 'intimate');
+    const two = store.enqueue([note('c.md', 'Two')], 'public');
     await flush();
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -237,7 +237,7 @@ describe('queueing more while a batch is going over', () => {
 
     expect(sentPaths()).toEqual(['a.md', 'b.md', 'c.md']);
     const tiers = mockFetch.mock.calls.map((call) => JSON.parse(call[1].body).classification);
-    expect(tiers).toEqual(['personal', 'personal', 'intimate']);
+    expect(tiers).toEqual(['personal', 'personal', 'public']);
     expect(selectUploadQueueRemaining(useUploadQueueStore.getState())).toBe(0);
   });
 

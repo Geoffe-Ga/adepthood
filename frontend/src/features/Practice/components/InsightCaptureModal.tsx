@@ -221,7 +221,7 @@ function SheetContent(props: SheetContentProps) {
     onJournalPress,
   } = props;
   return (
-    <View style={styles.sheet}>
+    <View style={styles.sheet} testID="insight-capture-sheet">
       <Text style={styles.title}>How did it land?</Text>
       <SummaryBlock mode={mode} durationMinutes={durationMinutes} metadata={modeMetadata} />
       <TextInput

@@ -94,6 +94,7 @@ jest.mock('@/context/AuthContext', () => ({
 
 import BottomTabs, { type RootTabParamList } from '../BottomTabs';
 import { NAV_DESTINATIONS } from '../destinations';
+import { linking } from '../linking';
 
 import { touchTarget } from '@/design/tokens';
 import { settle } from '@/testing/asyncSettle';
@@ -759,5 +760,71 @@ describe('BottomTabs — screen flags (#4017)', () => {
       const routes = navRef.current?.getRootState()?.routes ?? [];
       expect(routes.map((r: { name: string }) => r.name)).toContain('Map');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #3073 — an address of a screen the person turned off.
+// ---------------------------------------------------------------------------
+
+type LinkHarnessStack = {
+  Tabs: NavigatorScreenParams<RootTabParamList>;
+  PracticeDetail: { practiceId?: number } | undefined;
+};
+
+const LinkStack = createNativeStackNavigator<LinkHarnessStack>();
+
+function PracticeDetailStub(): React.JSX.Element {
+  return <Text>Practice details stub</Text>;
+}
+
+/** Open the app at `path`, through the real linking config and the real tab shell. */
+function openAt(path: string) {
+  const navRef = React.createRef<NavigationContainerRef<LinkHarnessStack>>();
+  const initialState = linking.getStateFromPath?.(path, linking.config);
+  render(
+    <NavigationContainer ref={navRef} initialState={initialState}>
+      <LinkStack.Navigator>
+        <LinkStack.Screen name="Tabs" component={BottomTabs} options={{ headerShown: false }} />
+        <LinkStack.Screen name="PracticeDetail" component={PracticeDetailStub} />
+      </LinkStack.Navigator>
+    </NavigationContainer>,
+  );
+  return navRef;
+}
+
+const HIDDEN_SCREEN_ADDRESSES = [
+  ['habits', 'enable_habits', 'Habits'],
+  ['practice/3', 'enable_practices', 'Practice'],
+  ['course/2', 'enable_course', 'Course'],
+  ['prompts', 'enable_prompts', 'Prompts'],
+  ['map', 'enable_map', 'Map'],
+] as const;
+
+describe('BottomTabs — the address of a screen that is off (#3073)', () => {
+  it.each(HIDDEN_SCREEN_ADDRESSES)('%s opens the Journal home instead', async (path, flag) => {
+    setMockState({ [flag]: false });
+    const navRef = openAt(path);
+
+    await waitFor(() => expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal'));
+  });
+
+  it.each(HIDDEN_SCREEN_ADDRESSES)(
+    '%s opens its own screen while it is on',
+    async (path, _, tab) => {
+      const navRef = openAt(path);
+
+      await waitFor(() => expect(navRef.current?.getCurrentRoute()?.name).toBe(tab));
+    },
+  );
+
+  it("goes back to the Journal from a practice's own page while Practice is off", async () => {
+    setMockState({ enable_practices: false });
+    const navRef = openAt('practices/42');
+    await waitFor(() => expect(navRef.current?.getCurrentRoute()?.name).toBe('PracticeDetail'));
+
+    act(() => navRef.current?.goBack());
+
+    await waitFor(() => expect(navRef.current?.getCurrentRoute()?.name).toBe('Journal'));
   });
 });

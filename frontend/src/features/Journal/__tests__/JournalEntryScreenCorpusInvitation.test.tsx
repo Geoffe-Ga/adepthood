@@ -2,6 +2,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import { carePayload, note, resonancePayload } from './resonanceTestKit';
 
@@ -142,6 +143,17 @@ describe('JournalEntryScreen — the corpus invitation after a first completed p
     expect(view.getByText(CORPUS_CONSENT_CONSEQUENCE_SENDING, { exact: false })).toBeTruthy();
     // The pass itself was never gated: the note landed in the margin regardless.
     expect(await view.findByText('A beginning.')).toBeTruthy();
+  });
+
+  it('scrolls inside the capped area above the page, so it cannot push the page off screen (#4120)', async () => {
+    const view = await pressResonance();
+    await view.findByTestId(INVITATION);
+
+    // Jest has no layout: the share itself is measured in the browser lane
+    // (journal-notes-above-page.browser.e2e).
+    const abovePage = view.getByTestId('journal-care-surfaces');
+    expect(within(abovePage).getByTestId(`${INVITATION}-never`)).toBeTruthy();
+    expect(StyleSheet.flatten(abovePage.props.style)).toMatchObject({ maxHeight: '60%' });
   });
 
   it('asks nothing and offers nothing on a pass that raised the crisis-support card', async () => {

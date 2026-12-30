@@ -1,7 +1,7 @@
 /** Payment copy follows the server's reading route, never key presence alone. */
 import { resonanceExplainerCanContinue, resonanceExplainerCost } from './resonanceExplainerCopy';
 import { SOURCE_LABEL_COPY } from './sourceLabel';
-import { vaultKeyCost, type VaultKeyVendor } from './vaultKeyCopy';
+import { ownKeyDestination, vaultKeyCost, type VaultKeyVendor } from './vaultKeyCopy';
 
 import { botmasonUsage, vaultRequestKeys, type ResonanceRoute } from '@/api';
 
@@ -41,11 +41,17 @@ export const UNKNOWN_COST_STATE: ResonanceCostState = unknownCostState();
 
 type Usage = Awaited<ReturnType<typeof botmasonUsage.get>>;
 
-function ownKeyCost(hasKey: boolean, noun: string): ResonanceCostState {
+/** The app asks with the writer's own key, which pays and names who receives it (#3057). */
+function ownKeyCost(
+  hasKey: boolean,
+  noun: string,
+  vendor: VaultKeyVendor | null,
+): ResonanceCostState {
+  const price = resonanceExplainerCost(hasKey, null, null, null, noun);
   return {
     route: 'app_provider',
     keyNeeded: !hasKey,
-    copy: resonanceExplainerCost(hasKey, null, null, null, noun),
+    copy: hasKey && vendor ? `${price} ${ownKeyDestination(vendor)}` : price,
     canContinue: hasKey,
     fundingRequired: hasKey ? null : 'key_required',
     loading: false,
@@ -74,7 +80,8 @@ function costStateFromUsage(
   noun: string,
   ownKey: { vendor: VaultKeyVendor | null; vaultSpends: readonly VaultKeyVendor[] },
 ): ResonanceCostState {
-  if (usage.resonance_route === 'app_provider') return appProviderCost(usage, hasKey, noun);
+  if (usage.resonance_route === 'app_provider')
+    return appProviderCost(usage, hasKey, noun, ownKey.vendor);
   if (usage.resonance_route !== 'vault_bound') return unknownCostState(noun);
   // Only a vendor the server said this vault writes with makes the key the payer.
   const keyVendor = ownKey.vendor;
@@ -107,11 +114,16 @@ function costStateFromUsage(
 }
 
 /** A demo still reserves a wallet unit before the server refunds its labelled result. */
-function appProviderCost(usage: Usage, hasKey: boolean, noun: string): ResonanceCostState {
+function appProviderCost(
+  usage: Usage,
+  hasKey: boolean,
+  noun: string,
+  vendor: VaultKeyVendor | null,
+): ResonanceCostState {
   const demoCanContinue =
     usage.resonance_demo_available === true &&
     resonanceExplainerCanContinue(false, usage.monthly_messages_remaining, usage.offering_balance);
-  if (hasKey || !demoCanContinue) return ownKeyCost(hasKey, noun);
+  if (hasKey || !demoCanContinue) return ownKeyCost(hasKey, noun, vendor);
   return {
     route: 'app_provider',
     copy: `${SOURCE_LABEL_COPY.demo}. No Adepthood wallet charge.`,

@@ -4,7 +4,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 
 import type { PracticeItem, UserPractice } from '@/api';
 import { accent, contentColumn, surface } from '@/design/tokens';
@@ -104,7 +104,7 @@ describe('Candle & Ink token guard — wizard canvas (create-practice-wizard)', 
 
   it('holds the form to the shared reading margin', () => {
     const { view } = renderScreen();
-    const form = view.UNSAFE_getByType(ScrollView);
+    const form = view.getByTestId('create-practice-form');
     expect(StyleSheet.flatten(form.props.contentContainerStyle)).toMatchObject(contentColumn);
   });
 

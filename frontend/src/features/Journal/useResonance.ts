@@ -174,9 +174,9 @@ export interface UseResonanceResult {
   noNotesMessage: string | null;
   /** Current pass only; undefined on load/reset, null for an unrecorded pass. */
   passProvenance: ResonanceResponse['provenance'];
-  /** Compiled praxis pages related by the latest completed resonance pass. */
   /** The praxis pages that go with the entry, each with the id that opens it (#4210). */
   entryPraxis: EntryPraxis;
+  /** Compiled praxis pages related by the latest completed resonance pass. */
   relatedPraxis: RelatedPraxis[];
   /** Recurring corpus patterns related by the latest completed resonance pass. */
   relatedEddies: RelatedEddy[];

@@ -170,7 +170,7 @@ describe('a folder holding every kind of skipped file (#3993)', () => {
 });
 
 describe('a folder whose files were marked with different levels', () => {
-  test('never puts files of two levels in one bundle, or an Intimate one in any', async () => {
+  test('never puts files of two levels in one bundle, and sends an Intimate one nowhere', async () => {
     const files = ['a', 'b', 'c', 'd', 'e'].map((name) => picked(`${ROOT}/${name}.md`, name));
     const { result } = renderHook(() =>
       useSeedFolder(
@@ -200,7 +200,8 @@ describe('a folder whose files were marked with different levels', () => {
     expect(sent).toEqual([
       [['a.md', 'e.md'], 'personal'],
       [['b.md', 'd.md'], 'public'],
-      ['c.md', 'intimate'],
     ]);
+    // The Intimate one was settled on the device, so no request names it (#4197).
+    expect(JSON.stringify(mockFetch.mock.calls)).not.toContain('c.md');
   });
 });

@@ -200,6 +200,8 @@ describe('JournalEntryScreen — the offer to sort the rest of the writing', () 
     expect(within(view.getByTestId('journal-screen')).getByTestId(OFFER)).toBeTruthy();
     expect(within(view.getByTestId('journal-margin-column')).queryByTestId(OFFER)).toBeNull();
     expect(within(view.getByTestId('journal-sheet')).queryByTestId(OFFER)).toBeNull();
+    // In the capped, scrolling area above the page, so it cannot crowd it out (#4120).
+    expect(within(view.getByTestId('journal-care-surfaces')).getByTestId(OFFER)).toBeTruthy();
     expect(view.queryByTestId(INVITATION)).toBeNull();
     expect(mockGenerate).toHaveBeenCalledTimes(1);
   });

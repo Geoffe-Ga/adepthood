@@ -6,8 +6,10 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import type { JournalMessage } from '@/api';
+import { contentColumn } from '@/design/tokens';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
 const mockCreate = jest.fn() as jest.MockedFunction<(_e: unknown) => Promise<JournalMessage>>;
@@ -107,6 +109,14 @@ describe('JournalEntryScreen load error', () => {
     const banner = await findByTestId('journal-load-error');
     expect(banner.props.children).toContain(LOAD_ERROR_WHAT);
     expect(banner.props.children).toContain(LOAD_ERROR_SAFE_REASSURANCE);
+  });
+
+  it('holds the notice to the shared reading margin on a laptop', async () => {
+    mockGet.mockRejectedValue(new Error('network down'));
+    const { findByTestId, getByTestId } = renderScreen({ entryId: 7 });
+    await findByTestId('journal-load-error');
+    const notices = getByTestId('journal-entry-notices');
+    expect(StyleSheet.flatten(notices.props.style)).toMatchObject(contentColumn);
   });
 
   it('does not show the banner and loads normally when the fetch succeeds', async () => {

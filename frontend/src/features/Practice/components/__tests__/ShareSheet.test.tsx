@@ -2,8 +2,11 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import type { ShareLinkCreateRequest, ShareLinkResponse } from '../../../../api/practiceShare';
+
+import { contentColumn } from '@/design/tokens';
 
 const sampleLinks: ShareLinkResponse[] = [
   {
@@ -73,6 +76,14 @@ describe('ShareSheet', () => {
     const row = await findByTestId('share-sheet-row-1');
     expect(row).toBeTruthy();
     expect(mockList).toHaveBeenCalledWith(42);
+  });
+
+  it('keeps to the shared reading margin on a laptop', async () => {
+    mockList.mockResolvedValueOnce(sampleLinks);
+    const { findByTestId, getByTestId } = renderSheet();
+    await findByTestId('share-sheet-row-1');
+    const sheet = getByTestId('share-sheet-body');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(contentColumn);
   });
 
   it('mints a new link and prepends it to the list', async () => {
