@@ -201,6 +201,19 @@ async def replace_owed_reviews(
     return still_owed or await _leaving_but_not_gone(session, quoting)
 
 
+async def review_still_owing(session: AsyncSession, entry: JournalEntry) -> JournalEntry | None:
+    """One review whose vault copy still holds ``entry``'s words, if any. Reads only."""
+    quoting = await quoting_entry_ids(
+        session, user_id=entry.user_id, entry_id=cast("int", entry.id)
+    )
+    if not quoting:
+        return None
+    owing = await _owing_reviews(session, entry.user_id, quoting)
+    if owing:
+        return await session.get(JournalEntry, owing[0])
+    return await _leaving_but_not_gone(session, quoting)
+
+
 async def _replace_each(
     session: AsyncSession, user_id: int, review_ids: Collection[int], client: CreekVaultClient
 ) -> JournalEntry | None:

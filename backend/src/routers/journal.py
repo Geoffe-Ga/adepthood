@@ -103,6 +103,7 @@ from schemas.completion_suggestion import (
 )
 from schemas.journal import (
     JOURNAL_MESSAGE_MAX_LENGTH,
+    JournalEntryResponse,
     JournalEntryUpdate,
     JournalErasureReceipt,
     JournalListResponse,
@@ -247,6 +248,7 @@ from services.marginalia import (
     receipt_since,
 )
 from services.past_notes import attach_past_notes, forget_if_restricted
+from services.pending_copy import pending_copy_location
 from services.practice_habit_log import (
     AttestedSitting,
     log_attested_sitting,
@@ -936,17 +938,24 @@ async def list_voice_drafts(
     )
 
 
-@router.get("/{entry_id}", response_model=JournalMessageResponse)
+@router.get("/{entry_id}", response_model=JournalEntryResponse)
 async def get_journal_entry(
     entry: Annotated[JournalEntry, Depends(require_owned_journal_entry)],
-) -> JournalEntry:
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> JournalEntryResponse:
     """Return a single journal entry by ID, scoped to the authenticated user.
 
     Ownership is verified by ``require_owned_journal_entry``: 404 when the row
     does not exist *or* belongs to another user (enumeration-safe, matching
     PATCH and DELETE).
+
+    An Intimate page also says whether a vault copy of its words is still
+    unconfirmed (#3060), so it does not read as finished while one is owed.
     """
-    return entry
+    page = JournalEntryResponse.model_validate(entry, from_attributes=True)
+    location = await pending_copy_location(session, entry)
+    page.pending_copy = None if location is None else location.value
+    return page
 
 
 async def _apply_message_edit(

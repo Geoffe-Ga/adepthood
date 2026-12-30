@@ -6178,6 +6178,152 @@
         "title": "JournalEntryPurgeResult",
         "type": "object"
       },
+      "JournalEntryResponse": {
+        "description": "One page, opened on its own.\n\n``pending_copy`` is set while an Intimate page's words may still be in a\nvault that has not confirmed them gone: its own copy, or that of a review\nquoting it. ``None`` says nothing is owed, and only then (#3060).",
+        "properties": {
+          "classification": {
+            "$ref": "#/components/schemas/JournalClassification"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "pending_copy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "connected_vault",
+                  "previous_vault",
+                  "disconnected_vault",
+                  "unrecorded_vault"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Copy"
+          },
+          "practice_session_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Practice Session Id"
+          },
+          "primary_aspect": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Aspect"
+          },
+          "reflection_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflection Level"
+          },
+          "reflection_scope_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflection Scope Key"
+          },
+          "secondary_aspect": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Aspect"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EntryStatus"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_practice_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Practice Id"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "message",
+          "status",
+          "sender",
+          "timestamp",
+          "updated_at",
+          "tag",
+          "classification",
+          "practice_session_id",
+          "user_practice_id"
+        ],
+        "title": "JournalEntryResponse",
+        "type": "object"
+      },
       "JournalEntryUpdate": {
         "description": "Partial update for a journal entry (PATCH).\n\nEvery field is optional; an empty payload is rejected (422) so a no-op PATCH\ncan't silently bump ``updated_at``. ``message`` is re-sanitized server-side.",
         "properties": {
@@ -31399,7 +31545,7 @@
         ]
       },
       "get": {
-        "description": "Return a single journal entry by ID, scoped to the authenticated user.\n\nOwnership is verified by ``require_owned_journal_entry``: 404 when the row\ndoes not exist *or* belongs to another user (enumeration-safe, matching\nPATCH and DELETE).",
+        "description": "Return a single journal entry by ID, scoped to the authenticated user.\n\nOwnership is verified by ``require_owned_journal_entry``: 404 when the row\ndoes not exist *or* belongs to another user (enumeration-safe, matching\nPATCH and DELETE).\n\nAn Intimate page also says whether a vault copy of its words is still\nunconfirmed (#3060), so it does not read as finished while one is owed.",
         "operationId": "get_journal_entry_journal__entry_id__get",
         "parameters": [
           {
@@ -31435,7 +31581,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JournalMessageResponse"
+                  "$ref": "#/components/schemas/JournalEntryResponse"
                 }
               }
             },
