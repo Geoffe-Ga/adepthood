@@ -310,6 +310,20 @@ it('keeps a pending decline absent across same-account token rotation', async ()
   expect(result.current.invitations).toEqual([]);
 });
 
+it('reads the list again when an unscoped session changes its token', async () => {
+  // A stored token whose subject will not parse leaves no account in scope, so
+  // the token is the only owner there is (``invitationOwner``).
+  setActiveUser(null);
+  mockList.mockResolvedValueOnce([invitation({ id: 1 })]);
+  const { result, rerender } = renderHook(() => useInvitations());
+  await waitFor(() => expect(result.current.invitations[0]?.id).toBe(1));
+  mockList.mockResolvedValueOnce([invitation({ id: 2 })]);
+  mockToken = 'unscoped-refreshed';
+  rerender({});
+  await waitFor(() => expect(result.current.invitations[0]?.id).toBe(2));
+  expect(mockList).toHaveBeenCalledTimes(2);
+});
+
 it('old-account cleanup cannot unlock the new account pending guard for a reused id', async () => {
   mockList.mockResolvedValue([invitation({ id: 1 })]);
   const oldAnswer = pendingDismissal();

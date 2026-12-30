@@ -403,7 +403,12 @@ interface SheetBodyProps {
 
 function SheetBody({ state, copyMessage, onCopy, onClose }: SheetBodyProps) {
   return (
-    <Pressable accessible={false} onPress={(event) => event.stopPropagation()} style={styles.sheet}>
+    <Pressable
+      accessible={false}
+      onPress={(event) => event.stopPropagation()}
+      style={styles.sheet}
+      testID="share-sheet-body"
+    >
       <View style={styles.handle} />
       <SheetHeader onClose={onClose} />
       <ScrollView contentContainerStyle={styles.scrollContent}>

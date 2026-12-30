@@ -20,6 +20,42 @@ export interface UseInvitationsResult {
   dismiss: (_id: number) => Promise<void>;
 }
 
+/**
+ * Whose invitations these are: the account the device's caches are scoped to,
+ * or the session's own token when no account is in scope.
+ *
+ * Everything here that asks "is this still the same person?" -- the load that
+ * starts a new generation, and the late answers that must not land on somebody
+ * else -- compares two results of this one function. So it has to hold still
+ * for as long as one account is signed in, although its token does not.
+ *
+ * It does, because of when ``AuthContext`` moves the scope (``setActiveUser``):
+ *
+ *  - cold start: ``scopeResumedSession`` names the stored token's account
+ *    before that token reaches React state;
+ *  - sign-in: ``adoptDeviceOwner`` names the incoming account, again before the
+ *    token is published. Arriving over another account's session, this is the
+ *    change that rightly starts afresh;
+ *  - sign-out: ``tearDownSession`` clears it to ``null``, with the token;
+ *  - a token refresh (``saveTokenThenApply``) and an expired session waiting on
+ *    the re-auth sheet (``clearTokenForReauth``) change the token and leave the
+ *    scope alone. Signing the same account back in finds the scope as it was.
+ *
+ * So a refresh never passes through ``null``, and the token fallback is not
+ * what keeps a signed-in account recognisable. It speaks only where there is no
+ * account to name: signed out, or a stored token whose subject will not parse,
+ * which runs its whole session unscoped. In that session a refresh does look
+ * like a new owner, and the list is simply read again.
+ *
+ * Whoever changes the login or refresh flow: clearing the scope during a
+ * refresh would make every refresh a change of owner here, forgetting a decline
+ * still in flight. ``useInvitations.test.tsx`` pins the rotation, the account
+ * switch and the unscoped session.
+ */
+function invitationOwner(token: string | null): number | string | null {
+  return getActiveUser() ?? token;
+}
+
 /** Return the list without the invitation carrying ``id`` (order-preserving). */
 function withoutId(list: Invitation[], id: number): Invitation[] {
   return list.filter((invitation) => invitation.id !== id);
@@ -54,7 +90,7 @@ async function dismissRow(
   if (pending.has(id) || !itemsRef.current.some((item) => item.id === id)) return;
   pending.add(id);
   const requestGeneration = generation.current;
-  const owner = getActiveUser() ?? currentToken.current;
+  const owner = invitationOwner(currentToken.current);
   const token = currentToken.current;
   const original = originalRef.current;
   publish(withoutId(itemsRef.current, id));
@@ -64,7 +100,7 @@ async function dismissRow(
     if (
       mountedRef.current &&
       generation.current === requestGeneration &&
-      (getActiveUser() ?? currentToken.current) === owner
+      invitationOwner(currentToken.current) === owner
     ) {
       publish(restoreRow(itemsRef.current, original, id));
     }
@@ -77,7 +113,7 @@ async function dismissRow(
 function loadRows(state: InvitationState, publish: (_next: Invitation[]) => void): () => void {
   const { generation, pendingIdsRef, originalRef, mountedRef, currentToken } = state;
   const requestGeneration = ++generation.current;
-  const owner = getActiveUser() ?? currentToken.current;
+  const owner = invitationOwner(currentToken.current);
   const token = currentToken.current;
   pendingIdsRef.current = new Set();
   originalRef.current = [];
@@ -88,7 +124,7 @@ function loadRows(state: InvitationState, publish: (_next: Invitation[]) => void
       if (
         !mountedRef.current ||
         generation.current !== requestGeneration ||
-        (getActiveUser() ?? currentToken.current) !== owner
+        invitationOwner(currentToken.current) !== owner
       )
         return;
       originalRef.current = loaded;
@@ -125,7 +161,7 @@ export function useInvitations(refreshKey = 0): UseInvitationsResult {
     currentToken,
     mountedRef,
   });
-  const owner = getActiveUser() ?? token;
+  const owner = invitationOwner(token);
   const publish = useCallback((next: Invitation[]) => {
     itemsRef.current = next;
     setItems(next);

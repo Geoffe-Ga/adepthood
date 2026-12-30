@@ -2,6 +2,7 @@
 /* global describe, it, expect, beforeEach, jest */
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 /**
  * BUG-NAV-001 follow-up — the ReauthSheet is the user-facing surface of the
@@ -30,7 +31,11 @@ jest.mock('@/api/errorMessages', () => ({
     (_err as { message?: string })?.message ?? fallback,
 }));
 
+import { dialogColumn } from '@/design/tokens';
 import { ReauthSheet } from '@/features/Auth/ReauthSheet';
+
+/** The width of every sign-in form (``FORM_MAX_WIDTH``), spelled out so a change to it is noticed. */
+const SIGN_IN_CARD_WIDTH = 480;
 
 beforeEach(() => {
   mockLogin.mockReset();
@@ -46,6 +51,14 @@ describe('ReauthSheet', () => {
     expect(getByTestId('reauth-password')).toBeTruthy();
     expect(getByTestId('reauth-submit')).toBeTruthy();
     expect(getByTestId('reauth-dismiss')).toBeTruthy();
+  });
+
+  it('centres a card no wider than the sign-in form on a laptop', () => {
+    const { getByTestId } = render(<ReauthSheet />);
+    expect(StyleSheet.flatten(getByTestId('reauth-card').props.style)).toMatchObject({
+      ...dialogColumn,
+      maxWidth: SIGN_IN_CARD_WIDTH,
+    });
   });
 
   it('says you got signed out in plain words, never "session" or "credentials"', () => {

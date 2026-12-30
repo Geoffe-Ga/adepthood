@@ -6,7 +6,7 @@ import { StyleSheet } from 'react-native';
 import type { TextStyle, ViewStyle } from 'react-native';
 
 import type { FrequencyResponse } from '@/api';
-import { touchTarget } from '@/design/tokens';
+import { dialogColumn, touchTarget } from '@/design/tokens';
 import type { StageData } from '@/features/Map/stageData';
 
 // The shape the header consumes from the restored useFrequency hook.
@@ -207,6 +207,13 @@ describe('PracticeIdentityHeader', () => {
     expect(getByTestId('practice-stage-pick-10')).toBeTruthy();
     fireEvent.press(getByTestId('practice-stage-pick-3'));
     expect(onStageChange).toHaveBeenCalledWith(3);
+  });
+
+  it('stops the stage picker at a dialog width on a laptop', () => {
+    const { getByTestId } = renderHeader();
+    fireEvent.press(getByTestId('practice-stage-chip'));
+    const card = getByTestId('practice-stage-pick-card');
+    expect(StyleSheet.flatten(card.props.style)).toMatchObject(dialogColumn);
   });
 
   it('cancel dismisses the picker without changing the stage', () => {

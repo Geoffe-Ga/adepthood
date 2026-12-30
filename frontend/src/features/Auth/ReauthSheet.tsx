@@ -91,7 +91,7 @@ function ReauthForm(props: ReauthFormProps): React.JSX.Element {
   const { email, password, error, submitting, missing } = props;
   const { onEmailChange, onPasswordChange, onSubmit, onDismiss } = props;
   return (
-    <View style={localStyles.card}>
+    <View style={localStyles.card} testID="reauth-card">
       <Text style={localStyles.title}>Sign back in</Text>
       <Text style={localStyles.subtitle}>
         You got signed out. Sign back in and you’ll pick up right where you left off.

@@ -2,6 +2,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import {
   InsightCaptureModal,
@@ -10,6 +11,8 @@ import {
   PRACTICE_INSIGHT_SOFT_CAP,
 } from '../components/InsightCaptureModal';
 import type { ModeSummaryMetadata } from '../insights/format';
+
+import { dialogColumn } from '@/design/tokens';
 
 type RenderOpts = Partial<InsightCaptureModalProps>;
 
@@ -33,6 +36,12 @@ describe('InsightCaptureModal', () => {
   it('renders nothing when visible is false', () => {
     const { queryByTestId } = renderModal({ visible: false });
     expect(queryByTestId('insight-capture-modal')).toBeNull();
+  });
+
+  it('stops at a dialog width on a laptop', () => {
+    const { getByTestId } = renderModal();
+    const sheet = getByTestId('insight-capture-sheet');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(dialogColumn);
   });
 
   it.each<[string, ModeSummaryMetadata['mode'], ModeSummaryMetadata, number, string]>([

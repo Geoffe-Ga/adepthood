@@ -1,12 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { Text } from 'react-native';
 
 import { linking } from '../linking';
-import { PRACTICE_LINK_INVALID_TITLE } from '../PracticeDetailRoute';
+import {
+  PRACTICE_LINK_INVALID_BODY,
+  PRACTICE_LINK_INVALID_BODY_PRACTICE_OFF,
+  PRACTICE_LINK_INVALID_CTA_PRACTICE_OFF,
+  PRACTICE_LINK_INVALID_TITLE,
+} from '../PracticeDetailRoute';
 import RootStack, { type RootStackParamList } from '../RootStack';
+
+import { useDepthPreferencesStore } from '@/store/useDepthPreferencesStore';
 
 /**
  * RootStack registers the operator inbox as a real route.
@@ -98,6 +105,8 @@ jest.mock('@/features/Settings/VaultSettingsScreen', () => ({
 }));
 
 describe('RootStack', () => {
+  afterEach(() => useDepthPreferencesStore.getState().reset());
+
   it('routes AdminFeedback to the operator inbox screen', async () => {
     const ref = createNavigationContainerRef<RootStackParamList>();
     const screen = render(
@@ -168,5 +177,21 @@ describe('RootStack', () => {
         expect(ref.getCurrentRoute()?.params).toMatchObject({ screen: 'Practice' });
       },
     );
+
+    it('names no Practice tab to somebody who turned Practice off (#3073)', async () => {
+      useDepthPreferencesStore.setState({ enable_practices: false });
+      const { ref, screen } = openAddress('practices/abc');
+      expect(screen.getByText(PRACTICE_LINK_INVALID_TITLE)).toBeTruthy();
+      expect(screen.getByText(PRACTICE_LINK_INVALID_BODY_PRACTICE_OFF)).toBeTruthy();
+      expect(screen.queryByText(PRACTICE_LINK_INVALID_BODY)).toBeNull();
+
+      await act(async () => {
+        fireEvent.press(
+          screen.getByRole('button', { name: PRACTICE_LINK_INVALID_CTA_PRACTICE_OFF }),
+        );
+      });
+      expect(ref.getCurrentRoute()?.name).toBe('Tabs');
+      expect(ref.getCurrentRoute()?.params).toBeUndefined();
+    });
   });
 });

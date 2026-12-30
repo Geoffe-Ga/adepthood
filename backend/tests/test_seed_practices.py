@@ -955,3 +955,52 @@ def test_preset_catalog_has_no_spuriously_added_names() -> None:
     assert {p["name"] for p in PRESET_PRACTICES} == _ALL_EXPECTED_PRESET_NAMES
     assert len(PRESET_PRACTICES) == _TOTAL_PRESET_COUNT
     assert len(CANONICAL_PRESET_PRACTICES) == _CANONICAL_PRESET_COUNT
+
+
+#: What the Course's own chapter (orange-8) says before the breathing starts.
+_WIM_HOF_CHAPTER = "05-orange/08-step-one-create-your-sacred-laboratory-2-minutes.md"
+_WIM_HOF_CAUSE = "can cause lightheadedness, tingling in the extremities, or—rarely—temporary loss"
+_WIM_HOF_WARNING = (
+    "For this reason, you must NOT practice in water, while standing, or anywhere "
+    "you could injure yourself if you lose consciousness."
+)
+_LIGHTHEADED_LINE = (
+    "Ease off and breathe normally if you feel lightheaded; resume only when it passes."
+)
+
+
+def test_wim_hof_preset_carries_the_course_safety_warning() -> None:
+    """The one preset with breath-holds warns first, in the Course's own words (#3072).
+
+    Pinned against the served chapter as well as the preset, so an upstream
+    rewording of the warning shows up here instead of leaving two versions.
+    """
+    chapter = Path(__file__).parent.parent / "content" / "markdown" / _WIM_HOF_CHAPTER
+    course = chapter.read_text(encoding="utf-8")
+    instructions = next(
+        preset["instructions"] for preset in PRESET_PRACTICES if preset["name"] == "Wim Hof method"
+    )
+    for sentence in (_WIM_HOF_CAUSE, _WIM_HOF_WARNING):
+        assert sentence in course
+        assert sentence in instructions
+    # A warning read after the breaths have started is a warning read too late.
+    assert instructions.index(_WIM_HOF_WARNING) < instructions.index("Take 30-40 deep")
+    assert _LIGHTHEADED_LINE in instructions
+
+
+def test_fast_breathing_presets_all_say_when_to_ease_off() -> None:
+    """Every fast-breathing preset tells the person to stop when lightheaded."""
+    fast_breathing = {
+        "Wim Hof method",
+        "Windhorse Breathwork",
+        "Breath of Fire + Silence",
+        "Kapalabhati Skull Shining",
+        "Lion's Breath",
+    }
+    copy = {preset["name"]: preset["instructions"] for preset in PRESET_PRACTICES}
+    silent = {
+        name
+        for name in fast_breathing
+        if "breathe normally if you feel lightheaded" not in copy[name]
+    }
+    assert silent == set()

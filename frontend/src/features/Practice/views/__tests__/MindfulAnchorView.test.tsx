@@ -10,6 +10,8 @@ import { SESSION_LIST_MAX_HEIGHT } from '../shared/sessionStyles';
 
 import { fakeControls, fakeState } from './fixtures';
 
+import { dialogColumn } from '@/design/tokens';
+
 const optionConfig: MindfulAnchorConfig = {
   mode: 'mindful_anchor',
   instruction: 'Step outside and rest a bare palm on the grass.',
@@ -207,6 +209,20 @@ describe('MindfulAnchorView', () => {
       duration_seconds: 5,
       met_min_duration: false,
     });
+  });
+
+  it('stops the soft confirm dialog at a dialog width on a laptop', () => {
+    const { getByTestId } = render(
+      <MindfulAnchorView
+        config={optionConfig}
+        state={fakeState({ status: 'running', elapsedMs: 1000 })}
+        controls={fakeControls()}
+        onComplete={jest.fn()}
+      />,
+    );
+    fireEvent.press(getByTestId('mindful-anchor-save'));
+    const card = getByTestId('mindful-anchor-confirm-card');
+    expect(StyleSheet.flatten(card.props.style)).toMatchObject(dialogColumn);
   });
 
   it('uses the singular noun when only one second elapsed', () => {

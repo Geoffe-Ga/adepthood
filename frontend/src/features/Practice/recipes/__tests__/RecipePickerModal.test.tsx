@@ -103,6 +103,13 @@ describe('RecipePickerModal', () => {
     expect(utils.getByTestId('recipe-row-2')).toBeTruthy();
   });
 
+  it('keeps to the shared reading margin on a laptop', async () => {
+    const utils = mountPicker();
+    await waitFor(() => expect(utils.getByTestId('recipe-row-1')).toBeTruthy());
+    const sheet = utils.getByTestId('recipe-picker-sheet');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(contentColumn);
+  });
+
   it('shows a Built in badge on read-only recipes', async () => {
     const utils = mountPicker();
     await waitFor(() => expect(utils.getByTestId('recipe-row-1')).toBeTruthy());

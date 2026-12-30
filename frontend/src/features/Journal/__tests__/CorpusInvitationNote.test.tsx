@@ -2,6 +2,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 /**
  * ``CorpusInvitationNote`` on its own: when it asks the server, and what it
@@ -9,6 +10,7 @@ import React from 'react';
  * and never sets state after unmounting.
  */
 import type { CorpusInvitation } from '@/api';
+import { contentColumn } from '@/design/tokens';
 import { ranksOrShames } from '@/features/Map/__tests__/copyIntentRule';
 import {
   CORPUS_CONSENT_COPY_ENTRIES,
@@ -73,6 +75,12 @@ describe('CorpusInvitationNote', () => {
 
     expect(mockStatus).not.toHaveBeenCalled();
     expect(queryByTestId(INVITATION)).toBeNull();
+  });
+
+  it('keeps to the shared reading margin on a laptop', async () => {
+    const { findByTestId } = renderNote(1);
+    const column = await findByTestId(`${INVITATION}-column`);
+    expect(StyleSheet.flatten(column.props.style)).toMatchObject(contentColumn);
   });
 
   it('asks once per completed pass and renders on offer:true', async () => {
