@@ -17,13 +17,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import anthropic
 import httpx
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dependencies.creek_vault import get_creek_vault_client
 from main import app
@@ -31,15 +32,27 @@ from models.journal_entry import JournalEntry
 from models.user import User
 from models.vault_activation import VaultTeardownReceipt
 from services import botmason
+from services.email import RecordingEmailSender
+from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
 from services.privacy_suspension import (
     AI_SUSPENDED_DETAIL,
     EXTERNAL_AI_SUSPEND_ENV_VAR,
     VAULT_SEND_SUSPEND_ENV_VAR,
 )
+from services.restore_suppression import (
+    RESTORE_ID_ENV_VAR,
+    RESTORE_SUPPRESSION_REQUIRED_ENV_VAR,
+    RestoreNotReappliedError,
+    assert_restore_reapplied,
+    export_tombstones,
+    reapply_tombstones,
+)
 from services.usage import DAILY_GENERATION_CEILING_ENV
 from services.wallet import DAILY_GENERATION_LIMIT_REACHED
+from tests.helpers import oauth as oauth_flow
 from tests.incident.test_privacy_suspension import (
     _ANTHROPIC_OK,
+    _PASSWORD,
     _VaultRecorder,
     arm_anthropic,
     handshaken_vault,
@@ -50,6 +63,7 @@ from tests.incident.test_privacy_suspension import (
     suspend_vault,
 )
 from tests.provider_transport import ANTHROPIC_KEY, OPENAI_KEY, use_openai
+from tests.test_restore_suppression import _restore, _snapshot
 
 if TYPE_CHECKING:
     from httpx import Response
@@ -59,6 +73,8 @@ _NEW_KEY: Final = "sk-ant-new1111111111111111111111111111111"  # pragma: allowli
 _BYOK: Final = {"X-LLM-API-Key": ANTHROPIC_KEY}
 _STUCK_FOR: Final = timedelta(days=3)
 _WITHDRAWN_ENTRY: Final = 11
+_RESTORE_ID: Final = "restore-of-backup-drill"
+_GRANT_NOTE: Final = "We are checking whether anyone else could read your vault."
 _PROBE: Final = "/admin/privacy-suspensions"
 _OPENAI_OK: Final[dict[str, object]] = {
     "id": "chatcmpl-1",
@@ -168,11 +184,11 @@ async def _keyless_refused(message: str) -> bool:
 
 @pytest.mark.asyncio
 async def test_compromised_llm_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A server ``LLM_API_KEY`` is never sent, so rotating it changes no request (#3067).
+    """A leaked server ``LLM_API_KEY`` is revoked and unset: no request ever carries one (#3067).
 
-    Since ADR 0009 phase (a) nothing reads the server's own key. The drill is
-    unchanged -- switch on, swap the key, switch off -- and what it now proves
-    is that neither the old nor the new server key ever reaches the vendor:
+    Since ADR 0009 phase (a) nothing reads the server's own key, so there is
+    nothing to swap in. The drill walks the old habit anyway -- switch on, swap
+    the key, switch off -- and proves it contains nothing and leaks nothing:
     keyless calls are refused before and after, and the only key sent is a
     writer's own.
     """
@@ -360,4 +376,139 @@ async def test_vendor_policy_change(
     assert trail == [
         ("clients built before", [vendor] if api_key else []),
         ("clients built under the switch", []),
+    ]
+
+
+# --- (h) restore incident ------------------------------------------------------------
+
+
+async def _boots(factory: async_sessionmaker[AsyncSession]) -> bool:
+    """Whether the startup gate lets this deployment serve."""
+    try:
+        await assert_restore_reapplied(factory)
+    except RestoreNotReappliedError:
+        return False
+    return True
+
+
+@pytest.mark.asyncio
+async def test_restore_incident_boot_refused_until_deletions_are_reapplied(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before: a restored backup brings back a deleted account and page. After reapply: neither.
+
+    Between the two, the startup gate keeps the restored database from serving
+    anyone. The restore itself is a file swap here; the platform's is the owner's.
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    trail: list[tuple[str, object]] = []
+    gone, _, gone_email = await signup(client, "erased_account")
+    kept, _, _ = await signup(client, "erased_page")
+    page = (
+        await client.post("/journal/", json={"message": "A page to delete."}, headers=kept)
+    ).json()["id"]
+
+    async def _back() -> tuple[int, int]:
+        """The erased account's sign-in, and the read of the erased page."""
+        login = await client.post("/auth/login", json={"email": gone_email, "password": _PASSWORD})
+        read = await client.get(f"/journal/{page}", headers=kept)
+        return login.status_code, read.status_code
+
+    backup = await _snapshot(factory, tmp_path)
+    await client.request("DELETE", "/users/me", json={"confirm_email": gone_email}, headers=gone)
+    await client.delete(f"/journal/{page}", headers=kept)
+    trail.append(("deleted", await _back()))
+    async with factory() as session:
+        tombstones = await export_tombstones(session)
+
+    await _restore(factory, backup)
+    trail.append(("restored", await _back()))
+    monkeypatch.setenv(RESTORE_SUPPRESSION_REQUIRED_ENV_VAR, "1")
+    monkeypatch.setenv(RESTORE_ID_ENV_VAR, _RESTORE_ID)
+    trail.append(("boots before the reapply", await _boots(factory)))
+
+    await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+    trail.append(("boots after the reapply", await _boots(factory)))
+    trail.append(("reapplied", await _back()))
+
+    assert trail == [
+        ("deleted", (HTTPStatus.UNAUTHORIZED, HTTPStatus.NOT_FOUND)),
+        ("restored", (HTTPStatus.OK, HTTPStatus.OK)),
+        ("boots before the reapply", False),
+        ("boots after the reapply", True),
+        ("reapplied", (HTTPStatus.UNAUTHORIZED, HTTPStatus.NOT_FOUND)),
+    ]
+
+
+# --- (i) break-glass -------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("wire_email_sender")
+async def test_break_glass_grant_tells_the_writer_and_ends_when_they_stop_it(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    email_sender: RecordingEmailSender,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A ``security_incident`` grant opens at once and in the open; "Stop now" ends its token.
+
+    The one sanctioned way to read a writer's vault (#3887). What the vault is
+    told about the token is asked the way the vault asks it, on every call.
+    """
+    trail: list[tuple[str, object]] = []
+    oauth_flow.install_signing_keys(monkeypatch)
+    monkeypatch.setenv(OAUTH_ISSUER_ENV_VAR, oauth_flow.ISSUER)
+    vault = oauth_flow.install_handoff_bearer(monkeypatch, tmp_path)
+    writer, writer_id, writer_email = await signup(async_client, "incident_writer")
+    await oauth_flow.connect_vault(db_session, writer_id, "incident-writer")
+    await db_session.commit()
+    admin = await _admin(async_client, db_session, "incident_admin")
+
+    asked = await async_client.post(
+        "/admin/vault-operator-grants",
+        json={
+            "user_id": writer_id,
+            "reason": "security_incident",
+            "hours": 2,
+            "note": _GRANT_NOTE,
+        },
+        headers=admin,
+    )
+    grant_id = asked.json()["grant_id"]
+    trail.append(("grant", (asked.status_code, asked.json()["state"])))
+    (seen,) = (await async_client.get("/vault/operator-grants", headers=writer)).json()
+    trail.append(("shown to the writer", (seen["grant_id"], seen["reason"], seen["note"])))
+    trail.append(("emailed to the writer", [mail.to for mail in email_sender.sent]))
+
+    minted = await async_client.post(
+        f"/admin/vault-operator-grants/{grant_id}/token", headers=admin
+    )
+    claims = oauth_flow.token_status_claims(minted.json()["access_token"])
+
+    async def _token_stands() -> object:
+        answer = await async_client.post(
+            oauth_flow.AGENT_TOKEN_STATUS_PATH, json=claims, headers=vault
+        )
+        return answer.json()["active"]
+
+    trail.append(("token while open", await _token_stands()))
+    stopped = await async_client.post(f"/vault/operator-grants/{grant_id}/stop", headers=writer)
+    trail.append(("stopped by the writer", stopped.json()["state"]))
+    trail.append(("token after", await _token_stands()))
+    again = await async_client.post(f"/admin/vault-operator-grants/{grant_id}/token", headers=admin)
+    trail.append(("another token", (again.status_code, again.json()["detail"])))
+
+    assert trail == [
+        ("grant", (HTTPStatus.CREATED, "open")),
+        ("shown to the writer", (grant_id, "security_incident", _GRANT_NOTE)),
+        ("emailed to the writer", [writer_email, writer_email]),
+        ("token while open", True),
+        ("stopped by the writer", "revoked"),
+        ("token after", False),
+        ("another token", (HTTPStatus.CONFLICT, "grant_not_open")),
     ]

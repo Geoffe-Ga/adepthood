@@ -125,11 +125,10 @@ GitHub organisation or account.
    (reason `restore`). It is turned off again as soon as the restore is
    verified.
 3. **Secrets are sealed.** The operator must seal `JOURNAL_ENCRYPTION_KEYS`,
-   `SECRET_KEY`, `OAUTH_SIGNING_KEYS` and every provider secret, including
-   `LLM_API_KEY`, `CREEK_VAULT_API_KEY`, `GUMROAD_API_TOKEN`,
-   `GUMROAD_WEBHOOK_SECRET` and `SMTP_PASSWORD` (the list
-   `backend/src/sentry.py` redacts as secrets). A sealed value
-   cannot be read back, so **it must already be in the operator's offline
+   `SECRET_KEY`, `OAUTH_SIGNING_KEYS` and every other secret the backend holds:
+   `CREEK_VAULT_API_KEY`, `GUMROAD_API_TOKEN`, `GUMROAD_WEBHOOK_SECRET`,
+   `HABIT_GOBLIN_TOKEN_SECRET`, `RESEND_API_KEY` and `SMTP_PASSWORD`. A sealed
+   value cannot be read back, so **it must already be in the operator's offline
    escrow before it is sealed**. A journal key that exists only as a sealed
    variable is lost with the Railway account, and so is every backup that
    needs it ([Backups and Restore](../../DEPLOYMENT.md#backups-and-restore)).
