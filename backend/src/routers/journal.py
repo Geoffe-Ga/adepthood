@@ -141,6 +141,7 @@ from services.checkin import (
     CheckInCommand,
     CheckInContext,
     current_check_in,
+    lock_habit_for_completion_mutation,
     record_goal_completion,
 )
 from services.completion_candidates import gather_candidates
@@ -3076,14 +3077,21 @@ def _resolve_accept_day(suggestion: CompletionSuggestion, user_tz: str) -> date:
 _ACCEPT_HABIT_OPERATION_PREFIX = "accept-suggestion:goal:"
 
 
+def _stage_habit_accept(
+    session: AsyncSession, suggestion: CompletionSuggestion, logged_on: date
+) -> None:
+    """Mark a habit card accepted for ``logged_on``, for the next commit to write."""
+    suggestion.status = SuggestionStatus.ACCEPTED
+    suggestion.accepted_at = datetime.now(UTC)
+    suggestion.logged_on = logged_on
+    session.add(suggestion)
+
+
 async def _accept_without_logging(
     session: AsyncSession, suggestion: CompletionSuggestion, ctx: CheckInContext
 ) -> AcceptSuggestionResponse:
     """Flip a habit card whose habit this entry has already logged, writing no units."""
-    suggestion.status = SuggestionStatus.ACCEPTED
-    suggestion.accepted_at = datetime.now(UTC)
-    suggestion.logged_on = today_in_tz(ctx.user_timezone)
-    session.add(suggestion)
+    _stage_habit_accept(session, suggestion, today_in_tz(ctx.user_timezone))
     await session.commit()
     await session.refresh(suggestion)
     check_in = await current_check_in(session, ctx, suggestion.logged_on)
@@ -3111,16 +3119,22 @@ async def _accept_pending_habit(
     non-null, the status guard is read before the flip rather than under it,
     and the habit lock orders concurrent accepts without collapsing them.
     Mirrors the practice branch, which has always keyed its own write.
+
+    The entry may also hold a card for a practice linked to this habit, for the
+    same thing done. The habit's lock is taken before asking whether that card
+    logged it and is held until this log commits, and the accept commits with
+    the log, so two cards accepted at once log the habit once (#4167).
     """
     goal, habit = await _resolve_suggestion_goal(session, suggestion, current_user)
     ctx = CheckInContext(goal=goal, habit=habit, user_id=current_user, user_timezone=user_tz)
+    await lock_habit_for_completion_mutation(session, goal.habit_id)
     if await practice_card_marked_habit(session, suggestion, goal.habit_id):
         # The practice's own card already logged this habit for this entry (#4161).
         return await _accept_without_logging(session, suggestion, ctx)
     logged_on = _resolve_accept_day(suggestion, user_tz)
-    # Nothing of this request is staged yet, and nothing may be: a replayed
-    # claim rolls the session back before returning, which would discard it.
-    # Keep every write on this path after this call.
+    # Staged first, so it lands in the commit that logs the habit and releases
+    # the lock.
+    _stage_habit_accept(session, suggestion, logged_on)
     check_in = await record_goal_completion(
         session,
         ctx,
@@ -3131,10 +3145,9 @@ async def _accept_pending_habit(
             idempotency_key=f"{_ACCEPT_HABIT_OPERATION_PREFIX}{suggestion.id}",
         ),
     )
-    suggestion.status = SuggestionStatus.ACCEPTED
-    suggestion.accepted_at = datetime.now(UTC)
-    suggestion.logged_on = logged_on
-    session.add(suggestion)
+    # And again after it: a check-in that wrote nothing has not committed, and a
+    # claim lost to another request rolls the session back.
+    _stage_habit_accept(session, suggestion, logged_on)
     await session.commit()
     await session.refresh(suggestion)
     return AcceptSuggestionResponse(suggestion=_suggestion_response(suggestion), check_in=check_in)
