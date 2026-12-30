@@ -157,6 +157,7 @@ from services.creek_vault_pipeline_scope import (
 )
 from services.creek_vault_pipeline_scope import STAGES_BY_TRIGGER as _STAGES_BY_TRIGGER
 from services.creek_vault_pipeline_scope import strongest_trigger as _strongest_trigger
+from services.creek_vault_relay import noting_key_sends
 from services.vault_classification_key import (
     classification_submit_key,
     forget_if_rejected,
@@ -582,6 +583,30 @@ def _refused_admission_outcome(admission: _Admission, exc: Exception) -> VaultPi
     )
 
 
+async def _submit_noting_key(
+    session: AsyncSession,
+    client: CreekVaultPipelineClient,
+    run: VaultPipelineRun,
+    admission: _Admission,
+) -> tuple[VaultPipelineOutcome, _StageCounts] | VaultPipelineJob:
+    """Submit with the account's key where the stage spends one, and note if it went (#4156).
+
+    The note lands with whatever the caller commits for an answer. A submit that
+    raised may be committed nowhere else -- an unanswered one leaves the row as
+    it was -- so its note is committed here.
+    """
+    stored = await classification_submit_key(session, client, run.user_id, admission.stage)
+    with relaying(stored), noting_key_sends() as sends:
+        try:
+            result = await _submit(client, admission.stage, admission.budget)
+        except (CreekVaultError, TimeoutError):
+            run.keyed = sends.sent
+            await session.commit()
+            raise
+    run.keyed = sends.sent
+    return result
+
+
 async def _submit_and_record(
     session: AsyncSession,
     client: CreekVaultPipelineClient,
@@ -592,9 +617,7 @@ async def _submit_and_record(
     try:
         if not client.supports(CreekCapability.PIPELINE):
             await client.handshake()
-        stored = await classification_submit_key(session, client, run.user_id, admission.stage)
-        with relaying(stored):
-            result = await _submit(client, admission.stage, admission.budget)
+        result = await _submit_noting_key(session, client, run, admission)
     except _DEFINITIVE_REFUSALS as exc:
         _log_refusal(exc, admission.stage)
         outcome = _refused_admission_outcome(admission, exc)

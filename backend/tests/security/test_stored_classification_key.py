@@ -38,7 +38,7 @@ from cryptography.fernet import Fernet
 from httpx import AsyncClient
 from sqlalchemy import select as core_select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlmodel import select, update
+from sqlmodel import col, select, update
 
 from dependencies.creek_vault import get_creek_vault_client
 from domain.creek_vault import CreekVaultPipelineClient, VaultKeyProvider, VaultProviderKey
@@ -56,6 +56,7 @@ from services.encryption_inventory import EncryptedColumn, raw_table
 from services.journal_vault_write import wait_for_deferred_journal_writes
 from services.user_vault_config import clear_vault_config
 from services.vault_classification_key import retire_on_enrolment
+from services.vault_classification_status import classification_status
 from services.vault_pass_start import drive_vault_pipeline
 from tests.support.tick_vault import recover_on_ticks, settle_on_ticks
 
@@ -485,6 +486,70 @@ async def test_a_key_the_vendor_rejects_is_deleted_and_not_spent_again(
     later = _Vault()
     await _drive(db_session, later)
     assert later.classification_keys() == [None]
+
+
+async def _refusal_stands(session: AsyncSession) -> bool:
+    """Whether the writer is told that their provider turned their key down."""
+    return (await classification_status(session, _WRITER)).key_rejected
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted", "_accounts")
+async def test_a_refusal_stands_until_a_pass_spends_a_key_again(db_session: AsyncSession) -> None:
+    """The refused copy is forgotten, so the next pass is keyless and settles nothing (#4156)."""
+    await _drive(db_session, _Vault(classify="rejected"), request_key=_key())
+    assert await _refusal_stands(db_session)
+
+    await _age_passes(db_session)
+    keyless = _Vault()
+    await _drive(db_session, keyless)
+    assert keyless.classification_keys() == [None]
+    assert await _refusal_stands(db_session)
+
+    await _age_passes(db_session)
+    replaced = _Vault()
+    await _drive(db_session, replaced, request_key=_key(_REPLACEMENT_KEY))
+    assert replaced.classification_keys() == [_REPLACEMENT_KEY]
+    assert not await _refusal_stands(db_session)
+
+
+async def _keyed_notes(session: AsyncSession) -> dict[str, bool | None]:
+    """Whether each of the writer's rows says its pass carried the key, by stage."""
+    session.expire_all()
+    result = await session.execute(
+        select(VaultPipelineRun).where(col(VaultPipelineRun.user_id) == _WRITER)
+    )
+    return {run.stage: run.keyed for run in result.scalars().all()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted", "_accounts")
+@pytest.mark.parametrize("classify", ["ok", "rejected", "unavailable"])
+async def test_a_row_notes_the_key_its_submit_carried(
+    db_session: AsyncSession, classify: str
+) -> None:
+    """Answered inline, admitted as a job, or never answered: the classification row says so."""
+    await _store(db_session, _WRITER, _WRITER_KEY)
+
+    await _drive(db_session, _Vault(classify=classify))
+
+    notes = await _keyed_notes(db_session)
+    assert notes.pop("classify") is True
+    assert not any(notes.values()), "a linker spends no key"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_encrypted", "_accounts")
+async def test_a_key_the_vault_would_not_take_is_not_noted_as_sent(
+    db_session: AsyncSession,
+) -> None:
+    """A key for a vendor the vault does not advertise stays home, so the pass was keyless."""
+    vault = _Vault(providers=("openai",))
+
+    await _drive(db_session, vault, request_key=_key())
+
+    assert vault.classification_keys() == [None]
+    assert (await _keyed_notes(db_session))["classify"] is False
 
 
 @pytest.mark.asyncio
