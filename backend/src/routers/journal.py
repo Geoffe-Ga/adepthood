@@ -104,6 +104,7 @@ from schemas.completion_suggestion import (
 )
 from schemas.journal import (
     JOURNAL_MESSAGE_MAX_LENGTH,
+    JournalEntryResponse,
     JournalEntryUpdate,
     JournalErasureReceipt,
     JournalListResponse,
@@ -145,7 +146,6 @@ from services.checkin import (
     lock_habit_for_completion_mutation,
     record_goal_completion,
 )
-from services.completion_candidates import gather_candidates
 from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
@@ -249,6 +249,7 @@ from services.marginalia import (
     vault_receipt,
 )
 from services.past_notes import attach_past_notes, forget_if_restricted
+from services.pending_copy import pending_copy_location
 from services.practice_habit_log import (
     AttestedSitting,
     log_attested_sitting,
@@ -278,6 +279,11 @@ from services.review_withholding import (
     owe_quoting_reviews,
     quoting_reviews,
     replace_owed_reviews,
+)
+from services.suggestion_reads import (
+    listed_suggestions,
+    offered_already,
+    unoffered_candidates,
 )
 from services.usage import get_monthly_cap
 from services.users import get_user_timezone
@@ -939,17 +945,24 @@ async def list_voice_drafts(
     )
 
 
-@router.get("/{entry_id}", response_model=JournalMessageResponse)
+@router.get("/{entry_id}", response_model=JournalEntryResponse)
 async def get_journal_entry(
     entry: Annotated[JournalEntry, Depends(require_owned_journal_entry)],
-) -> JournalEntry:
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> JournalEntryResponse:
     """Return a single journal entry by ID, scoped to the authenticated user.
 
     Ownership is verified by ``require_owned_journal_entry``: 404 when the row
     does not exist *or* belongs to another user (enumeration-safe, matching
     PATCH and DELETE).
+
+    An Intimate page also says whether a vault copy of its words is still
+    unconfirmed (#3060), so it does not read as finished while one is owed.
     """
-    return entry
+    page = JournalEntryResponse.model_validate(entry, from_attributes=True)
+    location = await pending_copy_location(session, entry)
+    page.pending_copy = None if location is None else location.value
+    return page
 
 
 async def _apply_message_edit(
@@ -2690,45 +2703,18 @@ async def list_suggestions(
     (enumeration-safe, matching the marginalia list). ``user_id`` is never
     returned. The optional ``status`` query param narrows to a single lifecycle
     state (e.g. ``?status=pending``); omitting it returns every status.
+
+    An unanswered card about a ring the writer has since turned off is held back,
+    and is there again if they turn it on (#3073). What they already answered is
+    their own record and always listed.
     """
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
         raise not_found("journal_entry")
-    query = (
-        select(CompletionSuggestion)
-        .where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == current_user,  # defense-in-depth
-        )
-        .order_by(col(CompletionSuggestion.anchor_start))
-    )
-    if suggestion_status is not None:
-        query = query.where(CompletionSuggestion.status == suggestion_status)
-    result = await session.execute(query)
-    rows = result.scalars().all()
+    rows = await listed_suggestions(session, entry_id, current_user, suggestion_status)
     return CompletionSuggestionListResponse(
         items=[CompletionSuggestionResponse.model_validate(r, from_attributes=True) for r in rows]
     )
-
-
-async def _existing_suggestion_targets(
-    session: AsyncSession, entry_id: int, user_id: int
-) -> set[tuple[str, int]]:
-    """Targets this entry has already offered, including decided suggestions."""
-    result = await session.execute(
-        select(CompletionSuggestion).where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == user_id,
-        )
-    )
-    targets: set[tuple[str, int]] = set()
-    for row in result.scalars().all():
-        target_id = (
-            row.goal_id if row.target_type == CompletionTargetType.HABIT else row.user_practice_id
-        )
-        if target_id is not None:
-            targets.add((row.target_type, target_id))
-    return targets
 
 
 async def _lock_detection_entry(session: AsyncSession, entry_id: int, user_id: int) -> None:
@@ -2749,7 +2735,7 @@ async def _lock_and_filter_suggestion_hits(
 ) -> list[CompletionDetected]:
     """Serialize offer writes and discard targets another request already staged."""
     await _lock_detection_entry(session, entry_id, user_id)
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
+    existing = await offered_already(session, entry_id, user_id)
     return [hit for hit in hits if (hit.target_type, hit.target_id) not in existing]
 
 
@@ -2788,19 +2774,6 @@ async def _persist_detected_suggestions(
     )
 
 
-async def _unoffered_candidates(
-    session: AsyncSession, *, entry_id: int, user_id: int
-) -> list[DetectionCandidate]:
-    """Return only tracked targets this entry has never offered before."""
-    candidates = await gather_candidates(session, user_id, include_practices=True)
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
-    return [
-        candidate
-        for candidate in candidates
-        if (candidate.target_type, candidate.target_id) not in existing
-    ]
-
-
 async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> DetectionInputs:
     """Everything one detection pass needs from the database, read in one place.
 
@@ -2812,7 +2785,7 @@ async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> De
     ``to_user_date``: the latter refuses naive datetimes, and SQLite hands
     back exactly those for a timezone-aware column.
     """
-    candidates = await _unoffered_candidates(
+    candidates = await unoffered_candidates(
         session, entry_id=cast("int", entry.id), user_id=entry.user_id
     )
     user_tz = await get_user_timezone(session, entry.user_id)

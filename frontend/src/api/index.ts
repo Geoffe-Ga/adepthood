@@ -2261,6 +2261,11 @@ export interface JournalMessage {
    */
   reflection_level?: string | null;
   reflection_scope_key?: string | null;
+  /**
+   * On a page opened by itself: where a vault copy of an Intimate page's words
+   * may still be, unconfirmed (#3060). Null when none is owed; absent on lists.
+   */
+  pending_copy?: CopyLocation | null;
 }
 
 /**

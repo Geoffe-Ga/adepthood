@@ -680,6 +680,9 @@ async def test_choosing_intimate_withdraws_the_vault_written_letter(
     assert (await _ask(async_client, headers, note_id)).status_code == HTTPStatus.OK
     external_id = voice_draft_external_id(user_id, note_id)
     assert external_id in vault.remote
+    # A request's own session ends with it, and the letter's answer leaves its
+    # month-rollover update uncommitted (BUG-BM-015); this shared one must end too.
+    await db_session.rollback()
 
     resp = await async_client.patch(
         f"/journal/{entry_id}", json={"classification": "intimate"}, headers=headers

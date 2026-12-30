@@ -1355,6 +1355,9 @@ async def test_a_relayed_key_is_never_logged_persisted_or_echoed(
                 f"/journal/marginalia/{writer.target}/essay", json={}, headers=keyed
             )
         )
+        # A request's own session ends with it, and the letter's answer leaves its
+        # month-rollover update uncommitted (BUG-BM-015); this shared one must end too.
+        await harness.session.rollback()
         responses.append(await _finish_new_entry(harness.client, keyed))
         responses.append(await harness.client.get("/user/usage", headers=keyed))
         responses.append(await harness.client.get(_VENDORS, headers=keyed))

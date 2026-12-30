@@ -11,7 +11,7 @@ import { KEYED } from './idempotencyTestKit';
  * classification persists through autosave / create / update, and resonance is
  * gated off for intimate entries.
  */
-import type { JournalMessage, ResonanceResponse } from '@/api';
+import type { CopyLocation, JournalMessage, ResonanceResponse } from '@/api';
 import { DEFAULT_IDLE_DELAY_MS } from '@/hooks/useIdle';
 
 // ---------------------------------------------------------------------------
@@ -292,6 +292,48 @@ describe('JournalEntryScreen — classification on first create (#896)', () => {
 
 // ---------------------------------------------------------------------------
 // 2c. Persistence — PATCH failure surfaces the error and reverts the selection
+// ---------------------------------------------------------------------------
+
+describe('JournalEntryScreen — opening a page whose vault copy is still owed (#3060)', () => {
+  it.each<[CopyLocation, RegExp]>([
+    ['connected_vault', /Intimate here.*not been confirmed yet.*retry/i],
+    ['previous_vault', /Intimate here.*no longer connected to.*reconnect/i],
+    ['disconnected_vault', /Intimate here.*no longer connected to.*reconnect/i],
+    ['unrecorded_vault', /Intimate here.*cannot be confirmed/i],
+  ])('says so again on opening it (%s)', async (location, line) => {
+    mockGet.mockResolvedValue(entry({ id: 7, classification: 'intimate', pending_copy: location }));
+    const { getByTestId } = renderScreen({ entryId: 7 }, { autosaveDelayMs: 100 });
+
+    await waitFor(() => {
+      expect(String(getByTestId('journal-save-hint').props.children)).toMatch(line);
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('says so on a finished page too, which opens to be read', async () => {
+    mockGet.mockResolvedValue(
+      entry({
+        id: 7,
+        status: 'finished',
+        classification: 'intimate',
+        pending_copy: 'connected_vault',
+      }),
+    );
+    const { findByText, getByTestId } = renderScreen({ entryId: 7 });
+
+    expect(await findByText(/Intimate here.*not been confirmed yet/i)).toBeTruthy();
+    expect(getByTestId('journal-body-read')).toBeTruthy();
+  });
+
+  it.each([null, undefined])('says nothing when nothing is owed (%s)', async (pending) => {
+    mockGet.mockResolvedValue(entry({ id: 7, classification: 'intimate', pending_copy: pending }));
+    const { getByTestId } = renderScreen({ entryId: 7 }, { autosaveDelayMs: 100 });
+    await waitFor(() => expect(getByTestId('journal-body-input').props.value).toBeTruthy());
+
+    expect(String(getByTestId('journal-save-hint').props.children)).not.toMatch(/Intimate here/i);
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe('JournalEntryScreen — tier change PATCH failure', () => {
