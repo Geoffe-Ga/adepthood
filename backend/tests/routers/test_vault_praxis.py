@@ -38,6 +38,7 @@ from domain.creek_vault import CreekVaultPipelineClient
 from main import app
 from models.journal_entry import JournalEntry
 from services.creek_vault_client import HttpCreekVaultClient, LocalFallbackCreekVaultClient
+from services.creek_vault_departures import _PRAXIS_CALL, _VAULT_TOTAL_DEADLINE_SECONDS
 from tests.helpers.oauth import signup
 from tests.helpers.openapi_errors import declared_response_schema, live_document, response_validator
 
@@ -275,6 +276,7 @@ async def test_a_vault_answering_503_is_unreachable(
 
     assert body["vault_status"] == "unreachable"
     assert body["vault_unreachable"] is True
+    assert body["vault_answered"] is True
     assert body["pages"] == []
 
 
@@ -290,7 +292,13 @@ async def test_an_unreachable_handshake_is_unreachable(
     body = (await async_client.get(_LIST, headers=headers)).json()
 
     assert body["vault_status"] == "unreachable"
+    assert body["vault_answered"] is False
     assert creek.praxis_calls() == []
+
+
+def test_the_praxis_reads_are_given_the_whole_request_deadline() -> None:
+    """Listing a large vault's pages outlasts the ten-second phase budget (#4210)."""
+    assert _PRAXIS_CALL.deadline == _VAULT_TOTAL_DEADLINE_SECONDS
 
 
 @pytest.mark.asyncio

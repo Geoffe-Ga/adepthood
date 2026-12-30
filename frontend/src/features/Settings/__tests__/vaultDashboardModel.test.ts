@@ -60,6 +60,7 @@ function answer(overrides: Partial<VaultPipeline> = {}): VaultPipeline {
     vault_status: 'update_needed',
     vault_unreachable: false,
     vault_waking: false,
+    vault_answered: true,
     voice_offered: false,
     ...overrides,
   };

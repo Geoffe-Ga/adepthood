@@ -236,6 +236,12 @@ class VaultPipelineResponse(BaseModel):
     #: reads the outage it always did); a dashboard that knows this field says
     #: the vault is waking up and reads again on its own.
     vault_waking: bool
+    #: Whether the vault answered this request's handshake. With
+    #: ``vault_unreachable`` it says the vault is there and only this read did
+    #: not come back -- it ran out of time, was refused, or could not be read --
+    #: so the dashboard never calls a vault that just answered unreachable
+    #: (#4209). An older client ignores it and reads the outage it always did.
+    vault_answered: bool
     #: Whether the vault, as heard on this read, offers Creek's model-judged
     #: voice pass: ``voice-profiles`` advertised *and* contract 0.50 listed
     #: (#3816). ``false`` for a vault that does not -- or no longer does -- and

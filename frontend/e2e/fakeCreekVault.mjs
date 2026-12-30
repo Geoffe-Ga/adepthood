@@ -159,6 +159,11 @@ import { inflateRawSync } from 'node:zlib';
  * published `403 privacy_refused` cell. A read declaring any other minor is a
  * 409. `POST /__lane/withdraw-praxis` restores the default.
  *
+ * `POST /__lane/fail-corpus-reads` makes the pipeline status read and the praxis
+ * reads answer `503 unavailable` while the handshake goes on answering -- a
+ * vault that is there and cannot say what it holds (#4209) -- and
+ * `POST /__lane/answer-corpus-reads` restores the default.
+ *
  * `POST /v1/voice-profiles` (contract 0.45, model-judged from 0.50,
  * Creek-Vault#2153/#2161, #3816) is opt-in too: by default `voice-profiles` is
  * not advertised and 0.50 is not listed, so the server climbs no voice rung
@@ -336,6 +341,8 @@ let ownVoiceServed = false;
 const PRAXIS_MINOR = '0.49';
 /** Whether this vault names `praxis`, lists 0.49 and answers `GET /v1/praxis`. */
 let praxisServed = false;
+/** Whether Your Corpus's two reads fail while the handshake still answers (#4209). */
+let corpusReadsFail = false;
 /** The minor whose voice pass is a model's judgment (contract 0.50, Creek-Vault#2161, #3816). */
 const VOICE_PROFILES_MINOR = '0.50';
 const VOICE_PROFILES_PATH = '/v1/voice-profiles';
@@ -2179,6 +2186,10 @@ function pipelineStatusRead(request, response) {
     declared,
     ceiling: request.headers[CEILING_HEADER] ?? null,
   });
+  if (corpusReadsFail) {
+    refuse(response, HTTP_SERVICE_UNAVAILABLE, 'unavailable');
+    return;
+  }
   const cell = pipelineStatusServed ? PIPELINE_STATUS_SUCCESS.get(declared) : undefined;
   if (cell === undefined) {
     refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
@@ -2232,6 +2243,10 @@ function praxisRead(request, response, praxisId) {
     declared,
     ceiling: request.headers[CEILING_HEADER] ?? null,
   });
+  if (corpusReadsFail) {
+    refuse(response, HTTP_SERVICE_UNAVAILABLE, 'unavailable');
+    return;
+  }
   if (!praxisServed || declared !== PRAXIS_MINOR) {
     refuse(response, HTTP_INCOMPATIBLE_VERSION, 'incompatible_version');
     return;
@@ -2506,6 +2521,15 @@ const server = createServer((request, response) => {
     ) {
       request.resume();
       praxisServed = pathname === '/__lane/advertise-praxis';
+      send(response, HTTP_OK, { status: 'ok' });
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      ['/__lane/fail-corpus-reads', '/__lane/answer-corpus-reads'].includes(pathname)
+    ) {
+      request.resume();
+      corpusReadsFail = pathname === '/__lane/fail-corpus-reads';
       send(response, HTTP_OK, { status: 'ok' });
       return;
     }

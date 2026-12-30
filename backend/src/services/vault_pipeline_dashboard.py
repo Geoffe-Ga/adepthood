@@ -31,6 +31,9 @@ still asked at 0.34 and answers everything but the stage totals.
 logged through :func:`services.creek_vault_read.log_read_degraded` with
 content-free fields only. The receipts and runs are still answered, because
 they are adepthood's own and do not depend on the vault being up.
+``vault_answered`` says whether the vault answered the handshake first, so a
+read that was too slow or came back unreadable is not shown as a vault that is
+out (#4209).
 
 **Whether voice is still offered (#3816).** The voice rung runs only on a
 vault whose handshake offers the model-judged pass, and a recorded voice row
@@ -130,6 +133,8 @@ class _VaultHalf:
     reach: VaultStatusReach
     status: VaultPipelineStatus | None = None
     waking: bool = False
+    #: Whether the vault answered the handshake, whatever became of the read.
+    answered: bool = True
     #: Whether the heard handshake offers the voice pass; ``None`` when unheard.
     voice: bool | None = False
 
@@ -224,11 +229,14 @@ async def _vault_half(client: CreekVaultPipelineStatusClient) -> _VaultHalf:
     vault whose praxis is the model's (#3895).
     """
     if not reaches_a_vault(client):
-        return _VaultHalf(VaultStatusReach.NOT_CONNECTED)
+        return _VaultHalf(VaultStatusReach.NOT_CONNECTED, answered=False)
     handshake = await client.handshake()
     if not client.is_available():
         return _VaultHalf(
-            VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client), voice=None
+            VaultStatusReach.UNREACHABLE,
+            waking=_handshake_timed_out(client),
+            answered=False,
+            voice=None,
         )
     voice = voice_profiles_offered(handshake)
     if not pipeline_status_offered(handshake):
@@ -396,5 +404,6 @@ async def read_vault_pipeline(
         vault_status=vault.reach,
         vault_unreachable=vault.reach is VaultStatusReach.UNREACHABLE,
         vault_waking=vault.waking,
+        vault_answered=vault.answered,
         voice_offered=vault.voice,
     )

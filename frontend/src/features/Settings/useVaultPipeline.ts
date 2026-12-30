@@ -16,7 +16,8 @@ import { registerStoreReset } from '@/store/registry';
  *
  * ``failed`` is the latest read's outcome. A failed read keeps the answer
  * before it standing -- it is still the truest thing known -- and says so, so
- * the screen can offer to read again. Every answer is bound to the account and
+ * the screen can offer to read again. An answer that landed without the
+ * Corpus's half keeps the half before it the same way (#4209). Every answer is bound to the account and
  * session it was asked under, and the store is cleared on every account
  * boundary, so one account's receipts never render on another's screen.
  *
@@ -85,6 +86,25 @@ function joinNewestPage(held: VaultPipeline | null, page: VaultPipeline): VaultP
 }
 
 /**
+ * The answer as the page should hold it. One whose Corpus could not be read
+ * keeps the half and the folders the Corpus last gave -- they are the truest
+ * known -- while everything else on it, that failure included, is the new
+ * answer's.
+ */
+function keepLastKnown(held: VaultPipeline | null, page: VaultPipeline): VaultPipeline {
+  if (held === null || !page.vault_unreachable) return page;
+  const landed = new Map(held.recent_uploads.map(({ id, landed_in }) => [id, landed_in]));
+  return {
+    ...page,
+    vault: held.vault,
+    recent_uploads: page.recent_uploads.map((receipt) => ({
+      ...receipt,
+      landed_in: receipt.landed_in ?? landed.get(receipt.id) ?? null,
+    })),
+  };
+}
+
+/**
  * Read the dashboard once. Resolves ``true`` when an answer landed, ``false``
  * when the read failed or its answer arrived for an account no longer here.
  */
@@ -94,7 +114,7 @@ export async function refreshVaultPipeline(): Promise<boolean> {
     const answer = await vault.pipeline();
     if (!current()) return false;
     usePipelineState.setState((state) => ({
-      answer: joinNewestPage(state.answer, answer),
+      answer: joinNewestPage(state.answer, keepLastKnown(state.answer, answer)),
       failed: false,
     }));
     return true;

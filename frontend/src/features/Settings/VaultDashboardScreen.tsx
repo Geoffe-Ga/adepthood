@@ -15,7 +15,9 @@
  *
  * Read once each time the screen comes into focus, and re-read every
  * :data:`VAULT_DASHBOARD_POLL_INTERVAL_MS` only while a pass or a vault job is
- * still going and the screen is in front. Owner-only, and read-only but for
+ * still going and the screen is in front. What did not come is asked for again
+ * quietly, with a growing wait: the page keeps the last numbers the Corpus gave
+ * and says in one small line that it is still loading. Owner-only, and read-only but for
  * two offers: a stage row's own "Retry" or "Complete" runs that one stage, and
  * wherever something did not finish, "Try to fix now"
  * (:mod:`./VaultDashboardFixNow`) asks for another pass over everything, or --
@@ -35,14 +37,13 @@ import {
 } from 'react-native';
 
 import { CORPUS_GROUP_TITLE } from './corpusConsentCopy';
-import { ManagedVaultReachability } from './ManagedVaultReachability';
 import {
   loadOlderVaultReceipts,
   refreshVaultPipeline,
   useOlderVaultReceipts,
   useVaultPipeline,
 } from './useVaultPipeline';
-import { refreshVaultPraxis } from './useVaultPraxis';
+import { refreshVaultPraxis, useVaultPraxis } from './useVaultPraxis';
 import {
   batchCountsLine,
   batchHeading,
@@ -65,18 +66,15 @@ import {
   sentLandedLine,
   sentNotLandedLine,
   stageLeftLine,
+  stillLoadingLine,
   VAULT_CREEK_HEADING,
   VAULT_DASHBOARD_LEAD,
   VAULT_DASHBOARD_NOT_CONNECTED,
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_OPEN_SETTINGS,
   VAULT_DASHBOARD_READ_FAILURE,
-  VAULT_DASHBOARD_READING_AGAIN,
   VAULT_DASHBOARD_RETRY,
   VAULT_DASHBOARD_TITLE,
-  VAULT_DASHBOARD_TRY_AGAIN_HINT,
-  VAULT_DASHBOARD_UNREACHABLE,
-  VAULT_DASHBOARD_WAKING,
   VAULT_DOCUMENTS_HEADING,
   VAULT_SHAPE_HEADING,
   VAULT_UPDATE_NEEDED,
@@ -200,83 +198,71 @@ function useStillWatching(answer: VaultPipeline | null): boolean {
   return going || seen.justWentQuiet;
 }
 
-/** Poll only while a pass needs watching and this screen is the one in front. */
-function usePipelinePolling(answer: VaultPipeline | null): void {
+/**
+ * Poll only while a pass needs watching and this screen is the one in front. A
+ * Corpus that is behind is left to :func:`useQuietRetry`, so it is never asked
+ * by both.
+ */
+function usePipelinePolling(answer: VaultPipeline | null, behind: boolean): void {
   const watching = useStillWatching(answer);
-  const busy = useIsFocused() && watching;
+  const busy = useIsFocused() && watching && !behind;
   useEffect(() => (busy ? pollUntilCancelled() : undefined), [busy]);
 }
 
 /**
- * How long apart a waking Corpus is read again, about a minute in all, before
- * the page falls back to "not reachable". A managed vault stopped while idle
- * takes roughly forty seconds to boot.
+ * How long apart the page reads again what did not come: soon at first, then
+ * once a minute for as long as it is in front. There is nothing to press, so
+ * it never stops on its own and "still loading" stays true.
  */
-export const VAULT_WAKING_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+export const VAULT_QUIET_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+export const VAULT_QUIET_RETRY_STEADY_MS = 60_000;
 
 function countOneMore(made: number): number {
   return made + 1;
 }
 
-/**
- * Read a waking Corpus again on its own, with a growing wait, and say whether
- * it is still doing so. Every attempt counts whether or not the read landed,
- * and a Corpus that stops waking starts the count over.
- */
-function useWakingRetry(answer: VaultPipeline | null): boolean {
-  const waking = answer?.vault_waking === true;
-  const [attempts, setAttempts] = useState(0);
-  useEffect(() => {
-    if (!waking) setAttempts(0);
-  }, [waking]);
-  const readAgain = useCallback(() => {
-    void refreshVaultPipeline().then(() => setAttempts(countOneMore));
-  }, []);
-  useEffect(() => {
-    const delay = VAULT_WAKING_RETRY_DELAYS_MS[attempts];
-    if (!waking || delay === undefined) return undefined;
-    const timer = setTimeout(readAgain, delay);
-    return () => clearTimeout(timer);
-  }, [waking, attempts, readAgain]);
-  return waking && attempts < VAULT_WAKING_RETRY_DELAYS_MS.length;
+/** Read again whichever half of the page did not come, and only that half. */
+async function readWhatIsBehind(pipelineBehind: boolean, praxisBehind: boolean): Promise<void> {
+  await Promise.all([
+    pipelineBehind ? refreshVaultPipeline() : null,
+    praxisBehind ? refreshVaultPraxis() : null,
+  ]);
 }
 
 /**
- * The outage notice, built around its one action. It says what is the matter
- * and that the writing is kept, then what "Try again" does, then the button,
- * and under it the one status line a try that still found the Corpus out
- * leaves. Once a try finds it answering the page reads again and says so in
- * place of all of that, so "answered" never stands beside "not reachable".
+ * Read a Corpus that has not said everything again on its own, with a growing
+ * wait, while the screen is in front (#4209, #4210). A half that has come is
+ * not asked for again.
  */
-const UnreachableNotice = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
-  const { width } = useWindowDimensions();
-  const t = typeRamp(width);
-  const [answeredFor, setAnsweredFor] = useState<VaultPipeline | null>(null);
+function useQuietRetry(pipelineBehind: boolean): void {
+  const praxisBehind = useVaultPraxis().behind;
+  const behind = useIsFocused() && (pipelineBehind || praxisBehind);
+  const [attempts, setAttempts] = useState(0);
+  useEffect(() => {
+    if (behind) setAttempts(0);
+  }, [behind]);
   const readAgain = useCallback(() => {
-    setAnsweredFor(answer);
-    void refreshVaultPipeline();
-  }, [answer]);
-  if (answeredFor === answer) {
-    return (
-      <View style={styles.notice} testID="vault-dashboard-unreachable">
-        <Text
-          style={[t.body, styles.noticeText]}
-          testID="vault-dashboard-unreachable-line"
-          accessibilityLiveRegion="polite"
-        >
-          {VAULT_DASHBOARD_READING_AGAIN}
-        </Text>
-      </View>
-    );
-  }
+    void readWhatIsBehind(pipelineBehind, praxisBehind).then(() => setAttempts(countOneMore));
+  }, [pipelineBehind, praxisBehind]);
+  useEffect(() => {
+    if (!behind) return undefined;
+    const delay = VAULT_QUIET_RETRY_DELAYS_MS[attempts] ?? VAULT_QUIET_RETRY_STEADY_MS;
+    const timer = setTimeout(readAgain, delay);
+    return () => clearTimeout(timer);
+  }, [behind, attempts, readAgain]);
+}
+
+/** One small line while the Corpus's half is behind; what it last said stays on the page. */
+const StillLoadingLine = ({ answer }: { answer: VaultPipeline }): React.JSX.Element => {
+  const { width } = useWindowDimensions();
   return (
-    <View style={styles.notice} testID="vault-dashboard-unreachable">
-      <Text style={[t.body, styles.noticeText]} testID="vault-dashboard-unreachable-line">
-        {VAULT_DASHBOARD_UNREACHABLE}
-      </Text>
-      <Text style={[t.label, styles.noticeHint]}>{VAULT_DASHBOARD_TRY_AGAIN_HINT}</Text>
-      <ManagedVaultReachability alreadySaidOut onReachable={readAgain} />
-    </View>
+    <Text
+      style={[typeRamp(width).caption, styles.stillLoading]}
+      accessibilityLiveRegion="polite"
+      testID="vault-dashboard-still-loading"
+    >
+      {stillLoadingLine(answer)}
+    </Text>
   );
 };
 
@@ -284,22 +270,15 @@ const UnreachableNotice = ({ answer }: { answer: VaultPipeline }): React.JSX.Ele
 const VaultReachNotice = ({
   answer,
   navigation,
-  waking,
+  behind,
 }: {
   answer: VaultPipeline;
   navigation?: DashboardNavigation;
-  waking: boolean;
+  behind: boolean;
 }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  if (answer.vault_unreachable && waking) {
-    return (
-      <View style={styles.notice} testID="vault-dashboard-waking" accessibilityLiveRegion="polite">
-        <Text style={[t.body, styles.paragraph]}>{VAULT_DASHBOARD_WAKING}</Text>
-      </View>
-    );
-  }
-  if (answer.vault_unreachable) return <UnreachableNotice answer={answer} />;
+  if (behind) return <StillLoadingLine answer={answer} />;
   if (answer.vault_status === 'update_needed') {
     return (
       <View style={styles.notice} testID="vault-dashboard-update-needed">
@@ -764,17 +743,18 @@ const ReadFailure = ({ onRetry }: { onRetry: () => void }): React.JSX.Element =>
 const DashboardBody = ({
   answer,
   navigation,
-  waking,
+  behind,
 }: {
   answer: VaultPipeline;
   navigation?: DashboardNavigation;
-  waking: boolean;
+  behind: boolean;
 }): React.JSX.Element => (
   <>
-    <VaultReachNotice answer={answer} navigation={navigation} waking={waking} />
+    <VaultReachNotice answer={answer} navigation={navigation} behind={behind} />
     <CreekSection answer={answer} />
     <CorpusTotalsSection answer={answer} />
     <VaultPraxisSection
+      expected={answer.vault_status === 'ok' || answer.vault_unreachable}
       onOpen={(praxisId) => navigation?.navigate?.('VaultPraxisPage', { praxisId })}
     />
     <UploadsSection answer={answer} navigation={navigation} />
@@ -790,17 +770,17 @@ const DashboardState = ({
   reading,
   onRetry,
   navigation,
-  waking,
+  behind,
 }: {
   answer: VaultPipeline | null;
   failed: boolean;
   reading: boolean;
   onRetry: () => void;
   navigation?: DashboardNavigation;
-  waking: boolean;
+  behind: boolean;
 }): React.JSX.Element => {
   if (answer !== null) {
-    return <DashboardBody answer={answer} navigation={navigation} waking={waking} />;
+    return <DashboardBody answer={answer} navigation={navigation} behind={behind} />;
   }
   if (failed && !reading) return <ReadFailure onRetry={onRetry} />;
   return (
@@ -817,8 +797,9 @@ const VaultDashboardScreen = ({
 }): React.JSX.Element => {
   const { answer, failed } = useVaultPipeline();
   const { reading, read } = useFocusRead();
-  usePipelinePolling(answer);
-  const waking = useWakingRetry(answer);
+  const behind = failed || answer?.vault_unreachable === true;
+  usePipelinePolling(answer, behind);
+  useQuietRetry(behind);
   return (
     <ScreenScaffold scroll testID="vault-dashboard-screen">
       <ScreenHeader
@@ -833,7 +814,7 @@ const VaultDashboardScreen = ({
         reading={reading}
         onRetry={read}
         navigation={navigation}
-        waking={waking}
+        behind={behind}
       />
     </ScreenScaffold>
   );
@@ -863,11 +844,9 @@ const styles = StyleSheet.create({
   noticeText: {
     color: ink.primary,
   },
-  noticeHint: {
+  stillLoading: {
     color: ink.soft,
-    fontWeight: '400',
-    marginBottom: SPACING.lg,
-    marginTop: SPACING.sm,
+    marginBottom: rhythm.blockGap,
   },
   noticeButton: {
     alignSelf: 'flex-start',

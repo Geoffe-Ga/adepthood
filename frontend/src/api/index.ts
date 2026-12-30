@@ -438,6 +438,14 @@ export const JOURNAL_SAVE_TIMEOUT_MS =
 export const VAULT_REFLECTION_DEADLINE_MS = 30_000;
 
 /**
+ * How long the server lets the vault take over Your Corpus's status and praxis
+ * reads: the deadline `_PIPELINE_STATUS_CALLS` and `_PRAXIS_CALL` in
+ * `services/creek_vault_departures.py` name (#4209). Mirrored so
+ * {@link VAULT_READ_TIMEOUT_MS} can be held above it; a backend test pins it.
+ */
+export const VAULT_READ_DEADLINE_MS = 30_000;
+
+/**
  * How long the server lets the app provider take over one reflection or one
  * letter when the writer has no vault: the backend's
  * `PROVIDER_PASS_DEADLINE_SECONDS` in `services/marginalia.py`, one budget for
@@ -465,6 +473,13 @@ export const REFLECTION_SERVER_MARGIN_MS = 15_000;
 export const REFLECTION_TIMEOUT_MS =
   Math.max(VAULT_REFLECTION_DEADLINE_MS, PROVIDER_REFLECTION_DEADLINE_MS) +
   REFLECTION_SERVER_MARGIN_MS;
+
+/**
+ * Your Corpus's read timeout: past the server's own deadline for the vault, by
+ * the same margin a reflection keeps, so what the page hears is the server's
+ * answer and not its own impatience (#4209).
+ */
+export const VAULT_READ_TIMEOUT_MS = VAULT_READ_DEADLINE_MS + REFLECTION_SERVER_MARGIN_MS;
 
 /**
  * Completion-check timeout. `POST /journal/{id}/suggestions/detect` asks the
@@ -5488,6 +5503,7 @@ export const vault = {
     return request<VaultPipeline>(`/vault/pipeline${qs ? `?${qs}` : ''}`, {
       token,
       schema: vaultPipelineResponseSchema,
+      timeoutMs: VAULT_READ_TIMEOUT_MS,
     });
   },
   /**
@@ -5539,6 +5555,7 @@ export const vault = {
     return request<VaultPraxisList>('/vault/praxis', {
       token,
       schema: vaultPraxisListResponseSchema,
+      timeoutMs: VAULT_READ_TIMEOUT_MS,
     });
   },
   /**
@@ -5550,6 +5567,7 @@ export const vault = {
     return request<VaultPraxisDetail>(`/vault/praxis/${encodeURIComponent(praxisId)}`, {
       token,
       schema: vaultPraxisDetailResponseSchema,
+      timeoutMs: VAULT_READ_TIMEOUT_MS,
     });
   },
   /** Detach the vault. Idempotent, and a 204 whether one was attached or not. */

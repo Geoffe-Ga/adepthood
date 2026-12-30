@@ -40,6 +40,7 @@ from domain.creek_vault import (
     VaultErrorCode,
 )
 from domain.vault_key_rejection import CreekVaultRequestKeyRejectedError
+from services.creek_vault_telemetry import VaultCallTimedOutError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,8 +54,9 @@ class VaultReadDegradeReason(enum.StrEnum):
     bug to report upstream, ``CONTRACT`` is a defect in adepthood's own request,
     ``AUTH`` is a credential to rotate, ``UNSUPPORTED_CAPABILITY`` is a vault
     that never offered this read, ``UNAVAILABLE`` is infrastructure to
-    restore, and ``KEY_REJECTED`` is the writer's own provider key, refused by
-    its vendor, for the writer to replace (contract 0.28). Values are the wire
+    restore, ``KEY_REJECTED`` is the writer's own provider key, refused by
+    its vendor, for the writer to replace (contract 0.28), and ``TIMED_OUT`` is
+    a vault that is there and too slow, which wants capacity (#4209). Values are the wire
     strings telemetry counts by, so they are part of this module's contract and
     must not be reworded casually.
     """
@@ -65,6 +67,7 @@ class VaultReadDegradeReason(enum.StrEnum):
     UNSUPPORTED_CAPABILITY = "unsupported_capability"
     UNAVAILABLE = "unavailable"
     KEY_REJECTED = "key_rejected"
+    TIMED_OUT = "timed_out"
 
 
 # The one static log event this module emits. Static because a vault error's own
@@ -82,6 +85,7 @@ _REASON_BY_ERROR_TYPE: tuple[tuple[type[CreekVaultError], VaultReadDegradeReason
     (CreekVaultAuthError, VaultReadDegradeReason.AUTH),
     (CreekCapabilityUnsupportedError, VaultReadDegradeReason.UNSUPPORTED_CAPABILITY),
     (CreekVaultRequestKeyRejectedError, VaultReadDegradeReason.KEY_REJECTED),
+    (VaultCallTimedOutError, VaultReadDegradeReason.TIMED_OUT),
 )
 
 

@@ -12,7 +12,7 @@
  */
 import type { SentSummary, VaultArea } from './vaultDashboardModel';
 
-import type { StageRun, UploadReceipt, VaultFolder, VaultDocument } from '@/api';
+import type { StageRun, UploadReceipt, VaultDocument, VaultFolder, VaultPipeline } from '@/api';
 
 type FolderReason = NonNullable<VaultFolder['writer_reason']>;
 type DocumentStage = VaultDocument['stages'][number]['stage'];
@@ -43,31 +43,27 @@ export const VAULT_DASHBOARD_READ_FAILURE =
   "The page for your Corpus didn't load just now. Your writing is safe; try again in a moment.";
 export const VAULT_DASHBOARD_RETRY = 'Try again';
 
-/**
- * A managed Corpus stops when it isn't in use and takes a little while to
- * start again; a read that ran out of time while it booted says so, and the
- * page reads again on its own before it falls back to "not reachable".
- */
-export const VAULT_DASHBOARD_WAKING =
-  "Your Corpus is waking up. It rests when it isn't in use and takes a moment to start; this page will look again on its own.";
+/** The one small line while the Corpus's half of the page is behind (#4209). */
+export const VAULT_DASHBOARD_STILL_LOADING = 'Still loading from your Corpus.';
+/** A managed Corpus that rested while idle takes a little while to start again. */
+export const VAULT_DASHBOARD_WAKING = 'Your Corpus is waking up. This page will fill in by itself.';
+/** Nothing answered at all, as opposed to a Corpus that answered and is slow. */
+export const VAULT_DASHBOARD_NOT_ANSWERING =
+  "Your Corpus isn't answering. This page keeps checking by itself.";
+/** Added while an earlier answer is still on the page. */
+export const VAULT_DASHBOARD_LAST_NUMBERS = 'These are its last numbers.';
 
-/** Said in place of "not reachable" once a check found the Corpus answering, while the page reads again. */
-export const VAULT_DASHBOARD_READING_AGAIN = 'Your Corpus answered. Reading what it holds again…';
+function stillLoadingLead(answer: VaultPipeline): string {
+  if (answer.vault_waking) return VAULT_DASHBOARD_WAKING;
+  if (answer.vault_unreachable && !answer.vault_answered) return VAULT_DASHBOARD_NOT_ANSWERING;
+  return VAULT_DASHBOARD_STILL_LOADING;
+}
 
-/**
- * The outage, in the dashboard's own word for the vault. It says what is the
- * matter, that the writing is kept, and what happens with no one doing
- * anything: whatever needs the Corpus waits for it.
- */
-export const VAULT_DASHBOARD_UNREACHABLE =
-  "Your Corpus isn't reachable just now. Your entries are saved here, and anything that needs it will wait until it is back.";
-
-/**
- * What "Try again" is for. Once the waking minute is over this page asks
- * nothing on its own, so the button is the way back without leaving the page.
- */
-export const VAULT_DASHBOARD_TRY_AGAIN_HINT =
-  "This page isn't checking on its own. Try again asks once more and, when your Corpus answers, shows what it holds.";
+/** What the page says while it is behind: why, and that the numbers shown are earlier ones. */
+export function stillLoadingLine(answer: VaultPipeline): string {
+  const lead = stillLoadingLead(answer);
+  return answer.vault === null ? lead : `${lead} ${VAULT_DASHBOARD_LAST_NUMBERS}`;
+}
 
 /** The entry point on Settings → Where your writing lives, and on a finished Seed run. */
 export const VAULT_DASHBOARD_OPEN_LABEL = 'See what is in your Corpus';

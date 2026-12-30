@@ -57,6 +57,7 @@ from services.creek_vault_payload import (
     _wheel_aspects,
 )
 from services.creek_vault_read import _DEGRADED_EVENT, VaultReadDegradeReason
+from services.creek_vault_telemetry import VaultCallTimedOutError
 from services.creek_vault_wheel import (
     VAULT_WHEEL_EXPECTED_ASPECTS,
     VAULT_WHEEL_FULLNESS_MAX,
@@ -668,6 +669,7 @@ def test_vault_read_degrade_reason_wire_values_are_stable() -> None:
         "unsupported_capability",
         "unavailable",
         "key_rejected",
+        "timed_out",
     ]
 
 
@@ -697,6 +699,12 @@ def test_vault_read_degrade_reason_wire_values_are_stable() -> None:
             VaultReadDegradeReason.UNAVAILABLE,
             None,
             id="unavailable",
+        ),
+        pytest.param(
+            VaultCallTimedOutError(_SENTINEL_VAULT_TEXT),
+            VaultReadDegradeReason.TIMED_OUT,
+            None,
+            id="timed_out",
         ),
         pytest.param(
             CreekCapabilityUnsupportedError(_SENTINEL_VAULT_TEXT),

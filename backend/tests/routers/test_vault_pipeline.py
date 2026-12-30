@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -51,6 +52,10 @@ from main import app
 from models.upload_receipt import ACCOUNT_RECEIPTS_INDEX, UploadReceipt
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
 from services.creek_vault_client import HttpCreekVaultClient, LocalFallbackCreekVaultClient
+from services.creek_vault_departures import (
+    _PIPELINE_STATUS_CALLS,
+    _VAULT_TOTAL_DEADLINE_SECONDS,
+)
 from services.creek_vault_upload import FolderSource, upload_external_id
 from services.upload_receipts import batch_digest
 from services.vault_pipeline_dashboard import sent_totals_statement
@@ -123,6 +128,7 @@ class _Creek:
         status: int = HTTPStatus.OK,
         handshake: Mapping[str, object] | None = None,
         transport_error: Callable[[httpx.Request], Exception] | None = None,
+        status_error: Callable[[httpx.Request], Exception] | None = None,
     ) -> None:
         """Script the status answer and, optionally, the handshake."""
         self.body = _status_answer() if body is None else body
@@ -133,6 +139,7 @@ class _Creek:
             else handshake
         )
         self.transport_error = transport_error
+        self.status_error = status_error
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -142,6 +149,8 @@ class _Creek:
             raise self.transport_error(request)
         if request.url.path == _CAPABILITIES_PATH:
             return httpx.Response(HTTPStatus.OK, json=self.handshake)
+        if self.status_error is not None:
+            raise self.status_error(request)
         return httpx.Response(self.status, json=self.body)
 
     def status_calls(self) -> list[httpx.Request]:
@@ -404,6 +413,59 @@ async def test_a_refused_connection_is_not_a_vault_waking_up(
     body = (await async_client.get(_PIPELINE, headers=headers)).json()
 
     assert (body["vault_unreachable"], body["vault_waking"]) == (True, False)
+    assert body["vault_answered"] is False
+
+
+def _slow_read(request: httpx.Request) -> Exception:
+    """The status read of a vault too slow to finish it."""
+    return httpx.ReadTimeout("synthetic slow status read", request=request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("creek", "reason"),
+    [
+        pytest.param(_Creek(status_error=_slow_read), "timed_out", id="timed-out"),
+        pytest.param(
+            _Creek({"status": "unavailable"}, status=HTTPStatus.SERVICE_UNAVAILABLE),
+            "unavailable",
+            id="503",
+        ),
+        pytest.param(_Creek({"documents": "not a list"}), "payload", id="off-schema"),
+    ],
+)
+async def test_a_read_that_fails_after_the_vault_answered_says_it_answered(
+    async_client: AsyncClient,
+    serve: Callable[[_Creek], None],
+    caplog: pytest.LogCaptureFixture,
+    creek: _Creek,
+    reason: str,
+) -> None:
+    """The vault is there and only its details did not come: not the same as a vault that is out.
+
+    ``vault_unreachable`` stays ``true``, which is what an older client reads,
+    and the log names the reason, so a slow vault is not mistaken for an absent
+    one (#4209).
+    """
+    headers, _user_id = await signup(async_client, f"pipeline_answered_{reason}")
+    serve(creek)
+
+    with caplog.at_level(logging.WARNING, logger="services.creek_vault_read"):
+        response = await async_client.get(_PIPELINE, headers=headers)
+
+    _validate(response)
+    body = response.json()
+    assert (body["vault_status"], body["vault_unreachable"]) == ("unreachable", True)
+    assert (body["vault_answered"], body["vault_waking"]) == (True, False)
+    degraded = [r for r in caplog.records if r.name == "services.creek_vault_read"]
+    assert [record.__dict__["reason"] for record in degraded] == [reason]
+
+
+def test_the_status_read_is_given_the_whole_request_deadline() -> None:
+    """A large vault on a small machine outlasts the ten-second phase budget (#4209)."""
+    assert {call.deadline for call in _PIPELINE_STATUS_CALLS.values()} == {
+        _VAULT_TOTAL_DEADLINE_SECONDS
+    }
 
 
 @pytest.mark.asyncio

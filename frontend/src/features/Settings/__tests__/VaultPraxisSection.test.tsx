@@ -11,7 +11,11 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 
 import { refreshVaultPraxis } from '../useVaultPraxis';
-import { PRAXIS_KEYWORD_LABEL, VAULT_PRAXIS_HEADING } from '../vaultPraxisCopy';
+import {
+  PRAXIS_KEYWORD_LABEL,
+  PRAXIS_STILL_LOADING,
+  VAULT_PRAXIS_HEADING,
+} from '../vaultPraxisCopy';
 import { VaultPraxisSection } from '../VaultPraxisSection';
 
 import type { VaultPraxisList, VaultPraxisPage } from '@/api';
@@ -43,6 +47,7 @@ function listing(overrides: Partial<VaultPraxisList> = {}): VaultPraxisList {
     vault_status: 'ok',
     vault_unreachable: false,
     vault_waking: false,
+    vault_answered: true,
     pages: [
       page({}),
       page({
@@ -64,7 +69,7 @@ async function renderWith(answer: VaultPraxisList, onOpen = jest.fn()) {
   await act(async () => {
     await refreshVaultPraxis();
   });
-  return { screen: render(<VaultPraxisSection onOpen={onOpen} />), onOpen };
+  return { screen: render(<VaultPraxisSection expected onOpen={onOpen} />), onOpen };
 }
 
 beforeEach(() => {
@@ -132,7 +137,7 @@ describe('VaultPraxisSection', () => {
     );
   });
 
-  test.each(['update_needed', 'unreachable', 'not_connected'] as const)(
+  test.each(['update_needed', 'not_connected'] as const)(
     'a %s Corpus renders no list at all',
     async (status) => {
       const { screen } = await renderWith(listing({ vault_status: status, pages: [] }));
@@ -141,15 +146,33 @@ describe('VaultPraxisSection', () => {
     },
   );
 
-  test('a failed read renders no list', async () => {
+  test('an unreachable or failed read keeps the heading and says it is still loading', async () => {
+    const { screen } = await renderWith(
+      listing({ vault_status: 'unreachable', vault_unreachable: true, pages: [] }),
+    );
+    expect(screen.getByText(VAULT_PRAXIS_HEADING)).toBeTruthy();
+    expect(screen.getByText(PRAXIS_STILL_LOADING)).toBeTruthy();
+    expect(screen.queryByTestId('vault-praxis-summary')).toBeNull();
+
     mockPraxis.mockRejectedValue(new Error('offline'));
     await act(async () => {
       await refreshVaultPraxis();
     });
+    expect(screen.getByText(PRAXIS_STILL_LOADING)).toBeTruthy();
+  });
 
-    const screen = render(<VaultPraxisSection onOpen={jest.fn()} />);
+  test('a list already shown stays when a later read brings none', async () => {
+    const { screen } = await renderWith(listing());
 
-    expect(screen.queryByTestId('vault-praxis')).toBeNull();
+    mockPraxis.mockResolvedValue(
+      listing({ vault_status: 'unreachable', vault_unreachable: true, pages: [] }),
+    );
+    await act(async () => {
+      await refreshVaultPraxis();
+    });
+
+    expect(screen.getByTestId('vault-praxis-page-praxis-frag-abc')).toBeTruthy();
+    expect(screen.queryByText(PRAXIS_STILL_LOADING)).toBeNull();
   });
 
   test('an answer that lands after the account changed is dropped', async () => {
@@ -166,8 +189,8 @@ describe('VaultPraxisSection', () => {
       expect(await pending).toBe(false);
     });
 
-    const screen = render(<VaultPraxisSection onOpen={jest.fn()} />);
+    const screen = render(<VaultPraxisSection expected onOpen={jest.fn()} />);
 
-    expect(screen.queryByTestId('vault-praxis')).toBeNull();
+    expect(screen.queryByTestId('vault-praxis-summary')).toBeNull();
   });
 });

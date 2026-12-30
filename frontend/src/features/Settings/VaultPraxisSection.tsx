@@ -2,8 +2,9 @@
  * Praxis in your Corpus (#3908): every Praxis page the Corpus admits, grouped
  * by how often it is reviewed, each opening to the page itself.
  *
- * Shown only when the Corpus answered the 0.49 listing. Below it, or without
- * the capability, nothing renders here and the stage table's praxis count
+ * Until the Corpus has answered the 0.49 listing the heading stands with one
+ * line saying the pages are still loading (#4210). A Corpus below 0.49, or
+ * without the capability, shows nothing here and the stage table's praxis count
  * stands alone, as before. A page a keyword table made says so on its row, and
  * the summary line counts those pages apart, so nothing keyword-made reads as
  * the model's.
@@ -15,6 +16,7 @@ import { StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'r
 import { useVaultPraxis } from './useVaultPraxis';
 import {
   PRAXIS_KEYWORD_LABEL,
+  PRAXIS_STILL_LOADING,
   praxisCadenceLabel,
   praxisMetaLine,
   praxisSummaryLine,
@@ -108,16 +110,28 @@ const PraxisGroupCard = ({
   );
 };
 
-/** The section, or nothing when the Corpus gave no listing. */
+/** The section; one line of it until the listing comes, and nothing where there is none to come. */
 export const VaultPraxisSection = ({
+  expected,
   onOpen,
 }: {
+  /** Whether a listing may still come: a Corpus is connected and new enough to be asked. */
+  expected: boolean;
   onOpen: OpenPraxisPage;
 }): React.JSX.Element | null => {
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
-  const listing = useVaultPraxis();
-  if (listing?.vault_status !== 'ok') return null;
+  const { answer: listing } = useVaultPraxis();
+  if (listing === null) {
+    return expected ? (
+      <EditorialSection title={VAULT_PRAXIS_HEADING} testID="vault-praxis">
+        <Text style={[t.body, styles.soft]} testID="vault-praxis-loading">
+          {PRAXIS_STILL_LOADING}
+        </Text>
+      </EditorialSection>
+    ) : null;
+  }
+  if (listing.vault_status !== 'ok') return null;
   const groups = groupPraxisByCadence(listing.pages);
   return (
     <EditorialSection title={VAULT_PRAXIS_HEADING} testID="vault-praxis">

@@ -19,7 +19,6 @@ jest.mock('@react-navigation/native', () => {
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
-import { VAULT_DASHBOARD_UNREACHABLE } from '../vaultDashboardCopy';
 import {
   PRAXIS_KEYWORD_LABEL,
   PRAXIS_NOT_AVAILABLE,
@@ -140,12 +139,12 @@ describe('VaultPraxisPageScreen', () => {
     expect(screen.queryByTestId('praxis-page-retry')).toBeNull();
   });
 
-  test('an unreachable Corpus shows the dashboard’s outage sentence, and retry reads again', async () => {
+  test('a Corpus too slow to answer says the page did not load, and retry reads again', async () => {
     mockPraxisPage.mockRejectedValueOnce(apiError(503, 'vault_unavailable'));
     mockPraxisPage.mockResolvedValueOnce(detail());
     const { screen } = renderScreen();
 
-    await waitFor(() => expect(screen.getByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(PRAXIS_READ_FAILURE)).toBeTruthy());
     fireEvent.press(screen.getByTestId('praxis-page-retry'));
 
     await waitFor(() => expect(screen.getByTestId('praxis-page-markdown')).toBeTruthy());
@@ -180,7 +179,7 @@ describe('VaultPraxisPageScreen', () => {
 
   test('failedRead classifies by status', () => {
     expect(failedRead(apiError(404, 'praxis_not_available'))).toEqual({ kind: 'not_available' });
-    expect(failedRead(apiError(503, 'vault_unavailable'))).toEqual({ kind: 'unreachable' });
+    expect(failedRead(apiError(503, 'vault_unavailable'))).toEqual({ kind: 'failed' });
     expect(failedRead(apiError(409, 'praxis_unsupported'))).toEqual({ kind: 'failed' });
   });
 });

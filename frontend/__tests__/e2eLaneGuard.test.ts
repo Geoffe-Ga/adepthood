@@ -239,6 +239,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'vault-corpus-readers.browser.e2e.test.ts',
   'vault-dashboard-praxis.browser.e2e.test.ts',
   'vault-dashboard-stage-rows.browser.e2e.test.ts',
+  'vault-dashboard-still-loading.browser.e2e.test.ts',
   'vault-dashboard-voice-line.browser.e2e.test.ts',
   'vault-dashboard.browser.e2e.test.ts',
   'vault-deployment-owner.browser.e2e.test.ts',
