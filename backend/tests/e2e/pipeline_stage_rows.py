@@ -3,7 +3,8 @@ r"""Arrange, inspect and clear the lane owner's stage rows for the dashboard's s
 Run from ``backend`` with ``PYTHONPATH=src`` and ``DATABASE_URL`` naming the
 lane's throwaway database::
 
-    python -m tests.e2e.pipeline_stage_rows arrange --email <EMAIL> [--with-voice]
+    python -m tests.e2e.pipeline_stage_rows arrange --email <EMAIL>
+        [--with-voice | --keyed-pass <refused-voice|landed-sort>]
     python -m tests.e2e.pipeline_stage_rows show --email <EMAIL>
     python -m tests.e2e.pipeline_stage_rows clear --email <EMAIL> --from-id <ID>
 
@@ -18,6 +19,10 @@ the lane account's uploads as drained (a completed bulk import run), because an
 earlier journey's uploads otherwise read as a Seed run still sending and every
 press is held back for it (#3855). ``--with-voice`` adds a voice pass no model
 could run (#3816), the row the Voice line journey presses with the owner's key.
+``--keyed-pass`` writes one pass that spent the writer's own key instead of the
+table (#4132): a voice pass their AI provider refused the key on, or a sort that
+landed with it. The lane vault calls no provider, so no pass over the wire is
+ever refused.
 
 An earlier Seed journey can also leave an upload run its client never pressed
 for. The recovery loop's sweep starts that run's ``bulk_import`` pass once its
@@ -99,6 +104,23 @@ VOICE_ROW: tuple[VaultPipelineStage, VaultPipelineOutcome, int, VaultJobFailureC
     NO_MODEL,
 )
 
+#: The two answers a pass that spent the writer's key can be arranged with (#4132).
+REFUSED_VOICE = "refused-voice"
+LANDED_SORT = "landed-sort"
+
+#: The one row each writes: the refusal Settings names, and the newer pass that clears it.
+KEYED_PASSES: dict[
+    str, tuple[VaultPipelineStage, VaultPipelineOutcome, int, VaultJobFailureCode | None]
+] = {
+    REFUSED_VOICE: (
+        VaultPipelineStage.VOICE,
+        VaultPipelineOutcome.FAILED,
+        0,
+        VaultJobFailureCode.REQUEST_KEY_REJECTED,
+    ),
+    LANDED_SORT: (VaultPipelineStage.CLASSIFY, VaultPipelineOutcome.COMPLETED, 0, None),
+}
+
 _GOING = (VaultPipelineOutcome.QUEUED.value, VaultPipelineOutcome.ATTEMPTED.value)
 
 #: What an earlier journey's unpressed run is recorded as having landed: this
@@ -151,10 +173,38 @@ async def _unpressed_upload_runs(session: AsyncSession, user_id: int) -> list[st
     return [upload_run for upload_run in result.scalars().all() if upload_run is not None]
 
 
-async def arrange(session: AsyncSession, email: str, *, voice: bool = False) -> dict[str, object]:
+def _stage_rows(user_id: int, *, voice: bool, keyed_pass: str | None) -> list[VaultPipelineRun]:
+    """The rows one ``arrange`` writes, oldest first."""
+    chosen = ARRANGED_ROWS + ((VOICE_ROW,) if voice else ())
+    # #4156 adds a ``keyed`` column that says which passes carried the writer's
+    # key. SQLModel ignores the value until the model has that column.
+    noted: dict[str, bool] = {}
+    if keyed_pass is not None:
+        chosen = (KEYED_PASSES[keyed_pass],)
+        noted = {"keyed": True}
+    return [
+        VaultPipelineRun(
+            user_id=user_id,
+            stage=stage.value,
+            trigger=VaultPipelineTrigger.BULK_IMPORT.value,
+            outcome=outcome.value,
+            failure_code=None if reason is None else reason.value,
+            fragments_seen=made,
+            fragments_touched=made,
+            fragments_lost=0,
+            **noted,
+        )
+        for stage, outcome, made, reason in chosen
+    ]
+
+
+async def arrange(
+    session: AsyncSession, email: str, *, voice: bool = False, keyed_pass: str | None = None
+) -> dict[str, object]:
     """Write the unfinished ladder and the drained markers; answer the first row's id.
 
-    ``voice`` adds :data:`VOICE_ROW` after the ladder.
+    ``voice`` adds :data:`VOICE_ROW` after the ladder. ``keyed_pass`` names one of
+    :data:`KEYED_PASSES` to write in place of the ladder.
     """
     user_id = await _owner_id(session, email)
     going = await session.execute(
@@ -166,19 +216,7 @@ async def arrange(session: AsyncSession, email: str, *, voice: bool = False) -> 
     if going.first() is not None:
         msg = "the lane must drain its going pass before the table is arranged"
         raise StageRowsError(msg)
-    rows = [
-        VaultPipelineRun(
-            user_id=user_id,
-            stage=stage.value,
-            trigger=VaultPipelineTrigger.BULK_IMPORT.value,
-            outcome=outcome.value,
-            failure_code=None if reason is None else reason.value,
-            fragments_seen=made,
-            fragments_touched=made,
-            fragments_lost=0,
-        )
-        for stage, outcome, made, reason in ARRANGED_ROWS + ((VOICE_ROW,) if voice else ())
-    ]
+    rows = _stage_rows(user_id, voice=voice, keyed_pass=keyed_pass)
     now = datetime.now(UTC)
     earlier = await _unpressed_upload_runs(session, user_id)
     session.add_all(rows)
@@ -234,14 +272,19 @@ def require_lane_database_url() -> str:
 
 
 async def run(
-    command: str, email: str, from_id: int | None, *, voice: bool = False
+    command: str,
+    email: str,
+    from_id: int | None,
+    *,
+    voice: bool = False,
+    keyed_pass: str | None = None,
 ) -> dict[str, object]:
-    """Run one command against the lane database; ``voice`` reaches ``arrange`` alone."""
+    """Run one command against the lane database; the two options reach ``arrange`` alone."""
     engine = create_async_engine(require_lane_database_url(), poolclass=NullPool)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:
             if command == ARRANGE_COMMAND:
-                return await arrange(session, email, voice=voice)
+                return await arrange(session, email, voice=voice, keyed_pass=keyed_pass)
             if command == SHOW_COMMAND:
                 return await show(session, email)
             if from_id is None:
@@ -258,9 +301,19 @@ def main() -> None:
     parser.add_argument("command", choices=[ARRANGE_COMMAND, SHOW_COMMAND, CLEAR_COMMAND])
     parser.add_argument("--email", required=True)
     parser.add_argument("--from-id", type=int, default=None)
-    parser.add_argument("--with-voice", action="store_true")
+    rows = parser.add_mutually_exclusive_group()
+    rows.add_argument("--with-voice", action="store_true")
+    rows.add_argument("--keyed-pass", choices=sorted(KEYED_PASSES), default=None)
     args = parser.parse_args()
-    answer = asyncio.run(run(args.command, args.email, args.from_id, voice=args.with_voice))
+    answer = asyncio.run(
+        run(
+            args.command,
+            args.email,
+            args.from_id,
+            voice=args.with_voice,
+            keyed_pass=args.keyed_pass,
+        )
+    )
     sys.stdout.write(json.dumps(answer) + "\n")
 
 

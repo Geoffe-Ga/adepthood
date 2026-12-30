@@ -3,6 +3,7 @@
   "account-export-vault-content.browser.e2e.test.ts": 6,
   "action-rows.browser.e2e.test.ts": 45,
   "api-key-local-model-inert.browser.e2e.test.ts": 7,
+  "api-key-rejected-notice.browser.e2e.test.ts": 10,
   "api-key-remove.browser.e2e.test.ts": 7,
   "auth-account-switch-purge.browser.e2e.test.ts": 14,
   "auth-overflow.browser.e2e.test.ts": 6,
