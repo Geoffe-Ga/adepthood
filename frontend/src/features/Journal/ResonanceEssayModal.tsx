@@ -43,6 +43,7 @@ import FromYourCreekPanel from './FromYourCreekPanel';
 import { fundingOutcome, type FundingOutcome } from './fundingOutcome';
 import { generationRefusal } from './generationRefusal';
 import JournalModalShell from './JournalModalShell';
+import LetterPassage from './LetterPassage';
 import PastNoteQuote from './PastNoteQuote';
 import { loadCostState, unknownCostState, type ResonanceCostState } from './resonanceCost';
 import {
@@ -500,8 +501,13 @@ function EssayActions({
   );
 }
 
-/** The body region: spinner, the essay, the server's care, or a friendly error with retry. */
+/**
+ * The body region: spinner, the essay, the server's care, or a friendly error
+ * with retry. Only a real letter offers "Promote a quote" (#3660): never the
+ * spinner, the care, or an error -- and the offer never reaches here.
+ */
 function EssayBody({
+  noteId,
   essay,
   loading,
   error,
@@ -512,7 +518,7 @@ function EssayBody({
   essayVoice,
   essayRelated,
   care,
-}: Omit<EssayState, 'offer'> & { retry: () => void }) {
+}: Omit<EssayState, 'offer'> & { noteId: number | undefined; retry: () => void }) {
   if (loading) {
     return <ActivityIndicator testID="essay-loading" color={colors.paper.ink} />;
   }
@@ -544,6 +550,7 @@ function EssayBody({
   }
   return (
     <LetterText
+      noteId={noteId}
       essay={essay}
       essaySource={essaySource}
       essayOwnKey={essayOwnKey}
@@ -555,28 +562,37 @@ function EssayBody({
 
 /**
  * The letter, then -- only when its vault said so -- the quiet own-voice line
- * under it, its source, and the writer's own pages beside it (#3778).
+ * under it, its source, and the writer's own pages beside it (#3778). A real
+ * letter on a known note offers "Promote a quote" between the two (#3660),
+ * keyed by the note so a different letter in the same card starts afresh.
  */
 function LetterText({
+  noteId,
   essay,
   essaySource,
   essayOwnKey,
   essayVoice,
   essayRelated,
-}: Pick<EssayState, 'essay' | 'essaySource' | 'essayOwnKey' | 'essayVoice' | 'essayRelated'>) {
+}: Pick<EssayState, 'essay' | 'essaySource' | 'essayOwnKey' | 'essayVoice' | 'essayRelated'> & {
+  noteId: number | undefined;
+}) {
   return (
     <View>
-      <Text style={styles.essay} testID="essay-text">
-        {essay}
-      </Text>
-      {essayVoice === 'owner' ? (
-        <Text style={styles.voice} accessibilityLabel={OWN_VOICE_A11Y} testID="essay-voice">
-          {OWN_VOICE_LINE}
-        </Text>
-      ) : null}
-      <Text style={styles.source} testID="essay-source">
-        {sourceLabel(essaySource, essayOwnKey)}
-      </Text>
+      {noteId === undefined || essay == null || essay === '' ? null : (
+        <LetterPassage
+          key={noteId}
+          marginaliaId={noteId}
+          essay={essay}
+          textStyle={styles.essay}
+          textTestID="essay-text"
+        >
+          <LetterAttribution
+            essaySource={essaySource}
+            essayOwnKey={essayOwnKey}
+            essayVoice={essayVoice}
+          />
+        </LetterPassage>
+      )}
       {essayRelated == null ? null : (
         <FromYourCreekPanel
           praxis={essayRelated.praxis}
@@ -586,6 +602,26 @@ function LetterText({
         />
       )}
     </View>
+  );
+}
+
+/** Whose voice the letter is in, when its vault said so, and which side wrote it. */
+function LetterAttribution({
+  essaySource,
+  essayOwnKey,
+  essayVoice,
+}: Pick<EssayState, 'essaySource' | 'essayOwnKey' | 'essayVoice'>): React.JSX.Element {
+  return (
+    <>
+      {essayVoice === 'owner' ? (
+        <Text style={styles.voice} accessibilityLabel={OWN_VOICE_A11Y} testID="essay-voice">
+          {OWN_VOICE_LINE}
+        </Text>
+      ) : null}
+      <Text style={styles.source} testID="essay-source">
+        {sourceLabel(essaySource, essayOwnKey)}
+      </Text>
+    </>
   );
 }
 
@@ -703,7 +739,7 @@ function ResonanceEssayModal({
             onDecline={onClose}
           />
         ) : (
-          <EssayBody {...shown} />
+          <EssayBody {...shown} noteId={note?.id} />
         )}
       </ScrollView>
     </JournalModalShell>

@@ -126,6 +126,11 @@
       "promises": ["intimate-never-quoted-elsewhere"]
     },
     {
+      "file": "frontend/src/api/errorMessages.ts",
+      "text": "The page this letter answered is marked Intimate, and its letter stays with it, so this passage can't be quoted. Nothing was changed.",
+      "promises": ["intimate-never-quoted-elsewhere"]
+    },
+    {
       "file": "frontend/src/crypto/errors.ts",
       "text": "Encrypted data could not be authenticated.",
       "no_promise": "an internal error about a damaged file"

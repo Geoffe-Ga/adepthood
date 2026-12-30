@@ -14,8 +14,8 @@
  * ancestor, centred across it; the host chooses that frame (the quote
  * selection surface hands it a dock pinned to the foot of its scroll viewport)
  * and wires what each press means. Every surface that promotes a passage —
- * journal read mode, a review's sources, and later Course chapters and letters
- * — renders this one component, so the gesture is learned once.
+ * journal read mode, a review's sources, Course chapters and letters — renders
+ * this one component, so the gesture is learned once.
  */
 import { Quote, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
@@ -251,6 +251,7 @@ function PrimaryControl({
   label,
   accessibilityLabel,
   busy,
+  shared,
   interactive,
   reducedMotion,
   testID,
@@ -259,6 +260,8 @@ function PrimaryControl({
   label: string;
   accessibilityLabel: string;
   busy: boolean;
+  /** A secondary action shares the row. */
+  shared: boolean;
   interactive: boolean;
   reducedMotion: boolean;
   testID: string;
@@ -267,7 +270,7 @@ function PrimaryControl({
   const enabled = interactive && !busy;
   return (
     <TouchableOpacity
-      style={styles.primary}
+      style={[styles.primary, shared && styles.primaryBesideSecondary]}
       onPress={enabled ? onPress : undefined}
       disabled={!enabled}
       accessibilityRole="button"
@@ -305,12 +308,13 @@ function FloatingPromoteButton({
       testID={`${testID}-anchor`}
       {...decorativeHidden(!visible)}
     >
-      <View style={styles.row} pointerEvents="box-none">
+      <View style={styles.row} pointerEvents="box-none" testID={`${testID}-row`}>
         <PrimaryControl
           onPress={onPress}
           label={label}
           accessibilityLabel={accessibilityLabel ?? label}
           busy={busy}
+          shared={secondaryAction != null}
           interactive={visible}
           reducedMotion={reducedMotion}
           testID={testID}
@@ -344,10 +348,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: FLOATING_LAYER,
   },
-  /** The pills share one row, one height and one centre line (Action rows rule b). */
+  /**
+   * The pills share one row, one height and one centre line (Action rows rule
+   * b). Where the column cannot hold them -- a small phone, or enlarged text
+   * beside a secondary action -- they wrap upward from the foot, so no action
+   * is cut off at the screen's edge.
+   */
   row: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.sm,
   },
   /**
@@ -364,6 +376,10 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.circle,
     backgroundColor: accent.primary,
     ...surfaceShadow.raised,
+  },
+  /** Sharing the row with a secondary action, it gives up some of its breadth. */
+  primaryBesideSecondary: {
+    paddingHorizontal: SPACING.lg,
   },
   primaryLabel: {
     ...uiType.button,
@@ -388,7 +404,7 @@ const styles = StyleSheet.create({
     minWidth: touchTarget.minimum,
   },
   secondary: {
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: SPACING.md,
   },
   secondaryLabel: {
     ...uiType.button,
