@@ -14,6 +14,7 @@ import type { ASTNode, RenderRules } from 'react-native-markdown-display';
 
 import { headingProps } from '../Journal/ReadOnlyMarkdownText';
 
+import { placeOf } from './chapterSourceMarks';
 import { headerTone, rowGround } from './chapterTableTone';
 import { tableTextSizes } from './Course.styles';
 
@@ -208,6 +209,8 @@ interface CellTextProps {
   opensRow: boolean;
   /** The style the words inherit from the Markdown around them. */
   inherited: TextStyle;
+  /** Where the words were typed, for a passage highlighted on the page (#3661). */
+  place: ReturnType<typeof placeOf>;
   children: string;
 }
 
@@ -219,7 +222,13 @@ function textSize(layout: TableLayout, inHead: boolean, opensRow: boolean): Text
 }
 
 /** A cell's words, at the size its layout has room for. */
-const CellText = ({ inHead, opensRow, inherited, children }: CellTextProps): React.JSX.Element => {
+const CellText = ({
+  inHead,
+  opensRow,
+  inherited,
+  place,
+  children,
+}: CellTextProps): React.JSX.Element => {
   const { layout, headings, firstRowHeading } = useContext(TableContext);
   const tone = inHead ? headerTone(headings[0] ?? '', firstRowHeading).text : undefined;
   return (
@@ -230,6 +239,7 @@ const CellText = ({ inHead, opensRow, inherited, children }: CellTextProps): Rea
         inHead && styles.headText,
         tone !== undefined && { color: tone },
       ]}
+      {...place}
     >
       {children}
     </Text>
@@ -279,11 +289,12 @@ export const chapterTableRules: RenderRules = {
         inHead={isInHead(parents)}
         opensRow={isInFirstCell(parents)}
         inherited={inherited}
+        place={placeOf(node)}
       >
         {node.content}
       </CellText>
     ) : (
-      <Text key={node.key} style={[inherited, sheet.text]}>
+      <Text key={node.key} style={[inherited, sheet.text]} {...placeOf(node)}>
         {node.content}
       </Text>
     ),

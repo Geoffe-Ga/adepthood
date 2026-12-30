@@ -9,6 +9,8 @@
  */
 import { MarkdownIt } from 'react-native-markdown-display';
 
+import { markSourcePlaces } from './chapterSourceMarks';
+
 /** The node type a source paragraph takes, and its key in rules and styles. */
 export const QUOTE_SOURCE_NODE = 'quote_source';
 
@@ -65,6 +67,10 @@ function nameQuoteSources({ tokens }: { tokens: BlockToken[] }): void {
   }
 }
 
-/** The reader's Markdown parser: the library's own settings, plus named sources. */
+/**
+ * The reader's Markdown parser: the library's own settings, plus named sources
+ * and each text's place in the chapter (``chapterSourceMarks``).
+ */
 export const chapterMarkdown = MarkdownIt({ typographer: true });
+markSourcePlaces(chapterMarkdown);
 chapterMarkdown.core.ruler.push(QUOTE_SOURCE_NODE, nameQuoteSources);

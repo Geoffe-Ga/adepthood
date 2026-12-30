@@ -90,6 +90,14 @@ describe('FloatingPromoteButton -- presence', () => {
 });
 
 describe('FloatingPromoteButton -- placement (#3134)', () => {
+  it('rests low and without a shadow in a row of its own at the foot of a card (#3661)', () => {
+    const { getByTestId } = renderFab({ resting: true });
+    expect(StyleSheet.flatten(getByTestId(`${FAB}-anchor`).props.style).bottom).toBe(SPACING.xs);
+    for (const control of [FAB, `${FAB}-cancel`]) {
+      expect(StyleSheet.flatten(getByTestId(control).props.style).shadowOpacity).toBe(0);
+    }
+  });
+
   it('floats centred above the bottom band, clear of the page flow', () => {
     const { getByTestId } = renderFab();
     const anchor = StyleSheet.flatten(getByTestId(`${FAB}-anchor`).props.style);
