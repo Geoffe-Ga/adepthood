@@ -47,6 +47,7 @@ interface Draft {
   essay: string;
   essay_generated_at: string;
   essay_source?: string | null;
+  essay_own_key?: string | null;
 }
 
 function draft(overrides: Partial<Draft> = {}): Draft {
@@ -280,6 +281,20 @@ describe('the Voice Drafts shelf', () => {
 });
 
 describe('the Voice Drafts shelf — letter source (#3062)', () => {
+  it("names the writer's own key on a letter their vault wrote with it", async () => {
+    mockList.mockResolvedValueOnce(
+      page([draft({ essay_source: 'creek_vault', essay_own_key: 'anthropic' })]),
+    );
+
+    const screen = render(<VoiceDraftsShelfScreen />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('voice-draft-source-4').props.children).toBe(
+        'From your Corpus, written with your own Anthropic key',
+      ),
+    );
+  });
+
   it('labels each letter with the source the server recorded, and an old one as not recorded', async () => {
     mockList.mockResolvedValueOnce(
       page([draft({ essay_source: 'demo' }), draft({ marginalia_id: 5, essay_source: null })]),

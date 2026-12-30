@@ -22,6 +22,7 @@ import type { ContentImage } from '../../api';
 
 import RetryButton from './RetryButton';
 
+import { decorativeHidden } from '@/components/a11yHidden';
 import { Button } from '@/components/Button';
 import { editorialType, ink, radius, SPACING, surface } from '@/design/tokens';
 import { useMountedRef } from '@/hooks/useMountedRef';
@@ -194,6 +195,15 @@ interface FrameProps {
   load: ChapterPictures['load'];
 }
 
+const NOTHING_TO_ENLARGE = (): void => undefined;
+
+/** The Enlarge control's own space, unseen and unreachable until there is a picture. */
+const EnlargePlaceholder = (): React.JSX.Element => (
+  <View {...decorativeHidden()} pointerEvents="none" style={styles.unseen}>
+    <Button label={ENLARGE_LABEL} variant="tertiary" onPress={NOTHING_TO_ENLARGE} disabled />
+  </View>
+);
+
 /** Holds the picture's space while it loads, so the words below stay put. */
 const PictureFrame = ({ image, alt, load }: FrameProps): React.JSX.Element => {
   const { uri, failed, retry } = usePicture(load, image.id);
@@ -217,6 +227,7 @@ const PictureFrame = ({ image, alt, load }: FrameProps): React.JSX.Element => {
           <ActivityIndicator accessibilityLabel={`Loading: ${alt}`} color={ink.soft} />
         )}
       </View>
+      <EnlargePlaceholder />
     </View>
   );
 };
@@ -257,6 +268,7 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     backgroundColor: surface.sunken,
   },
+  unseen: { opacity: 0 },
   failedText: { ...editorialType.note, color: ink.soft, textAlign: 'center' },
   viewer: { flex: 1, backgroundColor: surface.raised },
   viewerBar: { flexDirection: 'row', justifyContent: 'flex-end' },

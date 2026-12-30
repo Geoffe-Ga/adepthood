@@ -28,12 +28,25 @@ export const SOURCE_LABEL_COPY = {
   notRecorded: 'Source not recorded',
 } as const;
 
-export function sourceLabel(source: unknown): string {
+/** The companies whose key a vault can write with, as recorded on a note or letter. */
+const OWN_KEY_NAMES = new Map<unknown, string>([
+  ['anthropic', 'Anthropic'],
+  ['openai', 'OpenAI'],
+]);
+
+/**
+ * The label for ``source``. ``ownKey`` is the company whose key, the writer's
+ * own, their vault reported writing with (#3437). It is named only on a vault's
+ * answer, and an absent or unknown one adds nothing.
+ */
+export function sourceLabel(source: unknown, ownKey?: unknown): string {
   switch (source) {
     case 'demo':
       return SOURCE_LABEL_COPY.demo;
     case 'creek_vault':
-      return SOURCE_LABEL_COPY.creekVault;
+      return OWN_KEY_NAMES.has(ownKey)
+        ? `${SOURCE_LABEL_COPY.creekVault}, written with your own ${OWN_KEY_NAMES.get(ownKey)} key`
+        : SOURCE_LABEL_COPY.creekVault;
     case 'app_provider':
       return SOURCE_LABEL_COPY.appProvider;
     case 'none':

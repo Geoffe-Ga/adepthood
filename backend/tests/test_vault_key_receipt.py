@@ -272,3 +272,36 @@ async def test_a_reading_the_key_paid_is_labelled_from_the_receipt(
     assert resp.json()["provenance"]["paid_by"] == "own_key"
     assert resp.json()["provenance"]["own_key_vendor"] == "anthropic"
     await _uncharged(db_session, "receipted")
+
+
+@pytest.mark.asyncio
+async def test_a_note_still_names_the_key_that_paid_on_the_next_open(
+    async_client: AsyncClient,
+) -> None:
+    """The vendor is kept on the note, so reopening the page still says it (#3062)."""
+    headers, entry_id = await _keyed_writer(async_client, "reopened", "request_key:anthropic")
+    written = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+    assert [note["source_own_key"] for note in written.json()["marginalia"]] == ["anthropic"]
+
+    reopened = await async_client.get(f"/journal/{entry_id}/marginalia", headers=headers)
+
+    [note] = reopened.json()["items"]
+    assert (note["source"], note["source_own_key"]) == ("creek_vault", "anthropic")
+    assert note["essay_own_key"] is None
+    assert ANTHROPIC_KEY not in reopened.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["request_key:anthropic", "pool:creek", "local", None])
+async def test_a_note_written_with_no_key_sent_names_none(
+    async_client: AsyncClient, source: str | None
+) -> None:
+    """The vault's word alone records nothing: a key must also have been sent (#3483)."""
+    headers, entry_id = await _keyed_writer(async_client, "unsent", source)
+    del headers["X-LLM-API-Key"]
+    await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    reopened = await async_client.get(f"/journal/{entry_id}/marginalia", headers=headers)
+
+    [note] = reopened.json()["items"]
+    assert (note["source"], note["source_own_key"]) == ("creek_vault", None)

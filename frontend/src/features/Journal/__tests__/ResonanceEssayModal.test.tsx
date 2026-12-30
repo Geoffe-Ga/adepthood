@@ -872,6 +872,25 @@ describe('ResonanceEssayModal letter source (#3062)', () => {
     expect(queryByText('Reported model: note-only-model')).toBeNull();
   });
 
+  it("names the writer's own key on a reopened letter their vault wrote with it", async () => {
+    const { findByTestId } = render(
+      <ResonanceEssayModal
+        note={note({
+          source: 'creek_vault',
+          essay: 'The letter.',
+          essay_source: 'creek_vault',
+          essay_own_key: 'openai',
+        })}
+        onClose={jest.fn()}
+        hasOwnKey={false}
+        onOpenSettings={jest.fn()}
+      />,
+    );
+    expect((await findByTestId('essay-source')).props.children).toBe(
+      'From your Corpus, written with your own OpenAI key',
+    );
+  });
+
   it('says the source was not recorded for a letter written before receipts', async () => {
     const { findByTestId } = render(
       <ResonanceEssayModal

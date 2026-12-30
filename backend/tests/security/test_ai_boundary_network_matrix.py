@@ -1078,6 +1078,14 @@ async def test_a_managed_vault_letter_is_paid_by_the_key(harness: Harness) -> No
     assert _VAULT_LETTER in resp.text
     assert resp.json()["remaining_balance"] == 0
     assert [dial.path.startswith(_LETTERS_PATH) for dial in harness.edge.keyed()] == [True]
+    # The kept letter names the company whose key wrote it, as the shelf will later (#3062).
+    kept = await harness.session.get(Marginalia, writer.target, populate_existing=True)
+    assert kept is not None
+    assert (kept.essay_source, kept.essay_own_key) == ("creek_vault", "openai")
+    assert kept.source_own_key is None
+    assert resp.json()["essay_own_key"] == "openai"
+    shelf = await harness.client.get("/journal/voice-drafts", headers=writer.with_key(byok=False))
+    assert [draft["essay_own_key"] for draft in shelf.json()["items"]] == ["openai"]
 
 
 # ── "Paid by your own key" is the vault's receipt, never adepthood's guess (#3483) ──

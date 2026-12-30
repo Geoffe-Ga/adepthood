@@ -238,13 +238,13 @@ from services.llm_usage import (
     summarize_usage,
 )
 from services.marginalia import (
-    VAULT_RECEIPT,
     BotmasonResonanceLLM,
     InferenceReceipt,
     reanchor_entry_marginalia,
     reanchor_entry_promoted_quotes,
     reanchor_entry_suggestions,
     receipt_since,
+    vault_receipt,
 )
 from services.past_notes import attach_past_notes, forget_if_restricted
 from services.practice_habit_log import (
@@ -882,6 +882,7 @@ def _voice_draft(note: Marginalia) -> VoiceDraftResponse:
         essay=cast("str", note.essay),
         essay_generated_at=cast("datetime", note.essay_generated_at),
         essay_source=note.essay_source,
+        essay_own_key=note.essay_own_key,
     )
 
 
@@ -3742,7 +3743,9 @@ async def _cache_vault_letter(
             await session.commit()
             return False
         stamp_letter_surfaces(note, answer.surfaces)
-        outcome = await keep_letter(session, note, letter, VAULT_RECEIPT, charge)
+        # A letter the caller's key was to pay for is only kept when it did (#3483).
+        receipt = vault_receipt(None if clients.vault_key is None else clients.vault_key.provider)
+        outcome = await keep_letter(session, note, letter, receipt, charge)
         log_settled_essay(note, charge, summarize_usage(()), outcome)
         return True
 

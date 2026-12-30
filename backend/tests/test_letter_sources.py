@@ -187,6 +187,7 @@ async def test_a_letter_goes_with_a_page_it_was_shown(writer: _Writer, how: str)
 
     note = await writer.stored(note_id)
     assert (note.essay, note.essay_generated_at, note.essay_source) == (None, None, None)
+    assert note.essay_own_key is None
     assert note.note == "Three yeses in one breath."
     assert await writer.sources(note_id) == set()
 

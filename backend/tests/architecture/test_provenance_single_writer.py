@@ -1,9 +1,9 @@
 """Only one module records which side answered a margin note or its letter (#3100).
 
-``marginalia.source``, ``source_provider``, ``source_model``, ``essay_source``
-and ``receipt_version`` mean something together: a note a vault answered was
-answered by ``creek``, never by ``stub``. Each column has its own CHECK and
-none ties them to one another, so what keeps a row consistent is that
+``marginalia.source``, ``source_provider``, ``source_model``, ``essay_source``,
+``receipt_version`` and the two ``own_key`` columns mean something together: a
+note a vault answered was answered by ``creek``, never by ``stub``. Each
+column has its own CHECK and none ties them to one another, so what keeps a row consistent is that
 :mod:`services.inference_provenance` stamps them all from one receipt, and that
 receipts are built only in :mod:`services.marginalia`. These AST checks turn red
 when a second writer of either appears.
@@ -28,7 +28,15 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 
 #: The columns a receipt is stamped into.
 _COLUMNS = frozenset(
-    {"source", "source_provider", "source_model", "essay_source", "receipt_version"}
+    {
+        "source",
+        "source_provider",
+        "source_model",
+        "source_own_key",
+        "essay_source",
+        "essay_own_key",
+        "receipt_version",
+    }
 )
 
 #: The one module that stamps them.
@@ -37,9 +45,9 @@ _WRITER = "services/inference_provenance.py"
 #: The one module that decides which source goes with which provider.
 _RECEIPT_BUILDER = "services/marginalia.py"
 
-#: Taking a letter away clears its source with it. No other column may be
+#: Taking a letter away clears what it records with it. No other column may be
 #: cleared on its own: that would leave the rest describing nobody.
-_CLEARABLE = "essay_source"
+_CLEARABLE = frozenset({"essay_source", "essay_own_key"})
 
 #: Hand-written SQL that changes the table.
 _RAW_WRITE = re.compile(r"\b(?:update|insert\s+into)\s+\"?marginalia\b", re.IGNORECASE)
@@ -88,7 +96,7 @@ def _named_values(call: ast.Call) -> Iterator[tuple[str | None, ast.expr]]:
 def _writes_provenance(column: str | None, value: ast.expr) -> bool:
     """True when setting ``column`` to ``value`` could record a source, or hides whether it does."""
     clears = isinstance(value, ast.Constant) and value.value is None
-    return column is None or (column in _COLUMNS and not (clears and column == _CLEARABLE))
+    return column is None or (column in _COLUMNS and not (clears and column in _CLEARABLE))
 
 
 def _call_writes(call: ast.Call) -> bool:

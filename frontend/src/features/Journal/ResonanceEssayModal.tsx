@@ -111,6 +111,8 @@ interface EssayState {
   offer: boolean;
   /** Which side wrote the letter, as the server recorded it (#3062). */
   essaySource?: unknown;
+  /** The company whose key, the writer's own, the vault wrote the letter with (#3437). */
+  essayOwnKey?: unknown;
   /** Which voice the writer's vault says wrote the letter (#3778). */
   essayVoice?: Marginalia['essay_voice'];
   /** The writer's own vault pages beside the letter (#3778). */
@@ -165,6 +167,7 @@ function initialState(note: Marginalia, unanswered: UnansweredNotes): EssayState
       error: null,
       offer: false,
       essaySource: note.essay_source,
+      essayOwnKey: note.essay_own_key,
       essayVoice: note.essay_voice,
       essayRelated: note.essay_related,
     };
@@ -280,6 +283,7 @@ function letterState(updated: Marginalia): EssayState {
     essay: updated.essay,
     loading: false,
     essaySource: updated.essay_source,
+    essayOwnKey: updated.essay_own_key,
     essayVoice: updated.essay_voice,
     essayRelated: updated.essay_related,
   };
@@ -504,6 +508,7 @@ function EssayBody({
   retryable = true,
   retry,
   essaySource,
+  essayOwnKey,
   essayVoice,
   essayRelated,
   care,
@@ -541,6 +546,7 @@ function EssayBody({
     <LetterText
       essay={essay}
       essaySource={essaySource}
+      essayOwnKey={essayOwnKey}
       essayVoice={essayVoice}
       essayRelated={essayRelated}
     />
@@ -554,9 +560,10 @@ function EssayBody({
 function LetterText({
   essay,
   essaySource,
+  essayOwnKey,
   essayVoice,
   essayRelated,
-}: Pick<EssayState, 'essay' | 'essaySource' | 'essayVoice' | 'essayRelated'>) {
+}: Pick<EssayState, 'essay' | 'essaySource' | 'essayOwnKey' | 'essayVoice' | 'essayRelated'>) {
   return (
     <View>
       <Text style={styles.essay} testID="essay-text">
@@ -568,7 +575,7 @@ function LetterText({
         </Text>
       ) : null}
       <Text style={styles.source} testID="essay-source">
-        {sourceLabel(essaySource)}
+        {sourceLabel(essaySource, essayOwnKey)}
       </Text>
       {essayRelated == null ? null : (
         <FromYourCreekPanel

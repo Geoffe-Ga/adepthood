@@ -115,7 +115,7 @@ function NoteContent({
         </Text>
       ) : null}
       <Text style={styles.sourceCaption} testID={`margin-note-source-${note.id}`}>
-        {sourceLabel(receipt?.source)}
+        {sourceLabel(receipt?.source, note.source_own_key)}
       </Text>
       <ReportedIdentity note={note} receipt={receipt} />
       {!showPassage ? (
