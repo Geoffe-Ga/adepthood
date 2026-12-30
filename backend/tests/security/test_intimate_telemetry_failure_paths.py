@@ -32,6 +32,15 @@ Two sinks of their own are then driven on a failure path the same way:
   ``LLMUsageLog`` rows (``db.llmusagelog``) and the settlement line are read
   back.
 
+Two more doors take a writer's own file, whose name, folder and bytes are as
+much theirs as an entry is, and each is failed on its way in and further on:
+
+* **uploads** -- ``POST /corpus/import`` refused by the schema and by the
+  payload guard, failed by a vault that hands the document back in its error,
+  and failed by the database on the receipt that names the file;
+* **page reads** -- ``POST /journal/transcribe-page`` refused by the schema and
+  by the image check, and failed by a provider that quotes the page back.
+
 Every case reads the same four sinks of the sink registry
 (``privacy.sinks``), each the way a deployment would write it:
 
@@ -54,14 +63,16 @@ sink that went silent fails the case rather than passing it.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Final, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, Final, NoReturn
 
 import httpx
 import pytest
@@ -87,6 +98,7 @@ from observability import (
     remove_app_log_handlers_for_tests,
 )
 from privacy.sinks import SinkId
+from routers import transcription
 from schemas.journal import ASPECT_MAX
 from services import botmason, creek_vault_telemetry, llm_usage
 from services.creek_vault_client import HttpCreekVaultClient
@@ -461,18 +473,18 @@ async def test_a_rejected_patch_carrying_an_intimate_body_ships_no_canary(
 # ── (b) Database ─────────────────────────────────────────────────────────────
 
 
-async def _refuse_every_journal_update(session: AsyncSession, canary: str) -> None:
-    """Make the driver itself refuse the next update, in a message carrying ``canary``.
+async def _refuse(session: AsyncSession, operation: str, table: str, canary: str) -> None:
+    """Make the driver itself refuse every ``operation`` on ``table``, quoting ``canary``.
 
     ``RAISE(ABORT, ...)`` in a trigger is SQLite's own constraint failure:
     ``sqlite3`` raises ``IntegrityError`` carrying the trigger's text, and
     SQLAlchemy wraps it with the statement and its bound parameters -- the
-    canary body among them -- exactly as a real constraint violation would be.
+    writer's words among them -- exactly as a real constraint violation would be.
     The trigger goes when the fixture drops the table.
     """
     await session.execute(
         text(
-            "CREATE TRIGGER c12_refuse_update BEFORE UPDATE ON journalentry "
+            f"CREATE TRIGGER c12_refuse BEFORE {operation} ON {table} "
             f"BEGIN SELECT RAISE(ABORT, 'constraint failed for {canary}'); END"
         )
     )
@@ -485,7 +497,7 @@ async def test_a_driver_error_carrying_an_intimate_body_ships_no_canary(
 ) -> None:
     """A real ``IntegrityError`` on the commit that binds the canary is a clean 500."""
     entry_id = await writer.seed(_INTIMATE)
-    await _refuse_every_journal_update(writer.session, writer.canary)
+    await _refuse(writer.session, "UPDATE", "journalentry", writer.canary)
 
     response = await writer.http.patch(
         f"/journal/{entry_id}",
@@ -687,21 +699,23 @@ class _FailingVault:
     canary really went out and the echo is the vault's.
     """
 
+    #: The capability names the handshake advertises, as the contract spells them.
+    offers: ClassVar[tuple[str, ...]] = ("journal-upsert",)
+
     def __init__(self, canary: str, failure: str) -> None:
         """Fail with ``canary`` in the way ``failure`` names."""
         self.canary = canary
         self.failure = failure
         self.bodies: list[str] = []
 
-    @staticmethod
-    def _capabilities() -> httpx.Response:
-        """The capability document of a healthy vault that accepts journal upserts."""
+    def _capabilities(self) -> httpx.Response:
+        """The capability document of a healthy vault that offers :attr:`offers`."""
         minor = ".".join(CONTRACT_VERSION.split(".")[:2])
         return httpx.Response(
             HTTPStatus.OK,
             json={
                 "vault": {"available": True},
-                "capabilities": ["journal-upsert"],
+                "capabilities": list(self.offers),
                 "contract_version": CONTRACT_VERSION,
                 "contract_minor": minor,
                 "supported_contract_minors": [minor],
@@ -748,14 +762,14 @@ async def failing_vault(
         yield double
 
 
-def _assert_tally_clean(canary: str) -> None:
-    """The tally's one failure is the journal ingest, under closed-enum keys only.
+def _assert_tally_clean(canary: str, failed: CreekCapability = CreekCapability.JOURNAL) -> None:
+    """The tally's one failure is the ``failed`` call, under closed-enum keys only.
 
     The handshakes that preceded it are counted as the successes they were.
     """
     counts = vault_outcome_counts()
     failures = {key: n for key, n in counts.items() if key[0] is not VaultTelemetryOutcome.SUCCESS}
-    assert failures == {(VaultTelemetryOutcome.UNAVAILABLE, CreekCapability.JOURNAL): 1}
+    assert failures == {(VaultTelemetryOutcome.UNAVAILABLE, failed): 1}
     for outcome, capability in counts:
         assert isinstance(outcome, VaultTelemetryOutcome)
         assert isinstance(capability, CreekCapability)
@@ -879,4 +893,275 @@ async def test_a_provider_echoing_the_prompt_as_its_model_ships_no_canary_to_the
     assert getattr(settled, "calls", None) == len(rows)
     assert _SETTLEMENT_EVENT in sinks.root.getvalue()
     sinks.assert_clean(writer.canary, writer.title_canary)
+    sinks.assert_live()
+
+
+# ── (g) Uploads ──────────────────────────────────────────────────────────────
+
+_IMPORT_ROUTE: Final = "/corpus/import"
+#: The third way an upload vault can answer: it files the document, so the
+#: request goes on to its receipt.
+_VAULT_ACCEPTS: Final = "accepts"
+
+
+@dataclass(frozen=True)
+class _File:
+    """One file a writer hands over, whose every part is a canary."""
+
+    name: str
+    folder: str
+    text: str
+    #: Bytes a format check reads before the words, such as a JPEG's first three.
+    magic: bytes = b""
+
+    @property
+    def encoded(self) -> str:
+        """The file as the request carries it."""
+        return base64.b64encode(self.magic + self.text.encode()).decode("ascii")
+
+    @property
+    def canaries(self) -> tuple[str, ...]:
+        """Everything of the file's that no sink may hold, encoded or not."""
+        return (self.name, self.folder, self.text, self.encoded)
+
+    def import_body(self) -> dict[str, str]:
+        """``POST /corpus/import``'s body, as a folder import sends it."""
+        return {
+            "filename": self.name,
+            "content_base64": self.encoded,
+            "classification": _PERSONAL,
+            "source_namespace": self.folder,
+            "source_relative_path": f"{self.folder}/{self.name}",
+        }
+
+
+def _file_of(writer: Writer, magic: bytes = b"") -> _File:
+    """A file only ``writer`` could have written."""
+    return _File(
+        name=f"{writer.title_canary}.md",
+        folder=f"{SHORT_CANARY}_FOLDER_{writer.tag}",
+        text=writer.body(),
+        magic=magic,
+    )
+
+
+@pytest.fixture
+def app_records(sinks: Sinks) -> Iterator[_RecordList]:
+    """Every record that reaches the root logger, structured fields included.
+
+    The deployed format prints few of those fields, so a filename in one would
+    show in no stream; it would still be on the record any shipper reads.
+    """
+    del sinks  # the root logger's level is the deployed one only once it is armed
+    records = _RecordList()
+    root = logging.getLogger()
+    root.addHandler(records)
+    yield records
+    root.removeHandler(records)
+
+
+def _assert_file_nowhere(sinks: Sinks, records: _RecordList, file: _File) -> None:
+    """No sink and no structured field holds any part of ``file``."""
+    sinks.assert_clean(*file.canaries)
+    structured = "\n".join(_structured(record) for record in records.records)
+    for canary in file.canaries:
+        assert_no_canary(structured, canary)
+
+
+def _assert_refused(sinks: Sinks, route: str) -> None:
+    """The refusal is on the access log by its route, and is reported to nobody."""
+    assert sinks.sentry_events == []
+    (record,) = sinks.access_records_for(route)
+    assert getattr(record, "http_status", None) == _UNPROCESSABLE
+    assert f"route={route} status={_UNPROCESSABLE}" in sinks.root.getvalue()
+
+
+class _UploadVault(_FailingVault):
+    """A connected vault that takes files, and fails or files the one it is sent."""
+
+    offers: ClassVar[tuple[str, ...]] = ("upload",)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """File the document when that is this vault's part; otherwise as its parent does."""
+        if self.failure == _VAULT_ACCEPTS and request.url.path != _VAULT_CAPABILITIES_PATH:
+            self.bodies.append(request.content.decode())
+            return httpx.Response(
+                HTTPStatus.OK, json={"action": "created", "fragment_id": "c12-fragment"}
+            )
+        return super().__call__(request)
+
+
+@pytest_asyncio.fixture
+async def upload_vault(
+    writer: Writer, request: pytest.FixtureRequest
+) -> AsyncIterator[_UploadVault]:
+    """A handshaken vault client over an :class:`_UploadVault`, wired into the app."""
+    file = _file_of(writer)
+    double = _UploadVault(" ".join(file.canaries), request.param)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(double)) as http:
+        vault = HttpCreekVaultClient(_VAULT_URL, _VAULT_CREDENTIAL, http_client=http)
+        assert (await vault.handshake()).available is True
+        app.dependency_overrides[get_creek_vault_client] = lambda: vault
+        yield double
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("defect", ["schema", "encoding"])
+async def test_a_refused_upload_ships_no_canary(
+    sinks: Sinks, writer: Writer, app_records: _RecordList, defect: str
+) -> None:
+    """A document refused at the door is a 422 every sink records without the file.
+
+    ``schema``: a tier the request model rejects, beside the name and the bytes.
+    ``encoding``: the text sent as itself, which the payload guard cannot decode.
+    """
+    file = _file_of(writer)
+    change = {"classification": file.text} if defect == "schema" else {"content_base64": file.text}
+
+    response = await writer.http.post(
+        _IMPORT_ROUTE, json=file.import_body() | change, headers=writer.headers
+    )
+
+    assert response.status_code == _UNPROCESSABLE, response.text
+    _assert_file_nowhere(sinks, app_records, file)
+    _assert_refused(sinks, _IMPORT_ROUTE)
+    sinks.assert_live()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upload_vault", [_VAULT_RAISES, _VAULT_ECHOES], indirect=True)
+async def test_a_vault_failing_an_upload_ships_no_canary(
+    sinks: Sinks,
+    writer: Writer,
+    vault_records: _RecordList,
+    app_records: _RecordList,
+    upload_vault: _UploadVault,
+) -> None:
+    """A vault that hands the document back in its failure leaves only its outcome behind.
+
+    The import still answers 202, with what became of the file in the body; the
+    tally and its one record name the failure by closed-enum members.
+    """
+    file = _file_of(writer)
+
+    response = await writer.http.post(
+        _IMPORT_ROUTE, json=file.import_body(), headers=writer.headers
+    )
+
+    assert response.status_code == HTTPStatus.ACCEPTED, response.text
+    assert response.json()["stored"] is False
+    assert any(file.encoded in body for body in upload_vault.bodies), "the document went out"
+    _assert_tally_clean(upload_vault.canary, CreekCapability.UPLOAD)
+    assert VAULT_OUTCOME_EVENT in [record.getMessage() for record in vault_records.records]
+    _assert_file_nowhere(sinks, app_records, file)
+    (record,) = sinks.access_records_for(_IMPORT_ROUTE)
+    assert getattr(record, "http_status", None) == HTTPStatus.ACCEPTED
+    sinks.assert_live()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upload_vault", [_VAULT_ACCEPTS], indirect=True)
+async def test_a_driver_error_on_an_uploads_receipt_ships_no_canary(
+    sinks: Sinks, writer: Writer, app_records: _RecordList, upload_vault: _UploadVault
+) -> None:
+    """The receipt names the file, so a driver error on its insert binds that name.
+
+    The vault filed the document and the database then refuses the receipt: an
+    unhandled ``IntegrityError`` that reaches the crash report, the root log and
+    the access log, each naming it by type.
+    """
+    file = _file_of(writer)
+    await _refuse(writer.session, "INSERT", "uploadreceipt", file.name)
+
+    response = await writer.http.post(
+        _IMPORT_ROUTE, json=file.import_body(), headers=writer.headers
+    )
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert upload_vault.bodies, "the vault took the document first"
+    _assert_file_nowhere(sinks, app_records, file)
+    _assert_diagnosable_event(
+        sinks.only_event(),
+        request_id=writer.request_id,
+        route=_IMPORT_ROUTE,
+        exc_type="IntegrityError",
+    )
+    assert "unhandled_exception" in sinks.root.getvalue()
+    sinks.assert_live()
+
+
+# ── (h) Page reads ───────────────────────────────────────────────────────────
+
+_PAGE_ROUTE: Final = "/journal/transcribe-page"
+_JPEG_MAGIC: Final = b"\xff\xd8\xff"
+
+
+def _page_body(page: _File) -> dict[str, str]:
+    """``POST /journal/transcribe-page``'s body for one photographed page."""
+    return {
+        "image_base64": page.encoded,
+        "media_type": "image/jpeg",
+        "classification": _PERSONAL,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("defect", ["schema", "image"])
+async def test_a_refused_page_ships_no_canary(
+    sinks: Sinks,
+    writer: Writer,
+    app_records: _RecordList,
+    monkeypatch: pytest.MonkeyPatch,
+    defect: str,
+) -> None:
+    """A page refused before any provider is a 422 every sink records without it.
+
+    ``schema``: a media type the request model rejects, which pydantic quotes.
+    ``image``: bytes that are the writer's words and no picture.
+    """
+    monkeypatch.setenv(botmason.STUB_SEAM_ENV_VAR, "true")
+    page = _file_of(writer)
+    change = {"media_type": page.text} if defect == "schema" else {}
+
+    response = await writer.http.post(
+        _PAGE_ROUTE, json=_page_body(page) | change, headers=writer.headers
+    )
+
+    assert response.status_code == _UNPROCESSABLE, response.text
+    _assert_file_nowhere(sinks, app_records, page)
+    _assert_refused(sinks, _PAGE_ROUTE)
+    sinks.assert_live()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", list(_PROVIDER_FAILURES), ids=["5xx", "4xx"])
+async def test_a_provider_quoting_a_page_back_ships_no_canary(
+    sinks: Sinks,
+    writer: Writer,
+    app_records: _RecordList,
+    monkeypatch: pytest.MonkeyPatch,
+    status: HTTPStatus,
+) -> None:
+    """A provider that fails a page read with the page in its error is a clean 502.
+
+    The route reaches a provider only through the armed test seam, which carries
+    no key, so the call it makes is given one here; everything from the SDK's
+    client to the typed error it builds from the reply is the real thing. The
+    retried 5xx is the one of the two whose type the log names.
+    """
+    page = _file_of(writer, magic=_JPEG_MAGIC)
+    stub = _arm_echoing_provider(monkeypatch, status, " ".join(page.canaries))
+    monkeypatch.setenv(botmason.STUB_SEAM_ENV_VAR, "true")
+    keyed = partial(botmason.generate_response, api_key=ANTHROPIC_KEY)
+    monkeypatch.setattr(transcription, "generate_response", keyed)
+
+    response = await writer.http.post(_PAGE_ROUTE, json=_page_body(page), headers=writer.headers)
+
+    assert response.status_code == HTTPStatus.BAD_GATEWAY, response.text
+    assert any(page.encoded in json.dumps(body) for body in stub.bodies), "the page went out"
+    _assert_file_nowhere(sinks, app_records, page)
+    if status == _PROVIDER_SERVER_ERROR:
+        assert _withheld("InternalServerError") in sinks.root.getvalue()
+    (record,) = sinks.access_records_for(_PAGE_ROUTE)
+    assert getattr(record, "http_status", None) == HTTPStatus.BAD_GATEWAY
     sinks.assert_live()

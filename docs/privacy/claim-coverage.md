@@ -105,4 +105,4 @@ suite would notice a guard being deleted. Two more checks cover that (#3163).
 }
 ```
 
-The example is illustrative. C12 is `partial` until #3160 lands.
+The example is illustrative. C12 is `partial`; its `gap` in the manifest says why.
