@@ -188,44 +188,44 @@
   },
   {
     "id": "habits.set-a-weekly-cadence",
-    "description": "A user opens a habit's goal editor, changes its cadence to three times per week, explicitly saves the number, and sees every tier restated in plain language. The same commit is available from Return and blur on web, iOS and Android, with the overlapping native events collapsed into one batch PUT. Uncovered because the current habits browser journey creates and checks in a habit but never opens GoalModal or changes the shared three-tier units; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by GoalModal.test.tsx for the Save/Return/blur event matrix, invalid and unchanged drafts, shared tooltip/tier copy, GoalModal.starLongPress.test.tsx for the drag-confirm copy and the long-press-fill arbitration, and — after #2884 — GoalModal.markerDrag.test.tsx for the value a marker drop actually saves, backed by markerDrag.test.ts for the drag geometry and HabitUtils.test.ts for the percent-to-target inverse. The drag writes PUT /goals/{goal_id} through the goals client, a different seam from the units batch PUT this journey's editor half uses; both are still mocked in the component lane, which is what 2814 tracks.",
+    "description": "A user opens a habit's goal editor, changes its cadence to three times per week, explicitly saves the number, and sees every tier restated in plain language. The same commit is available from Return and blur on web, iOS and Android, with the overlapping native events collapsed into one batch PUT. The covering spec (#3071) opens a daily habit's sheet in a real browser against the real server, presses the per-week chip, and keeps the number with Save, with Return and by leaving the field in turn: each sends exactly one PUT /habits/{habit_id}/goals/units, the server then holds that cadence on all three tiers, and every tier's row says it in words. A tier's own target, kept from its row, goes through PUT /goals/{goal_id} and leaves the cadence alone, and a fresh load shows both. Native Return and blur events are pinned by GoalModal.test.tsx for the Save/Return/blur event matrix, invalid and unchanged drafts, shared tooltip/tier copy, GoalModal.starLongPress.test.tsx for the drag-confirm copy and the long-press-fill arbitration, and — after #2884 — GoalModal.markerDrag.test.tsx for the value a marker drop actually saves, backed by markerDrag.test.ts for the drag geometry and HabitUtils.test.ts for the percent-to-target inverse. The drag's own write is driven in a browser by habit-walk-back.browser.e2e.test.ts.",
     "crosses": {
       "screen": "frontend/src/features/Habits/components/GoalModal.tsx",
       "client": ["habits", "goals"],
       "routes": ["PUT /habits/{habit_id}/goals/units", "PUT /goals/{goal_id}"],
       "tables": ["goal"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-cadence.browser.e2e.test.ts"
   },
   {
     "id": "habits.weekly-cadence-fills-over-the-week",
-    "description": "A user whose Lifting habit is three sessions per week logs once on Monday, rests on Tuesday, and still sees one of three rather than an empty day or a full bar. Wednesday advances the same bar to two of three, Friday fills it, the following Monday starts a new period, and a monthly habit follows its account-local calendar month. The marker, tier, colour, tooltip, and long-press fill all read the same period total. Uncovered because the current habits browser journey creates only daily goals and never opens GoalModal to persist a weekly cadence; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by HabitUtils.test.ts for ISO-week/month, timezone, DST, additive/subtractive, and rollover behavior; HabitTileTooltip.test.tsx for the rendered fraction and marker; and starFill.test.ts for the logged delta.",
+    "description": "A user whose Lifting habit is three sessions per week logs once for Monday, rests, and still sees one of three rather than an empty day or a full bar. Wednesday advances the same bar to two of three, Friday fills it and the tile says it was kept this week, and the following Monday starts a new period with the full week still on the server. The covering spec (#3071) lives in the last whole ISO week on Playwright's clock, logs each session through the goal sheet's own day picker, and loads the page again on each day, so the bar is drawn from the server's rows. A monthly habit follows its account-local calendar month. The marker, tier, colour, tooltip, and long-press fill all read the same period total. Below the browser, HabitUtils.test.ts pins ISO-week/month, timezone, DST, additive/subtractive, and rollover behavior; HabitTileTooltip.test.tsx the rendered fraction and marker; and starFill.test.ts the logged delta.",
     "crosses": {
       "screen": "frontend/src/features/Habits/HabitTile.tsx",
       "client": ["habits", "goalCompletions"],
-      "routes": ["GET /habits/", "PUT /habits/{habit_id}/goals/units", "POST /goal_completions/"],
+      "routes": ["POST /habits/", "GET /habits/", "POST /goal_completions/"],
       "tables": ["habit", "goal", "goalcompletion"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-fill.browser.e2e.test.ts"
   },
   {
     "id": "habits.weekly-streak-survives-a-rest-day",
-    "description": "A user whose Lifting habit is three sessions per week met that target in each of the last two ISO weeks and has logged once so far this week. The tile, GET /habits, the continuity of GET /habits/{habit_id}/story and every check-in response all report a streak of 2 weeks: a rest day never breaks it, Low Grit keeps the run alive, always (a week that reached the Low Grit floor, or for an abstention habit stayed within its Low Grit limit, is kept even short of the clear tier), the still-open week is grace until it is met, and completing it makes 3 weeks. The tile, Habit Story sheet and reminder say weeks or months instead of days. Uncovered because the current habits browser journey creates only daily goals and never persists a weekly cadence; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by one shared parity fixture (backend/tests/fixtures/streak_parity/cadence_streaks.json) evaluated by backend tests/domain/test_period_streaks.py and tests/domain/test_habit_story_parity.py and frontend periodStreaks.test.ts for per_day, per_week and per_month, additive and subtractive; by backend test_habit_cadence_streaks_api.py across GET /habits, the Story and both check-in paths; and by HabitUtils.test.ts.",
+    "description": "A user whose Lifting habit is three sessions per week met that target in each of the last two ISO weeks and has logged once so far this week. The tile, GET /habits, the continuity of GET /habits/{habit_id}/story and every check-in response all report a streak of 2 weeks: a rest day never breaks it, Low Grit keeps the run alive, always (a week that reached the Low Grit floor, or for an abstention habit stayed within its Low Grit limit, is kept even short of the clear tier), the still-open week is grace until it is met, and completing it makes 3 weeks. The tile, Habit Story sheet and reminder say weeks or months instead of days. The covering spec (#3071) seeds two closed weeks at their Low Grit floor and no more, then logs this week's sessions through the goal sheet: the tile, the check-in answer, GET /habits/ and the Story all say 2 weeks until the week is kept and 3 once it is, before and after a reload. The reminder's wording and the other cadences are pinned below the browser, by one shared parity fixture (backend/tests/fixtures/streak_parity/cadence_streaks.json) evaluated by backend tests/domain/test_period_streaks.py and tests/domain/test_habit_story_parity.py and frontend periodStreaks.test.ts for per_day, per_week and per_month, additive and subtractive; by backend test_habit_cadence_streaks_api.py across GET /habits, the Story and both check-in paths; and by HabitUtils.test.ts.",
     "crosses": {
       "screen": "frontend/src/features/Habits/HabitTile.tsx",
       "client": ["habits", "goalCompletions"],
       "routes": [
+        "POST /habits/",
         "GET /habits/",
         "GET /habits/{habit_id}/story",
-        "PUT /habits/{habit_id}/goals/units",
         "POST /goal_completions/"
       ],
       "tables": ["habit", "goal", "goalcompletion"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-streak.browser.e2e.test.ts"
   },
   {
     "id": "habits.subtractive-no-log-streak",
@@ -1512,7 +1512,7 @@
   },
   {
     "id": "course.drawer-resource-replaces-an-open-chapter",
-    "description": "A reader with a chapter open picks a Start Here resource from the Course drawer and gets that resource, not the chapter they were in (#3327). The reader holds one mode at a time -- a chapter, a resource or a stage introduction -- so opening any of them replaces the others, the drawer marks only the resource on screen, a restored scroll position is spent rather than carried over, and Back lands on the shelf. Pinned by CourseScreenReaderModes.test.tsx through the real screen and drawer. Uncovered in a browser: the drafted phone and desktop spec, chosen by keyboard with enlarged text, has not been run.",
+    "description": "A reader with a chapter open picks a Start Here resource from the Course drawer and gets that resource, not the chapter they were in (#3327). The reader holds one mode at a time -- a chapter, a resource or a stage introduction -- so opening any of them replaces the others, the drawer marks only the resource on screen, a restored scroll position is spent rather than carried over, and Back lands on the shelf. Pinned by CourseScreenReaderModes.test.tsx through the real screen and drawer. The browser spec chooses the resource from the keyboard over an open chapter at phone and desktop widths, reads the drawer's mark, chooses the chapter again and goes Back, and reads the resource with doubled text on a phone; the introduction and the restored scroll position stay in Jest.",
     "crosses": {
       "screen": "frontend/src/features/Course/CourseScreen.tsx",
       "client": ["course", "stages"],
@@ -1525,24 +1525,24 @@
       ],
       "tables": ["stagecontent", "coursestage"]
     },
-    "status": "uncovered",
-    "issue": 4083
+    "status": "covered",
+    "coveredBy": "frontend/e2e/course-chapter-to-resource.browser.e2e.test.ts"
   },
   {
     "id": "course.chapter-quotes-name-their-source",
-    "description": "A reader opens a chapter that begins with a quote and sees three things apart: the quote in its box, who said it and where (upright and quieter, inside the same box, whether the course wrote the source as the quote's last paragraph or as the paragraph after it), and the author's own words below in body text. On the web the box is a blockquote to a screen reader. Pinned by ChapterReaderQuotes.test.tsx through the real reader and Markdown parser. Uncovered in a browser: the workspace that made the change cannot run Chromium.",
+    "description": "A reader opens a chapter that begins with a quote and sees three things apart: the quote in its box, who said it and where (upright and quieter, inside the same box, whether the course wrote the source as the quote's last paragraph or as the paragraph after it), and the author's own words below in body text. On the web the box is a blockquote to a screen reader. Pinned by ChapterReaderQuotes.test.tsx through the real reader and Markdown parser. The browser spec reads the opening quote of a Red chapter at phone and desktop widths against the words the server sent. No served chapter writes its source after the box today, so that form is pinned in Jest alone.",
     "crosses": {
       "screen": "frontend/src/features/Course/ChapterReader.tsx",
       "client": ["course"],
       "routes": ["GET /course/content/{content_id}/body"],
       "tables": ["stagecontent"]
     },
-    "status": "uncovered",
-    "issue": 4083
+    "status": "covered",
+    "coveredBy": "frontend/e2e/course-chapter-quotes.browser.e2e.test.ts"
   },
   {
     "id": "course.chapter-pictures-show-and-enlarge",
-    "description": "A reader opens a chapter that carries one of the course's drawings and sees it whole, on a white ground, no taller than most of the window, in the place the text names it. The words below do not move when it arrives, a picture that cannot load says so and offers another try, and pressing the picture or Enlarge picture opens it at a width where its small print reads, scrolling both ways, until Close or Escape. The picture opens on the same terms as the chapter around it. Pinned by ChapterPicture.test.tsx through the real reader and Markdown parser and by backend test_course_images.py over HTTP. Uncovered in a browser: the workspace that made the change cannot run Chromium.",
+    "description": "A reader opens a chapter that carries one of the course's drawings and sees it whole, on a white ground, no taller than most of the window, in the place the text names it. The words below do not move when it arrives, a picture that cannot load says so and offers another try, and pressing the picture or Enlarge picture opens it at a width where its small print reads, scrolling both ways, until Close or Escape. The picture opens on the same terms as the chapter around it. Pinned by ChapterPicture.test.tsx through the real reader and Markdown parser and by backend test_course_images.py over HTTP. The browser spec holds and refuses a real chapter's picture at phone and desktop widths to see the waiting and failed states, then draws, enlarges, scrolls and closes it by pointer and by keyboard. It opens a chapter's picture only; a resource's and an introduction's go through the same component, pinned in Jest.",
     "crosses": {
       "screen": "frontend/src/features/Course/ChapterReader.tsx",
       "client": ["course"],
@@ -1554,20 +1554,20 @@
       ],
       "tables": ["stagecontent"]
     },
-    "status": "uncovered",
-    "issue": 4083
+    "status": "covered",
+    "coveredBy": "frontend/e2e/course-chapter-pictures.browser.e2e.test.ts"
   },
   {
     "id": "course.chapter-tables-fit-the-page",
-    "description": "A reader opens a chapter that carries a table and can read every cell without sideways scrolling. With room for its columns it is a table, with named rows and columns to a screen reader; on a phone each row becomes a card titled by its first cell, with every other cell listed under its column's heading, in the same order; a table of one column is a titled panel. The Blissy Meditation table keeps its author's colors in both, and says in words everything the colors do. Pinned by ChapterTable.test.tsx through the real reader and Markdown parser. Uncovered in a browser: the workspace that made the change cannot run Chromium.",
+    "description": "A reader opens a chapter that carries a table and can read every cell without sideways scrolling. With room for its columns it is a table, with named rows and columns to a screen reader; on a phone each row becomes a card titled by its first cell, with every other cell listed under its column's heading, in the same order; a table of one column is a titled panel. The Blissy Meditation table keeps its author's colors in both, and says in words everything the colors do. Pinned by ChapterTable.test.tsx through the real reader and Markdown parser. The browser spec reads all three tables of that chapter at both widths against the words the server sent, cell by cell and in order, with every row's color.",
     "crosses": {
       "screen": "frontend/src/features/Course/ChapterReader.tsx",
       "client": ["course"],
       "routes": ["GET /course/content/{content_id}/body"],
       "tables": ["stagecontent"]
     },
-    "status": "uncovered",
-    "issue": 4083
+    "status": "covered",
+    "coveredBy": "frontend/e2e/course-chapter-tables.browser.e2e.test.ts"
   },
   {
     "id": "course.start-here-is-first-for-new-readers",
@@ -3411,15 +3411,15 @@
   },
   {
     "id": "navigation.practice-details-survive-a-refresh",
-    "description": "Someone reading a practice's details on the web refreshes the page, or opens its address from a bookmark, and is still on those details (#3570). The page's address is /practices/{id}; the id is validated as a positive integer, the Practice tab sits beneath so Back and choosing the practice both land there, and a malformed or missing id opens a page that says the link opens no practice, with a way to the Practice tab, instead of dropping silently onto the Journal. A well-formed id the account may not see is still the server's refusal, shown as the page's load error. Pinned by linking.test.ts, linkingParams.test.ts and RootStack.test.tsx through the real linking config and navigator. practice.supported-engine-families-persist-browser-sessions refreshes a just-created practice's details in a browser, reads its address and goes Back to the Practice tab. Still uncovered in a browser: the page opened from the Practice drawer and the damaged address, whose drafted spec has not been run.",
+    "description": "Someone reading a practice's details on the web refreshes the page, or opens its address from a bookmark, and is still on those details (#3570). The page's address is /practices/{id}; the id is validated as a positive integer, the Practice tab sits beneath so Back and choosing the practice both land there, and a malformed or missing id opens a page that says the link opens no practice, with a way to the Practice tab, instead of dropping silently onto the Journal. A well-formed id the account may not see is still the server's refusal, shown as the page's load error. Pinned by linking.test.ts, linkingParams.test.ts and RootStack.test.tsx through the real linking config and navigator. practice.supported-engine-families-persist-browser-sessions refreshes a just-created practice's details in a browser, reads its address and goes Back to the Practice tab. Its own browser spec opens the page from the Practice drawer, refreshes it, goes Back, and follows a damaged address to the Practice tab.",
     "crosses": {
       "screen": "frontend/src/features/Practice/screens/PracticeDetailScreen.tsx",
       "client": ["practices"],
       "routes": ["GET /practices/{practice_id}"],
       "tables": ["practice"]
     },
-    "status": "uncovered",
-    "issue": 4083
+    "status": "covered",
+    "coveredBy": "frontend/e2e/practice-details-refresh.browser.e2e.test.ts"
   },
   {
     "id": "navigation.stage-deep-link-opens-that-stage",
@@ -3480,6 +3480,24 @@
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/revoked-entitlement-core-access.browser.e2e.test.ts"
+  },
+  {
+    "id": "habits.decline-a-new-habit",
+    "description": "The program opens a new habit when its stage arrives, and a person may say no (#3071, C15/C18). The covering spec signs up in a browser, lays a Beige and a Purple habit, and keeps the Beige one through its goal sheet. Three weeks on, Purple opens; the person sets it aside with the Habits drawer's Lock Unstarted Habits, and it stays shut on the next load, while the habit already kept is left alone. Three weeks further the Red habit still arrives and Purple stays shut: the calendar never asks twice. The server holds the one check-in the person made and none on the declined habit, so no completion was made up on the way. Taking Purple up later is a tap on its tile and a yes, and it holds over a reload. Time is moved only by rewinding the account's program anchor through tests.e2e.program_anchor. Pinned in process by backend/tests/services/test_habit_auto_reveal_cadence.py for every boundary, time zones and DST, long gaps and a begin-again.",
+    "crosses": {
+      "screen": "frontend/src/features/Habits/HabitsScreen.tsx",
+      "client": ["auth", "habits", "goalCompletions"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /habits/",
+        "GET /habits/",
+        "PUT /habits/{habit_id}",
+        "POST /goal_completions/"
+      ],
+      "tables": ["habit", "stageprogress", "goalcompletion"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-invitation-decline.browser.e2e.test.ts"
   },
   {
     "id": "habits.reveal-without-course",
@@ -4515,15 +4533,15 @@
   },
   {
     "id": "settings.rejected-key-notice",
-    "description": "A writer's AI provider refuses the key their Corpus last spent on a sort or a voice pass (Creek contract 0.26 request_key_rejected; voice spends the same key since ADR 0009's amendment, #3816). Settings then shows the API key row as turned down, and the API key screen shows one calm notice: it names sorting and learning your voice, says the writing is safe, and asks for a working key. The newest settled pass that carried the key, on either keyed rung, decides; a busy pass and a pass that ran without the key are skipped (#4156), and a later landed pass that spends a key clears the notice. Uncovered because no lane drives a provider refusal over the wire. It is pinned meanwhile at the route by backend/tests/test_vault_connection_key_rejected.py and client-side by ApiKeySettingsScreenKeyRejected.test.tsx and SettingsHubScreen.test.tsx.",
+    "description": "A writer's AI provider refuses the key their Corpus last spent on a sort or a voice pass (Creek contract 0.26 request_key_rejected; voice spends the same key since ADR 0009's amendment, #3816). Settings then shows the API key row as turned down, and the API key screen shows one calm notice: it names sorting and learning your voice, says the writing is safe, and asks for a working key. The newest settled pass that carried the key, on either keyed rung, decides; a busy pass and a pass that ran without the key are skipped (#4156), and a later landed pass that spends a key clears the notice. Covered across the seam by frontend/e2e/api-key-rejected-notice.browser.e2e.test.ts (#4132) for the lane's vault-bound owner. No lane provider refuses a key, so the two passes are arranged in the lane database (tests.e2e.pipeline_stage_rows arrange --keyed-pass): with a voice pass failed request_key_rejected, GET /vault/connection answers classification_key_rejected true, the hub's API key row reads that the key was turned down, and the API key screen shows the whole notice; once a newer completed sort is written, the same route answers false, the row reads its usual description and the notice is gone. The rows are cleared after. Which passes count is pinned at the route by backend/tests/test_vault_connection_key_rejected.py, and the screens' other states by ApiKeySettingsScreenKeyRejected.test.tsx and SettingsHubScreen.test.tsx.",
     "crosses": {
       "screen": "frontend/src/features/Settings/ApiKeySettingsScreen.tsx",
       "client": ["vault"],
       "routes": ["GET /vault/connection"],
       "tables": ["vaultpipelinerun"]
     },
-    "status": "uncovered",
-    "issue": 4132
+    "status": "covered",
+    "coveredBy": "frontend/e2e/api-key-rejected-notice.browser.e2e.test.ts"
   },
   {
     "id": "practice.choose-a-bell-for-each-place",

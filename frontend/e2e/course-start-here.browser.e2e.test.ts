@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { doubleText, expectVisibleGlyphs } from './courseReaderBrowserSupport';
 import { backendUrl, bearer, frontendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
 
 interface Resource {
@@ -12,44 +13,6 @@ const VIEWPORTS = [
   { width: 390, height: 844 },
   { width: 1280, height: 720 },
 ];
-
-/** Exercise rendered text enlargement only; this is not an OS text-scaling claim. */
-async function doubleText(target: Locator): Promise<void> {
-  await target.evaluate((element) => {
-    for (const child of element.querySelectorAll<HTMLElement>('*')) {
-      if (
-        ![...child.childNodes].some(
-          (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
-        )
-      )
-        continue;
-      const computed = getComputedStyle(child);
-      child.style.fontSize = `${Number.parseFloat(computed.fontSize) * 2}px`;
-      if (computed.lineHeight !== 'normal')
-        child.style.lineHeight = `${Number.parseFloat(computed.lineHeight) * 2}px`;
-    }
-  });
-}
-
-async function expectVisibleGlyphs(target: Locator): Promise<void> {
-  const clipped = await target.evaluate((element) =>
-    [...element.querySelectorAll<HTMLElement>('*')]
-      .filter((node) => {
-        if (
-          ![...node.childNodes].some(
-            (child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim(),
-          )
-        )
-          return false;
-        const rect = node.getBoundingClientRect();
-        return (
-          node.scrollWidth > node.clientWidth + 1 || rect.left < -1 || rect.right > innerWidth + 1
-        );
-      })
-      .map((node) => node.textContent),
-  );
-  expect(clipped).toEqual([]);
-}
 
 const READING_CAP = 900;
 
