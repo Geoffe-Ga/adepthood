@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import CheckConstraint, Column, DateTime, Index, SmallInteger
 from sqlmodel import Field, Relationship, SQLModel
 
+from domain.creek_vault import VaultKeyProvider
 from domain.vault_related import VaultReplyVoice
 from services.journal_encryption import EncryptedString
 
@@ -150,6 +151,8 @@ class Marginalia(SQLModel, table=True):
         _nullable_vocabulary_check("source_provider", InferenceProvider),
         _nullable_vocabulary_check("essay_source", MarginaliaSource),
         _nullable_vocabulary_check("essay_voice", VaultReplyVoice),
+        _nullable_vocabulary_check("source_own_key", VaultKeyProvider),
+        _nullable_vocabulary_check("essay_own_key", VaultKeyProvider),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -205,6 +208,13 @@ class Marginalia(SQLModel, table=True):
     # made no claim about -- an app-provider letter, or one from an older vault
     # -- so nothing is ever labelled the writer's voice on a guess.
     essay_voice: str | None = Field(default=None, max_length=_SOURCE_COLUMN_MAX)
+    # Whose key the writer's vault reported spending on the note, and on its
+    # letter (#3437, #3062): the vendor's name, never the key. Only a vault
+    # answer carries one. ``NULL`` means none was reported or nobody recorded
+    # it, which is every row written before these columns, and is never read as
+    # "no key was used".
+    source_own_key: str | None = Field(default=None, max_length=_SOURCE_COLUMN_MAX)
+    essay_own_key: str | None = Field(default=None, max_length=_SOURCE_COLUMN_MAX)
     # The writer's own vault pages the letter's entry touched (Creek 0.36,
     # #3778), as the JSON :mod:`services.letter_surfaces` writes, so a reopened
     # letter still shows them. Encrypted like the essay: page titles and praxis

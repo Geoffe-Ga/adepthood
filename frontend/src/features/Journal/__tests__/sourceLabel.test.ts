@@ -27,6 +27,25 @@ describe('sourceLabel', () => {
     expect(distinct.size).toBe(5);
   });
 
+  it("names the writer's own key on a vault's answer, and only there", () => {
+    expect(sourceLabel('creek_vault', 'anthropic')).toBe(
+      'From your Corpus, written with your own Anthropic key',
+    );
+    expect(sourceLabel('creek_vault', 'openai')).toBe(
+      'From your Corpus, written with your own OpenAI key',
+    );
+    for (const source of ['app_provider', 'demo', 'none', null]) {
+      expect(sourceLabel(source, 'anthropic')).toBe(sourceLabel(source));
+    }
+  });
+
+  it.each([undefined, null, '', 'mistral', 'Anthropic', 'toString', 7, {}])(
+    'adds nothing for a key recorded as %p',
+    (ownKey) => {
+      expect(sourceLabel('creek_vault', ownKey)).toBe(SOURCE_LABEL_COPY.creekVault);
+    },
+  );
+
   it('makes no locality, privacy or vendor claim in any label', () => {
     for (const copy of Object.values(SOURCE_LABEL_COPY)) {
       expect(copy).not.toMatch(/local|private|in your vault|on your device|anthropic|openai/i);

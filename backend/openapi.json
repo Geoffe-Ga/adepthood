@@ -3227,6 +3227,16 @@
             ],
             "title": "Essay Generated At"
           },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "essay_related": {
             "anyOf": [
               {
@@ -3337,6 +3347,16 @@
               }
             ],
             "title": "Source Model"
+          },
+          "source_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_provider": {
             "anyOf": [
@@ -6748,7 +6768,7 @@
         "type": "object"
       },
       "MarginaliaResponse": {
-        "description": "A single margin note returned to clients.\n\n``user_id`` is intentionally excluded — the client already knows its own\nidentity and exposing surrogate keys aids enumeration (mirrors the journal\nentry response).\n\nThe provenance fields (#3062) are the server's record of which side answered\nthe note (``source``) and its letter (``essay_source``), stamped when they\nwere written. Every one is ``None`` on a row written before receipts\nexisted -- \"source not recorded\" -- and none is ever inferred from the\naccount's current vault connection. ``source_model`` is the answering\nside's own report, never an attestation.\n\n``past_note`` is the writer's own earlier note this one draws on, and\n``past_note_entry_id`` the page it is in this journal, when it is one.",
+        "description": "A single margin note returned to clients.\n\n``user_id`` is intentionally excluded — the client already knows its own\nidentity and exposing surrogate keys aids enumeration (mirrors the journal\nentry response).\n\nThe provenance fields (#3062) are the server's record of which side answered\nthe note (``source``) and its letter (``essay_source``), stamped when they\nwere written. Every one is ``None`` on a row written before receipts\nexisted -- \"source not recorded\" -- and none is ever inferred from the\naccount's current vault connection. ``source_model`` is the answering\nside's own report, never an attestation. ``source_own_key`` and\n``essay_own_key`` name the vendor whose key, the writer's own, their vault\nreported spending on the note and on the letter (#3437); ``None`` is \"not\nreported or not recorded\", never \"no key was used\".\n\n``past_note`` is the writer's own earlier note this one draws on, and\n``past_note_entry_id`` the page it is in this journal, when it is one.",
         "properties": {
           "anchor_end": {
             "title": "Anchor End",
@@ -6789,6 +6809,16 @@
               }
             ],
             "title": "Essay Generated At"
+          },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "essay_related": {
             "anyOf": [
@@ -6887,6 +6917,16 @@
               }
             ],
             "title": "Source Model"
+          },
+          "source_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_provider": {
             "anyOf": [
@@ -14829,6 +14869,16 @@
             "format": "date-time",
             "title": "Essay Generated At",
             "type": "string"
+          },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "essay_source": {
             "anyOf": [

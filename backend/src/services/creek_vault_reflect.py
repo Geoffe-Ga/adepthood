@@ -236,11 +236,11 @@ class VaultResonanceLLM:
         Raises:
             VaultSourceUnavailableError: ``KEY_NOT_SPENT``, carrying no content.
         """
-        spent = spent_request_key(reflection.inference_source)
         relayed = forwarded_key_vendor()
-        if relayed is not None and spent is not relayed:
+        if relayed is not None and spent_request_key(reflection.inference_source) is not relayed:
             raise VaultSourceUnavailableError(VaultSourceUnavailableReason.KEY_NOT_SPENT)
-        self._spent_key = spent
+        # A vault naming a key nobody relayed is not evidence the writer paid (#3483).
+        self._spent_key = relayed
 
     async def _reflection(self) -> VaultReflection:
         """Ask the vault, recording a degrade and raising it as unavailable.
