@@ -84,6 +84,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'course-start-here-failure.browser.e2e.test.ts',
   'course-start-here.browser.e2e.test.ts',
   HABITS_VIEWPORT_JOURNEY,
+  'header-actions-right-edge.browser.e2e.test.ts',
   'course-reflect-return.browser.e2e.test.ts',
   'csp-enforced.browser.e2e.test.ts',
   'date-picker-day-change.browser.e2e.test.ts',

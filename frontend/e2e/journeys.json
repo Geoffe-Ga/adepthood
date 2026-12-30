@@ -3948,6 +3948,18 @@
     "coveredBy": "frontend/e2e/journal-dark-system-header.browser.e2e.test.ts"
   },
   {
+    "id": "design.header-actions-sit-at-the-right-edge",
+    "description": "Send feedback and the settings gear end at the right edge of the tab header at every window width. The covering Playwright spec signs up in a 900px window, then makes it 1470px, 390px and 1470px wide again and reads the gear's box each time, and reads it once more after a fresh load at 1470px. The header caps its title at the width it last measured, so before the fix a window made wider left the gear two thirds of the way across the bar.",
+    "crosses": {
+      "screen": "frontend/src/navigation/BottomTabs.tsx",
+      "client": ["auth"],
+      "routes": ["POST /auth/signup"],
+      "tables": ["user"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/header-actions-right-edge.browser.e2e.test.ts"
+  },
+  {
     "id": "journal.writing-offer-belongs-to-the-signed-in-account",
     "description": "Account A runs out a timed writing session and declines the offer to keep it (#3319). A's credential is really revoked on the server, A's next autosave is refused, and account B signs in through the re-auth sheet over the still-mounted page. The same standing note then makes B an offer of B's own, with A's stored answer untouched and nothing stored for B until B declines, which adds B's own account-scoped record. Late A callbacks, including across A to B to A, are pinned by WritingSessionOfferOwnership.test.tsx. B lands on that page rather than the welcome, because the first-run flag is read only once B's token arrives (useWelcomeStore.test.tsx).",
     "crosses": {

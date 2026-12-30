@@ -270,8 +270,11 @@ const styles = StyleSheet.create({
   // Reserve the actions' real width before the one-line title takes the rest.
   // Navigation's default zero-basis end slot lets enlarged labels paint over
   // the title even though every button retains its own touch target.
+  // The title is also capped at the window width the header last measured, so
+  // in a window made wider it stops short; the auto margin hands what it leaves
+  // to the actions' leading side and keeps the gear at the bar's right edge.
   headerTitle: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
-  headerActions: { flexGrow: 0, flexBasis: 'auto' },
+  headerActions: { flexGrow: 0, flexBasis: 'auto', marginStart: 'auto' },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
