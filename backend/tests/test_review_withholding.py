@@ -155,6 +155,13 @@ class _Writer:
         )
         return response.status_code, response.json().get("detail")
 
+    async def pending_copy(self, entry_id: int) -> str | None:
+        """Where opening the page says a copy of its words may remain."""
+        response = await self.client.get(f"/journal/{entry_id}", headers=self.headers)
+        assert response.status_code == HTTPStatus.OK, response.text
+        where: str | None = response.json()["pending_copy"]
+        return where
+
     async def row(self, entry_id: int) -> JournalEntry:
         """The entry as the database has it now."""
         result = await self.session.execute(
@@ -732,3 +739,62 @@ async def test_a_fold_waits_for_a_change_of_tier_under_way(
     assert refused.status_code == HTTPStatus.CONFLICT
     assert refused.json()["detail"] == QUOTE_SOURCE_RESTRICTED
     assert vault.holders_of(_PROSE) == [review_id]
+
+
+# --- opening the page again ----------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_opening_the_page_says_a_reviews_copy_is_still_owed_until_it_is_gone(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _RememberingVault
+) -> None:
+    """The 503 is answered once; the page goes on saying it for as long as it is true."""
+    writer = await _writer(async_client, db_session, "withhold_reopened")
+    source_id, review_id = await _page_and_review(writer)
+    assert await writer.pending_copy(source_id) is None, "a Personal page's copy is meant to be"
+    vault.refuses_writes = True
+    await writer.set_tier(source_id, "intimate")
+
+    assert await writer.pending_copy(source_id) == "connected_vault"
+    assert await writer.pending_copy(review_id) is None
+
+    await _sweep(db_session, vault)
+    assert vault.holders_of(_PASSAGE) == []
+    assert await writer.pending_copy(source_id) is None
+
+
+@pytest.mark.asyncio
+async def test_opening_the_page_says_its_own_copy_is_still_owed_until_it_is_gone(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _RememberingVault
+) -> None:
+    writer = await _writer(async_client, db_session, "own_copy_reopened")
+    page_id = await writer.page(_SOURCE_BODY)
+    vault.withdraw_error = CreekVaultUnavailableError("creek vault call failed")
+    status, _detail = await writer.set_tier(page_id, "intimate")
+    assert status == HTTPStatus.SERVICE_UNAVAILABLE
+
+    assert await writer.pending_copy(page_id) == "connected_vault"
+    await writer.connect(_VAULT_B)
+    assert await writer.pending_copy(page_id) == "previous_vault"
+    await writer.connect(_VAULT_A)
+
+    vault.withdraw_error = None
+    await _sweep(db_session, vault)
+    assert vault.holders_of(_PASSAGE) == []
+    assert await writer.pending_copy(page_id) is None
+
+
+@pytest.mark.asyncio
+async def test_opening_an_intimate_page_no_vault_ever_held_says_nothing_is_owed(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _RememberingVault
+) -> None:
+    writer = await _writer(async_client, db_session, "never_mirrored")
+    response = await async_client.post(
+        "/journal/",
+        json={"message": _SOURCE_BODY, "classification": "intimate"},
+        headers=writer.headers,
+    )
+    assert response.status_code == HTTPStatus.CREATED
+
+    assert await writer.pending_copy(int(response.json()["id"])) is None
+    assert vault.copies == {}

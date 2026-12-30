@@ -287,6 +287,9 @@ for (const width of [390, 1280]) {
       await page.reload();
       await openPage(page, id);
       await expect(page.getByTestId('journal-body-read')).toBeVisible();
+      // Reopened, the page still says its copy has not been confirmed gone (#3060).
+      await expect(page.getByTestId('journal-save-hint')).toContainText('not been confirmed');
+      await frame(page, `pending-intimate-${width}-reopened`);
       await editFinishedPage(page);
       await expect(tier(page)).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByTestId('journal-body-input')).toHaveValue(`${BODY} I stayed a while.`);
@@ -304,6 +307,11 @@ for (const width of [390, 1280]) {
     await expect
       .poll(async () => retains(await vaultLedger(page), id), { timeout: 65_000 })
       .toBe(false);
+    // And once it is gone, nothing is said.
+    await page.reload();
+    await openPage(page, id);
+    await expect(page.getByTestId('journal-body-read')).toBeVisible();
+    await expect(page.getByText('not been confirmed')).toHaveCount(0);
     expect(
       (await vaultLedger(page)).received.some(
         (row) =>
