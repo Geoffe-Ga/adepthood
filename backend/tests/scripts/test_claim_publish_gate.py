@@ -176,7 +176,7 @@ def _certified_c19(ledger: Mapping[str, Any]) -> dict[str, Any]:
             "sentence_sha256": claim["sentence_sha256"],
         },
         "exclusions": [],
-        "limitations": ["forbidden_effect_coverage_uncovered"],
+        "limitations": [cert.COVERAGE_LIMITATIONS[_coverage()["C19"]]],
     }
 
 

@@ -794,6 +794,23 @@ To rotate the secret, set the new `GUMROAD_WEBHOOK_SECRET` on the backend,
 then re-run the loop above with the new value and delete the old
 subscriptions (`DELETE /v2/resource_subscriptions/:id`).
 
+### Token packs
+
+A `sale` ping credits a buyer only when two variables on the backend agree about
+the product:
+
+| Variable | Value |
+|----------|-------|
+| `GUMROAD_TOKEN_PACK_PRODUCT_IDS` | Comma-separated product ids that are token packs. Unset, no sale is one |
+| `GUMROAD_TOKEN_PACK_SIZES` | `product_id:count` for each of them, comma-separated: how many offerings it is worth. A pack with no size credits nothing |
+
+**Never remove or resize a pack that has been sold.** A refund takes back the
+size configured on the day of the refund. To stop selling one, unpublish it in
+Gumroad.
+
+Creating, publishing and testing the packs is a set of steps for the owner:
+[prompts/github-issues/phase-6-00-gumroad-business-setup.md](prompts/github-issues/phase-6-00-gumroad-business-setup.md).
+
 ---
 
 ## Wallet Audit Hardening (Post-Deploy)
