@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-09
 - **Issue:** [#3982](https://github.com/Geoffe-Ga/adepthood/issues/3982)
+- **Amended:** 2026-12-30. D4's front door is replaced by
+  [ADR 0017](0017-habit-goblin-for-linked-accounts.md); see the note at the end.
 - **Related:** [#3983](https://github.com/Geoffe-Ga/adepthood/issues/3983)
   through [#3990](https://github.com/Geoffe-Ga/adepthood/issues/3990)
 
@@ -80,3 +82,28 @@ missing day creates an event, and partial/rest/skip/miss copy remains neutral.
   actually prove; sensitive prose is not copied into operational metadata.
 - The tool surface remains transport-neutral until the official-SDK stdio
   adapter lands in #3988.
+
+## Note, 2026-12-30 — D4's front door is replaced by ADR 0017
+
+D4 says the MVP is an MCP server in this repository, spoken to over stdio. The
+owner decided otherwise on 2026-12-28 ([#4025](https://github.com/Geoffe-Ga/adepthood/issues/4025)):
+the MCP front door is **Habit Goblin**, the Workshop connector people already
+have, and it reaches this app's habits over HTTP at `/agents/habits/*`.
+[ADR 0017](0017-habit-goblin-for-linked-accounts.md) records that decision, the
+options it was weighed against, and whose word this app takes about who is asking.
+There is no stdio server here, and that decision needs none. D4 above is kept as it
+was written.
+
+What stands:
+
+- **D1.** Adepthood stays the record of its accounts' habits, and Habit Goblin
+  keeps no copy of them.
+- **D6.** What a person wrote about a habit stays out of logs and receipts.
+- **D7.** Streaks stay optional description.
+- D3's rule stands too: the owner is never a tool argument. The principal now comes
+  from the account service's signed note, as ADR 0017 describes.
+
+This note decides nothing about the slices planned under this record
+([#3983](https://github.com/Geoffe-Ga/adepthood/issues/3983) through
+[#3990](https://github.com/Geoffe-Ga/adepthood/issues/3990)). Which of them are
+still wanted is [#4033](https://github.com/Geoffe-Ga/adepthood/issues/4033).

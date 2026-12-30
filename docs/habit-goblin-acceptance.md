@@ -7,6 +7,10 @@ owner and call the same domain services over the same PostgreSQL records.
 The governing architecture boundaries are recorded in
 [ADR 0014](adr/0014-habit-goblin-contract-boundaries.md).
 
+> **Since 2026-12-28 the MCP front door is Habit Goblin over HTTP, not an stdio
+> server here** ([ADR 0017](adr/0017-habit-goblin-for-linked-accounts.md)), and it
+> looks and records only. The rows below are the earlier plan, kept as a record.
+
 ## Existing Habit action inventory
 
 | Existing user action | Current authoritative path | MCP parity | Delivery issue |
