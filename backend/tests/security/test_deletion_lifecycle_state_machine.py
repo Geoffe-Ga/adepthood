@@ -40,6 +40,10 @@ Intimate, or its account erased -- from the step it went on:
 
 * its canary is in no provider prompt, classifier input or vault write, and in
   no corpus fragment;
+* once the deletion or reclassification has taken effect here, no other page
+  keeps its words: neither the quote a margin note took from it nor a letter
+  that was read beside it. A ``pending_delete`` page is still live, and its
+  words go in the commit that completes the deletion;
 * it never comes back: once gone, a later state that is not gone is a
   resurrection (this is how a restore that forgets a deletion is caught);
 * every remote copy the modelled vault still holds is owed by an open,
@@ -77,6 +81,9 @@ What the machine found
 * A restore forgot an Intimate reclassification and a deletion in progress,
   because neither was a tombstone. Both now are (#3214): the reproducers
   below, and the reapply crash cell, which withdraws a page each way.
+* A reapplied Intimate tombstone left the page quoted in another page's margin
+  and retold in the letters it had been shown to, which the live PATCH forgets
+  (#3063). The invariant did not look there; it does now.
 
 Out of reach here, and named in the manifest as gaps: provider-side backup
 erasure, vendor copies (#3065) and manually managed vaults.
@@ -122,6 +129,7 @@ from models.journal_withdrawal_obligation import (
     JournalWithdrawalObligation,
     JournalWithdrawalState,
 )
+from models.letter_source import LetterSource
 from models.marginalia import Marginalia, MarginaliaKind
 from models.restore_marker import RestoreMarker, RestoreState
 from models.user import User
@@ -180,6 +188,9 @@ _SNAPSHOT_FILE: Final = "snapshot.db"
 
 _DELETION_PENDING: Final = "journal_entry_deletion_pending"
 _UNRECORDED_VAULT: Final = "vault_withdrawal_unrecorded_vault"
+#: What the invariant calls each thing another page may keep of a page's words.
+_STILL_QUOTED: Final = "another page's margin still quotes it"
+_STILL_RETOLD: Final = "a letter it was shown to still retells it"
 _OPEN_RETRACTIONS: Final = frozenset(
     {VoiceDraftRetractionState.PENDING.value, VoiceDraftRetractionState.MIRROR_INTENT.value}
 )
@@ -477,6 +488,7 @@ class Machine:
         self.pages.append(page)
         self.active.append(page)
         _assert_recorders_reached(self, page)
+        await _assert_words_kept_elsewhere(self, page)
         await self.check()
         return page
 
@@ -717,6 +729,7 @@ async def _write_page(machine: Machine) -> Page:
     entry_id = int(created.json()["id"])
     await _seed_fragment(machine, user_id, entry_id, canary)
     note_id = await _seed_note(machine, user_id, entry_id, canary)
+    await _seed_kept_words(machine, user_id, entry_id, canary)
     essay = await client.post(
         f"/journal/marginalia/{note_id}/essay", json={"price_acknowledged": True}, headers=headers
     )
@@ -766,6 +779,62 @@ async def _seed_note(machine: Machine, user_id: int, entry_id: int, canary: str)
         return note.id
 
 
+async def _seed_kept_words(machine: Machine, user_id: int, entry_id: int, canary: str) -> None:
+    """A second page, whose margin quotes the first and whose letter was read beside it.
+
+    Nothing of the second page is sent to a vault, so the modelled vault holds
+    the first page's own copies and no others.
+    """
+    async with machine.factory() as session:
+        holder = JournalEntry(user_id=user_id, sender="user", message="A page that remembers.")
+        session.add(holder)
+        await session.flush()
+        assert holder.id is not None
+        note = Marginalia(
+            journal_entry_id=holder.id,
+            user_id=user_id,
+            kind=MarginaliaKind.CONNECTION,
+            anchor_start=0,
+            anchor_end=len("A page"),
+            anchor_text="A page",
+            note="You sat here before.",
+            past_note=json.dumps({"quote": canary}),
+            past_note_entry_id=entry_id,
+            essay=f"Once you wrote {canary}.",
+            essay_generated_at=datetime.now(UTC),
+        )
+        session.add(note)
+        await session.flush()
+        assert note.id is not None
+        session.add(LetterSource(user_id=user_id, marginalia_id=note.id, journal_entry_id=entry_id))
+        await session.commit()
+
+
+async def _margins(machine: Machine) -> list[Marginalia]:
+    """Every margin note there is, for every account."""
+    async with machine.factory() as session:
+        return list((await session.execute(select(Marginalia))).scalars())
+
+
+def _kept_elsewhere(page: Page, margins: list[Marginalia]) -> list[str]:
+    """What margins other than ``page``'s own still keep of its words."""
+    others = [note for note in margins if note.journal_entry_id != page.entry_id]
+    kept = {
+        _STILL_QUOTED: [note.past_note for note in others],
+        _STILL_RETOLD: [note.essay for note in others],
+    }
+    return [
+        found
+        for found, texts in kept.items()
+        if any(text is not None and carries(text, page.canary) for text in texts)
+    ]
+
+
+async def _assert_words_kept_elsewhere(machine: Machine, page: Page) -> None:
+    """Positive control: while the page is live, another page does quote and retell it."""
+    assert _kept_elsewhere(page, await _margins(machine)) == [_STILL_QUOTED, _STILL_RETOLD]
+
+
 def _assert_recorders_reached(machine: Machine, page: Page) -> None:
     """Positive control: a live page's canary does reach the recorders the invariant reads.
 
@@ -788,6 +857,7 @@ async def violations(machine: Machine, pages: list[Page]) -> list[str]:
     """Every way the current state breaks the C21 invariant for ``pages``; empty when it holds."""
     found: list[str] = []
     fragments = await corpus_fragments(machine.factory)
+    margins = await _margins(machine)
     for page in pages:
         stored = await _stored(machine.factory, page)
         if stored.gone and page.gone_since is None:
@@ -795,6 +865,10 @@ async def violations(machine: Machine, pages: list[Page]) -> list[str]:
         if page.gone_since is None:
             continue
         found.extend(_page_violations(machine, page, stored, fragments))
+        if not stored.deleting:
+            found.extend(
+                f"entry {page.entry_id}: {kept}" for kept in _kept_elsewhere(page, margins)
+            )
         if stored.deleting and stored.account_exists:
             found.extend(await _probe_pending(machine, page))
     return found
@@ -1225,6 +1299,28 @@ async def test_the_invariant_sees_a_resurrection_when_suppression_is_disabled(
 
     with pytest.raises(AssertionError, match="resurrected"):
         await machine.restore(snapshot)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", [Rule.DELETE, Rule.RECLASSIFY])
+async def test_the_invariant_sees_words_another_page_keeps_after_a_restore(
+    machine: Machine, rule: Rule
+) -> None:
+    """With forgetting switched off in the reapply, the quote and the letter are both reported."""
+
+    async def _forgetting_disabled(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    page = await machine.write()
+    snapshot = await machine.snapshot()
+    await (machine.delete(page) if rule is Rule.DELETE else machine.reclassify(page))
+    machine.monkeypatch.setattr(restore_suppression, "forget_past_note", _forgetting_disabled)
+
+    with pytest.raises(AssertionError) as seen:
+        await machine.restore(snapshot)
+
+    assert _STILL_QUOTED in str(seen.value)
+    assert _STILL_RETOLD in str(seen.value)
 
 
 @pytest.mark.asyncio
