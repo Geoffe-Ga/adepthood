@@ -96,6 +96,18 @@ describe('MarginNote source label (#3062)', () => {
     );
     expect(getByTestId('margin-note-source-9').props.children).toBe('From your Corpus');
   });
+
+  it("names the writer's own key when their vault wrote the note with it", () => {
+    const { getByTestId } = render(
+      <MarginNote
+        note={note({ id: 9, source: 'creek_vault', source_own_key: 'anthropic' })}
+        onOpen={jest.fn()}
+      />,
+    );
+    expect(getByTestId('margin-note-source-9').props.children).toBe(
+      'From your Corpus, written with your own Anthropic key',
+    );
+  });
 });
 
 describe('persisted note receipts (#3206)', () => {

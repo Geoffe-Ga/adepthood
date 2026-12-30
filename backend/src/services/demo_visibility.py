@@ -80,6 +80,7 @@ def served_note(note: Marginalia) -> MarginaliaResponse:
             "essay": None,
             "essay_generated_at": None,
             "essay_source": None,
+            "essay_own_key": None,
             "essay_voice": None,
             "essay_related": None,
         }
