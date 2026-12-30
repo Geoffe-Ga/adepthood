@@ -2,7 +2,8 @@
 
 Status: **draft plan for owner review** (adepthood #3094, follow-up to B04
 #3060, retention under B08 #3063). User-facing wording quoted here is a draft.
-Retention durations are placeholders. Neither is decided.
+The retention periods are decided: the owner ratified them on 2026-10-13 and
+2026-10-14 ("Retention of obligation rows" below).
 
 ## The situation
 
@@ -60,9 +61,10 @@ confirm, this is an ordinary deletion. Otherwise:
 - Its local corpus copy is withdrawn, so it is no longer retrieved as context.
 - Every Voice Draft essay offered to a vault stays `pending` in
   `voicedraftretraction`, as before.
-- The soft-deleted row and its derivatives follow the existing soft-delete
-  lifetime: until account deletion or an operator purge
-  (`domain/retention.py`, `journalentry.soft_deleted`, unratified). The purge
+- The soft-deleted row and its derivatives follow the ratified soft-delete
+  lifetime: until account deletion, or 97 days after the soft delete, when the
+  nightly retention sweep (once its cron service exists) or an operator purge
+  removes them (`domain/retention.py`, `journalentry.soft_deleted`). The purge
   no longer has to keep the row to remember the remote copy, because the
   obligation below is not a foreign key into it.
 
@@ -176,13 +178,10 @@ see the first known limit below.
 1. Final wording of the 503 notices, the choice, and the receipt (drafts above
    and in `frontend/src/features/Journal/deleteEntryCopy.ts` and
    `frontend/src/api/errorMessages.ts`).
-2. Retention values for `confirmed` and `unconfirmed` rows. (Whether an open
-   row outlives account deletion was decided on 2026-10-14: as a detached note,
-   for at most 97 days, #3267.)
-3. Whether to store a content-free, person-recognisable vault label at bind
+2. Whether to store a content-free, person-recognisable vault label at bind
    time, so the tell can name the old vault rather than describe it.
-4. Whether `docs/your-data.md` and the privacy policy should describe the
+3. Whether `docs/your-data.md` and the privacy policy should describe the
    "delete here only" path. Neither does yet: adding it is new user-facing
    wording.
-5. GDPR Art. 17(2) posture for a managed vault, where the operator rather than
+4. GDPR Art. 17(2) posture for a managed vault, where the operator rather than
    the writer may be the party able to reach the old copy.

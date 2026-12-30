@@ -141,8 +141,10 @@ by this decision and are still erased with the account (#3063 AC21-22). See
 - **Tombstone custody (AC17).** Where custody lives is undecided, so the
   restore runbook step in `DEPLOYMENT.md` stays a draft. The tombstone file's
   own retention follows from that decision.
-- **Lowering the 97-day bound to 37 days.** A separate, later change, once
-  every dump kept under the 90-day retention has been pruned.
-- **A published retention schedule (AC16, B01).** The public copy still
-  describes the backup schedule as it stood before; restating it is the
-  owner's decision.
+- **Lowering the bound from 97 days to 7.** Railway's own backups are gone after
+  6 + 1 = 7 days. The other 90 are for a dump made off the platform before the
+  leg was retired on 2026-10-14. A separate, later change, once the owner
+  confirms that no such dump is held.
+- **A published retention schedule (AC16, B01).** The public copy describes the
+  backups as they are now (#3260), and no more than that. Publishing the periods
+  in the tables above is the owner's decision.
