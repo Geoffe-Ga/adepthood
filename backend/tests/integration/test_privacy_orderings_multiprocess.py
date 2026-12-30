@@ -19,7 +19,7 @@ sequence numbers assigned by the database -- and from the product's own tables.
 Each race also carries the control that makes it mean something: the egress
 race is rerun with the cross-worker half switched off and must then overlap;
 the reclassification is released only once PostgreSQL itself reports it queued
-on an advisory lock; and the resume race proves the losers finished while the
+on the account's own lock; and the resume race proves the losers finished while the
 winner still held its claim.
 
 Marked ``integration``: it runs only in the Postgres lane, skips without
@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import multiprocessing
 from collections.abc import AsyncGenerator, Callable, Iterable
+from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
@@ -46,6 +47,10 @@ from domain.creek_vault import VaultPipelineStage
 from models.journal_entry import JournalEntry
 from models.user import User
 from models.vault_pipeline_run import VaultPipelineOutcome, VaultPipelineRun
+from services.advisory_lock_namespaces import (
+    ACCOUNT_EGRESS_LOCK_NAMESPACE,
+    VOICE_DRAFT_LOCK_NAMESPACE,
+)
 from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.journal_vault_write import JOURNAL_FOREGROUND_REPLICATION_SECONDS
 from tests.integration import privacy_order_workers as workers
@@ -92,11 +97,21 @@ _RESUME_WORKERS: Final = 3
 
 _BARRIER_OFF: Final = "false"
 
-_WAITING_ADVISORY_LOCKS: Final = text(
+#: The account whose lock the queue probe's own test asks about. No row is read,
+#: so it only has to be a key no other test here takes.
+_PROBED_KEY: Final = 424_242
+
+#: Backends queued for one two-int advisory lock. ``pg_locks`` shows its keys as
+#: ``classid`` and ``objid``, and marks the two-int form ``objsubid = 2``.
+_WAITING_FOR_LOCK: Final = text(
     "SELECT count(*) FROM pg_locks "
     "WHERE locktype = 'advisory' AND NOT granted "
-    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+    "AND classid = CAST(:namespace AS bigint) AND objid = CAST(:key AS bigint) "
+    "AND objsubid = 2"
 )
+#: Takes a two-int advisory lock for the transaction, as another subsystem would.
+_TAKE_LOCK: Final = text("SELECT pg_advisory_xact_lock(:namespace, :key)")
 
 
 @pytest.fixture
@@ -233,18 +248,67 @@ async def test_without_the_cross_worker_half_the_two_processes_overlap(
 # ── (b) an Intimate reclassification racing a vault mirror ──────────────────
 
 
-async def _queued_on_an_advisory_lock(engine: AsyncEngine) -> None:
-    """Return once PostgreSQL reports a backend waiting for an advisory lock here."""
+@dataclass(frozen=True, slots=True)
+class _Lock:
+    """One two-int advisory lock: a subsystem's namespace, and its key there."""
+
+    namespace: int
+    key: int
+
+
+async def _waiting_for(engine: AsyncEngine, lock: _Lock) -> int:
+    """How many backends PostgreSQL reports queued for ``lock``."""
+    async with engine.connect() as connection:
+        waiting = await connection.execute(_WAITING_FOR_LOCK, asdict(lock))
+        return int(waiting.scalar_one())
+
+
+async def _queued_on(engine: AsyncEngine, lock: _Lock) -> None:
+    """Return once PostgreSQL reports a backend waiting for ``lock``, and no other lock.
+
+    Another test file taking advisory locks in the same database at the same
+    time must not read as this race's rival having queued.
+    """
 
     async def _poll() -> None:
         while True:
-            async with engine.connect() as connection:
-                waiting = (await connection.execute(_WAITING_ADVISORY_LOCKS)).scalar_one()
-            if waiting:
+            if await _waiting_for(engine, lock):
                 return
             await asyncio.sleep(_LOCK_POLL_SECONDS)
 
     await asyncio.wait_for(_poll(), _SIGNAL_TIMEOUT_SECONDS)
+
+
+async def _take_and_release(engine: AsyncEngine, lock: _Lock) -> None:
+    """Wait for ``lock``, hold it for no time at all, and let it go with the transaction."""
+    async with engine.begin() as connection:
+        await connection.execute(_TAKE_LOCK, asdict(lock))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unrelated",
+    [
+        _Lock(ACCOUNT_EGRESS_LOCK_NAMESPACE, _PROBED_KEY + 1),
+        _Lock(VOICE_DRAFT_LOCK_NAMESPACE, _PROBED_KEY),
+    ],
+    ids=["another-account", "another-namespace"],
+)
+async def test_the_queue_probe_ignores_a_wait_for_any_other_lock(
+    evidence_engine: AsyncEngine, unrelated: _Lock
+) -> None:
+    """Only a backend waiting for the probed lock counts, whoever else is waiting."""
+    probed = _Lock(ACCOUNT_EGRESS_LOCK_NAMESPACE, _PROBED_KEY)
+    # The holder closes first, which releases both locks and lets the waiters finish.
+    async with asyncio.TaskGroup() as waiters, evidence_engine.connect() as holder:
+        await holder.execute(_TAKE_LOCK, asdict(probed))
+        await holder.execute(_TAKE_LOCK, asdict(unrelated))
+        waiters.create_task(_take_and_release(evidence_engine, unrelated))
+        await _queued_on(evidence_engine, unrelated)
+        assert await _waiting_for(evidence_engine, probed) == 0
+        waiters.create_task(_take_and_release(evidence_engine, probed))
+        await _queued_on(evidence_engine, probed)
+        assert await _waiting_for(evidence_engine, probed) == 1
 
 
 async def _create_personal_entry(pair: SessionPerRequest, url: str, token: str) -> int:
@@ -270,7 +334,7 @@ async def test_no_mirror_lands_after_an_intimate_reclassification_in_another_pro
     spawn: SpawnContext,
 ) -> None:
     """Race (b): the reclassification waits out the in-flight copy, then withdraws it."""
-    token, _user_id = await _signup(pair, "mp_reclassify@example.com")
+    token, user_id = await _signup(pair, "mp_reclassify@example.com")
     entry_id = await _create_personal_entry(pair, pg_database_url, token)
     started, release = spawn.Event(), spawn.Event()
 
@@ -293,7 +357,7 @@ async def test_no_mirror_lands_after_an_intimate_reclassification_in_another_pro
         reclassify = _start(
             spawn, workers.run_reclassify, Worker(pg_database_url, "reclassify"), token, entry_id
         )
-        await _queued_on_an_advisory_lock(evidence_engine)
+        await _queued_on(evidence_engine, _Lock(ACCOUNT_EGRESS_LOCK_NAMESPACE, user_id))
     finally:
         release.set()
     await _join([mirror, reclassify])
