@@ -1,0 +1,413 @@
+{
+  "notice": "PROPOSED, not reviewed (issue #3070). An engineer's reading of which practice presets the app offers for each chapter in practice_recommendations.json, for the owner to check. 'presets' names the presets at the chapter's own stage, 'missing' names what the chapter recommends and the app has no preset for, and 'reason' says why. It is not evidence that the app covers the Course. Kept by hand; `python -m scripts.content_completeness --check` requires one row per listed chapter and accepts no 'review' but 'proposed'.",
+  "entries": [
+    {
+      "id": "beige-6",
+      "disposition": "presets",
+      "presets": [
+        "5-4-3-2-1 grounding"
+      ],
+      "missing": [],
+      "reason": "The chapter teaches the 5-4-3-2-1 grounding this preset walks through.",
+      "review": "proposed"
+    },
+    {
+      "id": "beige-17",
+      "disposition": "presets",
+      "presets": [
+        "Find Shapes",
+        "Find Colors",
+        "Tense and Release",
+        "Touch Grass"
+      ],
+      "missing": [],
+      "reason": "Shapes, rainbow colors, the clench-and-relax scan and standing barefoot outdoors, in the chapter's order.",
+      "review": "proposed"
+    },
+    {
+      "id": "beige-18",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "Advice on choosing among the Beige practices and keeping them short; it teaches none of its own.",
+      "review": "proposed"
+    },
+    {
+      "id": "purple-6",
+      "disposition": "presets",
+      "presets": [
+        "Tarot meditation"
+      ],
+      "missing": [],
+      "reason": "The daily card sit the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "purple-7",
+      "disposition": "presets",
+      "presets": [
+        "I Ching Toss",
+        "Traffic Lights",
+        "Bibliomancy",
+        "Synchronicity Sweep",
+        "Trataka Candle Gazing",
+        "Dream Recollection",
+        "Archetypal Mantra",
+        "Totem Meditation"
+      ],
+      "missing": [],
+      "reason": "The chapter's eight five-minute sits, one preset each, in its order.",
+      "review": "proposed"
+    },
+    {
+      "id": "red-6",
+      "disposition": "presets",
+      "presets": [
+        "Belly breathing"
+      ],
+      "missing": [],
+      "reason": "Paced breathing with a hand on the belly for ten minutes. The preset paces the breath in words, not with a count.",
+      "review": "proposed"
+    },
+    {
+      "id": "red-7",
+      "disposition": "presets",
+      "presets": [
+        "Power Posture",
+        "Windhorse Breathwork",
+        "Water Charging",
+        "Red Sphere Visualization",
+        "Fire Gazing"
+      ],
+      "missing": [],
+      "reason": "The chapter's five alternatives in its order. Two are loose fits to check: the chapter's Solar Plexus sphere sits above the navel and the preset's below it, and the Windhorse preset is breathwork where the chapter's is a still, uplifted sit.",
+      "review": "proposed"
+    },
+    {
+      "id": "red-13",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "An essay on seeing daily life as practice; it recommends no sitting.",
+      "review": "proposed"
+    },
+    {
+      "id": "blue-6",
+      "disposition": "presets",
+      "presets": [
+        "Metta"
+      ],
+      "missing": [],
+      "reason": "The lovingkindness sit the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "blue-7",
+      "disposition": "presets",
+      "presets": [
+        "Tonglen",
+        "I Am Love Through",
+        "Heart Centered Breath",
+        "Relational Gratitude",
+        "Blessing Strangers"
+      ],
+      "missing": [
+        "Visualization: The Loved One's Face"
+      ],
+      "reason": "Five of the chapter's six alternatives. Heart Imagery is not the sixth: it holds a symbol, where the chapter pictures a loved one's face and widens the warmth.",
+      "review": "proposed"
+    },
+    {
+      "id": "orange-6",
+      "disposition": "presets",
+      "presets": [
+        "Wim Hof method"
+      ],
+      "missing": [],
+      "reason": "The method the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "orange-7",
+      "disposition": "presets",
+      "presets": [
+        "Wim Hof method"
+      ],
+      "missing": [],
+      "reason": "The twenty-minute protocol this short chapter introduces.",
+      "review": "proposed"
+    },
+    {
+      "id": "orange-14",
+      "disposition": "presets",
+      "presets": [
+        "Kapalabhati Skull Shining",
+        "Middle Pillar",
+        "Sigil Dhyana",
+        "Reality Selection Visualization",
+        "Single Instrument Listening",
+        "Chanting or Kirtan"
+      ],
+      "missing": [],
+      "reason": "The chapter's six alternatives in its order; Reality Selection Visualization is the Neville Goddard one.",
+      "review": "proposed"
+    },
+    {
+      "id": "orange-17",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Strength, cardio, mobility and play sessions"
+      ],
+      "reason": "A framework for physical exercise. The app has no exercise preset; someone can keep it as habits instead.",
+      "review": "proposed"
+    },
+    {
+      "id": "green-6",
+      "disposition": "presets",
+      "presets": [
+        "Shadow work"
+      ],
+      "missing": [],
+      "reason": "The thirty-minute ritual the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "green-9",
+      "disposition": "presets",
+      "presets": [
+        "Chair Work",
+        "Wording Through It",
+        "Emotion Transmutation",
+        "Pain Body Meditation",
+        "Letter to the Repressed Self"
+      ],
+      "missing": [
+        "\"Coal to Gold\" Shadow Journaling",
+        "Parts Work (Internal Family Systems)"
+      ],
+      "reason": "Five of the chapter's seven alternatives. The Journaling preset is open writing, without the coal, pressure and gold steps, and no preset is a parts-work sit.",
+      "review": "proposed"
+    },
+    {
+      "id": "green-25",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Finding a group and showing up to it"
+      ],
+      "reason": "The recommendation is to join a group in person. Nothing in the practice catalog helps with that.",
+      "review": "proposed"
+    },
+    {
+      "id": "green-26",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Taking part in a group"
+      ],
+      "reason": "Continues green-25: what to do once in a group. Nothing in the practice catalog covers it.",
+      "review": "proposed"
+    },
+    {
+      "id": "green-22",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "The myth of descent behind shadow work; the sitting itself is green-6.",
+      "review": "proposed"
+    },
+    {
+      "id": "yellow-7",
+      "disposition": "presets",
+      "presets": [
+        "Blissy meditation"
+      ],
+      "missing": [],
+      "reason": "The forty-five-minute sit the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "yellow-9",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "What to write down after a sit, not a sitting of its own.",
+      "review": "proposed"
+    },
+    {
+      "id": "yellow-10",
+      "disposition": "presets",
+      "presets": [
+        "Walking Meditation",
+        "Yoga Practice",
+        "Free-Writing",
+        "Subtle Energy Scanning",
+        "Chanting / Kirtan",
+        "Noting Practice"
+      ],
+      "missing": [],
+      "reason": "The chapter's six alternatives in its order.",
+      "review": "proposed"
+    },
+    {
+      "id": "yellow-19",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Working through several models of the same question"
+      ],
+      "reason": "A way of studying and thinking. The app has no preset for it.",
+      "review": "proposed"
+    },
+    {
+      "id": "teal-6",
+      "disposition": "presets",
+      "presets": [
+        "Dog Walkin' Shamanism"
+      ],
+      "missing": [],
+      "reason": "The walk the chapter teaches. The preset counts up, with no set length.",
+      "review": "proposed"
+    },
+    {
+      "id": "teal-7",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "The chapter is an empty heading (recorded in content_gaps.json), so it recommends nothing yet. The app already offers Teal alternatives; map them once the chapter names its own.",
+      "review": "proposed"
+    },
+    {
+      "id": "teal-8",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "Explains the name and ideas of the walk in teal-6; it adds no practice.",
+      "review": "proposed"
+    },
+    {
+      "id": "teal-10",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Opening one sense at a time, eleven minutes each"
+      ],
+      "reason": "Dog Walkin' Shamanism is the same walk, but the preset has no timed turn from one sense to the next.",
+      "review": "proposed"
+    },
+    {
+      "id": "teal-19",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Ten-to-thirty-second resets through the day"
+      ],
+      "reason": "The app has no preset this short. Sacred Pause is a five-minute sit.",
+      "review": "proposed"
+    },
+    {
+      "id": "ultraviolet-6",
+      "disposition": "presets",
+      "presets": [
+        "Concentration practice"
+      ],
+      "missing": [],
+      "reason": "Forty-five minutes on one object, the ground of the jhana practice the chapter teaches. The preset does not walk through the jhanas themselves.",
+      "review": "proposed"
+    },
+    {
+      "id": "ultraviolet-7",
+      "disposition": "presets",
+      "presets": [
+        "Vipassana Noting",
+        "Metta Jhanas",
+        "Kasina Practice",
+        "Body Scanning for Jhana",
+        "Mantra Repetition",
+        "Channeling Writing (45 min)"
+      ],
+      "missing": [],
+      "reason": "The chapter's six alternatives in its order.",
+      "review": "proposed"
+    },
+    {
+      "id": "ultraviolet-17",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "Describes what can happen inside the sit in ultraviolet-6; it adds no practice.",
+      "review": "proposed"
+    },
+    {
+      "id": "ultraviolet-21",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "Void Practice"
+      ],
+      "reason": "A forty-five-minute sit with its own steps (not this, who is aware, resting). No preset follows them.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-6",
+      "disposition": "presets",
+      "presets": [
+        "Insight practice"
+      ],
+      "missing": [],
+      "reason": "The forty-five-minute vipassana sit the chapter teaches.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-11",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "A closing reflection; it recommends no sitting of its own.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-12",
+      "disposition": "unsupported",
+      "presets": [],
+      "missing": [
+        "The ninety-minute sit"
+      ],
+      "reason": "The Clear Light preset, Insight practice, runs forty-five minutes. No preset runs ninety.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-16",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "On keeping the practice going; it adds no practice.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-17",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "On making room for the sits over a lifetime; it adds no practice.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-19",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "On what decades of practice can look like; it adds no practice.",
+      "review": "proposed"
+    },
+    {
+      "id": "clearlight-23",
+      "disposition": "not_a_practice",
+      "presets": [],
+      "missing": [],
+      "reason": "On teaching as a way of being with people; it recommends no sitting.",
+      "review": "proposed"
+    }
+  ]
+}

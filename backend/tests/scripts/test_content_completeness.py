@@ -29,6 +29,7 @@ import pytest
 from scripts.content_completeness import (
     CHECKS,
     GAPS_PATH,
+    MAPPING_PATH,
     MIN_CHAPTER_WORDS,
     NOT_A_BIBLIOGRAPHY,
     PRACTICES_PATH,
@@ -43,11 +44,13 @@ from scripts.content_completeness import (
     body_word_count,
     build_practice_recommendations,
     build_source_references,
+    check_practice_mapping,
     gate,
     heading_slug,
     heading_slugs,
     load_corpus,
     load_gaps,
+    load_mapping,
     main,
     render,
 )
@@ -683,6 +686,117 @@ def test_practice_inventory_matches_titles_not_bodies(tree: Tree) -> None:
     assert [entry["id"] for entry in entries] == ["s1-2", "s1-3"]
 
 
+# --- the practice mapping ------------------------------------------------------------
+
+
+def _row(chapter_id: str = "s1-2", **extra: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "id": chapter_id,
+        "disposition": "presets",
+        "presets": ["Grounding"],
+        "missing": [],
+        "reason": "the same sit",
+        "review": "proposed",
+    }
+    row.update(extra)
+    return row
+
+
+def _write_mapping(path: Path, *rows: object) -> Path:
+    path.write_text(
+        json.dumps({"notice": "proposed", "entries": list(rows)}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_every_recommendation_has_exactly_one_mapping_row(real: Corpus) -> None:
+    """The committed map covers the inventory: nothing left out, nothing left over."""
+    mapping = load_mapping(MAPPING_PATH)
+    assert check_practice_mapping(real, mapping) == []
+    assert len(mapping) == _REAL_PRACTICE_COUNT
+
+
+def test_the_committed_map_claims_no_review() -> None:
+    """Every row is a proposal until the owner reviews it, and the file says so."""
+    assert {row.review for row in load_mapping(MAPPING_PATH)} == {"proposed"}
+    notice = json.loads(MAPPING_PATH.read_text(encoding="utf-8"))["notice"].lower()
+    assert "not reviewed" in notice
+
+
+def test_a_recommendation_with_no_row_is_reported(tree: Tree, tmp_path: Path) -> None:
+    """A re-pin that adds a practice chapter fails until someone maps it."""
+    tree.add_chapter(1, 2, title="The Practice of Beige")
+    mapping = load_mapping(_write_mapping(tmp_path / "map.json"))
+    (problem,) = check_practice_mapping(tree.corpus(), mapping)
+    assert "unmapped practice: s1-2" in problem
+
+
+def test_a_row_for_no_recommendation_is_stale(tree: Tree, tmp_path: Path) -> None:
+    """A row whose chapter left the inventory fails, so the map cannot rot."""
+    mapping = load_mapping(_write_mapping(tmp_path / "map.json", _row("s9-9")))
+    (problem,) = check_practice_mapping(tree.corpus(), mapping)
+    assert "stale mapping: s9-9" in problem
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (_row(review="reviewed"), "review must be"),
+        (_row(reason=" "), "blank"),
+        (_row(extra="x"), "unknown keys"),
+        ({k: v for k, v in _row().items() if k != "reason"}, "missing keys"),
+        (_row(disposition="maybe"), "disposition"),
+        (_row(presets=[]), "names no preset"),
+        (_row(presets=["A", "A"]), "distinct"),
+        (_row(presets="Grounding"), "distinct"),
+        (_row(missing=[""]), "distinct"),
+        (_row(disposition="unsupported", missing=["Void"]), "only disposition 'presets'"),
+        (_row(disposition="unsupported", presets=[]), "names nothing missing"),
+        (_row(disposition="not_a_practice", presets=[], missing=["Void"]), "recommends nothing"),
+        ("s1-2", "not an object"),
+    ],
+    ids=[
+        "claims-review",
+        "blank-reason",
+        "unknown-key",
+        "missing-key",
+        "unknown-disposition",
+        "presets-without-presets",
+        "repeated-preset",
+        "presets-not-a-list",
+        "blank-missing",
+        "unsupported-with-presets",
+        "unsupported-with-nothing-missing",
+        "not-a-practice-with-missing",
+        "not-an-object",
+    ],
+)
+def test_the_map_rejects_a_malformed_row(tmp_path: Path, row: object, message: str) -> None:
+    """Every row says one thing, says why, and claims no review."""
+    with pytest.raises(ContentCompletenessError, match=message):
+        load_mapping(_write_mapping(tmp_path / "map.json", row))
+
+
+def test_the_map_rejects_a_repeated_chapter(tmp_path: Path) -> None:
+    """One row per chapter."""
+    with pytest.raises(ContentCompletenessError, match="duplicate"):
+        load_mapping(_write_mapping(tmp_path / "map.json", _row(), _row(reason="again")))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[]", '{"notice": "x", "entries": {}}', '{"notice": "", "entries": []}', '{"entries": []}'],
+    ids=["not-object", "entries-not-list", "blank-notice", "no-notice"],
+)
+def test_the_map_rejects_a_malformed_document(tmp_path: Path, text: str) -> None:
+    """The document always carries the notice that it is only proposed."""
+    path = tmp_path / "map.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ContentCompletenessError, match=r"map\.json"):
+        load_mapping(path)
+
+
 # --- the CLI --------------------------------------------------------------------------
 
 
@@ -694,6 +808,7 @@ class Workspace:
     gaps: Path
     sources: Path
     practices: Path
+    mapping: Path
 
     def argv(self, *flags: str) -> list[str]:
         """Return CLI flags pointing every path at this workspace."""
@@ -707,6 +822,8 @@ class Workspace:
             str(self.sources),
             "--practices",
             str(self.practices),
+            "--mapping",
+            str(self.mapping),
         ]
 
 
@@ -718,9 +835,13 @@ def workspace(tree: Tree, tmp_path: Path) -> Workspace:
         _write_gaps(tmp_path / "gaps.json"),
         tmp_path / "sources.json",
         tmp_path / "practices.json",
+        _write_mapping(tmp_path / "mapping.json"),
     )
     assert main(space.argv()) == 0
     return space
+
+
+_COMMITTED = (GAPS_PATH, SOURCES_PATH, PRACTICES_PATH, MAPPING_PATH)
 
 
 def _stat(path: Path) -> tuple[bytes, int]:
@@ -729,7 +850,7 @@ def _stat(path: Path) -> tuple[bytes, int]:
 
 def test_check_mode_returns_zero_on_vendored_tree_and_writes_nothing() -> None:
     """In-process and as CI runs it (``python -m`` from backend/, no PYTHONPATH)."""
-    before = [_stat(path) for path in (GAPS_PATH, SOURCES_PATH, PRACTICES_PATH)]
+    before = [_stat(path) for path in _COMMITTED]
     assert main(["--check"]) == 0
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     result = subprocess.run(
@@ -741,7 +862,7 @@ def test_check_mode_returns_zero_on_vendored_tree_and_writes_nothing() -> None:
         env=env,
     )
     assert result.returncode == 0, result.stderr
-    assert [_stat(path) for path in (GAPS_PATH, SOURCES_PATH, PRACTICES_PATH)] == before
+    assert [_stat(path) for path in _COMMITTED] == before
 
 
 def test_module_exit_code_reaches_the_shell(workspace: Workspace) -> None:
@@ -792,13 +913,28 @@ def test_check_mode_returns_one_on_drifted_inventory(
     assert f"{path} is missing" in capsys.readouterr().err
 
 
-def test_write_mode_regenerates_inventories_and_never_touches_gaps(workspace: Workspace) -> None:
-    """Default mode rewrites only the generated files; the reviewed record is hand-owned."""
-    before = _stat(workspace.gaps)
+@pytest.mark.parametrize("flags", [("--check",), ()], ids=["check", "write"])
+def test_an_unmapped_practice_fails_the_gate(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+) -> None:
+    """A new practice chapter fails both modes until it has a row, and passes with one."""
+    workspace.tree.add_chapter(1, 2, title="The Practice of Beige")
+    workspace.tree.save()
+    assert main(workspace.argv(*flags)) == 1
+    assert "unmapped practice: s1-2" in capsys.readouterr().err
+    _write_mapping(workspace.mapping, _row())
+    assert main(workspace.argv()) == 0
+
+
+def test_write_mode_regenerates_inventories_and_never_touches_hand_kept_files(
+    workspace: Workspace,
+) -> None:
+    """Default mode rewrites only the generated files; the gaps record and map are hand-owned."""
+    before = _stat(workspace.gaps), _stat(workspace.mapping)
     workspace.sources.write_text("stale", encoding="utf-8")
     workspace.practices.unlink()
     assert main(workspace.argv()) == 0
-    assert _stat(workspace.gaps) == before
+    assert (_stat(workspace.gaps), _stat(workspace.mapping)) == before
     assert main(workspace.argv("--check")) == 0
 
 

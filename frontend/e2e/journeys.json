@@ -1526,6 +1526,22 @@
     "coveredBy": "frontend/e2e/course.e2e.test.ts"
   },
   {
+    "id": "course.every-stage-has-something-to-read",
+    "description": "A reader who has come to any of the ten stages opens its introduction and a chapter beyond it and is served real words for both (#3070). One account is carried through the whole calendar: each stage refuses its introduction before the calendar opens it, then serves both pages, and no two of the twenty pages are the same. Says nothing about whether a page has been reviewed; the recorded thin chapters stay in content_gaps.json.",
+    "crosses": {
+      "screen": "frontend/src/features/Course/CourseScreen.tsx",
+      "client": ["course"],
+      "routes": [
+        "GET /course/stages/{stage_number}/intro/body",
+        "GET /course/stages/{stage_number}/content",
+        "GET /course/content/{content_id}/body"
+      ],
+      "tables": ["coursestage", "stagecontent"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/course-every-stage.e2e.test.ts"
+  },
+  {
     "id": "course.drawer-resource-replaces-an-open-chapter",
     "description": "A reader with a chapter open picks a Start Here resource from the Course drawer and gets that resource, not the chapter they were in (#3327). The reader holds one mode at a time -- a chapter, a resource or a stage introduction -- so opening any of them replaces the others, the drawer marks only the resource on screen, a restored scroll position is spent rather than carried over, and Back lands on the shelf. Pinned by CourseScreenReaderModes.test.tsx through the real screen and drawer. The browser spec chooses the resource from the keyboard over an open chapter at phone and desktop widths, reads the drawer's mark, chooses the chapter again and goes Back, and reads the resource with doubled text on a phone; the introduction and the restored scroll position stay in Jest.",
     "crosses": {
