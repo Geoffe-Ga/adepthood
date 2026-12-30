@@ -652,8 +652,10 @@ async def _reapply_obligation(
 
     The local half of a deletion is repeated in the same commit, as
     ``begin_deletion`` does it: the corpus copy goes and every essay offer is
-    owed. A review that only owes its vault copy (``pending_withhold``) is not
-    going anywhere, so nothing of it is withdrawn here. The obligation keeps its
+    owed. What other pages kept of this one stays until the deletion completes,
+    which is when the sweep forgets it: the page is still live until then. A
+    review that only owes its vault copy (``pending_withhold``) is not going
+    anywhere, so nothing of it is withdrawn here. The obligation keeps its
     recorded vault binding, so only that vault's confirmation can clear it.
     """
     async with factory() as session:
@@ -685,11 +687,13 @@ async def _reapply_intimate(
 ) -> None:
     """Re-stamp one resurrected page's Intimate tier, with its local withdrawal, in one commit.
 
-    The tier, the corpus withdrawal and the essay retractions share one commit,
-    as the Intimate PATCH commits them (#3162): a reapply killed midway leaves
-    either nothing done or all of it. So does what the reviews quoting the page
-    owe (#3060): the restored copies' columns say nothing of a masked re-send
-    the backup predates. The page's vault marker is left held, so
+    The tier, the corpus withdrawal, the essay retractions and the forgetting of
+    what other pages kept of this one (the words their margins quote, the
+    letters it was shown to) share one commit, as the Intimate PATCH commits
+    them (#3162): a reapply killed midway leaves either nothing done or all of
+    it. So does what the reviews quoting the page owe (#3060): the restored
+    copies' columns say nothing of a masked re-send the backup predates. The
+    page's vault marker is left held, so
     the background sweep withdraws whatever copy it still names.
     """
     async with factory() as session:
@@ -705,6 +709,7 @@ async def _reapply_intimate(
         await _withdraw_locally(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
         session.add(entry)
         await owe_quoting_reviews(session, entry, quoting)
+        await forget_past_note(session, user_id=tombstone.user_id, entry_id=tombstone.entry_id)
         await session.commit()
         tally.intimate_reapplied += 1
 

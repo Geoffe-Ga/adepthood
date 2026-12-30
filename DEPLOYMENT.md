@@ -618,7 +618,9 @@ those are break-glass with reason `restore`
    live, with no record that the vault copy is owed). The tombstone file
    (format version 3, #3214) carries all four: erased accounts, soft-deleted
    pages, Intimate pages and open vault-withdrawal obligations. Reapply
-   re-stamps the Intimate tier and re-records each obligation; the background
+   re-stamps the Intimate tier and re-records each obligation. For a deleted or
+   Intimate page it also removes what other pages kept of it: the words a margin
+   quotes from it, and the letters it was shown to. The background
    sweep then finishes the withdrawals once the app is serving. A file from
    an earlier format is refused: export a fresh one. Before cutting over,
    reapply the tombstones to the restored database. Set the restore job's start
