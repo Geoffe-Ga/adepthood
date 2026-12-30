@@ -13,6 +13,9 @@ Those are never filled in from documentation or memory. A value is recorded
 only with an ``evidence_ref`` to the receipt that proves it, and the dataclass
 refuses one without the other.
 
+What to do when a party is added, changes or is dropped:
+``docs/ops/vendor-change-checklist.md``.
+
 The table is tested against the source, not against itself:
 ``tests/security/test_recipient_register.py`` sweeps ``backend/src`` for every
 HTTP client, SDK client, SMTP session, JWKS fetch, DNS lookup and
@@ -283,6 +286,11 @@ _DEVICE_DIRECT_MODULE: Final = "src/api/byokDirect.ts"
 
 #: Lead-ins one privacy-policy paragraph shares between several rows.
 _EMAIL_RELAY_LEAD_IN: Final = "An email relay (Resend, or the deployment's own mail server)"
+#: Every kind of email either relay carries; none holds what a user wrote.
+_MAIL_TRIGGER: Final = (
+    "an email about a password reset or change, a notice of support access to a vault, "
+    "or an operator alert"
+)
 _IDENTITY_LEAD_IN: Final = "Google and Apple"
 _WORKSHOP_LEAD_IN: Final = "Your Workshop account (Clerk)"
 
@@ -509,7 +517,7 @@ _ROWS: Final[tuple[Recipient, ...]] = (
             Scope(
                 ScopeKind.OPERATOR_ACCOUNT,
                 _METADATA,
-                "a password-reset or operator alert email",
+                _MAIL_TRIGGER,
                 conditional_on="EMAIL_BACKEND=resend",
             ),
         ),
@@ -528,7 +536,7 @@ _ROWS: Final[tuple[Recipient, ...]] = (
             Scope(
                 ScopeKind.DEPLOYMENT_CONFIGURED,
                 _METADATA,
-                "a password-reset or operator alert email",
+                _MAIL_TRIGGER,
                 conditional_on="EMAIL_BACKEND=smtp",
             ),
         ),

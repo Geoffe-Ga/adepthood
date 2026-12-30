@@ -34,6 +34,7 @@ import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email import message_from_bytes
 from email.message import EmailMessage
 from http import HTTPStatus
 from pathlib import Path
@@ -48,10 +49,14 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import ec
 from httpx import AsyncClient
 from jwt.algorithms import ECAlgorithm
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
 
 import sentry as error_monitoring
 from domain.entitlements import PRODUCT_IDS_ENV_VAR
 from main import app
+from models.user import User
 from privacy.recipients import RECIPIENTS, DataClass, RecipientId
 from services import creek_provisioning_client as provisioning_client
 from services import journal_encryption, oauth_metadata_fetch
@@ -75,6 +80,7 @@ from services.oauth_apple import APPLE_JWKS_URL
 from services.oauth_authorization import OAUTH_ISSUER_ENV_VAR
 from services.oauth_google import GOOGLE_JWKS_URL
 from services.oidc import build_bounded_jwk_client
+from services.user_vault_config import store_vault_config
 from tests.helpers.log_lines import assert_no_text
 from tests.helpers.resend_env import RESEND_ENV_VALUES
 from tests.helpers.sentry_capture import capturing_sentry
@@ -99,6 +105,15 @@ CONTRACT_HEADER: Final = "Creek-Provisioning-Version"
 CONTRACT_VERSION: Final = "2.0.0"
 PILOT_ACCOUNTS: Final = 100
 APP_BASE_URL: Final = "https://app.canary.invalid"
+VAULT_URL: Final = "https://writer.vaults.canary.test"
+VAULT_KEY: Final = "operator-notice-canary-key"  # pragma: allowlist secret
+# What each relay is made to carry, in order: a reset, then an operator's
+# request for access and its opening, which a security incident sends together.
+MAIL_SUBJECTS: Final = (
+    "Reset your Adepthood password",
+    "Adepthood support asked to look at your Corpus",
+    "Adepthood support can now look at your Corpus",
+)
 ALERT_EMAIL: Final = "vault-alerts@example.com"
 
 # Google's and Apple's are fixed; the Workshop's hangs off the configured issuer.
@@ -113,8 +128,8 @@ IDENTITY_JWKS_URLS: Final = (
 # the register adds without a leg here fails the totality test below.
 CANARY_LEGS: Final[dict[RecipientId, str]] = {
     RecipientId.GUMROAD: "licence verify at signup, after another account wrote the sentinel",
-    RecipientId.RESEND: "password-reset mail over HTTPS",
-    RecipientId.SMTP_RELAY: "password-reset mail over SMTP",
+    RecipientId.RESEND: "password-reset and operator-access mail over HTTPS",
+    RecipientId.SMTP_RELAY: "password-reset and operator-access mail over SMTP",
     RecipientId.CREEK_PROVISIONING: "managed-vault activation for the writing account",
     RecipientId.SENTRY: "an exception whose frame, request and extras hold the sentinel",
     RecipientId.GOOGLE_IDENTITY: "Google JWKS fetch",
@@ -141,6 +156,16 @@ class WireCapture:
     def bodies_for(self, host: str) -> list[str]:
         """The decoded request bodies sent to ``host``."""
         return [body.decode() for h, _, body in self.requests if h == host]
+
+    def resend_mail(self) -> list[tuple[str, str]]:
+        """Each message Resend was given, as its recipient and subject."""
+        mail = [json.loads(body) for body in self.bodies_for(RESEND_HOST)]
+        return [(", ".join(m["to"]), m["subject"]) for m in mail]
+
+    def smtp_mail(self) -> list[tuple[str, str]]:
+        """Each message the SMTP relay was given, as its recipient and subject."""
+        mail = [message_from_bytes(message) for message in self.smtp_messages]
+        return [(m["To"], m["Subject"]) for m in mail]
 
     def blob(self) -> str:
         """Every captured byte, decoded, in one string."""
@@ -356,6 +381,51 @@ async def _request_reset(client: AsyncClient, email_address: str) -> None:
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
 
 
+async def _account(session: AsyncSession, email_address: str) -> User:
+    """The stored account ``email_address`` signed up."""
+    result = await session.execute(select(User).where(col(User.email) == email_address))
+    return result.scalar_one()
+
+
+@dataclass(frozen=True)
+class _OperatorAccess:
+    """An operator, and a writer whose vault they may ask to read (#3887)."""
+
+    writer_id: int
+    writer: dict[str, str]
+    operator: dict[str, str]
+
+
+async def _operator_access(
+    session: AsyncSession, writer: tuple[str, dict[str, str]], operator: tuple[str, dict[str, str]]
+) -> _OperatorAccess:
+    """Give ``writer`` a vault and ``operator`` the admin role."""
+    (writer_email, writer_headers), (operator_email, operator_headers) = writer, operator
+    account = await _account(session, writer_email)
+    assert account.id is not None
+    await store_vault_config(session, account.id, vault_url=VAULT_URL, api_key=VAULT_KEY)
+    (await _account(session, operator_email)).is_admin = True
+    await session.commit()
+    return _OperatorAccess(account.id, writer_headers, operator_headers)
+
+
+async def _open_and_stop_access(client: AsyncClient, access: _OperatorAccess, note: str) -> None:
+    """Open operator access, which mails the writer, then have the writer stop it.
+
+    The operator's note to the writer holds the canary: the writer reads it in
+    the app, and the mail that tells them to look must not carry it.
+    """
+    asked = await client.post(
+        "/admin/vault-operator-grants",
+        json={"user_id": access.writer_id, "reason": "security_incident", "note": note},
+        headers=access.operator,
+    )
+    assert asked.status_code == HTTPStatus.CREATED, asked.text
+    grant_id = asked.json()["grant_id"]
+    stopped = await client.post(f"/vault/operator-grants/{grant_id}/stop", headers=access.writer)
+    assert stopped.status_code == HTTPStatus.OK, stopped.text
+
+
 def _raise_with_sentinel_in_locals(sentinel: str) -> None:
     """Fail in a frame whose locals hold the sentinel."""
     body = sentinel
@@ -379,6 +449,7 @@ def test_every_noncontent_dialled_recipient_has_a_canary_leg() -> None:
 @pytest.mark.asyncio
 async def test_content_sentinel_never_reaches_commercial_or_monitoring_sinks(
     async_client: AsyncClient,
+    db_session: AsyncSession,
     wire: WireCapture,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -390,12 +461,14 @@ async def test_content_sentinel_never_reaches_commercial_or_monitoring_sinks(
 
     headers = await _signup(async_client, writer, LICENSE_A)
     await _write_content(async_client, headers, sentinel)
-    await _signup(async_client, "canary-later@example.com", LICENSE_B)
+    later = "canary-later@example.com"
+    later_headers = await _signup(async_client, later, LICENSE_B)
+    access = await _operator_access(db_session, (writer, headers), (later, later_headers))
 
-    app.dependency_overrides[get_email_sender] = ResendEmailSender.from_env
-    await _request_reset(async_client, writer)
-    app.dependency_overrides[get_email_sender] = SmtpEmailSender.from_env
-    await _request_reset(async_client, writer)
+    for relay in (ResendEmailSender.from_env, SmtpEmailSender.from_env):
+        app.dependency_overrides[get_email_sender] = relay
+        await _request_reset(async_client, writer)
+        await _open_and_stop_access(async_client, access, sentinel)
 
     pool = httpx.AsyncClient()
     token = provisioning_client.PROVISIONING_AUTH_FILE_PATH.read_text(encoding="utf-8")
@@ -431,9 +504,9 @@ async def test_content_sentinel_never_reaches_commercial_or_monitoring_sinks(
     assert agent_requests == [(AGENT_DOCUMENT_URL, b"")]
     gumroad_keys = [parse_qs(b)["license_key"][0] for b in wire.bodies_for(GUMROAD_HOST)]
     assert gumroad_keys == [LICENSE_A, LICENSE_B]
-    assert any(writer in body for body in wire.bodies_for(RESEND_HOST))
     assert wire.bodies_for(CONTROL_HOST)
-    assert any(writer.encode() in message for message in wire.smtp_messages)
+    expected_mail = [(writer, subject) for subject in MAIL_SUBJECTS]
+    assert (wire.resend_mail(), wire.smtp_mail()) == (expected_mail, expected_mail)
     assert [r.full_url for r in wire.jwks_requests] == list(IDENTITY_JWKS_URLS)
     assert all(r.data is None for r in wire.jwks_requests)
     assert len(events) == 1

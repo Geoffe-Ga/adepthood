@@ -55,6 +55,7 @@ contract.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Iterator, Mapping
@@ -105,11 +106,13 @@ from services.corpus_store import (
 from services.creek_vault_client import LocalFallbackCreekVaultClient
 from services.creek_vault_upload import UploadedDocument
 from services.creek_vault_write import VaultWriteStatus, store_and_classify
+from services.email import EmailMessagePayload
 from services.higher_self_grounding import GROUNDING_LIMIT, GroundingSource
 from services.journal_encryption import is_encrypted_type
 from services.reflection_boundary import ReflectionBoundary
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_BACKEND_SRC = _REPO_ROOT / "backend" / "src"
 _LEGAL_DIR = _REPO_ROOT / "docs" / "legal"
 _PRIVACY_POLICY = _LEGAL_DIR / "privacy-policy.md"
 _TERMS_OF_SERVICE = _LEGAL_DIR / "terms-of-service.md"
@@ -617,6 +620,59 @@ def test_the_error_monitor_never_receives_a_journal_body() -> None:
 def test_the_policy_says_monitoring_is_deployment_configured() -> None:
     """The policy names monitoring as optional, which the DSN gate makes true."""
     assert "sentry" in _read(_PRIVACY_POLICY)
+
+
+# Each email this backend builds, by the function that builds it, and the
+# policy's words for it. The relay paragraph once said it carried password
+# resets "and nothing else", and stayed that way when the notices about support
+# access (#3887) and the operator's own alerts began to go through the relay.
+_RELAY_PARAGRAPH_OPENING: Final[str] = "**an email relay"
+_RELAY_PARAGRAPH_CLOSING: Final[str] = "**google and apple**"
+_EMAIL_WORDS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "routers.auth._build_reset_email": "to reset your password",
+        "routers.auth._build_change_notification_email": "your password was changed",
+        "services.vault_operator_grants.GrantMailer._send": (
+            "adepthood support has asked to look at your vault, or now can"
+        ),
+        "routers.vault_provisioning_internal._fleet_alert_email": "alerts to the operator",
+    }
+)
+
+
+def _builders_in(scope: str, node: ast.AST) -> set[str]:
+    """The dotted names of the scopes under ``node`` that build an outbound email."""
+    found: set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        inner = scope
+        if isinstance(child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            inner = f"{scope}.{child.name}"
+        called = child.func if isinstance(child, ast.Call) else None
+        if isinstance(called, ast.Name) and called.id == EmailMessagePayload.__name__:
+            found.add(scope)
+        found |= _builders_in(inner, child)
+    return found
+
+
+def _email_builders() -> set[str]:
+    """Every function under ``backend/src`` that builds an outbound email."""
+    found: set[str] = set()
+    for path in sorted(_BACKEND_SRC.rglob("*.py")):
+        module = ".".join(path.relative_to(_BACKEND_SRC).with_suffix("").parts)
+        found |= _builders_in(module, ast.parse(path.read_text(encoding="utf-8")))
+    return found
+
+
+def test_the_policy_names_every_email_the_relay_carries() -> None:
+    """A new kind of email fails here until the policy says what it is (#3065)."""
+    assert _email_builders() == set(_EMAIL_WORDS)
+
+    policy = _prose(_PRIVACY_POLICY)
+    start = policy.index(_RELAY_PARAGRAPH_OPENING)
+    paragraph = policy[start : policy.index(_RELAY_PARAGRAPH_CLOSING, start)]
+    unsaid = sorted(words for words in _EMAIL_WORDS.values() if words not in paragraph)
+    assert unsaid == [], f"the relay paragraph does not say: {unsaid}"
+    assert "nothing else" not in paragraph
 
 
 # The policy paragraph describing the error monitor, from its lead-in to the

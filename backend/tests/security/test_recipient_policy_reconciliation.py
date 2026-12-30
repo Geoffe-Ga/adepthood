@@ -10,6 +10,8 @@ The two are held to each other here:
 * every register row names the lead-in that discloses it, and every lead-in
   discloses at least one row -- so a party the code gains without the policy
   naming it fails here;
+* the vendor-change checklist asks for every field only the owner can attest,
+  and names only files that exist;
 * the parties the policy once left out (B01, #3057) are each named, by the
   register's own short name, inside a lead-in of their own.
 """
@@ -17,14 +19,17 @@ The two are held to each other here:
 from __future__ import annotations
 
 import re
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
-from privacy.recipients import RECIPIENTS, RecipientId
+from privacy.recipients import RECIPIENTS, OwnerFields, RecipientId
 
-POLICY_PATH = Path(__file__).resolve().parents[3] / "docs" / "legal" / "privacy-policy.md"
-YOUR_DATA_PATH = Path(__file__).resolve().parents[3] / "docs" / "your-data.md"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+POLICY_PATH = REPO_ROOT / "docs" / "legal" / "privacy-policy.md"
+YOUR_DATA_PATH = REPO_ROOT / "docs" / "your-data.md"
+VENDOR_CHECKLIST_PATH = REPO_ROOT / "docs" / "ops" / "vendor-change-checklist.md"
 SECTION_HEADING = "## Who else receives your data"
 
 EXPECTED_LEAD_INS = frozenset(
@@ -133,3 +138,15 @@ def test_no_document_names_the_retired_off_platform_backup_holder(path: Path) ->
     prose = " ".join(path.read_text(encoding="utf-8").lower().split())
 
     assert _RETIRED_OFFHOST_HOLDER not in prose
+
+
+def test_the_vendor_checklist_asks_for_every_owner_field_and_names_real_files() -> None:
+    """A field added to the register, or a file it cites moving, updates the checklist."""
+    text = VENDOR_CHECKLIST_PATH.read_text(encoding="utf-8")
+
+    unasked = sorted(f.name for f in fields(OwnerFields) if f"- [ ] `{f.name}`:" not in text)
+    assert unasked == [], f"the checklist does not ask the owner for: {unasked}"
+    cited = set(re.findall(r"`((?:backend|docs)/[\w./-]+)`", text))
+    assert cited
+    assert sorted(path for path in cited if not (REPO_ROOT / path).is_file()) == []
+    assert "Draft — owner ratification required" in text.splitlines()[0]

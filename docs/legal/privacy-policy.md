@@ -394,8 +394,12 @@ Sentry address, sends no crash reports to Sentry. The app records a fixed
 crash-caught diagnostic code locally, without the error text or context objects.
 
 **An email relay (Resend, or the deployment's own mail server)**, when the
-deployment is configured to send mail. It carries password-reset messages to
-your address and nothing else.
+deployment is configured to send mail. It carries short messages to your
+address: a link to reset your password, a note that your password was changed,
+and a note that Adepthood support has asked to look at your vault, or now can.
+It also carries alerts to the operator about managed vaults, which hold kinds of
+problem and counts, and name nobody. None of these messages quotes anything you
+wrote.
 
 **Google and Apple**, if you sign in with one of them. Signing in happens
 between you and that company, under its own terms, and Adepthood receives the
