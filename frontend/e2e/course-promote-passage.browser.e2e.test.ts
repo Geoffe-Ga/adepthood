@@ -32,6 +32,7 @@ import {
  */
 
 const PHONE = { width: 390, height: 844 };
+const SMALL_PHONE = { width: 320, height: 568 };
 /** The Beige chapter several screens long; released on day ten of the stage. */
 const LONG_CHAPTER = '“INHABIT (Do)”';
 const DAYS_INTO_BEIGE = 11;
@@ -85,6 +86,19 @@ async function pillGeometry(
   };
 }
 
+/** Whether every action on the pill's row sits within the selection field's own column. */
+async function pillStaysInColumn(page: Page): Promise<boolean> {
+  const column = await page.locator('[data-testid="passage-select-footer"]').boundingBox();
+  if (column === null) throw new Error('the selection footer has no box');
+  const names = ['Promote this passage', 'Write a note on this passage', 'Clear selection'];
+  const boxes = await Promise.all(
+    names.map((name) => page.getByRole('button', { name }).boundingBox()),
+  );
+  return boxes.every(
+    (box) => box !== null && box.x >= column.x && box.x + box.width <= column.x + column.width,
+  );
+}
+
 test('a reader promotes a passage of a chapter from the floating pill', async ({ page }) => {
   await page.setViewportSize(PHONE);
   const email = await signUp(page, 'course-promote');
@@ -109,6 +123,10 @@ test('a reader promotes a passage of a chapter from the floating pill', async ({
   expect(Math.abs(bottomGap - PILL_LIFT_PX)).toBeLessThanOrEqual(1);
   expect(Math.abs(centre - PHONE.width / 2)).toBeLessThanOrEqual(CENTRE_TOLERANCE_PX);
   expect(clearsFooter).toBe(true);
+  // On the narrowest phone the row wraps rather than running past the column.
+  await page.setViewportSize(SMALL_PHONE);
+  await expect.poll(() => pillStaysInColumn(page)).toBe(true);
+  await page.setViewportSize(PHONE);
 
   await pressPromote(page);
   await answerPromoteNote(page, 'Promote the passage', { dontShowAgain: false });

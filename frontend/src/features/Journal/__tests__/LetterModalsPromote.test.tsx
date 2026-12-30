@@ -143,6 +143,36 @@ describe('ResonanceEssayModal -- Promote a quote', () => {
     expect(utils.getByTestId('letter-promote-open')).toBeTruthy();
   });
 
+  it('sits between the own-voice letter and the writer’s own pages beside it', async () => {
+    const own = note({
+      essay: LETTER,
+      essay_voice: 'owner',
+      essay_related: {
+        praxis: [],
+        eddies: [
+          { title: 'Still water', description: '', formed: '2026-10-01', fragment_count: 2 },
+        ],
+        threads: [],
+      },
+    });
+    const utils = render(<ResonanceEssayModal note={own} onClose={jest.fn()} hasOwnKey />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const tree = JSON.stringify(utils.toJSON());
+    const at = (id: string): number => tree.indexOf(`"${id}"`);
+    const order = [
+      'essay-text',
+      'essay-voice',
+      'essay-source',
+      'letter-promote-open',
+      'from-your-creek',
+    ].map(at);
+    expect(order).not.toContain(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
   it('is not offered on the priced offer for a letter not yet written', async () => {
     const utils = render(<ResonanceEssayModal note={note()} onClose={jest.fn()} hasOwnKey />);
 

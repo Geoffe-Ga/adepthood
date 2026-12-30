@@ -271,18 +271,9 @@ describe('ChapterReader -- the first promote explains itself', () => {
 });
 
 describe('ChapterReader -- a reading with no chapter id', () => {
-  it('offers Write a note alone on an introduction', async () => {
+  it('offers no passage to select on an introduction, whatever its host passes', async () => {
     courseApi.stageIntroBody.mockResolvedValue({ ...CHAPTER, content_type: 'introduction' });
     const utils = await renderChapter({ source: { kind: 'intro', stageNumber: 1 } });
-    fireEvent.press(utils.getByTestId('reader-write-note-affordance'));
-    selectRiff(utils.getByTestId);
-
-    within(utils.getByTestId(FLOATING_PROMOTE_TEST_ID)).getByText('Write a note');
-    expect(utils.queryByTestId('passage-select-confirm')).toBeNull();
-    await act(async () => {
-      fireEvent.press(utils.getByTestId(FLOATING_PROMOTE_TEST_ID));
-    });
-    expect(utils.getByTestId('write-note-dialog')).toBeTruthy();
-    expect(mockCreateForCourse).not.toHaveBeenCalled();
+    expect(utils.queryByTestId('reader-write-note-affordance')).toBeNull();
   });
 });

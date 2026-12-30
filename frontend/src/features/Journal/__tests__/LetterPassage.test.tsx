@@ -7,13 +7,16 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import { FLOATING_PROMOTE_TEST_ID } from '../FloatingPromoteButton';
 import LetterPassage from '../LetterPassage';
 import { PROMOTE_EXPLAINER_READING_BODY, PROMOTED_NOTICE_COPY } from '../promoteExplainerCopy';
+import { pinnedFooterStyle } from '../readingSurfaceStyles';
 
 import type { PromotedQuote } from '@/api';
 import { ApiError } from '@/api';
+import { colors } from '@/design/tokens';
 
 type SpanCreate = (
   _marginaliaId: number,
@@ -151,6 +154,21 @@ describe('LetterPassage -- promoting a passage', () => {
 
     expect(utils.getByTestId('essay-text')).toHaveTextContent(ESSAY);
     expect(utils.getByTestId('quote-promotion-success')).toHaveTextContent(PROMOTED_NOTICE_COPY);
+  });
+
+  it('holds what the promote said to the foot of the card, and draws no plate until there is a line', async () => {
+    const utils = await renderLetter();
+    expect(utils.queryByTestId('letter-promotion-feedback')).toBeNull();
+    await openSelection(utils);
+    chooseHeron(utils);
+    await act(async () => {
+      fireEvent.press(utils.getByTestId(FLOATING_PROMOTE_TEST_ID));
+    });
+
+    const plate = utils.getByTestId('letter-promotion-feedback');
+    expect(plate.props.style).toContain(pinnedFooterStyle);
+    expect(StyleSheet.flatten(plate.props.style).backgroundColor).toBe(colors.paper.background);
+    within(plate).getByTestId('quote-promotion-success');
   });
 
   it('says why a letter on an Intimate page stays put, and offers the same passage again', async () => {

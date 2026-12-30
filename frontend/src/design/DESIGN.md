@@ -79,7 +79,10 @@ A chapter's field can run screens long, so its promote notice floats too: a
 `floatingChrome.pill` card centred in the pill's band, where the pill was once a
 quote lands, lifted one pill higher while a passage is still chosen. While a
 chapter is in selection its bottom fade and chapter controls stand down, so
-nothing washes over the footer or the pill.
+nothing washes over the footer or the pill. A letter's notice holds to the foot
+of its card on the web until its own place under the letter scrolls into view.
+Where the column cannot hold the pill's row (a 320px phone, enlarged text) it
+wraps upward from the same foot.
 
 ## Palette provenance
 

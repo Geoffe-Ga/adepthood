@@ -24,6 +24,8 @@ import {
  */
 
 const PHONE = { width: 390, height: 844 };
+/** Short enough that the letter runs past its card, as a longer one does on any phone. */
+const SHORT_PHONE = { width: 390, height: 520 };
 
 test('a reader promotes a passage of a letter and the card stays open', async ({ page }) => {
   await page.setViewportSize(PHONE);
@@ -43,10 +45,16 @@ test('a reader promotes a passage of a letter and the card stays open', async ({
 
   const field = page.locator('textarea[data-testid="letter-quote-select-input"]');
   await expect(field).toHaveValue(letter);
+  await page.setViewportSize(SHORT_PHONE);
   const words = await selectFirstLine(page, 'letter-quote-select');
   await pressPromote(page);
 
+  // The letter runs past its card here, so the link beneath it is out of
+  // sight, but the notice holds to the card's foot where the reader is.
   await expectPromotedNotice(page);
+  await expect(page.getByTestId('letter-promote-open')).not.toBeInViewport();
+  await expect(page.getByTestId('quote-promotion-success')).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(PHONE);
   await expect(card.getByTestId('essay-text')).toBeVisible();
   await expect(
     card.getByRole('button', { name: 'Promote a quote from this letter' }),

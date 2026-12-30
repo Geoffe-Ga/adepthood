@@ -347,7 +347,7 @@ interface PassageSelection {
   beginSelection: () => void;
   cancelSelection: () => void;
   handleSelectionChange: (_span: CodePointSpan) => void;
-  openDialog: () => Promise<void>;
+  openDialog: () => void;
   closeDialog: () => void;
   confirmNote: () => void;
 }
@@ -389,7 +389,7 @@ function usePassageSelection(
     setSelecting(false);
   }, []);
   const handleSelectionChange = useCallback((next: CodePointSpan) => setSpan(next), []);
-  const openDialog = useCallback(async () => setDialogVisible(true), []);
+  const openDialog = useCallback(() => setDialogVisible(true), []);
   const closeDialog = useCallback(() => setDialogVisible(false), []);
 
   const confirmNote = useCallback(() => {
@@ -508,7 +508,8 @@ interface ReadingSheetProps {
   markdown: string;
   eyebrow: string | undefined;
   title: string;
-  canWriteNote: boolean;
+  /** A chapter offers Select a passage; an introduction or a resource does not. */
+  canSelect: boolean;
   initialScrollOffset: number | undefined;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onLayout: (_event: LayoutChangeEvent) => void;
@@ -521,7 +522,7 @@ const ReadingSheet = ({
   markdown,
   eyebrow,
   title,
-  canWriteNote,
+  canSelect,
   initialScrollOffset,
   onScroll,
   onLayout,
@@ -541,7 +542,7 @@ const ReadingSheet = ({
     <ContentContainer testID="reader-column">
       <View style={styles.readerSheet}>
         <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-        {canWriteNote && (
+        {canSelect && (
           <TouchableOpacity
             testID="reader-write-note-affordance"
             onPress={onBeginNote}
@@ -569,8 +570,8 @@ interface SelectingSheetProps {
   eyebrow: string | undefined;
   title: string;
   selection: PassageSelection;
-  /** The chapter's id and its body as served, when it is a chapter a reader can promote from. */
-  promoteFrom: PromoteSource | null;
+  /** The chapter's id and its body as served, which a promote's offsets index. */
+  promoteFrom: PromoteSource;
 }
 
 /** A chapter a passage can be promoted from: its id, and the body exactly as served. */
@@ -597,7 +598,7 @@ function WriteNoteDialog({ selection }: { selection: PassageSelection }): React.
   );
 }
 
-/** The scrolling sheet both selection views share: the header, then the surface. */
+/** The selection view's scrolling sheet: the header, then the surface. */
 function SelectionScroll({
   eyebrow,
   title,
@@ -626,12 +627,12 @@ function SelectionScroll({
 const DONE_NAMING = { cancelLabel: DONE_LABEL, cancelAccessibilityLabel: DONE_A11Y } as const;
 
 /** Write a note, offered beside Promote on the pill; its testID is the old footer confirm's. */
-function useWriteNoteAction(openDialog: () => Promise<void>): FloatingSecondaryAction {
+function useWriteNoteAction(openDialog: () => void): FloatingSecondaryAction {
   return useMemo(
     () => ({
       label: WRITE_NOTE_CONFIRM_LABEL,
       accessibilityLabel: WRITE_NOTE_A11Y,
-      onPress: () => void openDialog(),
+      onPress: openDialog,
       testID: `${PASSAGE_SELECT_TEST_ID}-confirm`,
     }),
     [openDialog],
@@ -662,13 +663,13 @@ function ChapterPromoteExplainer({
  * beside it. The first Promote explains itself; its notice floats where the
  * pill rides.
  */
-function PromotingSheet({
+function SelectingSheet({
   markdown,
   eyebrow,
   title,
   selection,
   promoteFrom,
-}: SelectingSheetProps & { promoteFrom: PromoteSource }): React.JSX.Element {
+}: SelectingSheetProps): React.JSX.Element {
   const promotion = useChapterPromotion(
     promoteFrom.contentId,
     promoteFrom.served,
@@ -701,41 +702,6 @@ function PromotingSheet({
     </>
   );
 }
-
-/** Selection on a reading with no chapter to promote from: Write a note alone, on the pill. */
-function NoteOnlySheet({
-  markdown,
-  eyebrow,
-  title,
-  selection,
-}: SelectingSheetProps): React.JSX.Element {
-  return (
-    <>
-      <SelectionScroll eyebrow={eyebrow} title={title}>
-        <QuoteSelectionSurface
-          body={markdown}
-          testID={PASSAGE_SELECT_TEST_ID}
-          confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
-          confirmAccessibilityLabel={WRITE_NOTE_A11Y}
-          {...DONE_NAMING}
-          onSelectionChange={selection.handleSelectionChange}
-          onCancel={selection.cancelSelection}
-          onConfirm={selection.openDialog}
-          initialSelection={selection.seed}
-        />
-      </SelectionScroll>
-      <WriteNoteDialog selection={selection} />
-    </>
-  );
-}
-
-/** The selection view: Promote and Write a note on a chapter, Write a note elsewhere. */
-const SelectingSheet = (props: SelectingSheetProps): React.JSX.Element =>
-  props.promoteFrom === null ? (
-    <NoteOnlySheet {...props} />
-  ) : (
-    <PromotingSheet {...props} promoteFrom={props.promoteFrom} />
-  );
 
 interface ReaderBodyProps {
   body: ContentBody;
@@ -812,7 +778,7 @@ const ReaderBody = ({
   // so the bottom fade stands down rather than washing over them.
   return (
     <View style={styles.readerScrollRegion}>
-      {selection.selecting ? (
+      {selection.selecting && promoteFrom !== null ? (
         <SelectingSheet
           markdown={markdown}
           eyebrow={eyebrow}
@@ -825,7 +791,7 @@ const ReaderBody = ({
           markdown={markdown}
           eyebrow={eyebrow}
           title={body.title}
-          canWriteNote={onWriteNote != null}
+          canSelect={onWriteNote != null && promoteFrom !== null}
           initialScrollOffset={initialScrollOffset}
           onScroll={handleScroll}
           onLayout={essayEnd.onLayout}

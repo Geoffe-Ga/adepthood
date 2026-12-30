@@ -19,15 +19,23 @@
  * passages already promoted from it are not drawn.
  */
 import React, { useCallback, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, TouchableOpacity, type StyleProp, type TextStyle } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  type StyleProp,
+  type TextStyle,
+} from 'react-native';
 
 import { PromoteExplainerPanel } from './PromoteExplainerDialog';
-import PromotionFeedback from './PromotionFeedback';
+import PromotionFeedback, { hasPromotionFeedback } from './PromotionFeedback';
 import QuoteSelectionSurface, { type CodePointSpan } from './QuoteSelectionSurface';
+import { pinnedFooterStyle } from './readingSurfaceStyles';
 import { usePromoteExplainer } from './usePromoteExplainer';
-import { usePromotions } from './usePromotions';
+import { usePromotions, type UsePromotionsResult } from './usePromotions';
 
-import { accent, spacing, touchTarget, editorialType } from '@/design/tokens';
+import { accent, colors, spacing, touchTarget, editorialType } from '@/design/tokens';
 
 /** The link under the letter, and what a screen reader calls it. */
 export const LETTER_PROMOTE_LABEL = 'Promote a quote';
@@ -118,13 +126,29 @@ function LetterPassage({
       </Text>
       {children}
       <PromoteQuoteLink onPress={explainer.onPress} />
-      <PromotionFeedback
-        promoting={promotion.promoting}
-        hint={promotion.hint}
-        promoted={promotion.promoted}
-        retryPromote={promotion.retryPromote}
-      />
+      <LetterFeedback promotion={promotion} />
     </>
+  );
+}
+
+/**
+ * What the promote says, under the letter. A letter can run past its card, and
+ * the reader comes back to the place they quoted from, so on the web the line
+ * holds to the foot of the card until its own place scrolls into view -- the
+ * notice, or a failure's Try again, is never left below the fold.
+ */
+function LetterFeedback({
+  promotion,
+}: {
+  promotion: UsePromotionsResult;
+}): React.JSX.Element | null {
+  const { promoting, hint, promoted, retryPromote } = promotion;
+  const feedback = { promoting, hint, promoted, retryPromote };
+  if (!hasPromotionFeedback(feedback)) return null;
+  return (
+    <View style={[styles.feedback, pinnedFooterStyle]} testID="letter-promotion-feedback">
+      <PromotionFeedback {...feedback} />
+    </View>
   );
 }
 
@@ -150,6 +174,11 @@ const styles = StyleSheet.create({
     minHeight: touchTarget.minimum,
     justifyContent: 'center',
     marginTop: spacing(1),
+  },
+  /** An opaque plate, so the letter reads cleanly behind a pinned line. */
+  feedback: {
+    backgroundColor: colors.paper.background,
+    paddingBottom: spacing(1),
   },
   promoteLinkText: {
     ...editorialType.action,
