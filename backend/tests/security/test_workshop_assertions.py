@@ -62,9 +62,6 @@ async def test_a_good_note_names_the_person_and_what_they_approved(
     assert ASSERTION_KEYS_PATH == KEYS_PATH
 
 
-_NOW = datetime.now(UTC)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "wrong",
@@ -77,9 +74,9 @@ _NOW = datetime.now(UTC)
         {"sub": "not-a-clerk-user"},
         {"scope": "mood:read"},
         {"scope": ""},
-        {"exp": _NOW - timedelta(minutes=5), "iat": _NOW - timedelta(minutes=6)},
-        {"iat": _NOW + timedelta(minutes=5), "exp": _NOW + timedelta(minutes=6)},
-        {"exp": _NOW + timedelta(hours=1)},
+        {"exp": timedelta(minutes=-5), "iat": timedelta(minutes=-6)},
+        {"iat": timedelta(minutes=5), "exp": timedelta(minutes=6)},
+        {"exp": timedelta(hours=1)},
         {"exp": None},
         {"iat": None},
         {"sub": None},
@@ -93,9 +90,19 @@ _NOW = datetime.now(UTC)
 async def test_one_wrong_claim_is_enough_to_refuse(
     service: AccountServiceStandIn, wrong: dict[str, Any]
 ) -> None:
-    """Every claim is checked, and a missing one is a wrong one."""
+    """Every claim is checked, and a missing one is a wrong one.
+
+    Times are written as distances from now and worked out here: a clock read at
+    import goes stale while the rest of the suite runs, and a note "issued in the
+    future" stops being one.
+    """
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        name: now + value if isinstance(value, timedelta) else value
+        for name, value in wrong.items()
+    }
     with pytest.raises(NoteRefusedError):
-        await verify_habit_note(service.note(ADA, **wrong))
+        await verify_habit_note(service.note(ADA, **claims))
 
 
 @pytest.mark.asyncio

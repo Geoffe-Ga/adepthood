@@ -17,7 +17,8 @@ receives, behind the real adapter:
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -26,6 +27,7 @@ from typing import Final
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from httpx import AsyncClient
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,8 +38,9 @@ from domain.creek_vault import CreekVaultError, CreekVaultPipelineClient
 from models.user import User
 from models.vault_access_copy import VaultAccessCopy
 from models.vault_access_row import VaultAccessRow
+from observability import ContentFreeFormatter
+from services import journal_encryption, vault_access_ingest
 from services import oauth_tokens as oauth_tokens_module
-from services import vault_access_ingest
 from services.user_vault_config import store_vault_config
 from services.vault_access_due import (
     CLAIM_LEASE,
@@ -72,6 +75,8 @@ _VAULT_STOPS_AFTER: Final = timedelta(seconds=300)
 _AN_HOUR_OF_TICKS: Final = 120
 #: Everything one copy sends: a handshake, then one page of the log.
 _ONE_COPY: Final = ["/v1/capabilities", "/v1/access-log"]
+#: What an error's message may quote, and no log line may.
+_PRIVATE_DETAIL: Final = "a made-up private detail"
 
 
 class _Worker:
@@ -594,30 +599,94 @@ async def test_a_vault_that_will_not_serve_its_log_is_not_asked_again(
     assert vault.received == ["/v1/capabilities"]
 
 
-@pytest.mark.asyncio
-async def test_one_accounts_fault_leaves_its_copy_owed_and_the_rest_copied(
-    db_session: AsyncSession, clock: TickClock, user_id: int
+async def _tick_beside_a_healthy_account(
+    session: AsyncSession, clock: TickClock, user_id: int, failing: ResolveClient
 ) -> None:
-    """A stored credential that cannot be read stops one account's copy, not the tick."""
-    other = await _account(db_session, "copy_due_other")
+    """One tick owing two copies: ``user_id``'s resolves through ``failing``, the other is fine.
+
+    The other account's log is copied whatever happened to the first, and the
+    first stays owed, with a wait before it is tried again.
+    """
+    other = await _account(session, "copy_due_other")
     vault = AccessLogVault(access_chain([{}]))
 
-    async def _resolve(_session: AsyncSession, account: int) -> CreekVaultPipelineClient:
-        if account == user_id:
-            raise RuntimeError("stored credential cannot be decrypted")
-        return vault.client()
+    async def _resolve(resolving_in: AsyncSession, account: int) -> CreekVaultPipelineClient:
+        return await failing(resolving_in, account) if account == user_id else vault.client()
 
-    worker = _Worker(db_session, clock, _resolve)
+    worker = _Worker(session, clock, _resolve)
     worker.use(user_id)
+    clock.advance(timedelta(seconds=1))
     worker.use(other)
     clock.advance(QUIET_BEFORE_COPY)
     await worker.tick()
 
-    assert await _copied(db_session, other) == [1]
-    state = await _state(db_session, user_id)
+    assert await _copied(session, other) == [1]
+    state = await _state(session, user_id)
     assert state is not None
     assert state.due_by is not None
     assert state.attempts == 1
+    assert state.claimed_until is None
+
+
+@pytest.fixture
+def use_new_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], None]]:
+    """Encrypt under a key of its own from each call on, retiring the one before."""
+
+    def _use() -> None:
+        monkeypatch.setenv(journal_encryption.KEYS_ENV_VAR, Fernet.generate_key().decode())
+        journal_encryption.reset_cache()
+
+    yield _use
+    monkeypatch.undo()
+    journal_encryption.reset_cache()
+
+
+def _copy_faults(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Everything the copy logged about an account it could not copy."""
+    return [record for record in caplog.records if record.name == vault_access_ingest.logger.name]
+
+
+@pytest.mark.asyncio
+async def test_a_credential_under_a_retired_key_leaves_its_copy_owed(
+    db_session: AsyncSession,
+    clock: TickClock,
+    use_new_key: Callable[[], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The real resolver cannot read the stored credential: retried later, not an error."""
+    use_new_key()
+    locked_out = await _account(db_session, "copy_due_retired_key")
+    use_new_key()
+
+    await _tick_beside_a_healthy_account(db_session, clock, locked_out, resolve_creek_vault_client)
+
+    [record] = _copy_faults(caplog)
+    assert record.getMessage() == "vault_access_ingest_fault"
+    assert record.levelno == logging.WARNING
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bug", [RuntimeError, KeyError, CreekVaultError])
+async def test_an_unexpected_error_is_named_by_type_and_the_rest_are_copied(
+    db_session: AsyncSession,
+    clock: TickClock,
+    user_id: int,
+    caplog: pytest.LogCaptureFixture,
+    bug: type[Exception],
+) -> None:
+    """A bug on one account's way is an error an operator can see, without its message."""
+
+    async def _broken(_session: AsyncSession, _account: int) -> CreekVaultPipelineClient:
+        raise bug(_PRIVATE_DETAIL)
+
+    await _tick_beside_a_healthy_account(db_session, clock, user_id, _broken)
+
+    [record] = _copy_faults(caplog)
+    assert record.getMessage() == "vault_access_ingest_unexpected_error"
+    assert record.levelno == logging.ERROR
+    line = ContentFreeFormatter().format(record)
+    assert f"{bug.__name__}: message_withheld" in line
+    assert _PRIVATE_DETAIL not in line
 
 
 # --- contacts that cannot be written ---------------------------------------------

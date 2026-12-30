@@ -271,6 +271,11 @@ from services.resonance_care import (
     care_surface,
     private_response,
 )
+from services.review_withholding import (
+    owe_quoting_reviews,
+    quoting_reviews,
+    replace_owed_reviews,
+)
 from services.usage import get_monthly_cap
 from services.users import get_user_timezone
 from services.vault_byok import (
@@ -1069,7 +1074,9 @@ async def update_journal_entry(
                 session,
                 withdraw_if_denied=reingests,
             )
-            await _hand_update_to_vault(session, entry, vault, payload)
+            withdrawn = await _hand_update_to_vault(session, entry, vault, payload)
+        if withdrawn is not None:
+            await _finish_intimate_choice(session, entry, vault.client, withdrawn=withdrawn)
     logger.info("journal_entry_updated", extra={"user_id": current_user, "entry_id": entry_id})
     return entry
 
@@ -1079,25 +1086,22 @@ async def _hand_update_to_vault(
     entry: JournalEntry,
     vault: OnboardingVault,
     payload: JournalEntryUpdate,
-) -> None:
+) -> bool | None:
     """Send a re-ingesting or finishing PATCH's entry outward, under the caller's locks.
 
     An entry that may not leave (Intimate) is withdrawn when the PATCH chose
-    that, and otherwise left alone: a Finish on it never dials. A re-ingest
+    that, and otherwise left alone: a body edit or a Finish on it never dials.
+    The answer is whether the entry's own copies are confirmed gone when Intimate
+    was chosen, for :func:`_finish_intimate_choice`; ``None`` otherwise. A re-ingest
     replicates the body, and classifies it only when ``finishing``. A
     status-only Finish of an entry the vault already holds (``vault_ref``)
     classifies it without sending the body again (#3859).
     """
     reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
     if not admits_egress(entry.classification):
-        if reingests:
-            await _apply_intimate_update(
-                session,
-                entry,
-                vault.client,
-                chose_intimate="classification" in payload.model_fields_set,
-            )
-        return
+        if "classification" not in payload.model_fields_set:
+            return None
+        return await _withdraw_remote_copies(session, entry, vault.client)
     with forwarding_provider_key(vault.relay_key):
         await _replicate_or_classify(
             session,
@@ -1108,6 +1112,7 @@ async def _hand_update_to_vault(
         )
     if reingests:
         await _record_corpus_fragment(session, entry)
+    return None
 
 
 async def _replicate_or_classify(
@@ -1131,26 +1136,33 @@ async def _replicate_or_classify(
         await classify_finished_entry(session, vault.client, entry)
 
 
-async def _apply_intimate_update(
+async def _finish_intimate_choice(
     session: AsyncSession,
     entry: JournalEntry,
     vault_client: CreekVaultPipelineClient,
     *,
-    chose_intimate: bool,
+    withdrawn: bool,
 ) -> None:
-    """When Intimate was chosen, withdraw the entry's remote copies.
+    """Take a page made Intimate out of the reviews quoting it, then answer for every copy.
+
+    ``withdrawn`` is whether the page's own copies are confirmed gone. Every
+    mirrored review holding a quote of it is sent again without the quoted words
+    (:mod:`services.review_withholding`, #3060), whatever that answer was, so
+    one failing never hides the other. Any copy left is the 503.
 
     Every PATCH that sets Intimate -- including a repeat of the same value --
     owes and retries every withdrawal, so "choose Intimate again" is a real
     retry. The tier is committed first, together with the local withdrawal
-    (:func:`_stage_local_withdrawal`), and never reverted; a 503 reports only
-    that remote cleanup is pending. A body edit or Finish on an entry that is
-    already Intimate never dials: it saves, and any owed withdrawal is left to
-    the background sweep, so a vault that can never confirm (#3060 escalation
-    1) cannot hold the writer's own page hostage.
+    (:func:`_stage_local_withdrawal`) and what the reviews owe, and never
+    reverted; a 503 reports only that remote cleanup is pending. A body edit or
+    Finish on an entry that is already Intimate never comes here: it saves, and
+    any owed withdrawal is left to the background sweep, so a vault that can
+    never confirm (#3060 escalation 1) cannot hold the writer's own page hostage.
     """
-    if chose_intimate and not await _withdraw_remote_copies(session, entry, vault_client):
-        raise await _withdrawal_pending(session, entry, vault_client)
+    review = await replace_owed_reviews(session, entry, vault_client)
+    still_held = review if withdrawn else entry
+    if still_held is not None:
+        raise await _withdrawal_pending(session, still_held, vault_client)
 
 
 async def _stage_local_withdrawal(
@@ -1187,7 +1199,8 @@ async def _persist_entry_update(
 
     ``withdraw_if_denied`` (the re-ingesting branch) stages the local
     withdrawal of an entry that is Intimate after the update into the same
-    commit as the update itself.
+    commit as the update itself. So is what a change of tier makes the reviews
+    quoting this entry owe (#3060).
     """
     result = await session.execute(
         select(JournalEntry).where(
@@ -1201,12 +1214,14 @@ async def _persist_entry_update(
     if entry is None:
         raise not_found("journal_entry")
     await refuse_if_deletion_pending(session, entry)
+    quoting = await quoting_reviews(session, entry, payload.classification)
     await _apply_entry_update(entry, payload, session)
     await forget_if_restricted(session, entry)
     if withdraw_if_denied:
         await _stage_local_withdrawal(session, entry, payload)
     session.add(entry)
     try:
+        await owe_quoting_reviews(session, entry, quoting)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()

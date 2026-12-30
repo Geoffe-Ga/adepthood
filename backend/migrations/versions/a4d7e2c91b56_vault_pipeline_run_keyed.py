@@ -1,7 +1,7 @@
 """Note on a vault pipeline row whether its pass carried the writer's own key (#4156).
 
 Revision ID: a4d7e2c91b56
-Revises: c7a3e9d15f28
+Revises: b8d4f1a6c3e7
 Create Date: 2026-12-30 00:00:00.000000
 
 "Your AI provider turned down your API key" is read from the newest settled pass
@@ -25,7 +25,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a4d7e2c91b56"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "c7a3e9d15f28"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "b8d4f1a6c3e7"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

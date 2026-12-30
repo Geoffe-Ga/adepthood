@@ -39,6 +39,9 @@ from models.journal_withdrawal_obligation import (
     JournalWithdrawalObligation,
     JournalWithdrawalState,
 )
+from models.letter_source import LetterSource
+from models.marginalia import Marginalia, MarginaliaKind
+from models.promoted_quote import PromotedQuote
 from models.restore_marker import RestoreMarker, RestoreState
 from models.user import User
 from models.voice_draft_retraction import VoiceDraftRetraction, VoiceDraftRetractionState
@@ -1128,6 +1131,97 @@ async def test_reapply_restamps_an_intimate_page_and_withdraws_it_locally(
     assert (again.intimate_reapplied, again.intimate_absent) == (0, 1)
 
 
+# What another page keeps of the withdrawn one: the words its margin quotes, and
+# a letter that was read beside it and may retell it in any words (#4179).
+_QUOTED = "the willow bent"
+_RETOLD = "Last spring the willow bent, and so did we."
+
+
+async def _seed_kept_words(
+    factory: async_sessionmaker[AsyncSession], person: _Person, *, source: int, holder: int
+) -> int:
+    """Let page ``holder``'s margin quote page ``source`` and answer it with a letter; the note."""
+    async with factory() as session:
+        note = Marginalia(
+            journal_entry_id=holder,
+            user_id=person.user_id,
+            kind=MarginaliaKind.CONNECTION,
+            anchor_start=0,
+            anchor_end=4,
+            anchor_text="kept",
+            note="You bent here before.",
+            past_note=json.dumps({"quote": _QUOTED}),
+            past_note_entry_id=source,
+            essay=_RETOLD,
+            essay_generated_at=datetime.now(UTC),
+        )
+        session.add(note)
+        await session.flush()
+        assert note.id is not None
+        session.add(
+            LetterSource(user_id=person.user_id, marginalia_id=note.id, journal_entry_id=source)
+        )
+        await session.commit()
+        return note.id
+
+
+async def _kept_words(
+    factory: async_sessionmaker[AsyncSession], note_id: int
+) -> tuple[str | None, int | None, str | None, int]:
+    """The note's quote, the page it names, its letter, and how many pages that letter names."""
+    async with factory() as session:
+        note = await session.get(Marginalia, note_id)
+        assert note is not None
+        shown = await session.execute(
+            select(func.count())
+            .select_from(LetterSource)
+            .where(col(LetterSource.marginalia_id) == note_id)
+        )
+        return note.past_note, note.past_note_entry_id, note.essay, int(shown.scalar_one())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["deleted", "intimate"])
+async def test_reapply_forgets_what_other_pages_kept_of_a_withdrawn_page(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    how: str,
+) -> None:
+    """Reapply forgets again the quotes and letters a withdrawn page left on other pages.
+
+    Deleting a page or making it Intimate takes its words out of every other
+    page's margin and removes each letter it was shown to. The backup still
+    holds both, so reapplying either request has to forget them again. What
+    another page kept of a page nobody withdrew stays as it was.
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    wren = await _signup(client, "wren")
+    withdrawn = await _write(client, wren, f"By the river {_QUOTED} without breaking.")
+    untouched = await _write(client, wren, "Another page about the same willow.")
+    holder = await _write(client, wren, "kept: the page whose margin remembers.")
+    note_id = await _seed_kept_words(factory, wren, source=withdrawn, holder=holder)
+    other_note = await _seed_kept_words(factory, wren, source=untouched, holder=holder)
+    before = await _kept_words(factory, note_id)
+    other_before = await _kept_words(factory, other_note)
+    snapshot = await _snapshot(factory, tmp_path)
+    if how == "deleted":
+        resp = await client.delete(f"/journal/{withdrawn}", headers=wren.headers)
+        assert resp.status_code == HTTPStatus.NO_CONTENT
+    else:
+        await _make_intimate(client, wren, withdrawn)
+    assert await _kept_words(factory, note_id) == (None, None, None, 0)
+    tombstones = await _export(factory)
+    await _restore(factory, snapshot)
+
+    assert await _kept_words(factory, note_id) == before  # resurrection is real
+
+    await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+
+    assert await _kept_words(factory, note_id) == (None, None, None, 0)
+    assert await _kept_words(factory, other_note) == other_before
+
+
 @pytest.mark.asyncio
 async def test_the_marker_row_keeps_the_obligation_and_intimate_counts(
     concurrent_async_client: AsyncClient,
@@ -1211,6 +1305,85 @@ async def test_reapply_rerecords_an_owed_withdrawal(
     assert await _retraction_states(factory, entry_id) == _OWED_ESSAYS
     again = await reapply_tombstones(factory, tombstones, restore_id="drill-2")
     assert (again.obligations_reapplied, again.obligations_absent) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_reapply_owes_a_reviews_copy_without_withdrawing_the_review(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """A review that owes only its vault copy is staying (#3060).
+
+    Its corpus copy and its essays are not what is owed, so the reapply records
+    the debt again and leaves both where they are.
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    rue = await _signup(client, "rue")
+    entry_id = await _seed_offered_page(factory, rue)
+    snapshot = await _snapshot(factory, tmp_path)
+    essays = await _retraction_states(factory, entry_id)
+    await _owe(factory, rue, entry_id, JournalWithdrawalState.PENDING_WITHHOLD)
+    tombstones = await _export(factory)
+    await _restore(factory, snapshot)
+
+    receipt = await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+
+    assert receipt.obligations_reapplied == 1
+    assert await _obligation(factory, entry_id) == (
+        JournalWithdrawalState.PENDING_WITHHOLD.value,
+        _DESTINATION,
+    )
+    assert await _fragments(factory, entry_id) == 1
+    assert await _retraction_states(factory, entry_id) == essays
+
+
+@pytest.mark.asyncio
+async def test_reapplying_an_intimate_tier_owes_the_reviews_that_quote_the_page(
+    concurrent_async_client: AsyncClient,
+    concurrent_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The restored review says it is mirrored and current, from before the page went Intimate.
+
+    What the live database had settled is lost with it, so the review is owed
+    again rather than trusted (#3060).
+    """
+    client, factory = concurrent_async_client, concurrent_session_factory
+    sol = await _signup(client, "sol")
+    page_id = await _write(client, sol, "A line about the weir.")
+    review_id = await _write(client, sol, "The week, and: A line about the weir.")
+    async with factory() as session:
+        review = await session.get_one(JournalEntry, review_id)
+        review.vault_ref, review.vault_destination = "frag", _DESTINATION
+        session.add(review)
+        session.add(
+            PromotedQuote(
+                user_id=sol.user_id,
+                source_entry_id=page_id,
+                anchor_start=0,
+                anchor_end=len("A line about the weir."),
+                anchor_text="A line about the weir.",
+                included_in_entry_id=review_id,
+            )
+        )
+        await session.commit()
+    snapshot = await _snapshot(factory, tmp_path)
+    async with factory() as session:
+        page = await session.get_one(JournalEntry, page_id)
+        page.classification = JournalClassification.INTIMATE
+        session.add(page)
+        await session.commit()
+    tombstones = await _export(factory)
+    await _restore(factory, snapshot)
+
+    receipt = await reapply_tombstones(factory, tombstones, restore_id=_RESTORE_ID)
+
+    assert receipt.intimate_reapplied == 1
+    assert await _obligation(factory, review_id) == (
+        JournalWithdrawalState.PENDING_WITHHOLD.value,
+        _DESTINATION,
+    )
 
 
 @pytest.mark.asyncio

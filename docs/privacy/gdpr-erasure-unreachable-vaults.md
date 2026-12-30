@@ -88,11 +88,21 @@ confirm, this is an ordinary deletion. Otherwise:
 content-free: ids, a closed state, an opaque destination fingerprint and
 timestamps. It holds no body, title, URL, credential or content hash.
 
-| state            | meaning                                                                  |
-| ---------------- | ------------------------------------------------------------------------ |
-| `pending_delete` | DELETE was asked; the page stays live until its vault confirms (#3098).  |
-| `unconfirmed`    | Erased here; a copy may remain in the recorded vault.                    |
-| `confirmed`      | The recorded vault confirmed the copy gone.                              |
+| state              | meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `pending_delete`   | DELETE was asked; the page stays live until its vault confirms (#3098).       |
+| `unconfirmed`      | Erased here; a copy may remain in the recorded vault.                         |
+| `pending_withhold` | A review that stays; its copy still quotes a page since made Intimate (#3060). |
+| `confirmed`        | The recorded vault confirmed the copy gone, or took a masked one in its place. |
+
+**Reviews that quote a page.** Making a page Intimate owes, in the same commit,
+the vault copy of every review its words were folded into, through quotes of
+quotes and quotes of its letters. The request sends each review again without
+the quoted words. What it could not replace is `pending_withhold`: the change
+answers the same 503 as for the page's own copy, and the background sweep
+withdraws the review's copy, with or without corpus consent. The review itself
+stays, and an account that consents gets the masked copy sent again. A copy in
+a vault since left waits for that vault, as a page's does.
 
 `journal_entry_id` is deliberately not a foreign key, so the row outlives a
 purge of the page.
@@ -148,8 +158,8 @@ see the first known limit below.
 
 ## Known limits
 
-- **Account deletion detaches the record.** An open row (`pending_delete` or
-  `unconfirmed`) is copied into a `journalwithdrawalnote` -- the vault
+- **Account deletion detaches the record.** An open row (`pending_delete`,
+  `unconfirmed` or `pending_withhold`) is copied into a `journalwithdrawalnote` -- the vault
   fingerprint and the entry id, no account link -- before the account's rows
   are erased, and the receipt's vault guidance says so. The note is deleted
   when that vault confirms the copy gone, or after 97 days at most

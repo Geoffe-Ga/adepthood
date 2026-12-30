@@ -49,6 +49,13 @@ reaches each kind's tier by its own OUTER join, so a fold of any kind is never
 dropped from the read, and a kind -- or a join -- that resolves to nothing fails
 closed rather than open.
 
+**A copy already sent is not reached by masking.** The three doors above act when
+something is asked for or sent. A review mirrored to a vault while its source
+was still eligible keeps the passage there until it is sent again, so a change
+of tier walks the other way -- :func:`quoting_entry_ids`, from a page to every
+entry its words were folded into -- and :mod:`services.review_withholding`
+replaces or withdraws those copies (#3060).
+
 Nothing here logs or returns text. Errors are not swallowed: a passage that
 cannot be decrypted fails the request rather than sending the body unredacted.
 """
@@ -59,7 +66,7 @@ import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Final, NamedTuple
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlmodel import col
@@ -309,6 +316,51 @@ def _restricted_texts(folds: list[_Fold], *, unknown: Collection[int]) -> dict[i
                 held.add(fold.text)
                 changed = True
     return restricted
+
+
+async def _folded_into(
+    session: AsyncSession, user_id: int, source_ids: Collection[int]
+) -> set[int]:
+    """The entries ``user_id`` folded a quote of ``source_ids``, or of a letter on one, into."""
+    note = aliased(Marginalia)
+    result = await session.execute(
+        select(col(PromotedQuote.included_in_entry_id))
+        .outerjoin(
+            note,
+            and_(
+                col(note.id) == col(PromotedQuote.source_marginalia_id),
+                col(note.user_id) == user_id,
+            ),
+        )
+        .where(
+            col(PromotedQuote.user_id) == user_id,
+            col(PromotedQuote.included_in_entry_id).is_not(None),
+            or_(
+                col(PromotedQuote.source_entry_id).in_(sorted(source_ids)),
+                col(note.journal_entry_id).in_(sorted(source_ids)),
+            ),
+        )
+        .distinct()
+    )
+    return {target for target in result.scalars().all() if target is not None}
+
+
+async def quoting_entry_ids(
+    session: AsyncSession, *, user_id: int, entry_id: int
+) -> frozenset[int]:
+    """Every entry a chain of folds carries ``entry_id``'s words into, never ``entry_id`` itself.
+
+    The walk :func:`restricted_folded_passages` makes upstream, made downstream:
+    through quotes of quotes and quotes of letters, one statement per level. It
+    is not cut off at :data:`MAX_FOLD_LEVELS`, since a level read here can only
+    widen what is checked, and it ends because no entry is walked twice.
+    """
+    seen = {entry_id}
+    frontier = {entry_id}
+    while frontier:
+        frontier = await _folded_into(session, user_id, frontier) - seen
+        seen |= frontier
+    return frozenset(seen - {entry_id})
 
 
 async def egress_bodies(

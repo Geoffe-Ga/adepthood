@@ -224,12 +224,18 @@
       "backend/tests/test_folded_quote_privacy.py::test_a_folded_letter_quote_is_withheld_once_its_entry_becomes_intimate",
       "backend/tests/test_promote_reading_sources_api.py::test_letter_promote_409_when_the_parent_entry_may_not_egress",
       "backend/tests/test_promote_reading_sources_api.py::test_letter_promote_409_for_a_span_carrying_a_restricted_fold",
+      "backend/tests/test_letter_sources.py::test_a_letter_goes_with_a_page_it_was_shown",
+      "backend/tests/test_vault_letters_beside.py::test_a_letter_shown_a_page_that_is_closed_by_now_is_not_kept",
+      "backend/tests/test_past_notes.py::test_making_the_past_page_intimate_takes_its_words_out_of_the_margin",
+      "backend/tests/test_past_notes.py::test_a_page_already_gone_or_intimate_is_never_quoted",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[egress_eligible_clause-C10]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withhold_passages-C10]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[quote_is_foldable-C10]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[refuse_unquotable_span-C10]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[fold_source_admits_egress-C10]",
-      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[refuse_unquotable_letter_span-C10]"
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[refuse_unquotable_letter_span-C10]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[forget_if_restricted-C10]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[quotable_pages-C10]"
     ],
     "sinks": [
       "net.openai",
@@ -261,8 +267,15 @@
       "backend/tests/security/test_voice_draft_lost_ack_withdrawal.py::test_a_voice_draft_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart",
       "backend/tests/test_journal_vault_write.py::test_failed_intimate_withdrawal_is_visible_and_retryable_from_persisted_state",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_no_mirror_lands_after_an_intimate_reclassification_in_another_process",
+      "backend/tests/security/test_intimate_egress_matrix.py::test_a_mirrored_review_gives_up_a_quoted_page_that_became_intimate",
+      "backend/tests/test_review_withholding.py::test_making_a_page_intimate_replaces_the_review_copies_that_quote_it",
+      "backend/tests/test_review_withholding.py::test_a_review_quoting_the_pages_letter_is_replaced_too",
+      "backend/tests/test_review_withholding.py::test_a_copy_that_could_not_be_replaced_is_owed_and_the_sweep_withdraws_it",
+      "backend/tests/test_review_withholding.py::test_a_copy_in_a_vault_since_left_waits_for_that_vault",
+      "backend/tests/test_review_withholding.py::test_what_is_owed_is_committed_with_the_tier",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[admits_egress-C11]",
-      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C11]"
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C11]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[owe_quoting_reviews-C11]"
     ],
     "sinks": [
       "net.creek_vault_connected",
@@ -274,6 +287,7 @@
       "net.creek_vault_connected": [
         "backend/tests/security/test_intimate_egress_matrix.py::test_intimate_canary_reaches_no_forbidden_sink",
         "backend/tests/security/test_intimate_egress_matrix.py::test_a_copy_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart",
+        "backend/tests/security/test_intimate_egress_matrix.py::test_a_mirrored_review_gives_up_a_quoted_page_that_became_intimate",
         "backend/tests/security/test_voice_draft_lost_ack_withdrawal.py::test_a_voice_draft_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_and_restart"
       ]
     },
@@ -303,6 +317,12 @@
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary",
       "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_echoing_the_prompt_as_its_model_ships_no_canary_to_the_usage_row",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+      "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary",
+      "backend/tests/security/test_log_calls_take_no_exception_text.py::test_no_log_call_is_given_an_exceptions_text",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[exception_reason-C12]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[scrub_event-C12]"
     ],
@@ -327,14 +347,24 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.root_log": [
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_rejected_patch_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.access_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_share_token_never_reaches_the_access_log",
@@ -342,7 +372,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.uvicorn_error_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_uvicorns_own_traceback_is_content_free",
@@ -350,7 +385,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.uvicorn_access_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_uvicorns_access_logger_is_switched_off"
@@ -361,7 +401,12 @@
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_carrying_an_intimate_body_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_error_echoing_the_prompt_ships_no_canary",
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_an_intimate_entry_never_reaches_the_failing_provider",
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_middleware_failure_during_an_intimate_write_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_driver_error_on_an_uploads_receipt_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_refused_page_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_quoting_a_page_back_ships_no_canary"
       ],
       "telemetry.rate_limit_log": [
         "backend/tests/security/test_telemetry_sentinels.py::test_a_rate_limited_share_token_never_reaches_the_log"
@@ -376,14 +421,15 @@
         "backend/tests/security/test_cli_telemetry_sentinels.py::test_a_thread_exiting_via_system_exit_prints_nothing"
       ],
       "telemetry.vault_telemetry": [
-        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary"
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_failing_vault_echoing_the_entry_ships_no_canary",
+        "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_vault_failing_an_upload_ships_no_canary"
       ],
       "db.llmusagelog": [
         "backend/tests/security/test_intimate_telemetry_failure_paths.py::test_a_provider_echoing_the_prompt_as_its_model_ships_no_canary_to_the_usage_row"
       ]
     },
     "issue": 3064,
-    "gap": "frontend envelope is Jest-only (JournalEditorCrashEnvelope.test.tsx); vault telemetry is driven on a failed journal ingest only, llmusagelog on the resonance path only"
+    "gap": "frontend envelope is Jest-only (JournalEditorCrashEnvelope.test.tsx); vault telemetry is driven on a failed journal ingest and a failed upload only, llmusagelog on the resonance path only"
   },
   "C13": {
     "status": "partial",
@@ -488,6 +534,8 @@
       "backend/tests/test_restore_suppression.py::test_reapply_rerecords_an_owed_withdrawal",
       "backend/tests/test_restore_suppression.py::test_intimate_and_obligation_tombstones_never_touch_another_page",
       "backend/tests/test_restore_suppression.py::test_an_interrupted_obligation_reapply_leaves_nothing_half_done",
+      "backend/tests/test_restore_suppression.py::test_reapply_forgets_what_other_pages_kept_of_a_withdrawn_page",
+      "backend/tests/test_past_notes.py::test_deleting_the_past_page_takes_its_words_out_of_the_margin",
       "backend/tests/test_journal_vault_write.py::test_delete_withdraws_remote_before_soft_delete_and_retries_on_failure",
       "backend/tests/test_journal_deletion_in_progress.py::test_delete_503_then_refused_patch_then_sweep_leaves_no_corpus_copy",
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_a_crash_after_every_commit_resumes_clean_or_truthfully_pending",
@@ -497,24 +545,29 @@
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_the_invariant_sees_a_resurrection_when_suppression_is_disabled",
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_the_invariant_sees_a_false_withdrawal_when_withdrawal_is_disabled",
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_the_invariant_sees_a_resend_after_deletion",
+      "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_the_invariant_sees_words_another_page_keeps_after_a_restore",
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_a_restore_does_not_forget_an_intimate_reclassification",
       "backend/tests/security/test_deletion_lifecycle_state_machine.py::test_a_restore_does_not_forget_a_deletion_in_progress",
       "backend/tests/test_account_egress_barrier.py::test_deletion_response_is_never_followed_by_a_vault_write",
       "backend/tests/test_account_egress_barrier.py::test_a_write_racing_its_own_erasure_is_refused_not_a_five_hundred",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_two_processes_egressing_for_one_account_are_serialized",
-      "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_without_the_cross_worker_half_the_two_processes_overlap",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_a_write_racing_its_erasure_in_another_process_is_refused_and_orphans_nothing",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_exactly_one_process_resumes_a_durable_pipeline_run",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[hold_account-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[ensure_account_live-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_account_tombstone-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_entry_tombstone-C21]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_obligation_tombstone-C21]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_intimate_tombstone-C21]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[forget_past_note-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C21]"
     ],
     "sinks": [
       "db.journalentry.message",
       "db.journalentry.title",
       "db.corpusfragment.content",
+      "db.marginalia.past_note",
+      "db.marginalia.essay",
       "net.openai",
       "net.anthropic",
       "net.creek_vault_connected",

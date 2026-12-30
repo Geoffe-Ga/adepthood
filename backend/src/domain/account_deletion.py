@@ -274,7 +274,7 @@ POLICY: Mapping[str, TablePolicy] = {
         "Content-free record that a journal page's vault copy is still owed a "
         "withdrawal, or was confirmed absent: ids, a closed state, an opaque "
         "destination fingerprint, timestamps. Erased with the account. An open "
-        "one (``pending_delete`` / ``unconfirmed``) is first copied into a "
+        "one (``pending_delete``, ``unconfirmed`` or ``pending_withhold``) is first copied into a "
         "detached ``journalwithdrawalnote`` with no account link, so the record "
         "that a copy may remain outlives the account until the vault confirms, "
         "for at most 97 days (owner decision 2026-10-14, #3267). A confirmed one "
