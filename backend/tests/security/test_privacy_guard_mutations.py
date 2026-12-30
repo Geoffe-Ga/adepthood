@@ -257,15 +257,41 @@ def test_every_row_has_a_runnable_claim_suite(guard: GuardMutation) -> None:
         assert sqlite_lane_tests(claim), f"{claim} cites no test this lane can run"
 
 
+#: The calls that import a module by its name: ``importlib.import_module`` and ``__import__``.
+_DYNAMIC_IMPORTERS: Final = frozenset({"import_module", "__import__"})
+
+
+def _called_name(call: ast.Call) -> str | None:
+    """The last name of what a call calls: ``f`` for both ``f()`` and ``m.f()``."""
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return call.func.id if isinstance(call.func, ast.Name) else None
+
+
+def _dynamic_imports(call: ast.Call) -> set[str]:
+    """The literal names handed to a call that imports a module by name; empty for any other."""
+    if _called_name(call) not in _DYNAMIC_IMPORTERS:
+        return set()
+    arguments = [*call.args, *(keyword.value for keyword in call.keywords)]
+    return {
+        argument.value
+        for argument in arguments
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+    }
+
+
+def _imports_of(node: ast.AST) -> set[str]:
+    """Every module one syntax node imports, statically or by a literal name."""
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    if isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
+        return {node.module}
+    return _dynamic_imports(node) if isinstance(node, ast.Call) else set()
+
+
 def _imported_modules(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
-            found.add(node.module)
-    return found
+    return set().union(*(_imports_of(node) for node in ast.walk(tree)))
 
 
 def _reaches_tests(module: str) -> bool:
@@ -273,7 +299,14 @@ def _reaches_tests(module: str) -> bool:
 
 
 def test_the_mutation_plugin_is_unreachable_from_src() -> None:
-    """No module under ``backend/src`` imports the plugin, its table, or anything in ``tests``."""
+    """No module under ``backend/src`` imports the plugin, its table, or anything in ``tests``.
+
+    The scan parses each module; it never runs one. It sees ``import`` and
+    ``from ... import`` statements, and ``importlib.import_module`` or
+    ``__import__`` called with a literal name. It cannot see a name built at run
+    time (``import_module("tests." + name)``) or an import made by code a module
+    executes from a string.
+    """
     offenders = sorted(
         f"{path.relative_to(BACKEND)} imports {module}"
         for path in SRC.rglob("*.py")
@@ -284,9 +317,20 @@ def test_the_mutation_plugin_is_unreachable_from_src() -> None:
     assert offenders == []
 
 
-def test_the_unreachability_scan_sees_a_planted_import(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "source",
+    [
+        f"from {PLUGIN} import PRIVACY_GUARDS",
+        f"import {PLUGIN}",
+        f'import importlib\nimportlib.import_module("{PLUGIN}")',
+        f'from importlib import import_module\nimport_module(name="{PLUGIN}")',
+        f'__import__("{PLUGIN}")',
+    ],
+    ids=["from", "import", "import_module", "import_module-keyword", "dunder-import"],
+)
+def test_the_unreachability_scan_sees_a_planted_import(tmp_path: Path, source: str) -> None:
     """Negative control: the scan above would see an import of the plugin."""
     planted = tmp_path / "planted.py"
-    planted.write_text(f"from {PLUGIN} import PRIVACY_GUARDS\n", encoding="utf-8")
+    planted.write_text(source, encoding="utf-8")
 
     assert any(_reaches_tests(module) for module in _imported_modules(planted))

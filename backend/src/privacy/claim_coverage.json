@@ -511,16 +511,15 @@
       "backend/tests/test_account_egress_barrier.py::test_deletion_response_is_never_followed_by_a_vault_write",
       "backend/tests/test_account_egress_barrier.py::test_a_write_racing_its_own_erasure_is_refused_not_a_five_hundred",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_two_processes_egressing_for_one_account_are_serialized",
-      "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_without_the_cross_worker_half_the_two_processes_overlap",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_a_write_racing_its_erasure_in_another_process_is_refused_and_orphans_nothing",
       "backend/tests/integration/test_privacy_orderings_multiprocess.py::test_exactly_one_process_resumes_a_durable_pipeline_run",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[hold_account-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[ensure_account_live-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_account_tombstone-C21]",
+      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_entry_tombstone-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_obligation_tombstone-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_intimate_tombstone-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[forget_past_note-C21]",
-      "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[reapply_entry_tombstone-C21]",
       "backend/tests/security/test_privacy_guard_mutations.py::test_removing_a_guard_fails_its_claim_suite[withdrawal_is_confirmed-C21]"
     ],
     "sinks": [
