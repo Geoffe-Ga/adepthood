@@ -1,7 +1,7 @@
 """Give the seeded Wim Hof practice the Course's safety warning (#3072).
 
 Revision ID: e5b2d8f4a917
-Revises: c7a3e9d15f28
+Revises: f1c6a8e3d2b9
 Create Date: 2026-12-30 00:00:00.000000
 
 Data only, no schema change. The preset seeder inserts what is missing and never
@@ -21,7 +21,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e5b2d8f4a917"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "c7a3e9d15f28"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "f1c6a8e3d2b9"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

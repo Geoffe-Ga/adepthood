@@ -24,7 +24,7 @@ from sqlalchemy import Connection, create_engine, text
 
 from seed_practice_copy import PRESET_COPY
 
-_BASE_REVISION = "c7a3e9d15f28"  # pragma: allowlist secret
+_BASE_REVISION = "f1c6a8e3d2b9"  # pragma: allowlist secret
 _REVISION = "e5b2d8f4a917"  # pragma: allowlist secret
 
 _NAME = "Wim Hof method"
