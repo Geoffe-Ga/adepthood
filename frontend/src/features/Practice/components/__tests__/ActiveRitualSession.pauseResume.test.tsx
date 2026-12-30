@@ -3,7 +3,9 @@
  *
  * `started_at` is the first start of the sitting, never the last resume, and
  * `ended_at - started_at` is the engine's active (pause-excluded) elapsed time,
- * capped at "now" so a backwards clock can never post a future timestamp.
+ * capped at "now" so a backwards clock can never post a future timestamp. A
+ * start the corrected clock puts in the future moves back with its whole sitting
+ * (#3101), because the server refuses a window that has not happened yet.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -69,7 +71,7 @@ function renderSession(
   );
 }
 
-/** Move the wall clock, then let one engine tick observe it. */
+/** Move the wall clock, then let one engine tick (`TICK_MS` later) observe it. */
 function clockTo(ms: number): void {
   act(() => {
     jest.setSystemTime(ms);
@@ -179,19 +181,17 @@ describe('ActiveRitualSession completion window', () => {
     expect(ended).toBeGreaterThanOrEqual(started);
   });
 
-  it('never posts an ended_at before started_at when the clock steps back past the start', async () => {
+  it('saves the whole sitting up to now when the clock steps back past the start (#3101)', async () => {
     const { getByTestId } = renderSession({ mode: 'count_up' });
     act(() => {
       fireEvent.press(getByTestId('ritual-start'));
     });
     clockTo(T0 + 10 * MIN);
-    // The clock steps back to five minutes *before* the sitting began: capping
-    // the end at "now" alone would put it before the start. This pins only the
-    // window's order (ended_at >= started_at). It does not show the save
-    // succeeds: if the clock was fast when the start was stamped, that start is
-    // still in the server's future and refused; re-anchoring it is out of scope.
+    // The clock was ten minutes and more fast when the sitting began, so its
+    // stamped start is now in the server's future, which the server refuses.
+    const corrected = T0 - 5 * MIN;
     act(() => {
-      jest.setSystemTime(T0 - 5 * MIN);
+      jest.setSystemTime(corrected);
     });
     act(() => {
       fireEvent.press(getByTestId('count-up-end'));
@@ -200,7 +200,53 @@ describe('ActiveRitualSession completion window', () => {
     await skipInsight(getByTestId);
 
     const { started, ended } = postedWindow();
-    expect(started).toBe(T0);
-    expect(ended).toBe(started);
+    expect(ended).toBe(corrected);
+    expect(ended - started).toBe(10 * MIN + TICK_MS);
+  });
+
+  it('keeps the pause out of a sitting whose clock was corrected mid-way (#3101)', async () => {
+    const { getByTestId } = renderSession({ mode: 'count_up' });
+    act(() => {
+      fireEvent.press(getByTestId('ritual-start'));
+    });
+    clockTo(T0 + 4 * MIN);
+    act(() => {
+      fireEvent.press(getByTestId('ritual-pause'));
+    });
+    const corrected = T0 - 30 * MIN;
+    act(() => {
+      jest.setSystemTime(corrected);
+    });
+    act(() => {
+      fireEvent.press(getByTestId('ritual-resume'));
+    });
+    act(() => {
+      fireEvent.press(getByTestId('count-up-end'));
+    });
+
+    await skipInsight(getByTestId);
+
+    const { started, ended } = postedWindow();
+    expect(ended).toBe(corrected);
+    expect(ended - started).toBe(4 * MIN + TICK_MS);
+  });
+
+  it('saves a finished sitting when the clock is corrected before it is kept (#3101)', async () => {
+    const { getByTestId } = renderSession(twentyMinuteTimer);
+    act(() => {
+      fireEvent.press(getByTestId('ritual-start'));
+    });
+    clockTo(T0 + 20 * MIN);
+    // The bell has rung and the insight sheet is open; the clock moves now.
+    const corrected = T0 + 5 * MIN;
+    act(() => {
+      jest.setSystemTime(corrected);
+    });
+
+    await skipInsight(getByTestId);
+
+    const { started, ended } = postedWindow();
+    expect(ended).toBe(corrected);
+    expect(ended - started).toBe(20 * MIN);
   });
 });
