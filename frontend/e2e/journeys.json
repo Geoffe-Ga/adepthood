@@ -188,44 +188,44 @@
   },
   {
     "id": "habits.set-a-weekly-cadence",
-    "description": "A user opens a habit's goal editor, changes its cadence to three times per week, explicitly saves the number, and sees every tier restated in plain language. The same commit is available from Return and blur on web, iOS and Android, with the overlapping native events collapsed into one batch PUT. Uncovered because the current habits browser journey creates and checks in a habit but never opens GoalModal or changes the shared three-tier units; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by GoalModal.test.tsx for the Save/Return/blur event matrix, invalid and unchanged drafts, shared tooltip/tier copy, GoalModal.starLongPress.test.tsx for the drag-confirm copy and the long-press-fill arbitration, and — after #2884 — GoalModal.markerDrag.test.tsx for the value a marker drop actually saves, backed by markerDrag.test.ts for the drag geometry and HabitUtils.test.ts for the percent-to-target inverse. The drag writes PUT /goals/{goal_id} through the goals client, a different seam from the units batch PUT this journey's editor half uses; both are still mocked in the component lane, which is what 2814 tracks.",
+    "description": "A user opens a habit's goal editor, changes its cadence to three times per week, explicitly saves the number, and sees every tier restated in plain language. The same commit is available from Return and blur on web, iOS and Android, with the overlapping native events collapsed into one batch PUT. The covering spec (#3071) opens a daily habit's sheet in a real browser against the real server, presses the per-week chip, and keeps the number with Save, with Return and by leaving the field in turn: each sends exactly one PUT /habits/{habit_id}/goals/units, the server then holds that cadence on all three tiers, and every tier's row says it in words. A tier's own target, kept from its row, goes through PUT /goals/{goal_id} and leaves the cadence alone, and a fresh load shows both. Native Return and blur events are pinned by GoalModal.test.tsx for the Save/Return/blur event matrix, invalid and unchanged drafts, shared tooltip/tier copy, GoalModal.starLongPress.test.tsx for the drag-confirm copy and the long-press-fill arbitration, and — after #2884 — GoalModal.markerDrag.test.tsx for the value a marker drop actually saves, backed by markerDrag.test.ts for the drag geometry and HabitUtils.test.ts for the percent-to-target inverse. The drag's own write is driven in a browser by habit-walk-back.browser.e2e.test.ts.",
     "crosses": {
       "screen": "frontend/src/features/Habits/components/GoalModal.tsx",
       "client": ["habits", "goals"],
       "routes": ["PUT /habits/{habit_id}/goals/units", "PUT /goals/{goal_id}"],
       "tables": ["goal"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-cadence.browser.e2e.test.ts"
   },
   {
     "id": "habits.weekly-cadence-fills-over-the-week",
-    "description": "A user whose Lifting habit is three sessions per week logs once on Monday, rests on Tuesday, and still sees one of three rather than an empty day or a full bar. Wednesday advances the same bar to two of three, Friday fills it, the following Monday starts a new period, and a monthly habit follows its account-local calendar month. The marker, tier, colour, tooltip, and long-press fill all read the same period total. Uncovered because the current habits browser journey creates only daily goals and never opens GoalModal to persist a weekly cadence; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by HabitUtils.test.ts for ISO-week/month, timezone, DST, additive/subtractive, and rollover behavior; HabitTileTooltip.test.tsx for the rendered fraction and marker; and starFill.test.ts for the logged delta.",
+    "description": "A user whose Lifting habit is three sessions per week logs once for Monday, rests, and still sees one of three rather than an empty day or a full bar. Wednesday advances the same bar to two of three, Friday fills it and the tile says it was kept this week, and the following Monday starts a new period with the full week still on the server. The covering spec (#3071) lives in the last whole ISO week on Playwright's clock, logs each session through the goal sheet's own day picker, and loads the page again on each day, so the bar is drawn from the server's rows. A monthly habit follows its account-local calendar month. The marker, tier, colour, tooltip, and long-press fill all read the same period total. Below the browser, HabitUtils.test.ts pins ISO-week/month, timezone, DST, additive/subtractive, and rollover behavior; HabitTileTooltip.test.tsx the rendered fraction and marker; and starFill.test.ts the logged delta.",
     "crosses": {
       "screen": "frontend/src/features/Habits/HabitTile.tsx",
       "client": ["habits", "goalCompletions"],
-      "routes": ["GET /habits/", "PUT /habits/{habit_id}/goals/units", "POST /goal_completions/"],
+      "routes": ["POST /habits/", "GET /habits/", "POST /goal_completions/"],
       "tables": ["habit", "goal", "goalcompletion"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-fill.browser.e2e.test.ts"
   },
   {
     "id": "habits.weekly-streak-survives-a-rest-day",
-    "description": "A user whose Lifting habit is three sessions per week met that target in each of the last two ISO weeks and has logged once so far this week. The tile, GET /habits, the continuity of GET /habits/{habit_id}/story and every check-in response all report a streak of 2 weeks: a rest day never breaks it, Low Grit keeps the run alive, always (a week that reached the Low Grit floor, or for an abstention habit stayed within its Low Grit limit, is kept even short of the clear tier), the still-open week is grace until it is met, and completing it makes 3 weeks. The tile, Habit Story sheet and reminder say weeks or months instead of days. Uncovered because the current habits browser journey creates only daily goals and never persists a weekly cadence; #2814 tracks the seam-crossing epic coverage. Pinned meanwhile by one shared parity fixture (backend/tests/fixtures/streak_parity/cadence_streaks.json) evaluated by backend tests/domain/test_period_streaks.py and tests/domain/test_habit_story_parity.py and frontend periodStreaks.test.ts for per_day, per_week and per_month, additive and subtractive; by backend test_habit_cadence_streaks_api.py across GET /habits, the Story and both check-in paths; and by HabitUtils.test.ts.",
+    "description": "A user whose Lifting habit is three sessions per week met that target in each of the last two ISO weeks and has logged once so far this week. The tile, GET /habits, the continuity of GET /habits/{habit_id}/story and every check-in response all report a streak of 2 weeks: a rest day never breaks it, Low Grit keeps the run alive, always (a week that reached the Low Grit floor, or for an abstention habit stayed within its Low Grit limit, is kept even short of the clear tier), the still-open week is grace until it is met, and completing it makes 3 weeks. The tile, Habit Story sheet and reminder say weeks or months instead of days. The covering spec (#3071) seeds two closed weeks at their Low Grit floor and no more, then logs this week's sessions through the goal sheet: the tile, the check-in answer, GET /habits/ and the Story all say 2 weeks until the week is kept and 3 once it is, before and after a reload. The reminder's wording and the other cadences are pinned below the browser, by one shared parity fixture (backend/tests/fixtures/streak_parity/cadence_streaks.json) evaluated by backend tests/domain/test_period_streaks.py and tests/domain/test_habit_story_parity.py and frontend periodStreaks.test.ts for per_day, per_week and per_month, additive and subtractive; by backend test_habit_cadence_streaks_api.py across GET /habits, the Story and both check-in paths; and by HabitUtils.test.ts.",
     "crosses": {
       "screen": "frontend/src/features/Habits/HabitTile.tsx",
       "client": ["habits", "goalCompletions"],
       "routes": [
+        "POST /habits/",
         "GET /habits/",
         "GET /habits/{habit_id}/story",
-        "PUT /habits/{habit_id}/goals/units",
         "POST /goal_completions/"
       ],
       "tables": ["habit", "goal", "goalcompletion"]
     },
-    "status": "uncovered",
-    "issue": 2814
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-weekly-streak.browser.e2e.test.ts"
   },
   {
     "id": "habits.subtractive-no-log-streak",
@@ -3480,6 +3480,24 @@
     },
     "status": "covered",
     "coveredBy": "frontend/e2e/revoked-entitlement-core-access.browser.e2e.test.ts"
+  },
+  {
+    "id": "habits.decline-a-new-habit",
+    "description": "The program opens a new habit when its stage arrives, and a person may say no (#3071, C15/C18). The covering spec signs up in a browser, lays a Beige and a Purple habit, and keeps the Beige one through its goal sheet. Three weeks on, Purple opens; the person sets it aside with the Habits drawer's Lock Unstarted Habits, and it stays shut on the next load, while the habit already kept is left alone. Three weeks further the Red habit still arrives and Purple stays shut: the calendar never asks twice. The server holds the one check-in the person made and none on the declined habit, so no completion was made up on the way. Taking Purple up later is a tap on its tile and a yes, and it holds over a reload. Time is moved only by rewinding the account's program anchor through tests.e2e.program_anchor. Pinned in process by backend/tests/services/test_habit_auto_reveal_cadence.py for every boundary, time zones and DST, long gaps and a begin-again.",
+    "crosses": {
+      "screen": "frontend/src/features/Habits/HabitsScreen.tsx",
+      "client": ["auth", "habits", "goalCompletions"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /habits/",
+        "GET /habits/",
+        "PUT /habits/{habit_id}",
+        "POST /goal_completions/"
+      ],
+      "tables": ["habit", "stageprogress", "goalcompletion"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/habit-invitation-decline.browser.e2e.test.ts"
   },
   {
     "id": "habits.reveal-without-course",
