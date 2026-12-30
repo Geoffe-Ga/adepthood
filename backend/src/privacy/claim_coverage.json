@@ -499,11 +499,21 @@
     "gap": "product-integrity claim with no privacy sink; optional and declinable features are B20's to prove"
   },
   "C19": {
-    "status": "uncovered",
-    "tests": [],
+    "status": "partial",
+    "tests": [
+      "backend/tests/routers/test_auth_signup_license.py::test_zero_price_membership_license_creates_exactly_one_account",
+      "backend/tests/routers/test_auth_signup_license.py::test_gifted_license_bought_under_another_email_creates_the_account",
+      "backend/tests/test_free_core_access_invariants.py::test_journal_crud_is_free",
+      "backend/tests/test_free_core_access_invariants.py::test_both_exports_are_free",
+      "backend/tests/test_free_core_access_invariants.py::test_habits_and_practice_are_free",
+      "backend/tests/test_free_core_access_invariants.py::test_course_reading_is_free_whatever_the_entitlement",
+      "backend/tests/test_free_core_access_invariants.py::test_charged_resonance_is_refused_but_entry_is_kept",
+      "backend/tests/test_free_core_access_invariants.py::test_account_deletion_is_free",
+      "backend/tests/test_free_core_access_invariants.py::test_payment_modules_never_import_journal_or_corpus_code"
+    ],
     "sinks": [],
     "issue": 1938,
-    "gap": "product-integrity claim with no privacy sink; the zero-payment beta path is B21's to prove"
+    "gap": "no live newcomer run yet: a fresh $0 signup with no card, through journal, course, habit and timer, is the owner's"
   },
   "C20": {
     "status": "partial",

@@ -6,6 +6,10 @@ read as a claim that unmerged tools already run.
 Ownership, persistence, reminder, deletion, and sensitive-content boundaries
 are fixed by [ADR 0014](adr/0014-habit-goblin-contract-boundaries.md).
 
+> **Since 2026-12-28 the front door is Habit Goblin over HTTP, not an stdio server
+> here** ([ADR 0017](adr/0017-habit-goblin-for-linked-accounts.md)). What follows is
+> the earlier plan, kept as a record.
+
 ## Connection and identity
 
 The server uses official MCP stdio. Authentication resolves an Adepthood owner
