@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from tests.integration.session_per_request import SessionPerRequest
 
-    type Question = Callable[..., Awaitable[bool]]
+    Question = Callable[..., Awaitable[bool]]
 
 pytestmark = pytest.mark.integration
 
