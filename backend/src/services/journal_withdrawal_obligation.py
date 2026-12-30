@@ -191,6 +191,11 @@ async def _owed_destinations(session: AsyncSession, entry: JournalEntry) -> set[
     return owed
 
 
+async def holds_owed_copy(session: AsyncSession, entry: JournalEntry) -> bool:
+    """Whether some vault still owes word that ``entry``'s copy, or a letter on it, is gone."""
+    return bool(await _owed_destinations(session, entry))
+
+
 async def copy_location(
     session: AsyncSession,
     entry: JournalEntry,

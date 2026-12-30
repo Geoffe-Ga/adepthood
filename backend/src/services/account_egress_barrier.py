@@ -57,7 +57,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import ClassVar, Final
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,6 +66,7 @@ from sqlmodel import col, select
 from models.user import User
 from services.advisory_lock_namespaces import ACCOUNT_EGRESS_LOCK_NAMESPACE
 from services.voice_draft_privacy import OnUnavailable, VoiceDraftPrivacySerializer
+from session_writes import holds_uncommitted_write
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +93,30 @@ NOT_POSTGRESQL_DEFECT: Final[str] = "database_is_not_postgresql"
 #: ``routers.auth.get_current_user``'s documented rule that *all* rejection
 #: scenarios look identical (OWASP A07:2021, sec-04).
 UNAUTHORIZED_DETAIL: Final[str] = "unauthorized"
+
+
+#: Logged before the refusal below is raised, because some callers catch
+#: ``RuntimeError`` and answer it as a passing fault.
+WRITE_IN_FLIGHT_EVENT: Final[str] = "account_egress_barrier_write_in_flight"
+
+
+class WriteInFlightError(RuntimeError):
+    """A caller reached the barrier with a write of its own not yet committed.
+
+    A bug at the call site, never something a request did: entering the barrier
+    would have committed that write before its author meant to (#4076). Commit
+    before :func:`hold_account`, or make the write inside it.
+    """
+
+    #: What telemetry reports in place of the message.
+    safe_code: ClassVar[str] = WRITE_IN_FLIGHT_EVENT
+
+    def __init__(self) -> None:
+        """Say what to do about it; nothing about the write itself."""
+        super().__init__(
+            "hold_account was entered with an uncommitted write in flight; "
+            "commit it first, or make it inside the barrier"
+        )
 
 
 class EgressBarrierState(StrEnum):
@@ -226,12 +251,14 @@ async def _release_request_connection(session: AsyncSession) -> None:
     **Why this is safe for what the barrier protects.** Three properties, each
     checked rather than assumed:
 
-    * *Nothing a caller wrote is committed early.* Every site enters with no
-      write in flight -- no pending object and no flushed or executed DML in its
-      transaction -- so this commit ends a read-only transaction and changes no
-      row. That was surveyed across all ``hold_account`` sites when this was
-      added; a site that wants its writes to share a transaction with barriered
-      work must take the barrier first and write inside it.
+    * *Nothing a caller wrote is committed early.* A site must enter with no
+      write in flight, so this commit ends a read-only transaction and changes no
+      row. One that does not -- an object waiting to be flushed, or a write
+      already flushed or executed and not committed
+      (:func:`session_writes.holds_uncommitted_write`) -- is refused with
+      :class:`WriteInFlightError`, and nothing is committed (#4076). A site that
+      wants its writes to share a transaction with barriered work must take the
+      barrier first and write inside it.
     * *Nothing read before the barrier becomes more trusted after it.* The
       database runs at PostgreSQL's default ``READ COMMITTED``, where each
       statement takes its own snapshot, so an open read-only transaction never
@@ -247,8 +274,12 @@ async def _release_request_connection(session: AsyncSession) -> None:
     A session with no transaction is left untouched, so the sites that already
     commit immediately before the barrier pay nothing extra.
     """
-    if session.in_transaction():
-        await session.commit()
+    if not session.in_transaction():
+        return
+    if holds_uncommitted_write(session):
+        _LOGGER.error(WRITE_IN_FLIGHT_EVENT)
+        raise WriteInFlightError
+    await session.commit()
 
 
 @asynccontextmanager
@@ -267,7 +298,8 @@ async def hold_account(
     that ordering is fixed: account outermost, entry innermost, everywhere.
 
     **Entering ends the caller's transaction** (#2914), before the wait. See
-    :func:`_release_request_connection` for why, and for why that is safe.
+    :func:`_release_request_connection` for why, and for why that is safe. A
+    caller with a write in flight is refused with :class:`WriteInFlightError`.
     """
     await _release_request_connection(session)
     async with account_egress_barrier.hold(

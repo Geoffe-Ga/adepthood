@@ -1189,7 +1189,7 @@ describe('JournalEntryScreen — the letter offer names who pays', () => {
     const cost = await view.findByTestId('essay-ask-cost');
     await waitFor(() =>
       expect(cost).toHaveTextContent(
-        'Your own API key pays for this letter. Nothing is drawn from your BotMason messages.',
+        'Your own API key pays for this letter. Nothing is drawn from your BotMason messages. What is sent goes to OpenAI.',
       ),
     );
     expect(mockUsage).toHaveBeenCalledTimes(1);
@@ -1348,12 +1348,12 @@ describe('JournalEntryScreen — with no key, only a vault-answered reading has 
     expect(view.queryByTestId('resonance-explainer-open-settings')).toBeNull();
   });
 
-  it('keeps the key-pays line unchanged once a key is saved', async () => {
+  it('says the key pays, and which provider that is, once a key is saved', async () => {
     mockApiKeyState.apiKey = 'sk-saved-own-key'; // pragma: allowlist secret
     const view = await openEntryAndAsk();
 
     expect(await view.findByTestId('resonance-explainer-cost')).toHaveTextContent(
-      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages.',
+      'Your own API key pays for this reading. Nothing is drawn from your BotMason messages. What is sent goes to OpenAI.',
     );
     expect(mockVaultConnection).not.toHaveBeenCalled();
     // A writer with a key sees today's disclosure, not the key ask (#4001).

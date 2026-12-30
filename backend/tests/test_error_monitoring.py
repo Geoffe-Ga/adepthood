@@ -21,10 +21,13 @@ would have shipped.
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import os
+import re
 from collections.abc import Iterator
+from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
@@ -383,6 +386,78 @@ def test_scrub_event_redacts_a_configured_credential_value(
 
     assert sentinel not in json.dumps(scrubbed)
     assert _reported_request_path(scrubbed) == f"/k/{error_monitoring.REDACTED}"
+
+
+def _pem(body: str, newline: str) -> str:
+    """A made-up signing key as the variable may hold it, on real or escaped lines."""
+    label = "PRIVATE" + " KEY"
+    return newline.join((f"-----BEGIN {label}-----", body, f"-----END {label}-----"))
+
+
+@pytest.mark.parametrize(
+    ("env_var", "configured", "one_key"),
+    [
+        ("JOURNAL_ENCRYPTION_KEYS", "newest-key-4411, retired-key-9022", "retired-key-9022"),
+        (
+            "OAUTH_SIGNING_KEYS",
+            _pem("MIGHAgEAMBMGfirst", r"\n") + "," + _pem("MIGHAgEAMBMGsecond", "\n"),
+            "MIGHAgEAMBMGsecond",
+        ),
+    ],
+)
+def test_scrub_event_redacts_one_key_out_of_a_list_of_them(
+    monkeypatch: pytest.MonkeyPatch, env_var: str, configured: str, one_key: str
+) -> None:
+    """Code uses one key at a time, so one is what would reach an event, not the list."""
+    monkeypatch.setenv(env_var, configured)
+
+    scrubbed = error_monitoring.scrub_event(_event_with_request_path(f"/k/{one_key}"), {})
+
+    assert _reported_request_path(scrubbed) == f"/k/{error_monitoring.REDACTED}"
+
+
+def test_a_pem_label_is_not_treated_as_a_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every key carries the same label, so hiding it would only shred ordinary text."""
+    monkeypatch.setenv("OAUTH_SIGNING_KEYS", _pem("MIGHAgEAMBMGonly", "\n"))
+
+    scrubbed = error_monitoring.scrub_event(_event_with_request_path("/PRIVATE/KEY-----"), {})
+
+    assert _reported_request_path(scrubbed) == "/PRIVATE/KEY-----"
+
+
+#: An environment variable whose name says it holds a credential.
+_SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]*_(?:KEYS?|SECRET|PASSWORD|TOKEN)")
+
+
+def _secret_names_in_the_source() -> set[str]:
+    """Every credential-named string constant the server's own code holds."""
+    source = Path(error_monitoring.__file__).parent
+    return {
+        node.value
+        for path in source.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _SECRET_NAME.fullmatch(node.value)
+    }
+
+
+def test_every_secret_the_code_reads_is_redacted_by_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A secret added later is found here, rather than remembered (#4198)."""
+    names = _secret_names_in_the_source()
+    assert {"SECRET_KEY", "RESEND_API_KEY", "HABIT_GOBLIN_TOKEN_SECRET"} <= names
+
+    shown = []
+    for name in sorted(names):
+        monkeypatch.setenv(name, CREDENTIAL_SENTINEL)
+        scrubbed = error_monitoring.scrub_event(
+            _event_with_request_path(f"/k/{CREDENTIAL_SENTINEL}"), {}
+        )
+        monkeypatch.delenv(name)
+        if CREDENTIAL_SENTINEL in _reported_request_path(scrubbed):
+            shown.append(name)
+
+    assert shown == []
 
 
 def test_scrub_event_ignores_a_blank_secret_environment_variable(

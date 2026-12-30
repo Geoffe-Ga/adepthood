@@ -75,8 +75,9 @@ writing, verbatim, with its privacy tier, frequency and phase. Intimate
 fragments are included — it is your writing, coming back to you. For a managed
 vault this matters most: it holds the only copy of a document you imported, and
 you cannot reach it except through Adepthood, so this file is how you take
-those documents with you. (A document's original filename is not in it —
-Adepthood never kept your filenames, only the file type.)
+those documents with you. (A document's original filename is not in it, only
+its file type. The names you sent are in the first file, under
+`upload_receipts`.)
 
 It is a separate file so the first two still download when your vault is
 asleep or unreachable. When the vault cannot answer, the app says so — "your
@@ -169,6 +170,52 @@ server is the one that connects to it, so an address only your own network can
 reach is refused: a private or local network address, a loopback address such
 as `localhost`, or a name that resolves to one of those. So is an address
 without `https://`, because the key travels with every request.
+
+## Bringing in writing from elsewhere
+
+You may have years of writing in other places. **Bring in your writing** takes
+as much or as little of it as you like, and only what you choose. Apart from
+one forthcoming connection, everything comes in as a file you hand over.
+Adepthood does not sign in to your other accounts or read them for you.
+
+| Where the writing is now | How it comes in |
+| --- | --- |
+| Files on your device | Choose the files. |
+| A folder of notes | Choose the folder, such as an Obsidian vault, in a web browser that can hand one over. Bringing the same folder in again updates its notes. |
+| ChatGPT | Ask ChatGPT for an export of your data. Send the `.zip` it gives you, or the `.json` conversations file from inside it. |
+| Claude | Ask Claude for an export of your data. Send the `.zip` it gives you, or the `.json` conversations file from inside it. |
+| Discord | Ask Discord for a copy of your data, which is an export archive. Send the `.zip` it gives you, or a `.json` messages file from inside it. |
+| Substack | Export your posts from Substack and send the `.zip` it gives you. |
+| Google Drive | Forthcoming. For now, download the files you want and choose them here. |
+
+ChatGPT, Claude and Discord have no button here because there is nothing to
+connect: the export archive is the only way their history comes in, and you
+have to ask them for it first.
+
+The file types that can come in are `.md`, `.markdown`, `.txt`, `.text`,
+`.log`, `.pdf`, `.docx`, `.rtf`, `.html`, `.htm`, `.csv`, `.xlsx`, `.pptx`,
+`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.tiff`, `.webp`, `.zip` and `.json`.
+A `.json` that is not a conversation export is turned away.
+
+### What happens to a file you bring in
+
+- **It keeps the level you gave it.** You choose Public, Personal or Intimate
+  before anything is sent, for everything at once or file by file, and your
+  vault stores the file at that level.
+- **It lives in your vault.** The file passes through Adepthood's server on its
+  way, and Adepthood keeps no copy of it and shows it to no language model.
+  What your vault does with it, and who can reach a managed one, is described
+  under [If you use a Creek Vault](#if-you-use-a-creek-vault) and [Operator
+  access to a managed vault](#operator-access-to-a-managed-vault). If no vault
+  is ready for your account, the file is not read, sorted or kept anywhere.
+- **An Intimate file is not brought in.** The app leaves it on your device
+  without opening it. If one ever reached Adepthood's server, the server would
+  refuse it before your vault is contacted and keep nothing of it, not even a
+  receipt. To bring it in, choose another level.
+- **Adepthood keeps a receipt.** It holds the file's name, when you sent it and
+  how your vault answered, and none of what the file says. The name is stored
+  as you typed it, not encrypted. Your receipts are in your export, under
+  `upload_receipts`, and are erased with your account.
 
 ## Making one page Intimate
 

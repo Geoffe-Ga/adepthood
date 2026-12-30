@@ -58,6 +58,25 @@ added to the copy. For the managed-vault safeguards C25–C29 the app's copy is
 the "Operator access to a managed vault" sections of the privacy policy and
 `docs/your-data.md`.
 
+### What the app says about privacy
+
+`docs/legal/privacy-copy-inventory.json` lists every privacy sentence the app
+ships, word for word, with the promise it makes and, for each promise, the
+ledger claims it leans on and the tests that hold it. A row that promises
+nothing says why. A row whose sentence is not quite true yet says so under
+`known_gap`.
+
+A new or changed sentence fails
+`frontend/src/__tests__/wiring/privacyCopyInventory.test.ts` until its row is
+written, so the question "which promise is this, and what proves it?" is
+answered in the same change. `backend/tests/scripts/test_privacy_copy_inventory.py`
+fails when a promise names a claim that is not in the ledger or a test that does
+not exist. Naming a claim does not publish it: a withheld claim's sentence stays
+off every surface, as above.
+
+The inventory covers the app. The policy and terms are held by
+`backend/tests/test_legal_documents.py`.
+
 ## The record
 
 Each claim has exactly one record. The schema is closed: an unknown key, an
