@@ -409,9 +409,9 @@ describe('HabitUtils', () => {
     const zone = 'America/Los_Angeles';
     // Both instants are January 1 in UTC, but they fall on consecutive days
     // in Los Angeles. The optimistic streak follows the user's calendar.
-    habit = logHabitUnits(habit, 3, new Date('2023-01-01T06:30:00Z'), zone);
+    habit = logHabitUnits(habit, 5, new Date('2023-01-01T06:30:00Z'), zone);
     expect(habit.streak).toBe(1);
-    habit = logHabitUnits(habit, 4, new Date('2023-01-01T18:00:00Z'), zone);
+    habit = logHabitUnits(habit, 5, new Date('2023-01-01T18:00:00Z'), zone);
     expect(habit.streak).toBe(2);
     // This instant has crossed UTC midnight but is still January 1 locally,
     // so it must not add a third day.

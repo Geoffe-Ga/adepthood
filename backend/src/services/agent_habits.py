@@ -182,6 +182,7 @@ async def _ledgers(
             user_timezone,
             subtractive_context_for_goals(goals, habit.start_date),
             period_cadence_for_goals(goals, habit.start_date),
+            day_floor(goals),
         )
         ledgers.append(_Ledger(habit, goals, sum_units_by_user_day(rows), streak))
     return ledgers

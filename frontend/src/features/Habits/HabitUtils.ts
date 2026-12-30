@@ -790,6 +790,18 @@ const dayFloor = (habit: Habit): number => {
   return goal ? dayAmount(goal) : 0;
 };
 
+/** Whether an additive day's total counts: something logged, and Low Grit reached. */
+const isDayMet = (units: number, floor: number): boolean => units > 0 && units >= floor;
+
+/** The days an additive daily run counts. Mirrors the backend ``met_days``. */
+const metDays = (completions: ReadonlyArray<Completion>, floor: number, tz: string): string[] => {
+  const totals = new Map<string, number>();
+  for (const { day, units } of toDayUnits(completions, tz)) {
+    totals.set(day, (totals.get(day) ?? 0) + units);
+  }
+  return [...totals].filter(([, units]) => isDayMet(units, floor)).map(([day]) => day);
+};
+
 /**
  * Whether today counts as done: something was logged, and it reaches Low Grit.
  * A day logged in an already met week or month counts too. A habit with a limit
@@ -802,7 +814,7 @@ export const isDoneToday = (habit: Habit, tz: string = DEFAULT_TIMEZONE): boolea
   const units = calculateTodaysProgress(habit, tz);
   if (units <= 0) return false;
   const limit = subtractiveStreakInputs(habit, tz);
-  const dayMet = limit ? units <= limit.threshold : units >= dayFloor(habit);
+  const dayMet = limit ? units <= limit.threshold : isDayMet(units, dayFloor(habit));
   if (streakPeriodKind(habit) === 'day') return dayMet;
   return isPeriodMet(habit, tz) || (!limit && dayMet);
 };
@@ -842,14 +854,26 @@ export const computeCurrentStreak = (
       tz,
     );
   }
-  return streakFromCompletions(
-    completions.map((c) => c.local_day ?? c.timestamp),
-    tz,
-  );
+  return streakFromCompletions(metDays(completions, dayFloor(habit), tz), tz);
+};
+
+/** How far going from the habit's own rows to `completions` moves its daily streak. */
+const dayStreakChange = (
+  habit: Habit,
+  completions: ReadonlyArray<Completion>,
+  day: string,
+  tz: string,
+): number => {
+  if (isSubtractiveHabit(habit)) return 0;
+  const floor = dayFloor(habit);
+  const isMet = (rows: ReadonlyArray<Completion>): boolean =>
+    metDays(rows, floor, tz).includes(day);
+  return Number(isMet(completions)) - Number(isMet(habit.completions ?? []));
 };
 
 // Logs a number of units for the given habit. The additive optimistic streak
-// advances once per user-local day; a subtractive streak is already earned by
+// moves when this log carries its day over the Low Grit amount, or a correction
+// takes it back below; a subtractive streak is already earned by
 // abstaining and is left for the server's check-in response to authoritatively
 // reconcile. A weekly / monthly streak is recomputed from the period walk, since
 // a log only moves it when it completes the open period. Returns the updated
@@ -860,25 +884,20 @@ export const logHabitUnits = (
   date: Date = new Date(),
   tz: string = DEFAULT_TIMEZONE,
 ): Habit => {
-  const isSubtractive = subtractiveStreakInputs(habit, tz) !== null;
-  const alreadyLoggedToday =
-    habit.last_completion_date &&
-    dayKeyInTZ(new Date(habit.last_completion_date), tz) === dayKeyInTZ(date, tz);
-
+  const day = dayKeyInTZ(date, tz);
   const completion: Completion = {
     id: uuidv4(),
     timestamp: date,
-    local_day: dayKeyInTZ(date, tz),
+    local_day: day,
     completed_units: amount,
   };
 
   const completions = habit.completions ? [...habit.completions, completion] : [completion];
-  const dayStreak = isSubtractive || alreadyLoggedToday ? habit.streak : habit.streak + 1;
   return {
     ...habit,
     streak: periodStreakCadence(habit, tz)
       ? computeCurrentStreak(habit, completions, tz)
-      : dayStreak,
+      : habit.streak + dayStreakChange(habit, completions, day, tz),
     last_completion_date: date,
     completions,
   };

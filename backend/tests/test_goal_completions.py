@@ -18,7 +18,7 @@ from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from models.goal_completion_idempotency import GoalCompletionSpend
 from models.habit import Habit
-from services.streaks import compute_consecutive_streak
+from services.streaks import completions_by_habit, compute_habit_streak
 
 # The shipped backfill window, spelled as a literal on purpose: see
 # ``test_backfill_window_is_exactly_thirty_days_wide``.
@@ -337,7 +337,7 @@ async def test_day_units_sum_across_tier_goal_rows(
 
     correction = await async_client.post(
         "/goal_completions/",
-        json={"goal_id": clear.id, "completed_units": -8},
+        json={"goal_id": clear.id, "completed_units": -5},
         headers=headers,
     )
     oversized = await async_client.post(
@@ -346,7 +346,7 @@ async def test_day_units_sum_across_tier_goal_rows(
         headers=headers,
     )
 
-    assert correction.json()["day_units"] == 7
+    assert correction.json()["day_units"] == 10
     assert correction.json()["streak"] == 1
     assert oversized.json()["day_units"] == 0
     assert oversized.json()["streak"] == 0
@@ -365,7 +365,7 @@ async def test_subtracting_today_recomputes_and_can_reduce_streak(
             goal_id=goal.id,
             user_id=user_id,
             local_day=yesterday,
-            completed_units=1,
+            completed_units=10,
             timestamp=datetime.now(UTC) - timedelta(days=1),
         )
     )
@@ -373,7 +373,7 @@ async def test_subtracting_today_recomputes_and_can_reduce_streak(
 
     logged = await async_client.post(
         "/goal_completions/",
-        json={"goal_id": goal.id, "completed_units": 4},
+        json={"goal_id": goal.id, "completed_units": 10},
         headers=headers,
     )
     corrected = await async_client.post(
@@ -386,7 +386,63 @@ async def test_subtracting_today_recomputes_and_can_reduce_streak(
     assert corrected.status_code == HTTPStatus.OK
     assert corrected.json()["streak"] == 1
     assert corrected.json()["reason_code"] == "units_adjusted"
-    assert corrected.json()["day_units"] == 0
+    assert corrected.json()["day_units"] == 6
+
+
+@pytest.mark.asyncio
+async def test_a_day_joins_the_streak_when_its_logs_reach_low_grit(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A daily habit's streak, and its milestone, wait for the Low Grit amount.
+
+    37 of 100 leaves the run where it was. The log that completes the day
+    extends it and still names the milestone it crossed. Habit list and check-in
+    agree at each step, though the day's logs sit on two different tiers.
+    """
+    headers, user_id = await _signup(async_client, "low_grit_day")
+    clear = await _seed_goal(db_session, user_id, habit_name="Protein")
+    clear.target = 135
+    low = Goal(
+        habit_id=clear.habit_id,
+        title="Low",
+        tier="low",
+        target=100,
+        target_unit="g",
+        frequency=1,
+        frequency_unit="per_day",
+        is_additive=True,
+    )
+    db_session.add_all([clear, low])
+    await db_session.commit()
+    today = today_in_tz("UTC")
+    db_session.add_all(
+        GoalCompletion(
+            goal_id=clear.id,
+            user_id=user_id,
+            local_day=today - timedelta(days=ago),
+            completed_units=100,
+            timestamp=datetime.now(UTC) - timedelta(days=ago),
+        )
+        for ago in (1, 2)
+    )
+    await db_session.commit()
+
+    async def log(goal_id: int | None, units: float) -> tuple[int, str, list[int]]:
+        body = (
+            await async_client.post(
+                "/goal_completions/",
+                json={"goal_id": goal_id, "completed_units": units},
+                headers=headers,
+            )
+        ).json()
+        [habit] = (await async_client.get("/habits/", headers=headers)).json()
+        assert habit["streak"] == body["streak"]
+        return body["streak"], body["reason_code"], [m["threshold"] for m in body["milestones"]]
+
+    clear_id, low_id = clear.id, low.id
+    assert await log(clear_id, 37) == (2, "streak_held", [])
+    assert await log(low_id, 63) == (3, "units_adjusted", [3])
+    assert await log(low_id, -1) == (2, "units_adjusted", [])
 
 
 @pytest.mark.asyncio
@@ -501,14 +557,14 @@ async def test_local_day_row_is_adjusted_even_when_timestamp_falls_on_prior_day(
     response = await asyncio.wait_for(
         async_client.post(
             "/goal_completions/",
-            json={"goal_id": goal_id, "completed_units": 3},
+            json={"goal_id": goal_id, "completed_units": 6},
             headers={**headers, "Idempotency-Key": "log-unit:canonical-today"},
         ),
         timeout=2,
     )
 
     assert response.status_code == HTTPStatus.OK
-    assert response.json()["day_units"] == 7
+    assert response.json()["day_units"] == 10
     assert response.json()["streak"] == 1
     db_session.expire_all()
     result = await db_session.execute(
@@ -516,7 +572,7 @@ async def test_local_day_row_is_adjusted_even_when_timestamp_falls_on_prior_day(
     )
     rows = list(result.scalars().all())
     assert len(rows) == 1
-    assert rows[0].completed_units == 7
+    assert rows[0].completed_units == 10
     # SQLite strips timezone metadata on round-trip; the wall-clock value is
     # the mutation-preservation invariant under test.
     assert rows[0].timestamp.replace(tzinfo=UTC) == prior_timestamp
@@ -976,7 +1032,7 @@ async def test_concurrent_explicit_units_accumulate_without_lost_updates(
 
     assert all(resp.status_code == HTTPStatus.OK for resp in responses)
     assert {resp.json()["reason_code"] for resp in responses} <= {
-        "streak_incremented",
+        "streak_held",
         "units_adjusted",
     }
     async with concurrent_session_factory() as session:
@@ -1308,7 +1364,8 @@ async def test_response_streak_matches_db_after_commit(
 
     # The API and the DB-level helper share a source of truth.
     assert goal.id is not None
-    db_streak = await compute_consecutive_streak(db_session, goal.id, user_id, "UTC")
+    history = await completions_by_habit(db_session, [goal.habit_id], user_id)
+    db_streak = compute_habit_streak(history[goal.habit_id], "UTC")
     assert api_streak == db_streak
 
 

@@ -28,4 +28,5 @@ class HabitStoryContext:
     timezone: str = "UTC"
     subtractive: SubtractiveContext | None = None
     cadence: PeriodCadence | None = None
+    floor: float = 0.0
     program_started_on: date | None = None

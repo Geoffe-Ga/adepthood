@@ -30,10 +30,9 @@ from domain.streaks import (
 from models.goal import Goal
 from models.goal_completion import GoalCompletion
 from services.streaks import (
-    PendingCompletion,
     compute_habit_streak,
+    day_floor,
     period_cadence_for_goals,
-    period_streak_before_and_after,
     subtractive_context_for_goals,
 )
 
@@ -102,7 +101,7 @@ def test_parity_fixture_through_the_list_streak_owner(
     cadence = period_cadence_for_goals(goals, start)
     completions = _completions(case)
 
-    streak = compute_habit_streak(completions, tz, subtractive, cadence)
+    streak = compute_habit_streak(completions, tz, subtractive, cadence, day_floor(goals))
 
     assert streak == case["expected"]["current"]
 
@@ -243,7 +242,7 @@ def test_period_cadence_falls_back_to_the_first_goal_without_a_clear_tier() -> N
 
 def test_daily_owner_is_unchanged_for_daily_habits(monkeypatch: pytest.MonkeyPatch) -> None:
     """A daily habit's streak is exactly the day-based owner's answer."""
-    case = _case("daily additive")
+    case = _case("daily additive keeps")
     today = date.fromisoformat(case["today"])
     _freeze_today(monkeypatch, today, case["timezone"])
     days = sorted({date.fromisoformat(day) for day, _ in case["completions"]}, reverse=True)
@@ -316,11 +315,10 @@ def test_streak_before_and_after_folds_the_pending_completion(
         GoalCompletion(goal_id=2, user_id=1, local_day=date(2026, 3, 10), completed_units=1)
     )
 
-    before, after = period_streak_before_and_after(
-        completions,
-        case["timezone"],
-        cadence,
-        PendingCompletion(date(2026, 3, 11), 1.0),
+    before = compute_habit_streak(completions, case["timezone"], cadence=cadence)
+    completions.append(
+        GoalCompletion(goal_id=2, user_id=1, local_day=date(2026, 3, 11), completed_units=1)
     )
+    after = compute_habit_streak(completions, case["timezone"], cadence=cadence)
 
     assert (before, after) == (2, 3)
