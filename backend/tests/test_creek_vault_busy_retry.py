@@ -464,7 +464,7 @@ async def test_only_a_refused_key_is_forgotten(
 
 
 async def _settled(session: AsyncSession, *rows: tuple[VaultPipelineOutcome, str | None]) -> None:
-    """Persist classification rows for ``_OWNER``, oldest first."""
+    """Persist classification rows for ``_OWNER``, each carrying the key, oldest first."""
     for outcome, code in rows:
         session.add(
             VaultPipelineRun(
@@ -472,6 +472,7 @@ async def _settled(session: AsyncSession, *rows: tuple[VaultPipelineOutcome, str
                 stage=VaultPipelineStage.CLASSIFY.value,
                 outcome=outcome.value,
                 failure_code=code,
+                keyed=True,
                 fragments_seen=0,
                 fragments_touched=0,
                 fragments_lost=0,
@@ -560,6 +561,7 @@ async def test_vault_connection_reads_the_same_before_and_after_a_busy_pass(
                 stage=VaultPipelineStage.CLASSIFY.value,
                 outcome=outcome.value,
                 failure_code=code,
+                keyed=True,
                 fragments_seen=0,
                 fragments_touched=0,
                 fragments_lost=0,
@@ -579,6 +581,7 @@ async def test_vault_connection_reads_the_same_before_and_after_a_busy_pass(
             stage=VaultPipelineStage.CLASSIFY.value,
             outcome=_FAILED.value,
             failure_code=_BUSY,
+            keyed=True,
             fragments_seen=0,
             fragments_touched=0,
             fragments_lost=0,

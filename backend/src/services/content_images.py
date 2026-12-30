@@ -151,6 +151,6 @@ def images_in(markdown: str, rel_path: str, content_dir: Path) -> tuple[ContentI
         except (OSError, ValueError) as exc:
             logger.warning(
                 "content_image_unusable",
-                extra={"page": rel_path, "src": src, "reason": str(exc)},
+                extra={"page": rel_path, "src": src, "reason": type(exc).__name__},
             )
     return tuple(images)

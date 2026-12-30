@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from domain.care import CareKind
 from domain.contraction import ContractionVariant
-from domain.creek_vault import VaultPraxisKind, VaultPraxisStatus
+from domain.creek_vault import VaultKeyProvider, VaultPraxisKind, VaultPraxisStatus
 from domain.vault_past_notes import VaultPastNoteRelation
 from domain.vault_related import VaultReplyVoice, VaultThreadStatus
 from models.marginalia import (
@@ -66,7 +66,10 @@ class MarginaliaResponse(BaseModel):
     were written. Every one is ``None`` on a row written before receipts
     existed -- "source not recorded" -- and none is ever inferred from the
     account's current vault connection. ``source_model`` is the answering
-    side's own report, never an attestation.
+    side's own report, never an attestation. ``source_own_key`` and
+    ``essay_own_key`` name the vendor whose key, the writer's own, their vault
+    reported spending on the note and on the letter (#3437); ``None`` is "not
+    reported or not recorded", never "no key was used".
 
     ``past_note`` is the writer's own earlier note this one draws on, and
     ``past_note_entry_id`` the page it is in this journal, when it is one.
@@ -90,6 +93,8 @@ class MarginaliaResponse(BaseModel):
     essay_source: MarginaliaSource | None = None
     receipt_version: int | None = None
     essay_voice: VaultReplyVoice | None = None
+    source_own_key: VaultKeyProvider | None = None
+    essay_own_key: VaultKeyProvider | None = None
     essay_related: LetterRelatedResponse | None = None
     past_note: PastNoteResponse | None = None
     past_note_entry_id: int | None = None
@@ -154,6 +159,8 @@ class VoiceDraftResponse(BaseModel):
     essay_generated_at: datetime
     # Which side wrote the letter (#3062); ``None`` when it was not recorded.
     essay_source: MarginaliaSource | None = None
+    # Whose key the writer's vault wrote it with (#3437); ``None`` when not recorded.
+    essay_own_key: VaultKeyProvider | None = None
 
 
 class VoiceDraftListResponse(BaseModel):

@@ -172,11 +172,14 @@ _PLAINTEXT_COLUMNS: dict[str, frozenset[str]] = {
             "journalentry.reflection_level",
             "journalentry.sender",
             "journalentry.status",
+            # Whose key a vault answer spent: a CHECK-constrained vendor name (#3062).
+            "marginalia.essay_own_key",
             "marginalia.essay_source",
             # Which voice a vault letter says wrote it: CHECK-constrained (#3778).
             "marginalia.essay_voice",
             "marginalia.kind",
             "marginalia.source",
+            "marginalia.source_own_key",
             "marginalia.source_provider",
             "marginalia.status",
             "practicesession.mode",

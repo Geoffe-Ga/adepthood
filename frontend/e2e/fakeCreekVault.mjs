@@ -47,6 +47,14 @@ import { inflateRawSync } from 'node:zlib';
  * `GET /__lane/letter-care-escalation` hands a journey that same cell, so it can
  * prove none of Creek's prose reached the writer without reading backend files.
  *
+ * `POST /__lane/answer-model-calls` with `{as}` sets how every reflection and
+ * letter is answered until it is called with `{as: 'served'}` again: `down` is
+ * Creek's published `unavailable-service` cell, `capped` its `429 rate_limited`
+ * with `Retry-After: 60`, and `empty` (reflections only) its published cell
+ * for a vault with nothing to add. One setting covers both routes, as one model
+ * budget covers both in Creek. Each such call is recorded with the setting as
+ * its `action`.
+ *
  * `POST /__lane/relate-next-reflection` arms one reflection to carry the related
  * pages Creek publishes beside its notes: the next `/v1/reflections` answer
  * adds the `related_praxis` and `related_eddies` of Creek's own `reflections`
@@ -749,6 +757,50 @@ const ACTIVITY_OUTCOMES = ['admitted', 'refused'];
 /** What an off-schema answer smuggles: the shape of an argument summary. */
 const LEAKED_PROSE = 'The lane vault leaked this sentence.';
 const HTTP_UNPROCESSABLE = 422;
+const HTTP_TOO_MANY_REQUESTS = 429;
+/** The advisory wait Creek publishes with a capped model call (contract 0.21). */
+const CAPPED_RETRY_AFTER_SECONDS = 60;
+const MODEL_ANSWERS = ['served', 'down', 'capped', 'empty'];
+/** How reflections and letters are answered; set by `POST /__lane/answer-model-calls`. */
+let modelAnswer = 'served';
+
+/** Creek's own published cell for a model-backed capability, verbatim. */
+function publishedCell(capabilityName, cell) {
+  return JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL(
+          `../../backend/tests/fixtures/creek_v1/examples/${capabilityName}/${cell}.json`,
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    ),
+  );
+}
+
+/**
+ * Answer a model-backed call the way {@link modelAnswer} says, unless it is
+ * `served`, which leaves the ordinary answer to the caller. Records no prose.
+ */
+function answeredWithoutAModel(response, call, capabilityName) {
+  const nothingToAdd = modelAnswer === 'empty';
+  if (modelAnswer === 'served' || (nothingToAdd && capabilityName !== 'reflections')) return false;
+  received.push({ method: 'POST', externalId: null, tier: null, ...call, action: modelAnswer });
+  if (nothingToAdd) {
+    send(response, HTTP_OK, publishedCell(capabilityName, 'empty'));
+    return true;
+  }
+  if (modelAnswer === 'capped') {
+    refuse(response, HTTP_TOO_MANY_REQUESTS, 'rate_limited', {
+      'Retry-After': String(CAPPED_RETRY_AFTER_SECONDS),
+    });
+    return true;
+  }
+  const { code } = publishedCell(capabilityName, 'unavailable-service');
+  refuse(response, HTTP_SERVICE_UNAVAILABLE, code);
+  return true;
+}
 
 /** Every `/v1` request served, in arrival order, by shape and digest only. */
 const received = [];
@@ -1618,6 +1670,8 @@ async function writeLetter(request, response, externalId) {
     refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
     return;
   }
+  const call = { path: `/v1/letters/${externalId}`, externalId, ceiling };
+  if (answeredWithoutAModel(response, call, 'letters')) return;
   if (letterEscalationArmed) {
     letterEscalationArmed = false;
     received.push({
@@ -1706,6 +1760,7 @@ async function reflect(request, response) {
     refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
     return;
   }
+  if (answeredWithoutAModel(response, { path: '/v1/reflections', ceiling }, 'reflections')) return;
   // Consumed by the reflection it was armed for, so it can never leak into
   // another journey's pass on the shared owner.
   const related = relatedPagesArmed;
@@ -2582,6 +2637,16 @@ const server = createServer((request, response) => {
           related_threads: OWN_VOICE_REFLECTION.related_threads,
         },
       });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/__lane/answer-model-calls') {
+      const { as } = await readJson(request);
+      if (!MODEL_ANSWERS.includes(as)) {
+        refuse(response, HTTP_BAD_REQUEST, 'invalid_request');
+        return;
+      }
+      modelAnswer = as;
+      send(response, HTTP_OK, { status: 'ok' });
       return;
     }
     if (request.method === 'POST' && pathname === '/__lane/relate-next-reflection') {

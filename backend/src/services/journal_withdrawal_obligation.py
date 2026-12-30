@@ -1,10 +1,11 @@
 """Durable bookkeeping for a journal page's owed vault withdrawal (#3098, #3094).
 
 The request paths and the background sweep share these helpers so one
-lifecycle -- ``pending_delete`` / ``unconfirmed`` -> ``confirmed`` -- is written
-in one place. Every write is content-free: ids, a closed state, an opaque
-destination fingerprint, timestamps. Every transition logs one record whose
-extras are drawn from :data:`OBLIGATION_LOG_EXTRAS` and nothing else.
+lifecycle -- ``pending_delete`` / ``unconfirmed`` / ``pending_withhold`` ->
+``confirmed`` -- is written in one place. Every write is content-free: ids, a
+closed state, an opaque destination fingerprint, timestamps. Every transition
+logs one record whose extras are drawn from :data:`OBLIGATION_LOG_EXTRAS` and
+nothing else.
 
 None of these helpers commits unless its docstring says so; the caller owns the
 transaction, so the obligation lands in the same commit as the local change it
@@ -46,6 +47,7 @@ OBLIGATION_LOG_EXTRAS: Final = frozenset({"entry_id", "from_state", "to_state", 
 
 _NO_STATE: Final = "none"
 _CONFIRMED: Final = JournalWithdrawalState.CONFIRMED.value
+_PENDING_WITHHOLD: Final = JournalWithdrawalState.PENDING_WITHHOLD.value
 
 
 def _utcnow() -> datetime:
@@ -129,6 +131,21 @@ async def settle_confirmed(session: AsyncSession, *, user_id: int, entry_id: int
     _log_transition(entry_id, previous, _CONFIRMED)
 
 
+async def settle_replaced_copy(session: AsyncSession, entry: JournalEntry) -> None:
+    """Settle ``entry``'s ``pending_withhold`` debt after a send its vault stored. Does not commit.
+
+    Every send masks what the entry may not carry, so the copy it replaced is
+    gone from the vault that took it. A copy that predates destination binding
+    may also sit in an earlier vault, which this send never reached, so its
+    debt stays (#3095). Any other state is not a send's to settle.
+    """
+    if is_pre_binding_copy(entry):
+        return
+    row = await open_obligation(session, user_id=entry.user_id, entry_id=_entry_id(entry))
+    if row is not None and row.state == _PENDING_WITHHOLD:
+        await settle_confirmed(session, user_id=entry.user_id, entry_id=_entry_id(entry))
+
+
 class CopyLocation(enum.StrEnum):
     """Where an unconfirmed copy lives, said in terms the writer already knows.
 
@@ -172,6 +189,11 @@ async def _owed_destinations(session: AsyncSession, entry: JournalEntry) -> set[
     )
     owed.update(result.scalars().all())
     return owed
+
+
+async def holds_owed_copy(session: AsyncSession, entry: JournalEntry) -> bool:
+    """Whether some vault still owes word that ``entry``'s copy, or a letter on it, is gone."""
+    return bool(await _owed_destinations(session, entry))
 
 
 async def copy_location(

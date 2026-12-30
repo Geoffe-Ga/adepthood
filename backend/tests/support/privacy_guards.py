@@ -21,13 +21,14 @@ import builtins
 import dis
 import importlib
 import inspect
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from types import CodeType, FunctionType
-from typing import Final
+from typing import Final, cast
 
 from sqlalchemy import ColumnElement, SQLColumnExpression, or_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import col, select
 
 from domain.creek_vault import CreekVaultClient, CreekVaultError
 from domain.privacy_tier import admits_egress
@@ -35,7 +36,12 @@ from models.journal_entry import JournalEntry
 from models.promoted_quote import PromotedQuoteSourceKind
 from services.marginalia import BotmasonResonanceLLM
 from services.reflection_boundary import ReflectionBoundary
-from services.restore_suppression import AccountTombstone, EntryTombstone
+from services.restore_suppression import (
+    AccountTombstone,
+    EntryTombstone,
+    IntimateTombstone,
+    ObligationTombstone,
+)
 from services.voice_draft_privacy import OnUnavailable
 
 _ASYNC_FLAGS: Final = inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR | inspect.CO_GENERATOR
@@ -132,6 +138,48 @@ async def _skip_the_entry_tombstone(
     del factory, tombstone, tally
 
 
+async def _skip_the_obligation_tombstone(
+    factory: async_sessionmaker[AsyncSession], tombstone: ObligationTombstone, tally: object
+) -> None:
+    """``_reapply_obligation`` that forgets a vault copy is still owed."""
+    del factory, tombstone, tally
+
+
+async def _skip_the_intimate_tombstone(
+    factory: async_sessionmaker[AsyncSession], tombstone: IntimateTombstone, tally: object
+) -> None:
+    """``_reapply_intimate`` that leaves a page made Intimate as Personal as the backup had it."""
+    del factory, tombstone, tally
+
+
+async def _keep_what_other_pages_hold(
+    session: AsyncSession, *, user_id: int, entry_id: int
+) -> None:
+    """``forget_past_note`` that leaves a page's quotes and letters where they are."""
+    del session, user_id, entry_id
+
+
+async def _keep_a_restricted_page_quoted(session: AsyncSession, entry: JournalEntry) -> None:
+    """``forget_if_restricted`` that lets other pages go on quoting an Intimate page."""
+    del session, entry
+
+
+async def _every_own_page_is_quotable(
+    session: AsyncSession, *, user_id: int, entry_ids: Collection[int]
+) -> Mapping[int, str | None]:
+    """``quotable_pages`` without its tier and deletion filters.
+
+    The owner filter is kept, so the row isolates the regression it names: the
+    writer's own deleted or Intimate page quoted from another one.
+    """
+    rows = await session.execute(
+        select(JournalEntry.id, JournalEntry.title).where(
+            JournalEntry.user_id == user_id, col(JournalEntry.id).in_(entry_ids)
+        )
+    )
+    return {cast("int", entry_id): title for entry_id, title in rows}
+
+
 async def _assume_the_withdrawal_landed(
     client: CreekVaultClient, entry_id: int, revision: int
 ) -> bool:
@@ -173,6 +221,13 @@ async def _every_letter_span_is_quotable(
     a passage that entry holds from a restricted fold, are both promoted.
     """
     del session, entry, text
+
+
+async def _owe_nothing_for_a_quote(
+    session: AsyncSession, entry: JournalEntry, before: object
+) -> None:
+    """Commit the tier and forget which mirrored reviews hold the page's words."""
+    del session, entry, before
 
 
 def _letters_pass_as_published(kind: object, entry_tier: object, letter_tier: object) -> bool:
@@ -266,6 +321,43 @@ PRIVACY_GUARDS: Final[tuple[GuardMutation, ...]] = (
         ("C21",),
         _skip_the_entry_tombstone,
     ),
+    # #3214: the two requests a restore forgets that are not deletions yet.
+    GuardMutation(
+        "reapply_obligation_tombstone",
+        "services.restore_suppression",
+        "_reapply_obligation",
+        ("C21",),
+        _skip_the_obligation_tombstone,
+    ),
+    GuardMutation(
+        "reapply_intimate_tombstone",
+        "services.restore_suppression",
+        "_reapply_intimate",
+        ("C21",),
+        _skip_the_intimate_tombstone,
+    ),
+    # A deleted or Intimate page's words leave every other page's margin and letters.
+    GuardMutation(
+        "forget_past_note",
+        "services.past_notes",
+        "forget_past_note",
+        ("C21",),
+        _keep_what_other_pages_hold,
+    ),
+    GuardMutation(
+        "forget_if_restricted",
+        "services.past_notes",
+        "forget_if_restricted",
+        ("C10",),
+        _keep_a_restricted_page_quoted,
+    ),
+    GuardMutation(
+        "quotable_pages",
+        "services.quotable_pages",
+        "quotable_pages",
+        ("C10",),
+        _every_own_page_is_quotable,
+    ),
     GuardMutation(
         "withdrawal_is_confirmed",
         "services.creek_vault_withdraw",
@@ -310,6 +402,14 @@ PRIVACY_GUARDS: Final[tuple[GuardMutation, ...]] = (
         "refuse_unquotable_letter_span",
         ("C10",),
         _every_letter_span_is_quotable,
+    ),
+    # #3060: a review already mirrored owes its copy once a page it quotes goes Intimate.
+    GuardMutation(
+        "owe_quoting_reviews",
+        "services.review_withholding",
+        "owe_quoting_reviews",
+        ("C11",),
+        _owe_nothing_for_a_quote,
     ),
 )
 

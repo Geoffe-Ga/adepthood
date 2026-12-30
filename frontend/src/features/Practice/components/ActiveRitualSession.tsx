@@ -91,7 +91,7 @@ import TarotMeditationView from '@/features/Practice/views/TarotMeditationView';
 /**
  * Non-blocking notice shown when the bells cannot play on this device (the
  * audio player failed to load, or the browser blocked playback). The session
- * itself is unaffected. Wording awaits an owner-light copy review (#3072 AC10).
+ * itself is unaffected. Wording approved by the owner as written (#3108).
  */
 export const BELLS_UNAVAILABLE_COPY =
   "Bells can't play on this device right now. Your timer still runs as usual.";
@@ -130,7 +130,7 @@ interface ActiveSession {
   cardPick: PickedCard | null;
   /** `mindful_anchor` view hands its save payload up through this. */
   onMindfulAnchorComplete: (_metadata: MindfulAnchorMetadata) => void;
-  completedWindow: { start: Date; end: Date } | null;
+  completedWindow: SittingWindow | null;
   saveError: string | null;
   /** True once a bell has genuinely failed to play this session. */
   bellsUnavailable: boolean;
@@ -384,9 +384,40 @@ function useTarotCardIndex(props: ActiveRitualSessionProps): number {
   );
 }
 
+interface SittingWindow {
+  start: Date;
+  end: Date;
+}
+
 interface CompletionWindow {
-  completedWindow: { start: Date; end: Date } | null;
+  completedWindow: SittingWindow | null;
   reset: () => void;
+}
+
+/**
+ * Move a finished sitting back, whole, so it ends no later than `nowMs`.
+ *
+ * The server refuses a window that has not happened yet, and a device clock
+ * that was fast and has since been corrected leaves exactly that behind. The
+ * span is the time practised, so it is kept and only its place moves (#3101).
+ */
+function endedByNow(window: SittingWindow, nowMs: number): SittingWindow {
+  const aheadMs = window.end.getTime() - nowMs;
+  if (aheadMs <= 0) return window;
+  return { start: new Date(window.start.getTime() - aheadMs), end: new Date(nowMs) };
+}
+
+/**
+ * The window of a sitting that has just completed: from its first start, for
+ * as long as was practised, and never past `nowMs`. A start already in the
+ * future means the clock was fast when it was stamped, so the whole sitting
+ * moves back; otherwise the start stands and the end is capped.
+ */
+function windowAtCompletion(start: Date, elapsedMs: number, nowMs: number): SittingWindow {
+  const startMs = start.getTime();
+  const end = new Date(startMs + elapsedMs);
+  if (startMs > nowMs) return endedByNow({ start, end }, nowMs);
+  return { start, end: new Date(Math.min(end.getTime(), nowMs)) };
 }
 
 /**
@@ -395,16 +426,12 @@ interface CompletionWindow {
  * `start` is stamped on the sitting's *first* start (`idle`/`complete` →
  * `running`), never on a resume, so pausing mid-sit cannot truncate the
  * record. `end` is `start + active elapsed` — pause time is excluded, so
- * `end - start` is exactly the time spent practising — capped at "now" so a
- * clock stepped backwards mid-sit can never post a future `ended_at`, and
- * floored at `start` so the window always satisfies `ended_at >= started_at`.
- * That is all the floor promises. A clock that was fast when `start` was
- * stamped and is corrected mid-sit leaves `start` itself in the server's
- * future, which the server still refuses; re-anchoring `start` (e.g. to now
- * minus active elapsed) would be needed for that case.
+ * `end - start` is exactly the time spent practising. A clock that steps
+ * backwards mid-sit is settled by `windowAtCompletion`; one that steps back
+ * between completing and saving, by `endedByNow` at the save.
  */
 function useCompletionWindow(status: RitualState['status'], elapsedMs: number): CompletionWindow {
-  const [completedWindow, setCompletedWindow] = useState<{ start: Date; end: Date } | null>(null);
+  const [completedWindow, setCompletedWindow] = useState<SittingWindow | null>(null);
   const startedAtRef = useRef<Date | null>(null);
   const prevStatusRef = useRef(status);
   useEffect(() => {
@@ -414,9 +441,7 @@ function useCompletionWindow(status: RitualState['status'], elapsedMs: number): 
     }
     if (prev !== 'complete' && status === 'complete') {
       const started = startedAtRef.current ?? new Date();
-      const startMs = started.getTime();
-      const end = new Date(Math.max(startMs, Math.min(startMs + elapsedMs, Date.now())));
-      setCompletedWindow({ start: started, end });
+      setCompletedWindow(windowAtCompletion(started, elapsedMs, Date.now()));
     }
     if (status === 'idle' && prev !== 'idle') {
       setCompletedWindow(null);
@@ -436,7 +461,7 @@ function useCompletionWindow(status: RitualState['status'], elapsedMs: number): 
 
 interface SubmitSessionParams {
   userPracticeId: number;
-  completedWindow: { start: Date; end: Date } | null;
+  completedWindow: SittingWindow | null;
   metadata: SessionMetadata;
   saveMutation: { mutate: (_input: PracticeSessionCreate) => Promise<PracticeSessionResponse> };
   finishAndReset: () => void;
@@ -458,10 +483,11 @@ function useSubmitSession({
   return useCallback(
     async (insight, onSaved) => {
       if (!completedWindow) return;
+      const { start, end } = endedByNow(completedWindow, Date.now());
       const payload: PracticeSessionCreate = {
         user_practice_id: userPracticeId,
-        started_at: completedWindow.start.toISOString(),
-        ended_at: completedWindow.end.toISOString(),
+        started_at: start.toISOString(),
+        ended_at: end.toISOString(),
         mode_metadata: metadata,
         completed: true,
         insight,

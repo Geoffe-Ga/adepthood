@@ -1,6 +1,8 @@
 """Executable wire-contract tests for the Habit MCP surface (issue #3982)."""
 
 from datetime import datetime
+from pathlib import Path
+from typing import Final
 
 import pytest
 from pydantic import ValidationError
@@ -15,6 +17,9 @@ from habit_mcp.contract import (
     HabitSuccessEnvelope,
     HabitTimestampInput,
 )
+
+_DOCS: Final = Path(__file__).resolve().parents[3] / "docs"
+_FRONT_DOOR_ADR: Final = "0017-habit-goblin-for-linked-accounts.md"
 
 REQUIRED_TOOL_NAMES = {
     "habit_list",
@@ -132,3 +137,21 @@ def test_timestamps_require_an_explicit_utc_offset() -> None:
 
     with pytest.raises(ValidationError):
         HabitTimestampInput(occurred_at="2026-12-09T03:47:00")
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "adr/0014-habit-goblin-contract-boundaries.md",
+        "habit-goblin-mcp-contract.md",
+        "habit-goblin-acceptance.md",
+    ],
+)
+def test_every_document_that_says_stdio_points_at_the_record_that_replaced_it(
+    document: str,
+) -> None:
+    """ADR 0017 took over D4's front door, so nobody builds a stdio server from these (#4025)."""
+    text = (_DOCS / document).read_text(encoding="utf-8")
+    assert "stdio" in text
+    assert _FRONT_DOOR_ADR in text
+    assert (_DOCS / "adr" / _FRONT_DOOR_ADR).is_file()

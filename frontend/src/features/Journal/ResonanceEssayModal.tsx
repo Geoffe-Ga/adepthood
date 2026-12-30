@@ -112,6 +112,8 @@ interface EssayState {
   offer: boolean;
   /** Which side wrote the letter, as the server recorded it (#3062). */
   essaySource?: unknown;
+  /** The company whose key, the writer's own, the vault wrote the letter with (#3437). */
+  essayOwnKey?: unknown;
   /** Which voice the writer's vault says wrote the letter (#3778). */
   essayVoice?: Marginalia['essay_voice'];
   /** The writer's own vault pages beside the letter (#3778). */
@@ -166,6 +168,7 @@ function initialState(note: Marginalia, unanswered: UnansweredNotes): EssayState
       error: null,
       offer: false,
       essaySource: note.essay_source,
+      essayOwnKey: note.essay_own_key,
       essayVoice: note.essay_voice,
       essayRelated: note.essay_related,
     };
@@ -281,6 +284,7 @@ function letterState(updated: Marginalia): EssayState {
     essay: updated.essay,
     loading: false,
     essaySource: updated.essay_source,
+    essayOwnKey: updated.essay_own_key,
     essayVoice: updated.essay_voice,
     essayRelated: updated.essay_related,
   };
@@ -510,6 +514,7 @@ function EssayBody({
   retryable = true,
   retry,
   essaySource,
+  essayOwnKey,
   essayVoice,
   essayRelated,
   care,
@@ -548,6 +553,7 @@ function EssayBody({
       noteId={noteId}
       essay={essay}
       essaySource={essaySource}
+      essayOwnKey={essayOwnKey}
       essayVoice={essayVoice}
       essayRelated={essayRelated}
     />
@@ -564,9 +570,10 @@ function LetterText({
   noteId,
   essay,
   essaySource,
+  essayOwnKey,
   essayVoice,
   essayRelated,
-}: Pick<EssayState, 'essay' | 'essaySource' | 'essayVoice' | 'essayRelated'> & {
+}: Pick<EssayState, 'essay' | 'essaySource' | 'essayOwnKey' | 'essayVoice' | 'essayRelated'> & {
   noteId: number | undefined;
 }) {
   return (
@@ -579,7 +586,11 @@ function LetterText({
           textStyle={styles.essay}
           textTestID="essay-text"
         >
-          <LetterAttribution essaySource={essaySource} essayVoice={essayVoice} />
+          <LetterAttribution
+            essaySource={essaySource}
+            essayOwnKey={essayOwnKey}
+            essayVoice={essayVoice}
+          />
         </LetterPassage>
       )}
       {essayRelated == null ? null : (
@@ -597,8 +608,9 @@ function LetterText({
 /** Whose voice the letter is in, when its vault said so, and which side wrote it. */
 function LetterAttribution({
   essaySource,
+  essayOwnKey,
   essayVoice,
-}: Pick<EssayState, 'essaySource' | 'essayVoice'>): React.JSX.Element {
+}: Pick<EssayState, 'essaySource' | 'essayOwnKey' | 'essayVoice'>): React.JSX.Element {
   return (
     <>
       {essayVoice === 'owner' ? (
@@ -607,7 +619,7 @@ function LetterAttribution({
         </Text>
       ) : null}
       <Text style={styles.source} testID="essay-source">
-        {sourceLabel(essaySource)}
+        {sourceLabel(essaySource, essayOwnKey)}
       </Text>
     </>
   );

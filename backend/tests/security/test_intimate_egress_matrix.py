@@ -1196,3 +1196,61 @@ async def test_a_copy_whose_acknowledgment_was_lost_is_withdrawn_after_intimate_
     await _restart(harness)
 
     assert harness.vault.remote_copies_carrying(harness.canary) == []
+
+
+# ── C11: words already mirrored inside a review that quotes the page ─────────
+
+
+async def _quote_into_a_review(h: Harness, page_id: int, passage: str) -> int:
+    """Promote ``passage`` of the page and fold it into a mirrored Personal review; its id."""
+    promoted = await h.client.post(
+        f"/journal/{page_id}/promote",
+        json={"anchor_start": 0, "anchor_end": len(passage)},
+        headers=h.headers,
+    )
+    assert promoted.status_code == HTTPStatus.CREATED, promoted.text
+    review = await h.client.post(
+        "/journal/",
+        json={
+            "message": f"The week, gathered.\n\n> {passage}",
+            "classification": _PERSONAL,
+            "tag": "hierarchical_reflection",
+        },
+        headers=h.headers,
+    )
+    assert review.status_code == HTTPStatus.CREATED, review.text
+    review_id = int(review.json()["id"])
+    folded = await h.client.patch(
+        f"/promotions/{promoted.json()['id']}",
+        json={"included_in_entry_id": review_id},
+        headers=h.headers,
+    )
+    assert folded.status_code == HTTPStatus.OK, folded.text
+    return review_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vault_takes_writing", [True, False], ids=["at-once", "after-restart"])
+async def test_a_mirrored_review_gives_up_a_quoted_page_that_became_intimate(
+    harness: Harness, *, vault_takes_writing: bool
+) -> None:
+    """A review sent while the page was Personal keeps no word of it in the vault (#3060).
+
+    The change replaces the review's copy itself. A vault that loses that answer
+    is asked again after the restart, and until then the change never answers
+    that the copies are gone.
+    """
+    page_id = await harness.create(message=harness.body(), title=None, tier=_PERSONAL)
+    await _quote_into_a_review(harness, page_id, harness.canary)
+    copies = harness.vault.remote_copies_carrying(harness.canary)
+    assert len(copies) == 2, "the review was never mirrored: the leg proves nothing"
+    harness.vault.lose_ingest_acks = not vault_takes_writing
+
+    changed = await harness.patch(page_id, classification=_INTIMATE)
+    if not vault_takes_writing:
+        assert changed.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+        await _restart(harness)
+        changed = await harness.patch(page_id, classification=_INTIMATE)
+
+    assert changed.status_code == HTTPStatus.OK, changed.text
+    assert harness.vault.remote_copies_carrying(harness.canary) == []

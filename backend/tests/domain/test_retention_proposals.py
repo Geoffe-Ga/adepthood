@@ -91,6 +91,8 @@ from services.journal_retention import PURGE_DEFAULT_RETENTION_DAYS, PURGE_MIN_R
 _BACKEND_SRC = Path(__file__).resolve().parents[2] / "src"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PROPOSAL_DOC = _REPO_ROOT / "docs" / "privacy" / "retention-proposal.md"
+_ERASURE_DOC = _REPO_ROOT / "docs" / "privacy" / "gdpr-erasure-unreachable-vaults.md"
+_OPEN_DECISIONS = {_PROPOSAL_DOC: "## Still open", _ERASURE_DOC: "## Open decisions (owner)"}
 
 # The owner's decision, as ratified on 2026-10-13: each row's kind and period.
 # A row an operator sweep already serves is ``swept_by`` with the ratified
@@ -802,6 +804,33 @@ def test_the_owner_doc_records_every_ratified_row_with_the_codes_values() -> Non
             assert comparison == TodayComparison.LONGER.value, f"{name}: ratified as longer"
             continue
         assert comparison != TodayComparison.LONGER.value, f"{name}: ratified longer than before"
+
+
+def _open_decisions(document: Path) -> str:
+    """The document's list of what the owner has not decided, as one line."""
+    text = document.read_text(encoding="utf-8")
+    _, _, rest = text.partition(f"\n{_OPEN_DECISIONS[document]}\n")
+    assert rest, f"{document.name} has no {_OPEN_DECISIONS[document]!r}"
+    return " ".join(rest.partition("\n## ")[0].split())
+
+
+def test_the_open_bound_question_uses_the_bounds_the_code_has() -> None:
+    """It asked about 37 days, a bound that went with the off-host leg (#3260)."""
+    (leg,) = BACKUP_LEGS
+    lowered = f"from {HELD_BACKUP_BOUND_DAYS} days to {leg.oldest_live_copy_days}"
+    assert lowered in _open_decisions(_PROPOSAL_DOC)
+
+
+def test_no_ratified_period_is_still_listed_as_open() -> None:
+    """The erasure plan still asked for values the owner ratified on 2026-10-13."""
+    assert unratified_rules() == ()
+    text = " ".join(_ERASURE_DOC.read_text(encoding="utf-8").split())
+    assert "unratified" not in text
+    assert "placeholder" not in text
+    assert "Retention values" not in _open_decisions(_ERASURE_DOC)
+    soft_deleted = RETENTION["journalentry"].soft_deleted
+    assert soft_deleted is not None
+    assert f"{soft_deleted.days} days after the soft delete" in text
 
 
 # --------------------------------------------------------------------------

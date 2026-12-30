@@ -2,7 +2,8 @@
 
 Status: **draft plan for owner review** (adepthood #3094, follow-up to B04
 #3060, retention under B08 #3063). User-facing wording quoted here is a draft.
-Retention durations are placeholders. Neither is decided.
+The retention periods are decided: the owner ratified them on 2026-10-13 and
+2026-10-14 ("Retention of obligation rows" below).
 
 ## The situation
 
@@ -60,9 +61,10 @@ confirm, this is an ordinary deletion. Otherwise:
 - Its local corpus copy is withdrawn, so it is no longer retrieved as context.
 - Every Voice Draft essay offered to a vault stays `pending` in
   `voicedraftretraction`, as before.
-- The soft-deleted row and its derivatives follow the existing soft-delete
-  lifetime: until account deletion or an operator purge
-  (`domain/retention.py`, `journalentry.soft_deleted`, unratified). The purge
+- The soft-deleted row and its derivatives follow the ratified soft-delete
+  lifetime: until account deletion, or 97 days after the soft delete, when the
+  nightly retention sweep (once its cron service exists) or an operator purge
+  removes them (`domain/retention.py`, `journalentry.soft_deleted`). The purge
   no longer has to keep the row to remember the remote copy, because the
   obligation below is not a foreign key into it.
 
@@ -88,11 +90,21 @@ confirm, this is an ordinary deletion. Otherwise:
 content-free: ids, a closed state, an opaque destination fingerprint and
 timestamps. It holds no body, title, URL, credential or content hash.
 
-| state            | meaning                                                                  |
-| ---------------- | ------------------------------------------------------------------------ |
-| `pending_delete` | DELETE was asked; the page stays live until its vault confirms (#3098).  |
-| `unconfirmed`    | Erased here; a copy may remain in the recorded vault.                    |
-| `confirmed`      | The recorded vault confirmed the copy gone.                              |
+| state              | meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `pending_delete`   | DELETE was asked; the page stays live until its vault confirms (#3098).       |
+| `unconfirmed`      | Erased here; a copy may remain in the recorded vault.                         |
+| `pending_withhold` | A review that stays; its copy still quotes a page since made Intimate (#3060). |
+| `confirmed`        | The recorded vault confirmed the copy gone, or took a masked one in its place. |
+
+**Reviews that quote a page.** Making a page Intimate owes, in the same commit,
+the vault copy of every review its words were folded into, through quotes of
+quotes and quotes of its letters. The request sends each review again without
+the quoted words. What it could not replace is `pending_withhold`: the change
+answers the same 503 as for the page's own copy, and the background sweep
+withdraws the review's copy, with or without corpus consent. The review itself
+stays, and an account that consents gets the masked copy sent again. A copy in
+a vault since left waits for that vault, as a page's does.
 
 `journal_entry_id` is deliberately not a foreign key, so the row outlives a
 purge of the page.
@@ -148,8 +160,8 @@ see the first known limit below.
 
 ## Known limits
 
-- **Account deletion detaches the record.** An open row (`pending_delete` or
-  `unconfirmed`) is copied into a `journalwithdrawalnote` -- the vault
+- **Account deletion detaches the record.** An open row (`pending_delete`,
+  `unconfirmed` or `pending_withhold`) is copied into a `journalwithdrawalnote` -- the vault
   fingerprint and the entry id, no account link -- before the account's rows
   are erased, and the receipt's vault guidance says so. The note is deleted
   when that vault confirms the copy gone, or after 97 days at most
@@ -176,13 +188,10 @@ see the first known limit below.
 1. Final wording of the 503 notices, the choice, and the receipt (drafts above
    and in `frontend/src/features/Journal/deleteEntryCopy.ts` and
    `frontend/src/api/errorMessages.ts`).
-2. Retention values for `confirmed` and `unconfirmed` rows. (Whether an open
-   row outlives account deletion was decided on 2026-10-14: as a detached note,
-   for at most 97 days, #3267.)
-3. Whether to store a content-free, person-recognisable vault label at bind
+2. Whether to store a content-free, person-recognisable vault label at bind
    time, so the tell can name the old vault rather than describe it.
-4. Whether `docs/your-data.md` and the privacy policy should describe the
+3. Whether `docs/your-data.md` and the privacy policy should describe the
    "delete here only" path. Neither does yet: adding it is new user-facing
    wording.
-5. GDPR Art. 17(2) posture for a managed vault, where the operator rather than
+4. GDPR Art. 17(2) posture for a managed vault, where the operator rather than
    the writer may be the party able to reach the old copy.

@@ -51,7 +51,7 @@ The values followed these rules:
   is held, lower the floor to 7 days. That also shortens the soft-deleted
   page's period from 97 days to 7, so it is the owner's decision (#3260).
 - **Some periods are conditional.** Open obligations (`pending_delete`,
-  `unconfirmed`, `mirror_intent`, `pending`), unconfirmed teardowns and
+  `unconfirmed`, `pending_withhold`, `mirror_intent`, `pending`), unconfirmed teardowns and
   unfinished restores are never eligible. These exemptions are stored as data
   on the rule (`exempt_states`). The sale blanks two columns rather than
   deleting the receipt (`redact_columns`). The tests reject a sweeping rule
@@ -69,7 +69,7 @@ The values followed these rules:
 | Store | Data kind | Ratified period | Compared with before | Rationale | In force today |
 | --- | --- | --- | --- | --- | --- |
 | `journalentry (soft-deleted)` | Encrypted page, plus encrypted margin notes, promoted passages, suggestions and corpus fragments | 97 days after the soft delete (the backup bound) | shorter | It is kept only as the restore tombstone, so purge it once no live backup copy can still hold the page undeleted. That is the purge's own floor, and it falls only after copies kept under an older, longer retention have aged out. | The purge defaults to 97 days. Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). A page whose essay withdrawal is unsettled is held and counted as blocked. |
-| `journalwithdrawalobligation` | Content-free: ids, a closed state, an opaque vault fingerprint, timestamps | 30 days after the vault confirms. Confirmed rows only: `pending_delete` and `unconfirmed` rows are never eligible | shorter | An open row must outlive the vault copy it tracks. A confirmed row is only a receipt. | Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). Open rows are held and counted as blocked. |
+| `journalwithdrawalobligation` | Content-free: ids, a closed state, an opaque vault fingerprint, timestamps | 30 days after the vault confirms. Confirmed rows only: `pending_delete`, `unconfirmed` and `pending_withhold` rows are never eligible | shorter | An open row must outlive the vault copy it tracks. A confirmed row is only a receipt. | Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). Open rows are held and counted as blocked. |
 | `voicedraftretraction` | Content-free: ids, a closed state, a fingerprint | 30 days after the vault confirms. Confirmed rows only: `mirror_intent` and `pending` rows are never eligible | shorter | Same reasoning as journal pages. An unsettled row also blocks the purge. | Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). Unsettled rows are held and counted as blocked. |
 | `accountdeletionaudit` | Content-free: surrogate id, instant, row counts | 365 days after the receipt is created (at account deletion) | shorter | It names nobody. As the restore tombstone it must outlive the 97-day bound, and a year still answers a support or regulator question about whether an erasure ran. | Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). |
 | `gumroadsale` | Buyer email, Gumroad's raw payload, sale fields | 180 days after `anonymised_at`. At account deletion, `email` and `raw_payload` are blanked on every linked sale and the receipt is kept | shorter | See the note after this table. | Account deletion now blanks `email` and `raw_payload` on linked sales and stamps `anonymised_at`. Applied nightly by the retention sweep (`scripts.retention_sweep`, #3266) once its Railway cron service is created (DEPLOYMENT.md). A sale still named by a course grant or a licence binding is held and counted as blocked. A sale never linked to an account keeps its email and is never removed. |
@@ -119,8 +119,8 @@ claim path. It is never stamped, so its clock never starts.
 
 ## Ratified 2026-10-14: keeping a detached note after account deletion
 
-An open withdrawal record (`journalwithdrawalobligation` in `pending_delete` or
-`unconfirmed`) must outlive the vault copy it tracks, but it named the account
+An open withdrawal record (`journalwithdrawalobligation` in `pending_delete`,
+`unconfirmed` or `pending_withhold`) must outlive the vault copy it tracks, but it named the account
 and died with it. The owner decided on 2026-10-14 (#3267): "Keep a detached
 note (opaque vault fingerprint and entry ID only) until the vault confirms, for
 at most 97 days." **This keeps data longer than before, on purpose.**
@@ -141,8 +141,10 @@ by this decision and are still erased with the account (#3063 AC21-22). See
 - **Tombstone custody (AC17).** Where custody lives is undecided, so the
   restore runbook step in `DEPLOYMENT.md` stays a draft. The tombstone file's
   own retention follows from that decision.
-- **Lowering the 97-day bound to 37 days.** A separate, later change, once
-  every dump kept under the 90-day retention has been pruned.
-- **A published retention schedule (AC16, B01).** The public copy still
-  describes the backup schedule as it stood before; restating it is the
-  owner's decision.
+- **Lowering the bound from 97 days to 7.** Railway's own backups are gone after
+  6 + 1 = 7 days. The other 90 are for a dump made off the platform before the
+  leg was retired on 2026-10-14. A separate, later change, once the owner
+  confirms that no such dump is held.
+- **A published retention schedule (AC16, B01).** The public copy describes the
+  backups as they are now (#3260), and no more than that. Publishing the periods
+  in the tables above is the owner's decision.

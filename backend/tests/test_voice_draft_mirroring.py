@@ -716,6 +716,9 @@ async def test_mirror_intent_is_committed_before_the_put(
     assert expanded.status_code == HTTPStatus.OK
 
     assert seen_at_put == [VoiceDraftRetractionState.MIRROR_INTENT]
+    # A request's own session ends with it, and the letter's answer leaves its
+    # month-rollover update uncommitted (BUG-BM-015); this shared one must end too.
+    await db_session.rollback()
     patched = await _patch_intimate(async_client, entry_id, headers)
 
     assert patched.status_code == HTTPStatus.OK

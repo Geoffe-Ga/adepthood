@@ -48,6 +48,7 @@ def stamp_note(row: Marginalia, receipt: InferenceReceipt | None) -> None:
     row.source = receipt.source.value
     row.source_provider = None if receipt.provider is None else receipt.provider.value
     row.source_model = receipt.model
+    row.source_own_key = None if receipt.spent_key is None else receipt.spent_key.value
     row.receipt_version = RECEIPT_VERSION
 
 
@@ -61,6 +62,7 @@ def stamp_letter(row: Marginalia, receipt: InferenceReceipt | None) -> None:
     if receipt is None:
         return
     row.essay_source = receipt.source.value
+    row.essay_own_key = None if receipt.spent_key is None else receipt.spent_key.value
     if row.source is not None:
         row.receipt_version = RECEIPT_VERSION
 

@@ -1180,6 +1180,12 @@ function normalizeNoteReceipt(input: unknown): unknown {
 // the writer the note itself, and never a guess at a source.
 const recordedSource = marginaliaSourceSchema.nullish().catch(null);
 const recordedProvider = inferenceProviderSchema.nullish().catch(null);
+// The company whose key, the writer's own, their vault wrote it with (#3437).
+// Lazy: the vendor vocabulary is declared further down this module.
+const recordedOwnKey = z
+  .lazy(() => vaultKeyVendorSchema)
+  .nullish()
+  .catch(null);
 
 /**
  * One of the writer's own past notes, as the margin note drawing on it shows it
@@ -1215,6 +1221,8 @@ const marginaliaFieldsSchema = z.object({
   source_provider: recordedProvider,
   source_model: z.string().nullish().catch(null),
   essay_source: recordedSource,
+  source_own_key: recordedOwnKey,
+  essay_own_key: recordedOwnKey,
   receipt_version: z.number().int().nullish().catch(null),
   // Which voice a vault letter says wrote it, and the writer's own pages beside
   // it (#3778). Fail safe like provenance: missing, unknown or malformed reads
@@ -1253,6 +1261,7 @@ export const voiceDraftSchema = z.object({
   essay_generated_at: z.string(),
   // Which side wrote the letter (#3062); null when it was not recorded.
   essay_source: recordedSource,
+  essay_own_key: recordedOwnKey,
 });
 
 /** One page of the Voice Drafts shelf: ``{ items, total, has_more }``. */

@@ -3227,6 +3227,16 @@
             ],
             "title": "Essay Generated At"
           },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "essay_related": {
             "anyOf": [
               {
@@ -3337,6 +3347,16 @@
               }
             ],
             "title": "Source Model"
+          },
+          "source_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_provider": {
             "anyOf": [
@@ -6178,6 +6198,152 @@
         "title": "JournalEntryPurgeResult",
         "type": "object"
       },
+      "JournalEntryResponse": {
+        "description": "One page, opened on its own.\n\n``pending_copy`` is set while an Intimate page's words may still be in a\nvault that has not confirmed them gone: its own copy, or that of a review\nquoting it. ``None`` says nothing is owed, and only then (#3060).",
+        "properties": {
+          "classification": {
+            "$ref": "#/components/schemas/JournalClassification"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "pending_copy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "connected_vault",
+                  "previous_vault",
+                  "disconnected_vault",
+                  "unrecorded_vault"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Copy"
+          },
+          "practice_session_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Practice Session Id"
+          },
+          "primary_aspect": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Aspect"
+          },
+          "reflection_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflection Level"
+          },
+          "reflection_scope_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reflection Scope Key"
+          },
+          "secondary_aspect": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Aspect"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EntryStatus"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_practice_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Practice Id"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "message",
+          "status",
+          "sender",
+          "timestamp",
+          "updated_at",
+          "tag",
+          "classification",
+          "practice_session_id",
+          "user_practice_id"
+        ],
+        "title": "JournalEntryResponse",
+        "type": "object"
+      },
       "JournalEntryUpdate": {
         "description": "Partial update for a journal entry (PATCH).\n\nEvery field is optional; an empty payload is rejected (422) so a no-op PATCH\ncan't silently bump ``updated_at``. ``message`` is re-sanitized server-side.",
         "properties": {
@@ -6748,7 +6914,7 @@
         "type": "object"
       },
       "MarginaliaResponse": {
-        "description": "A single margin note returned to clients.\n\n``user_id`` is intentionally excluded — the client already knows its own\nidentity and exposing surrogate keys aids enumeration (mirrors the journal\nentry response).\n\nThe provenance fields (#3062) are the server's record of which side answered\nthe note (``source``) and its letter (``essay_source``), stamped when they\nwere written. Every one is ``None`` on a row written before receipts\nexisted -- \"source not recorded\" -- and none is ever inferred from the\naccount's current vault connection. ``source_model`` is the answering\nside's own report, never an attestation.\n\n``past_note`` is the writer's own earlier note this one draws on, and\n``past_note_entry_id`` the page it is in this journal, when it is one.",
+        "description": "A single margin note returned to clients.\n\n``user_id`` is intentionally excluded — the client already knows its own\nidentity and exposing surrogate keys aids enumeration (mirrors the journal\nentry response).\n\nThe provenance fields (#3062) are the server's record of which side answered\nthe note (``source``) and its letter (``essay_source``), stamped when they\nwere written. Every one is ``None`` on a row written before receipts\nexisted -- \"source not recorded\" -- and none is ever inferred from the\naccount's current vault connection. ``source_model`` is the answering\nside's own report, never an attestation. ``source_own_key`` and\n``essay_own_key`` name the vendor whose key, the writer's own, their vault\nreported spending on the note and on the letter (#3437); ``None`` is \"not\nreported or not recorded\", never \"no key was used\".\n\n``past_note`` is the writer's own earlier note this one draws on, and\n``past_note_entry_id`` the page it is in this journal, when it is one.",
         "properties": {
           "anchor_end": {
             "title": "Anchor End",
@@ -6789,6 +6955,16 @@
               }
             ],
             "title": "Essay Generated At"
+          },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "essay_related": {
             "anyOf": [
@@ -6887,6 +7063,16 @@
               }
             ],
             "title": "Source Model"
+          },
+          "source_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_provider": {
             "anyOf": [
@@ -14830,6 +15016,16 @@
             "title": "Essay Generated At",
             "type": "string"
           },
+          "essay_own_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultKeyProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "essay_source": {
             "anyOf": [
               {
@@ -22385,6 +22581,16 @@
               }
             },
             "description": "An upstream dependency this route relies on failed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Promote Course Quote",
@@ -22510,6 +22716,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "List Course Promotions",
@@ -30343,6 +30559,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Promote Letter Quote",
@@ -30468,6 +30694,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "List Letter Promotions",
@@ -31359,7 +31595,7 @@
         ]
       },
       "get": {
-        "description": "Return a single journal entry by ID, scoped to the authenticated user.\n\nOwnership is verified by ``require_owned_journal_entry``: 404 when the row\ndoes not exist *or* belongs to another user (enumeration-safe, matching\nPATCH and DELETE).",
+        "description": "Return a single journal entry by ID, scoped to the authenticated user.\n\nOwnership is verified by ``require_owned_journal_entry``: 404 when the row\ndoes not exist *or* belongs to another user (enumeration-safe, matching\nPATCH and DELETE).\n\nAn Intimate page also says whether a vault copy of its words is still\nunconfirmed (#3060), so it does not read as finished while one is owed.",
         "operationId": "get_journal_entry_journal__entry_id__get",
         "parameters": [
           {
@@ -31395,7 +31631,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JournalMessageResponse"
+                  "$ref": "#/components/schemas/JournalEntryResponse"
                 }
               }
             },
@@ -32108,6 +32344,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Promote Quote",
@@ -32233,6 +32479,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "List Promotions",
@@ -32445,7 +32701,7 @@
     },
     "/journal/{entry_id}/suggestions": {
       "get": {
-        "description": "List the caller's completion suggestions for an entry, ordered by anchor.\n\nOwnership-scoped: a missing, soft-deleted, or foreign entry resolves to 404\n(enumeration-safe, matching the marginalia list). ``user_id`` is never\nreturned. The optional ``status`` query param narrows to a single lifecycle\nstate (e.g. ``?status=pending``); omitting it returns every status.",
+        "description": "List the caller's completion suggestions for an entry, ordered by anchor.\n\nOwnership-scoped: a missing, soft-deleted, or foreign entry resolves to 404\n(enumeration-safe, matching the marginalia list). ``user_id`` is never\nreturned. The optional ``status`` query param narrows to a single lifecycle\nstate (e.g. ``?status=pending``); omitting it returns every status.\n\nAn unanswered card about a ring the writer has since turned off is held back,\nand is there again if they turn it on (#3073). What they already answered is\ntheir own record and always listed.",
         "operationId": "list_suggestions_journal__entry_id__suggestions_get",
         "parameters": [
           {
@@ -38448,6 +38704,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "List All Promotions",
@@ -38562,6 +38828,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Delete Promotion",
@@ -38691,6 +38967,16 @@
               }
             },
             "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
           }
         },
         "summary": "Update Promotion",

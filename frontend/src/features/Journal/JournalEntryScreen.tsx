@@ -103,6 +103,7 @@ import { journal, prompts, reflections } from '@/api';
 import type {
   CheckInResult,
   CompletionSuggestion,
+  CopyLocation,
   EntryStatus,
   JournalClassification,
   JournalEntryUpdate,
@@ -314,6 +315,16 @@ function errorDetail(error: unknown): string | null {
   return typeof detail === 'string' ? detail : null;
 }
 
+/** The hints that say an Intimate page's vault copy has not been confirmed gone. */
+type OwedCopyState =
+  'vaultWithdrawalPending' | 'vaultWithdrawalReconnect' | 'vaultWithdrawalUnrecorded';
+
+/** The hint for an unconfirmed copy, by where it is (#3094). */
+function owedCopyState(location: CopyLocation): OwedCopyState {
+  if (location === 'connected_vault') return 'vaultWithdrawalPending';
+  return location === 'unrecorded_vault' ? 'vaultWithdrawalUnrecorded' : 'vaultWithdrawalReconnect';
+}
+
 /**
  * The state for a stable failure emitted after local privacy commits first,
  * chosen by where the copy is (#3094): the connected vault has not confirmed
@@ -321,14 +332,11 @@ function errorDetail(error: unknown): string | null {
  * the destination was never recorded. In every case the
  * stricter tier is already stored. Null for any other failure.
  */
-function withdrawalPendingState(
-  error: unknown,
-): 'vaultWithdrawalPending' | 'vaultWithdrawalReconnect' | 'vaultWithdrawalUnrecorded' | null {
+function withdrawalPendingState(error: unknown): OwedCopyState | null {
   const detail = errorDetail(error);
   if (detail === null || !Object.hasOwn(WITHDRAWAL_PENDING_LOCATIONS, detail)) return null;
   const location = WITHDRAWAL_PENDING_LOCATIONS[detail];
-  if (location === 'connected_vault') return 'vaultWithdrawalPending';
-  return location === 'unrecorded_vault' ? 'vaultWithdrawalUnrecorded' : 'vaultWithdrawalReconnect';
+  return location === undefined ? null : owedCopyState(location);
 }
 
 /** True for the 409 a page answers while its deletion is in progress (#3098). */
@@ -1530,6 +1538,8 @@ interface EntryState {
   setCarryHold: (_hold: CarryHold | null) => void;
   reflectionLevel?: ReflectionLevel;
   reflectionScopeKey?: string;
+  /** Where a vault copy still unconfirmed may be, as the load reported it (#3060). */
+  owedCopy: CopyLocation | null;
 }
 
 /** What the page held when it opened on an entry, before its load landed. */
@@ -1561,6 +1571,7 @@ interface MutableEntryState extends EntryState {
   setLoaded: (_loaded: boolean) => void;
   setReflectionLevel: (_level: ReflectionLevel | undefined) => void;
   setReflectionScopeKey: (_scopeKey: string | undefined) => void;
+  setOwedCopy: (_location: CopyLocation | null) => void;
 }
 
 const REFLECTION_LEVELS = new Set<ReflectionLevel>(['week', 'stage', 'section', 'course']);
@@ -1588,6 +1599,14 @@ function useCarryRefs(
   return { carryBaselineRef, carryHold, setCarryHold };
 }
 
+/** How the load of an existing entry went, and what it said is still owed. */
+function useLoadOutcome() {
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [owedCopy, setOwedCopy] = useState<CopyLocation | null>(null);
+  return { loadError, setLoadError, loaded, setLoaded, owedCopy, setOwedCopy };
+}
+
 /** Local fields and setters; server hydration stays in the smaller hook below. */
 function useLocalEntryState(
   routeEntryId: number | null,
@@ -1603,8 +1622,6 @@ function useLocalEntryState(
   const [classification, setClassification] =
     useState<JournalClassification>(initialClassification);
   const [chord, setChord] = useState<AspectChordValue>(EMPTY_CHORD);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const [reflectionLevel, setReflectionLevel] = useState(initialReflectionLevel);
   const [reflectionScopeKey, setReflectionScopeKey] = useState(initialReflectionScopeKey);
   const titleRef = useRef(initialTitle);
@@ -1614,6 +1631,7 @@ function useLocalEntryState(
   const carry = useCarryRefs(routeEntryId, opening, initialClassification);
   return {
     ...carry,
+    ...useLoadOutcome(),
     title,
     body,
     status,
@@ -1627,12 +1645,8 @@ function useLocalEntryState(
     titleRef,
     bodyRef,
     loadedTextRef,
-    loadError,
-    loaded,
     reflectionLevel,
     reflectionScopeKey,
-    setLoadError,
-    setLoaded,
     setReflectionLevel,
     setReflectionScopeKey,
   };
@@ -1722,6 +1736,7 @@ function applyServerFields(state: MutableEntryState, entry: JournalMessage): voi
   });
   state.setReflectionLevel(reflectionLevelFromWire(entry.reflection_level));
   state.setReflectionScopeKey(entry.reflection_scope_key ?? undefined);
+  state.setOwedCopy(entry.pending_copy ?? null);
   state.setLoadError(null);
   state.setLoaded(true);
 }
@@ -1847,6 +1862,18 @@ function useChoiceHandlers(
     [applyChord],
   );
   return { onChangeClassification, onChangeChord, applyClassification, applyChord };
+}
+
+/**
+ * Say again, on opening an Intimate page, that a vault copy of it is not
+ * confirmed gone (#3060). The save that made it Intimate said so once; without
+ * this a reopened page reads as though every copy had left. Published as that
+ * save publishes it, so typing or choosing a tier replaces it as it always has.
+ */
+function useOwedCopyNotice(owedCopy: CopyLocation | null, reporter: SaveReporter): void {
+  useEffect(() => {
+    if (owedCopy !== null) reporter.publish(owedCopyState(owedCopy));
+  }, [owedCopy, reporter]);
 }
 
 /**
@@ -2653,6 +2680,7 @@ function useJournalAutosave(
   const entryUnsettled = routeEntryId != null && !entry.loaded;
   const saving = useDebouncedSave(routeEntryId, delayMs, ctx, entryUnsettled, onSaved, onConflict);
   useSeedPersistOnLoad(entry, saving.seedPersist);
+  useOwedCopyNotice(entry.owedCopy, saving.ledger.reporter);
   useSeedDurableTextOnLoad(entry, saving.seedDurableText);
   useDropStaleSaveOnLoad(entry.loaded, saving.cancelPending);
   useSeedPersistOnNew(routeEntryId, initialClassification, saving.seedPersist);

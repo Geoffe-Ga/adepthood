@@ -18,6 +18,10 @@ import { backendUrl, signUp, tokenFor } from './journalHabitsBrowserSupport';
  * real clock: the server judges `ended_at` against its own clock and refuses a
  * sitting that ends in its future, and the fast-forwarded page must stay in
  * its past.
+ *
+ * #3101 is the other side of that rule: a device whose own clock ran fast and
+ * was put right before the sitting was saved. The posted window has to move back
+ * with the clock, or the server refuses a sitting that was really practised.
  */
 
 /** A stage-1 alternative: a three-minute `meditation_timer` with no halfway bell. */
@@ -27,6 +31,8 @@ const PLANNED_MINUTES = 3;
 const MS_PER_MINUTE = 60_000;
 /** How far behind the server's clock the page's clock starts. */
 const CLOCK_LEAD_MS = 30 * MS_PER_MINUTE;
+/** How far ahead of the server's clock a fast device runs (#3101). */
+const FAST_CLOCK_MS = 10 * MS_PER_MINUTE;
 
 interface CatalogPractice {
   id: number;
@@ -66,6 +72,24 @@ async function openPractice(page: Page): Promise<void> {
   await expect(page.getByTestId('meditation-timer-view')).toBeVisible();
 }
 
+/** Save the finished sitting; the window the page posted has to be the practised time. */
+async function saveWholeSitting(page: Page): Promise<PostedSession> {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/practice-sessions/') && response.request().method() === 'POST',
+  );
+  await page.getByTestId('insight-skip').click();
+  const response = await saved;
+  expect(response.ok(), `the sitting was refused: ${await response.text()}`).toBe(true);
+
+  const posted = response.request().postDataJSON() as PostedSession;
+  const span = Date.parse(posted.ended_at) - Date.parse(posted.started_at);
+  expect(span, 'the posted window is not the practised time').toBe(PLANNED_MINUTES * MS_PER_MINUTE);
+  const session = (await response.json()) as SavedSession;
+  expect(session.duration_minutes).toBe(PLANNED_MINUTES);
+  return posted;
+}
+
 test('a paused sitting is saved as the whole time practised', async ({ page }) => {
   await page.clock.install({ time: Date.now() - CLOCK_LEAD_MS });
   const email = await signUp(page, 'practice-paused-sitting');
@@ -83,17 +107,24 @@ test('a paused sitting is saved as the whole time practised', async ({ page }) =
   await page.clock.fastForward('02:30');
   await expect(page.getByTestId('insight-capture-modal')).toBeVisible();
 
-  const saved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/practice-sessions/') && response.request().method() === 'POST',
-  );
-  await page.getByTestId('insight-skip').click();
-  const response = await saved;
-  expect(response.ok(), `the sitting was refused: ${await response.text()}`).toBe(true);
+  await saveWholeSitting(page);
+});
 
-  const posted = response.request().postDataJSON() as PostedSession;
-  const span = Date.parse(posted.ended_at) - Date.parse(posted.started_at);
-  expect(span, 'the posted window is not the practised time').toBe(PLANNED_MINUTES * MS_PER_MINUTE);
-  const session = (await response.json()) as SavedSession;
-  expect(session.duration_minutes).toBe(PLANNED_MINUTES);
+test('a sitting begun on a fast clock is saved whole once the clock is right', async ({ page }) => {
+  await page.clock.install({ time: Date.now() + FAST_CLOCK_MS });
+  const email = await signUp(page, 'practice-fast-clock');
+  await adoptTimedPractice(page.request, await tokenFor(page.request, email));
+  await page.reload();
+  await openPractice(page);
+
+  await page.getByTestId('ritual-start').click();
+  await page.clock.fastForward('03:00');
+  await expect(page.getByTestId('insight-capture-modal')).toBeVisible();
+  const corrected = Date.now();
+  await page.clock.setSystemTime(corrected);
+
+  const posted = await saveWholeSitting(page);
+  // It ends at the corrected time, not ten minutes after the server's.
+  expect(Date.parse(posted.ended_at)).toBeGreaterThanOrEqual(corrected);
+  expect(Date.parse(posted.ended_at)).toBeLessThanOrEqual(Date.now());
 });

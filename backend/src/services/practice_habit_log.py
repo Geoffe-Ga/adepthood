@@ -20,7 +20,12 @@ from models.goal import Goal
 from models.goal_log_event import GoalLogSource
 from models.habit import Habit
 from models.user_practice import UserPractice
-from services.checkin import CheckInCommand, CheckInContext, record_goal_completion
+from services.checkin import (
+    CheckInCommand,
+    CheckInContext,
+    lock_habit_for_completion_mutation,
+    record_goal_completion,
+)
 from services.completion_candidates import representative_goal
 from services.goal_completion_idempotency import operation_spent
 
@@ -66,7 +71,11 @@ async def _loggable(
 async def _entry_already_marked(
     session: AsyncSession, suggestion: CompletionSuggestion, habit_id: int
 ) -> bool:
-    """True when this entry's own card for ``habit_id`` was already accepted."""
+    """True when this entry's own card for ``habit_id`` was already accepted.
+
+    Asked under the habit's lock: that card's status commits with its log, so
+    once the lock is ours the answer can no longer change.
+    """
     result = await session.execute(
         select(CompletionSuggestion.id)
         .join(Goal, col(Goal.id) == col(CompletionSuggestion.goal_id))
@@ -86,10 +95,15 @@ async def log_attested_sitting(session: AsyncSession, sitting: AttestedSitting) 
     A habit counted in sessions gains one; a habit counted in minutes gains the
     attested length. The same entry can offer both the practice and its habit,
     for one thing done: whichever card is accepted first logs the habit.
+    Two accepted at the same moment take turns on the habit's lock, held from
+    this question until the log commits (#4167).
     Commits its own write, so nothing of the caller's may be staged yet.
     """
     habit_id = sitting.user_practice.habit_id
-    if habit_id is None or await _entry_already_marked(session, sitting.suggestion, habit_id):
+    if habit_id is None:
+        return
+    await lock_habit_for_completion_mutation(session, habit_id)
+    if await _entry_already_marked(session, sitting.suggestion, habit_id):
         return
     found = await _loggable(session, habit_id, sitting.user_practice.user_id)
     if found is None:
@@ -117,14 +131,16 @@ async def practice_card_marked_habit(
     """True when a practice card on the same entry already logged ``habit_id``.
 
     Asked of the log's own receipt, not of the link: a practice linked only
-    after its card was accepted never logged the habit.
+    after its card was accepted never logged the habit. Nor of the card's status,
+    which is written after its log. The caller holds the habit's lock, so a
+    practice card being accepted right now has either left its receipt or not
+    begun (#4167).
     """
     result = await session.execute(
         select(CompletionSuggestion.id)
         .join(UserPractice, col(UserPractice.id) == col(CompletionSuggestion.user_practice_id))
         .where(
             CompletionSuggestion.journal_entry_id == suggestion.journal_entry_id,
-            CompletionSuggestion.status == SuggestionStatus.ACCEPTED,
             UserPractice.habit_id == habit_id,
         )
     )

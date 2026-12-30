@@ -210,13 +210,13 @@ describe('choosing a privacy tier', () => {
 
     expect(result.current.classification).toBe('personal');
     act(() => {
-      result.current.chooseClassification('intimate');
+      result.current.chooseClassification('public');
     });
     await act(async () => {
       await result.current.choose();
     });
 
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('intimate');
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).classification).toBe('public');
   });
 });
 

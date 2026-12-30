@@ -1,0 +1,431 @@
+{
+  "schema_version": 1,
+  "promises": {
+    "intimate-never-read-by-ai": {
+      "says": "An Intimate entry is not sent to an AI.",
+      "claims": ["C08"],
+      "evidence": [
+        "backend/tests/test_intimate_privacy_guard.py::test_intimate_resonance_zero_cloud_calls",
+        "backend/tests/test_intimate_privacy_guard.py::test_intimate_essay_zero_cloud_calls",
+        "backend/tests/security/test_transcription_tier_refusal.py::test_a_page_of_a_non_egress_tier_is_refused_before_anything_is_touched",
+        "backend/tests/security/test_intimate_egress_matrix.py::test_intimate_canary_reaches_no_forbidden_sink"
+      ]
+    },
+    "intimate-never-copied-to-storage": {
+      "says": "An Intimate entry is not copied to the storage that keeps a Corpus.",
+      "claims": ["C07", "C11"],
+      "evidence": [
+        "backend/tests/test_journal_vault_write.py::test_create_intimate_entry_never_touches_vault",
+        "backend/tests/test_creek_vault_tier_ceiling.py::test_an_intimate_ingest_never_reaches_the_wire"
+      ]
+    },
+    "intimate-never-sorted": {
+      "says": "An Intimate entry is not sorted into the Corpus.",
+      "claims": ["C09"],
+      "evidence": [
+        "backend/tests/services/test_corpus_ingest.py::test_an_intimate_entry_is_never_offered_to_the_classifier",
+        "backend/tests/services/test_corpus_store.py::test_the_table_itself_refuses_an_intimate_row"
+      ]
+    },
+    "intimate-never-quoted-elsewhere": {
+      "says": "Words from an Intimate entry are not carried into another entry or reflection.",
+      "claims": ["C10"],
+      "evidence": [
+        "backend/tests/test_folded_quote_privacy.py::test_promoting_from_an_intimate_entry_is_refused_and_stores_nothing",
+        "backend/tests/test_folded_quote_privacy.py::test_folding_a_quote_whose_source_became_intimate_is_refused",
+        "backend/tests/test_intimate_privacy_guard.py::test_intimate_prior_body_excluded_from_resonance_prompt"
+      ]
+    },
+    "earlier-copies-are-withdrawn": {
+      "says": "Removal of an earlier copy is asked for, and said to be pending until it is confirmed.",
+      "claims": ["C21"],
+      "evidence": [
+        "backend/tests/test_journal_vault_write.py::test_patch_to_intimate_clears_prior_vault_ref_and_tags",
+        "backend/tests/test_journal_vault_write.py::test_failed_intimate_withdrawal_is_visible_and_retryable_from_persisted_state"
+      ]
+    },
+    "intimate-file-is-not-kept": {
+      "says": "A file marked Intimate is not added to the Corpus and nothing of it is stored.",
+      "claims": ["C11"],
+      "evidence": [
+        "backend/tests/test_document_upload_to_a_vault.py::TestUploadIntimateTier::test_intimate_is_answered_without_being_forwarded",
+        "backend/tests/test_corpus_import_bundle.py::TestReceipts::test_an_intimate_bundle_leaves_nothing_and_keeps_no_receipt"
+      ]
+    },
+    "left-on-the-device": {
+      "says": "Parts of an import the app leaves out are not sent.",
+      "claims": [],
+      "evidence": [
+        "frontend/src/features/Seed/__tests__/pickSeedDocuments.test.ts::turns down a Substack export's stat and subscriber CSVs (#3798)",
+        "frontend/src/features/Seed/__tests__/splitSeedExport.test.ts::keeps each channel with its name and leaves the rest of the package behind"
+      ]
+    },
+    "sorting-waits-for-a-yes": {
+      "says": "Nothing is sorted until the writer turns sorting on.",
+      "claims": ["C09"],
+      "evidence": [
+        "backend/tests/test_corpus_consent_api.py::test_without_consent_a_saved_entry_reaches_no_classifier",
+        "backend/tests/test_corpus_consent_api.py::test_revoking_consent_empties_the_corpus_it_filled"
+      ]
+    },
+    "journal-is-encrypted-at-rest": {
+      "says": "Journal text is ciphertext in Adepthood's database, with keys the server holds.",
+      "claims": ["C03", "C20"],
+      "evidence": [
+        "backend/tests/test_journal_text_at_rest.py::test_every_encrypted_column_stores_ciphertext",
+        "backend/tests/test_data_export_api.py::test_export_emits_plaintext_and_never_ciphertext",
+        "backend/tests/test_custody_decision_record.py::test_server_env_keys_alone_recover_every_in_scope_journal_column"
+      ]
+    },
+    "managed-storage-can-be-read": {
+      "says": "The people who run managed storage can read it, and no screen says otherwise.",
+      "claims": ["C03", "C20"],
+      "evidence": [
+        "backend/tests/test_custody_decision_record.py::test_no_unscoped_custody_claim_in_the_policy_terms_or_app_copy",
+        "backend/tests/test_managed_vault_operator_access_docs.py::test_each_document_says_who_can_read_a_managed_vault"
+      ]
+    },
+    "journal-is-private-to-its-account": {
+      "says": "One account's writing is not shown to another, and the word private promises no more.",
+      "claims": ["C20"],
+      "evidence": [
+        "backend/tests/security/test_idor.py::test_idor_journal_entry_get_returns_404",
+        "backend/tests/test_custody_decision_record.py::test_no_unscoped_custody_claim_in_the_policy_terms_or_app_copy"
+      ]
+    },
+    "storage-serves-one-account": {
+      "says": "Connected storage holds one account's writing.",
+      "claims": ["C20"],
+      "evidence": [
+        "backend/tests/test_per_user_vault_config.py::test_one_users_writing_only_ever_reaches_their_own_vault",
+        "backend/tests/test_per_user_vault_config.py::test_each_user_is_handed_the_vault_their_own_row_names"
+      ]
+    },
+    "agents-need-approval": {
+      "says": "An agent reads nothing until the writer approves it, and never an Intimate entry.",
+      "claims": ["C11"],
+      "evidence": [
+        "backend/tests/routers/test_oauth_authorization_server.py::test_a_missing_or_forged_ticket_approves_nothing",
+        "backend/tests/routers/test_oauth_authorization_server.py::test_approve_sends_the_agent_a_one_time_code_bound_to_the_request",
+        "backend/tests/test_creek_vault_tier_ceiling.py::test_an_intimate_ingest_never_reaches_the_wire"
+      ]
+    },
+    "kept-ai-key-is-encrypted-and-deletable": {
+      "says": "The one copy of a writer's AI key Adepthood keeps is encrypted, and removing the key deletes it.",
+      "claims": [],
+      "evidence": [
+        "backend/tests/security/test_stored_classification_key.py::test_a_keyed_admission_keeps_the_key_as_ciphertext_only",
+        "backend/tests/security/test_stored_classification_key.py::test_removing_the_key_deletes_only_the_callers_copy_at_once"
+      ]
+    }
+  },
+  "copy": [
+    {
+      "file": "frontend/src/api/errorMessages.ts",
+      "text": "Passages from a page marked Intimate stay on that page, so this one can't be quoted or folded into a review. Nothing was changed.",
+      "promises": ["intimate-never-quoted-elsewhere"]
+    },
+    {
+      "file": "frontend/src/api/errorMessages.ts",
+      "text": "The page this letter answered is marked Intimate, and its letter stays with it, so this passage can't be quoted. Nothing was changed.",
+      "promises": ["intimate-never-quoted-elsewhere"]
+    },
+    {
+      "file": "frontend/src/crypto/errors.ts",
+      "text": "Encrypted data could not be authenticated.",
+      "no_promise": "an internal error about a damaged file"
+    },
+    {
+      "file": "frontend/src/crypto/errors.ts",
+      "text": "Encrypted data is malformed.",
+      "no_promise": "an internal error about a damaged file"
+    },
+    {
+      "file": "frontend/src/crypto/errors.ts",
+      "text": "Encrypted data is older than the required version.",
+      "no_promise": "an internal error about a damaged file"
+    },
+    {
+      "file": "frontend/src/crypto/errors.ts",
+      "text": "Encrypted data uses an unsupported format version.",
+      "no_promise": "an internal error about a damaged file"
+    },
+    {
+      "file": "frontend/src/crypto/errors.ts",
+      "text": "Invalid input to the encryption module.",
+      "no_promise": "an internal error about a damaged file"
+    },
+    {
+      "file": "frontend/src/features/AdminFeedback/copy.ts",
+      "text": "New private note",
+      "no_promise": "a heading on the operator's own screen"
+    },
+    {
+      "file": "frontend/src/features/AdminFeedback/copy.ts",
+      "text": "Private notes",
+      "no_promise": "a heading on the operator's own screen"
+    },
+    {
+      "file": "frontend/src/features/AdminFeedback/copy.ts",
+      "text": "Triage private beta reports and prepare issue drafts. Visible because this account is an operator.",
+      "no_promise": "the operator's own screen"
+    },
+    {
+      "file": "frontend/src/features/Auth/GetStartedScreen.tsx",
+      "text": "A private journal to hear yourself clearly. Explore practices, discover patterns, and grow at your own pace. You choose your depth.",
+      "promises": ["journal-is-private-to-its-account"]
+    },
+    {
+      "file": "frontend/src/features/Habits/components/HabitGoblinAuthoritativePanel.tsx",
+      "text": "Release archives this experiment. This queue stores only these choices, not private reflection.",
+      "no_promise": "says what a queue holds, not who can read it"
+    },
+    {
+      "file": "frontend/src/features/Journal/CaptureClassificationControl.tsx",
+      "text": "Intimate writing is never handed to an outside AI, so photo transcription is off for this entry. You can type it privately instead.",
+      "promises": ["intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "Intimate entries are kept private — resonance is paused.",
+      "promises": ["intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "Intimate here. A copy of this page is in storage you’re no longer connected to — reconnect it in Settings so the copy can be removed.",
+      "promises": ["earlier-copies-are-withdrawn"]
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "Intimate here. Adepthood cannot identify the storage that received this older copy, so removal cannot be confirmed. It may remain in storage you connected earlier.",
+      "promises": ["earlier-copies-are-withdrawn"]
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "Intimate here. Removal of the copy from where your Corpus is kept has not been confirmed yet. Adepthood will retry when it can reach there.",
+      "promises": ["earlier-copies-are-withdrawn"]
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "The words you wrote while this page couldn’t open are waiting here, not yet saved. They’ll come back once this entry is saved as {…} or more private — tap Retry, or choose that setting.",
+      "no_promise": "names a level the writer is choosing"
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalEntryScreen.tsx",
+      "text": "{…} — waiting until this entry is {…} or more private",
+      "no_promise": "names a level the writer is choosing"
+    },
+    {
+      "file": "frontend/src/features/Journal/JournalShelfScreen.tsx",
+      "text": "Start your first page. With Corpus sorting enabled, every eligible page not marked Intimate joins your private Corpus, whether new or already written. Your Simulated Higher Self Voice may draw a few passages from it for a reflection.",
+      "promises": ["intimate-never-sorted", "sorting-waits-for-a-yes"]
+    },
+    {
+      "file": "frontend/src/features/Journal/PrivacyTierControl.tsx",
+      "text": "Intimate pages stay in your Adepthood journal and are not shared with AI for new readings or copied to your Corpus. Earlier copies kept outside Adepthood are requested for removal; they may remain until the storage that holds them confirms. Adepthood retries pending removal when it can reach that storage.",
+      "promises": [
+        "intimate-never-read-by-ai",
+        "intimate-never-copied-to-storage",
+        "earlier-copies-are-withdrawn"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Journal/vaultKeyCopy.ts",
+      "text": "Your Corpus will send {…}. Intimate writing is never sent. Without your key, {…} waits for AI.",
+      "promises": ["intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/features/Practice/screens/SharePreviewScreen.tsx",
+      "text": "is now in your catalog as a private draft.",
+      "no_promise": "a draft in the writer's own list of practices"
+    },
+    {
+      "file": "frontend/src/features/Seed/seedCopy.ts",
+      "text": "Marked Intimate, so it stayed on this device and nothing was stored. Placing a document among the frequencies means an AI reads it, and Intimate writing never goes to one. Choose a different privacy level if you want this kept with your writing.",
+      "promises": ["intimate-file-is-not-kept", "intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/features/Seed/seedCopy.ts",
+      "text": "Skipped · a list of who received or opened a post, so it stays on this device and was never sent.",
+      "promises": ["left-on-the-device"]
+    },
+    {
+      "file": "frontend/src/features/Seed/seedCopy.ts",
+      "text": "{…} is too large to send in one piece, {…}. Anything else in it — pictures, attachments, activity logs — stays on this device.",
+      "promises": ["left-on-the-device"]
+    },
+    {
+      "file": "frontend/src/features/Seed/seedLevelCopy.ts",
+      "text": "Intimate files aren't added to your Corpus.",
+      "promises": ["intimate-file-is-not-kept"]
+    },
+    {
+      "file": "frontend/src/features/Settings/DeleteAccountScreen.tsx",
+      "text": "Every journal entry, including anything you marked Intimate.",
+      "no_promise": "lists what deleting an account deletes"
+    },
+    {
+      "file": "frontend/src/features/Settings/ExportDataScreen.tsx",
+      "text": "If something is connected to keep your Corpus: every document you imported, as its original file, and every fragment made from your writing, Intimate included.",
+      "no_promise": "lists what the export holds"
+    },
+    {
+      "file": "frontend/src/features/Settings/ExportDataScreen.tsx",
+      "text": "Your entries are stored encrypted; the export decrypts them. The file is readable by anyone who opens it, so keep it somewhere you would be willing to keep a paper journal.",
+      "promises": ["journal-is-encrypted-at-rest"]
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Adepthood cannot tell right now who holds the keys to this storage, so it will not promise you anything about who can read it.",
+      "no_promise": "says that nothing is promised"
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Entries you mark Intimate stay in Adepthood and are never sent to managed storage or to any AI. Setting it up does not change that.",
+      "promises": [
+        "intimate-never-copied-to-storage",
+        "intimate-never-read-by-ai"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Managed storage lives on servers run by a hosting company called Fly. It is encrypted, but Fly holds the keys.",
+      "promises": ["managed-storage-can-be-read"]
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "This storage is not sealed off from the people who run it. Entries you mark Intimate stay in Adepthood and never go there.",
+      "promises": [
+        "managed-storage-can-be-read",
+        "intimate-never-copied-to-storage"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Who can read managed storage",
+      "no_promise": "a heading above the answer"
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Your journal still works. Entries you mark Intimate still stay in Adepthood, out of managed storage.",
+      "promises": ["intimate-never-copied-to-storage"]
+    },
+    {
+      "file": "frontend/src/features/Settings/PrivateVaultActivationScreen.tsx",
+      "text": "Your managed storage is locked with keys the hosting company (Fly) holds. Fly, and people with enough access at Adepthood or at Creek (the software behind it), can read what is stored there.",
+      "promises": ["managed-storage-can-be-read"]
+    },
+    {
+      "file": "frontend/src/features/Settings/SettingsHubScreen.tsx",
+      "text": "Entries you mark Intimate are never sent to any AI.",
+      "promises": ["intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/features/Settings/SettingsHubScreen.tsx",
+      "text": "You choose the privacy of every entry — Public, Personal, or Intimate.",
+      "no_promise": "names the three levels"
+    },
+    {
+      "file": "frontend/src/features/Settings/VaultSettingsScreen.tsx",
+      "text": "Ask Adepthood to set up optional storage for you, on Fly's servers. Fly, the people who run Adepthood, and the people at Creek (the software behind it) can read what is stored there; anything you mark Intimate never goes there. Your journal stays open the whole time it is being set up.",
+      "promises": [
+        "managed-storage-can-be-read",
+        "intimate-never-copied-to-storage"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/agentsCopy.ts",
+      "text": "Adepthood could not check which agents can read your Corpus just now.",
+      "no_promise": "says that a check failed"
+    },
+    {
+      "file": "frontend/src/features/Settings/agentsCopy.ts",
+      "text": "An agent you run elsewhere can draft and reflect from the Open and Personal writing in your Corpus. Intimate entries are never included. You can stop any of them here. Adepthood is complete without this.",
+      "promises": ["agents-need-approval"]
+    },
+    {
+      "file": "frontend/src/features/Settings/agentsCopy.ts",
+      "text": "No agent can read your Corpus yet. Approve one from the agent's own sign-in flow and it will show here.",
+      "promises": ["agents-need-approval"]
+    },
+    {
+      "file": "frontend/src/features/Settings/byokDisclosure.ts",
+      "text": "So your Corpus can keep sorting what you write, and learning your voice from it, after you close the app, Adepthood keeps one encrypted copy of your key for those two things alone. Adepthood can technically read it. Removing or replacing your key here deletes it.",
+      "promises": ["kept-ai-key-is-encrypted-and-deletable"]
+    },
+    {
+      "file": "frontend/src/features/Settings/byokDisclosure.ts",
+      "text": "With managed storage, those features pass it on from Adepthood to your Corpus, which sends your writing to that provider with it and keeps none of it. Entries you mark Intimate never go.",
+      "promises": ["intimate-never-copied-to-storage"]
+    },
+    {
+      "file": "frontend/src/features/Settings/corpusConsentCopy.ts",
+      "text": "An entry you marked Intimate is never sorted, whatever you choose below.",
+      "promises": ["intimate-never-sorted"]
+    },
+    {
+      "file": "frontend/src/features/Settings/corpusConsentCopy.ts",
+      "text": "Sorted for reflections to quote, only where your Corpus is kept; an entry marked Intimate never is. Off unless you turn it on.",
+      "promises": ["intimate-never-sorted", "sorting-waits-for-a-yes"]
+    },
+    {
+      "file": "frontend/src/features/Settings/corpusConsentCopy.ts",
+      "text": "The entries you write here, apart from any you marked Intimate.",
+      "promises": ["intimate-never-sorted"]
+    },
+    {
+      "file": "frontend/src/features/Settings/corpusConsentCopy.ts",
+      "text": "With storage for your Corpus, saying yes also lets you send it the entries you have already written that it does not have, apart from any you marked Intimate, so a reflection can draw on all of it and not only on what comes after. Without storage, nothing is sent.",
+      "promises": [
+        "intimate-never-copied-to-storage",
+        "sorting-waits-for-a-yes"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/higherSelfCopy.ts",
+      "text": "With sorting on, a reflection from your Simulated Higher Self Voice can reach beyond your last few entries into what you have already written. When it draws from sorted writing, it uses a few passages at a time and can lean toward where you stand in the course, never using an Intimate one. Everything else you write here is sorted by Aspect.",
+      "promises": ["intimate-never-sorted", "sorting-waits-for-a-yes"]
+    },
+    {
+      "file": "frontend/src/features/Settings/localModelCopy.ts",
+      "text": "Drafts and sorting use Adepthood's model. A key saved below stays on this device and is not sent while this is on.",
+      "no_promise": "not on any screen while Adepthood offers no model of its own"
+    },
+    {
+      "file": "frontend/src/features/Settings/managedVaultAccessCopy.ts",
+      "text": "The people who run managed storage can technically read what is stored in it.",
+      "promises": ["managed-storage-can-be-read"]
+    },
+    {
+      "file": "frontend/src/features/Settings/vaultCopy.ts",
+      "text": "An Intimate entry is never sent to connected storage. If it was copied there before, Adepthood removes that copy. If that storage is offline, keep Intimate selected and choose it again when it is back online.",
+      "promises": [
+        "intimate-never-copied-to-storage",
+        "earlier-copies-are-withdrawn"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/vaultCopy.ts",
+      "text": "Connected storage holds a copy of what you write, kept for your account alone, and never receives Intimate entries. Adepthood can manage it for you. {…}",
+      "promises": [
+        "storage-serves-one-account",
+        "intimate-never-copied-to-storage"
+      ]
+    },
+    {
+      "file": "frontend/src/features/Settings/vaultCopy.ts",
+      "text": "This is for people who already keep their Corpus in storage they run, at a public web address. You give Adepthood that address and the key issued there. Adepthood then sends it a copy of each entry when you save or edit it, and of each voice draft if it accepts them, and documents you bring in go to it and are kept only there. Nothing Intimate is sent. Nobody needs this to use Adepthood.",
+      "promises": ["intimate-never-copied-to-storage"]
+    },
+    {
+      "file": "frontend/src/features/Welcome/welcomeContent.ts",
+      "text": "Your journal is yours — you choose each entry’s privacy, and anything you mark Intimate never leaves for AI.",
+      "promises": ["intimate-never-read-by-ai"]
+    },
+    {
+      "file": "frontend/src/storage/habitGoblinQueueStorage.ts",
+      "text": "Private review reflection cannot be stored in the offline queue",
+      "no_promise": "an internal error the app never shows"
+    }
+  ]
+}

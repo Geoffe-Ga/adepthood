@@ -2246,6 +2246,11 @@ export interface JournalMessage {
    */
   reflection_level?: string | null;
   reflection_scope_key?: string | null;
+  /**
+   * On a page opened by itself: where a vault copy of an Intimate page's words
+   * may still be, unconfirmed (#3060). Null when none is owed; absent on lists.
+   */
+  pending_copy?: CopyLocation | null;
 }
 
 /**
@@ -2297,6 +2302,13 @@ export interface Marginalia {
   source_provider?: string | null;
   source_model?: string | null;
   essay_source?: MarginaliaSourceT | null;
+  /**
+   * The company whose key, the writer's own, their vault reported writing the
+   * note and its letter with (#3437). Null or absent when none was reported or
+   * it was not recorded: say nothing, never "no key was used".
+   */
+  source_own_key?: 'anthropic' | 'openai' | null;
+  essay_own_key?: 'anthropic' | 'openai' | null;
   receipt_version?: number | null;
   /**
    * Which voice the writer's vault says wrote the letter (#3778): ``owner``

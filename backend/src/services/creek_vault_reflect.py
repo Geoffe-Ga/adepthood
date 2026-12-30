@@ -25,8 +25,9 @@ closed-vocabulary reason, which the router settles as a refunded, retryable
   a refused writer key (contract 0.28) under its own reason, which the router
   answers as a ``424`` naming the key rather than a retryable "unavailable".
 
-A distress-flagged entry never gets here either: the router answers it with
-adepthood's own care surface and asks no model at all.
+A distress-flagged entry does get here: its own vault still reads it, and the
+router shows adepthood's care surface beside the notes, or in place of the
+"unavailable" above when the vault can't answer. No other model is asked.
 
 The seam hands back a structured :class:`~domain.creek_vault.VaultReflection`,
 and this module turns it into the strict ``{"notes": [...]}`` JSON
@@ -236,11 +237,11 @@ class VaultResonanceLLM:
         Raises:
             VaultSourceUnavailableError: ``KEY_NOT_SPENT``, carrying no content.
         """
-        spent = spent_request_key(reflection.inference_source)
         relayed = forwarded_key_vendor()
-        if relayed is not None and spent is not relayed:
+        if relayed is not None and spent_request_key(reflection.inference_source) is not relayed:
             raise VaultSourceUnavailableError(VaultSourceUnavailableReason.KEY_NOT_SPENT)
-        self._spent_key = spent
+        # A vault naming a key nobody relayed is not evidence the writer paid (#3483).
+        self._spent_key = relayed
 
     async def _reflection(self) -> VaultReflection:
         """Ask the vault, recording a degrade and raising it as unavailable.

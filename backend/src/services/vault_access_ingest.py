@@ -41,7 +41,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Final
 
-from fastapi import HTTPException
 from sqlalchemy import ColumnElement
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -65,6 +64,7 @@ from domain.vault_access_log import (
 from models.vault_access_row import VaultAccessChainBreak
 from models.vault_access_row import VaultAccessRow as StoredAccessRow
 from services.corpus_import import reaches_a_vault
+from services.journal_encryption import JournalEncryptionError
 from services.vault_access_due import (
     VAULT_CONTACTS,
     Claim,
@@ -85,6 +85,14 @@ CHAIN_BROKEN_EVENT: Final = "vault_access_chain_broken"
 #: The event a tick logs when it could not read an account's durable state.
 _FAULT_EVENT: Final = "vault_access_ingest_fault"
 
+#: The error a tick logs when a copy failed in a way nothing here expects: a bug to
+#: fix, not a vault to wait for.
+_UNEXPECTED_EVENT: Final = "vault_access_ingest_unexpected_error"
+
+#: What stops one copy without being a bug: the database or the network failed, or
+#: the stored vault credential was written under an encryption key no longer held.
+_KNOWN_FAULTS: Final = (SQLAlchemyError, OSError, JournalEncryptionError)
+
 #: Pages one account may copy in one pass, so a long log is caught up over ticks.
 INGEST_PAGES_PER_PASS: Final = 4
 
@@ -97,7 +105,8 @@ class IngestOutcome(StrEnum):
 
     ``UNOFFERED`` is an answer: there is no vault, or it will not serve its
     log, and asking again would hear the same. ``UNANSWERED`` is none: the vault
-    could not be reached just now, so the copy is still owed.
+    could not be reached just now, or this app failed on the way to it, so the
+    copy is still owed.
     """
 
     COPIED = "copied"
@@ -293,17 +302,23 @@ async def ingest_for(
 async def _copy_claimed(
     factory: async_sessionmaker[AsyncSession], resolve_client: ResolveClient, user_id: int
 ) -> IngestResult:
-    """Take one claimed account's copy; a fault on the way leaves it owed."""
+    """Take one claimed account's copy; a fault on the way leaves it owed.
+
+    Nothing is lost by a fault: the vault keeps its log. An unexpected error is
+    contained here too, so the tick's other accounts are still copied, but it is
+    logged as an error with its type, so a bug never reads as a quiet vault. The
+    log stream prints an exception's type and frames and withholds its message
+    (:class:`observability.ContentFreeFormatter`).
+    """
     try:
         async with factory() as session:
             client = await resolve_client(session, user_id)
             return await ingest_for(session, user_id, client)
-    except (SQLAlchemyError, HTTPException, OSError, RuntimeError):
-        # A database fault, a refused egress barrier (an erasure in flight), or
-        # a stored credential that cannot be read: nothing is lost, the vault
-        # keeps its log.
+    except _KNOWN_FAULTS:
         logger.warning(_FAULT_EVENT, extra={"user_id": user_id})
-        return IngestResult(IngestOutcome.UNANSWERED)
+    except Exception:
+        logger.exception(_UNEXPECTED_EVENT, extra={"user_id": user_id})
+    return IngestResult(IngestOutcome.UNANSWERED)
 
 
 async def _close(session: AsyncSession, held: Claim, result: IngestResult) -> None:

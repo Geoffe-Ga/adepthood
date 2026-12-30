@@ -34,6 +34,7 @@ const PAGE_BODY = 'The willow bent all night and did not break. I woke grateful 
 const OWN_KEY = 'sk-ant-api03-lane3437managedVAULTownKEYzz'; // pragma: allowlist secret
 /** The receipt's payment route, after the pass. */
 const LABEL = 'Paid by your own Anthropic key, through your Corpus';
+const KEPT_LABEL = 'From your Corpus, written with your own Anthropic key';
 /** The price line, before anything runs: future tense, naming the hop. */
 const EXPLAINER = 'Your Corpus will write this reading with your own Anthropic key.';
 const ARTIFACTS =
@@ -212,6 +213,17 @@ for (const width of [390, 1280]) {
     expect(keyed).toEqual([
       { method: 'POST', path: '/v1/reflections', provider: 'anthropic', keyDigest: digest },
     ]);
+
+    // Opened again, the note itself still says whose key wrote it (#3062).
+    await page.goto(`${frontendUrl()}/journal`);
+    await page.getByTestId(`journal-shelf-open-${id}`).click();
+    const kept = page
+      .locator('[data-testid^="margin-note-source-"]')
+      .filter({ visible: true })
+      .first();
+    await expect(kept).toHaveText(KEPT_LABEL);
+    await fits(kept);
+    await frame(page, `kept-${width}`, kept);
   });
 }
 

@@ -18,6 +18,7 @@ import { useWritingHabitLinkStore } from '@/store/useWritingHabitLinkStore';
 
 const mockPracticeCreate = jest.fn<(_body: PracticeSessionCreate) => Promise<unknown>>();
 const mockFlagsGet = jest.fn<(_token?: string) => Promise<UiFlags>>();
+const mockFlagsUpdate = jest.fn<(_flags: Partial<UiFlags>, _token?: string) => Promise<UiFlags>>();
 const mockCheckOff = jest.fn<(_request: Record<string, unknown>) => Promise<void>>();
 
 const tokenFor = (session: string): string =>
@@ -28,7 +29,10 @@ jest.mock('@/api', () => ({
   practiceSessions: {
     create: (body: unknown) => mockPracticeCreate(body as PracticeSessionCreate),
   },
-  uiFlags: { get: (token?: string) => mockFlagsGet(token), update: jest.fn() },
+  uiFlags: {
+    get: (token?: string) => mockFlagsGet(token),
+    update: (next: Partial<UiFlags>, token?: string) => mockFlagsUpdate(next, token),
+  },
 }));
 
 jest.mock('@/context/AuthContext', () => ({
@@ -266,6 +270,59 @@ describe('useLinkedHabitCheckOff', () => {
 
       expect(mockFlagsGet).toHaveBeenCalledTimes(2);
       expect(mockCheckOff).not.toHaveBeenCalled();
+    });
+
+    it('leaves it alone when the writer picks a habit after it ended (the pick is for the next one)', async () => {
+      let answer!: (_flags: UiFlags) => void;
+      mockFlagsGet.mockReturnValue(
+        new Promise<UiFlags>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      mockFlagsUpdate.mockResolvedValue(flags(LINKED_HABIT_ID));
+      const { result } = renderHook(() => useLinkedHabitCheckOff(jest.fn()));
+      await flush();
+      act(() => result.current(RESULT));
+
+      await act(async () => {
+        await useWritingHabitLinkStore.getState().setLink(LINKED_HABIT_ID);
+      });
+      await act(async () => {
+        answer(flags(null));
+      });
+      await flush();
+      expect(mockCheckOff).not.toHaveBeenCalled();
+
+      act(() => result.current({ ...RESULT }));
+      expect(mockCheckOff).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts it when the pick was already on its way as the session ended', async () => {
+      mockFlagsGet.mockRejectedValueOnce(new Error('timed out'));
+      let answerRead!: (_flags: UiFlags) => void;
+      let answerPick!: (_flags: UiFlags) => void;
+      const { result } = renderHook(() => useLinkedHabitCheckOff(jest.fn()));
+      await flush();
+      mockFlagsGet.mockReturnValue(
+        new Promise<UiFlags>((resolve) => {
+          answerRead = resolve;
+        }),
+      );
+      mockFlagsUpdate.mockReturnValue(
+        new Promise<UiFlags>((resolve) => {
+          answerPick = resolve;
+        }),
+      );
+      const pick = useWritingHabitLinkStore.getState().setLink(LINKED_HABIT_ID);
+      act(() => result.current(RESULT));
+      await act(async () => {
+        answerPick(flags(LINKED_HABIT_ID));
+        await pick;
+        answerRead(flags(LINKED_HABIT_ID));
+      });
+      await flush();
+
+      expect(mockCheckOff).toHaveBeenCalledTimes(1);
     });
 
     it('drops the session when the account changes before the link is known', async () => {

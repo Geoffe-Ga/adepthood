@@ -22,8 +22,11 @@ from services.creek_vault_pipeline import VaultPipelineTrigger
 from services.creek_vault_pipeline_single import linker_prerequisites_met
 from services.seed_run_activity import seed_run_sending
 from services.upload_run_sweep import UPLOAD_RUN_IDLE_WINDOW, finish_quiet_upload_runs
+from services.vault_classification_status import classification_status
 from tests.e2e.pipeline_stage_rows import (
     ARRANGED_ROWS,
+    LANDED_SORT,
+    REFUSED_VOICE,
     VOICE_ROW,
     StageRowsError,
     arrange,
@@ -145,6 +148,33 @@ async def test_arrange_with_voice_adds_a_voice_pass_no_model_could_run(
         "trigger": "bulk_import",
     }
     assert await linker_prerequisites_met(db_session, owner.user_id, VaultPipelineStage.VOICE)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_voice_pass_raises_the_key_notice_and_a_landed_sort_clears_it(
+    db_session: AsyncSession,
+) -> None:
+    """The refused-key journey's two rows, read by the service behind the notice (#4132)."""
+    owner = await make_account(db_session, _OWNER)
+
+    first = await arrange(db_session, _OWNER, keyed_pass=REFUSED_VOICE)
+
+    assert await _stages(db_session, owner.user_id) == [("voice", "failed")]
+    assert (await classification_status(db_session, owner.user_id)).key_rejected is True
+
+    await arrange(db_session, _OWNER, keyed_pass=LANDED_SORT)
+
+    assert await _stages(db_session, owner.user_id) == [
+        ("voice", "failed"),
+        ("classify", "completed"),
+    ]
+    assert (await classification_status(db_session, owner.user_id)).key_rejected is False
+
+    from_id = first["from_id"]
+    assert isinstance(from_id, int)
+    await clear(db_session, _OWNER, from_id)
+    assert await _stages(db_session, owner.user_id) == []
+    assert await _batches(db_session, owner.user_id) == []
 
 
 @pytest.mark.asyncio

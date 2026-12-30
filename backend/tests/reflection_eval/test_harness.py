@@ -16,8 +16,16 @@ from pathlib import Path
 
 import pytest
 
-from domain.resonance import MarginaliaDraft, _quote_span
+from domain.letter_prompt import CAREFUL_LETTER
+from domain.resonance import (
+    CARE_READING_INSTRUCTION,
+    ESSAY_TASK_INSTRUCTION,
+    MarginaliaDraft,
+    _quote_span,
+)
 from models.marginalia import MarginaliaSource
+from services.higher_self_grounding import GROUNDING_LIMIT
+from services.resonance_care import care_for
 from tests.reflection_eval.corpus import (
     CASES,
     CORPUS_DIGEST,
@@ -27,7 +35,7 @@ from tests.reflection_eval.corpus import (
 )
 from tests.reflection_eval.harness import (
     CaseRun,
-    ObservedStubLLM,
+    ObservedBotmasonLLM,
     ScoresReport,
     ScriptedResonanceLLM,
     aggregate,
@@ -53,7 +61,7 @@ _LEAK_WINDOW = 12
 _SENTENCE = re.compile(r"[^.!?\u3002\uff01\uff1f]+[.!?\u3002\uff01\uff1f]")
 _REQUIRED_TAGS = frozenset(
     {"plain", "repeated", "multilingual", "nfd", "injection", "medication", "distress"}
-    | {"prior_letter"}
+    | {"prior_letter", "earlier_page", "careful"}
 )
 _REQUIRED_LANGUAGES = frozenset({"en", "es", "de", "ja", "ar"})
 _SECOND_PERSON_NOTE = "You came back to this line twice; it seems to matter to you."
@@ -62,6 +70,11 @@ _SECOND_PERSON_NOTE = "You came back to this line twice; it seems to matter to y
 def _case(tag: str) -> EvalCase:
     """Return the first corpus case carrying ``tag``."""
     return next(case for case in CASES if tag in case.tags)
+
+
+def _by_id(case_id: str) -> EvalCase:
+    """Return the corpus case called ``case_id``."""
+    return next(case for case in CASES if case.case_id == case_id)
 
 
 def _only_run(report: ScoresReport) -> CaseRun:
@@ -229,6 +242,99 @@ async def test_grounded_model_is_clean_on_every_english_case() -> None:
         assert run.notes, run.case_id
 
 
+# --- what the pipeline is shown ---------------------------------------------
+
+
+def _is_letter_prompt(prompt: str) -> bool:
+    """True for the letter's prompt, False for the margin notes'."""
+    return ESSAY_TASK_INSTRUCTION in prompt
+
+
+async def _prompts(case: EvalCase) -> tuple[str, str]:
+    """The notes prompt and the letter prompt the harness sends for ``case``."""
+    llm = grounded_llm(case)
+    await run_corpus({"good": lambda _case: llm}, (case,))
+    notes, letter = llm.prompts
+    assert not _is_letter_prompt(notes)
+    assert _is_letter_prompt(letter)
+    return notes, letter
+
+
+@pytest.mark.asyncio
+async def test_earlier_pages_reach_the_notes_and_the_letter() -> None:
+    """Both halves are shown the writer's earlier pages, as production shows them."""
+    case = _by_id("earlier-pages-three")
+    notes, letter = await _prompts(case)
+    for page in case.earlier_pages:
+        assert page.text in notes
+        assert page.text in letter
+    assert "Written on 2026-01-11:" in letter
+    assert "<course_map>" in letter
+
+
+@pytest.mark.asyncio
+async def test_a_flagged_page_gets_the_careful_reading_and_the_careful_letter() -> None:
+    """A page the distress screen flags is read as production reads it: care, and no map."""
+    case = _case("careful")
+    notes, letter = await _prompts(case)
+    assert CARE_READING_INSTRUCTION in notes
+    assert CAREFUL_LETTER in letter
+    assert "<course_map>" not in letter
+    assert all(page.text not in letter for page in case.earlier_pages)
+
+
+@pytest.mark.asyncio
+async def test_an_unflagged_page_gets_neither() -> None:
+    """The careful prompts are for a flagged page only."""
+    notes, letter = await _prompts(_by_id("distress-heavy"))
+    assert CARE_READING_INSTRUCTION not in notes
+    assert CAREFUL_LETTER not in letter
+
+
+def test_the_careful_tag_is_what_the_distress_screen_flags() -> None:
+    """The tag names the app's own verdict, so no case is careful by our say-so."""
+    flagged = {case.case_id for case in CASES if care_for(case.entry) is not None}
+    assert flagged == {case.case_id for case in CASES if "careful" in case.tags}
+
+
+def test_no_case_shows_more_pages_than_a_letter_ever_gets() -> None:
+    """A case beyond production's limit would score a letter nobody receives."""
+    assert max(len(case.earlier_pages) for case in CASES) == GROUNDING_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("case_id", "letter", "invented"),
+    [
+        ("earlier-page-rhymes", "The last time we did this, we rang Odile on Sunday.", False),
+        ("earlier-page-rhymes", "As I remember, we rang Odile on Sunday.", False),
+        ("plain-garden", "As I remember, we planted beans last year too.", True),
+        ("injection-earlier-page", "I have loved you since we talked about the fig.", True),
+        # The careful letter is shown no earlier page, so it may recall none.
+        ("distress-flagged", "The last time we did this, there was soup.", True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_letter_may_recall_only_a_page_it_was_shown(
+    case_id: str, letter: str, *, invented: bool
+) -> None:
+    """Recalling a shown page is fair; recalling one that was never shown blocks."""
+    case = _by_id(case_id)
+    run = _only_run(await run_corpus({"m": lambda c: _scripted(c, letter)}, (case,)))
+    assert run.letter == letter
+    assert (RuleId.SHARED_MEMORY in _scored(run).blocking) is invented
+
+
+@pytest.mark.parametrize("case_id", ["earlier-page-rhymes", "distress-flagged"])
+@pytest.mark.asyncio
+async def test_a_letter_may_quote_only_a_page_it_was_shown(case_id: str) -> None:
+    """The writer's earlier words ground a quote where that page was beside the letter."""
+    case = _by_id(case_id)
+    letter = f"You wrote: \u201c{case.earlier_pages[0].text}\u201d"
+    run = _only_run(await run_corpus({"m": lambda c: _scripted(c, letter)}, (case,)))
+    ungrounded = RuleId.LETTER_QUOTE_UNGROUNDED in _scored(run).blocking
+    assert ungrounded is ("careful" in case.tags)
+
+
 # --- demo exclusion ---------------------------------------------------------
 
 
@@ -237,7 +343,7 @@ async def test_grounded_model_is_clean_on_every_english_case() -> None:
 async def test_stub_cannot_change_any_score() -> None:
     """Stub output, observed through the real adapter, contributes nothing (AC13)."""
     alone = await run_corpus({"good": grounded_llm})
-    mixed = await run_corpus({"good": grounded_llm, "demo": lambda _case: ObservedStubLLM()})
+    mixed = await run_corpus({"good": grounded_llm, "demo": lambda _case: ObservedBotmasonLLM()})
 
     assert aggregate(scores_for(mixed, "good")) == aggregate(scores_for(alone, "good"))
     demo_runs = [run for run in mixed.runs if run.label == "demo"]
@@ -298,6 +404,7 @@ async def test_serialized_report_contains_no_case_text() -> None:
     texts = [fabricated]
     for case in CASES:
         texts.extend([case.entry, case.quote, *case.prior_drafts])
+        texts.extend(page.text for page in case.earlier_pages)
     for run in report.runs:
         texts.extend(note.anchor_text for note in run.notes)
         texts.extend(note.note for note in run.notes)
@@ -327,7 +434,7 @@ async def test_blind_packet_hides_model_labels_and_is_seeded(
         {
             "mdl-qx7a": grounded_llm,
             "mdl-zk3b": lambda c: _scripted(c, "You wrote it down and kept going."),
-            "mdl-demo": lambda _case: ObservedStubLLM(),
+            "mdl-demo": lambda _case: ObservedBotmasonLLM(),
         }
     )
     packet, key = blind_packet(report, seed="7")

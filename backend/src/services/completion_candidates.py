@@ -101,6 +101,18 @@ async def _practice_candidates(
     return candidates
 
 
+async def _tracked_habits(session: AsyncSession, user_id: int) -> list[Habit]:
+    """The user's unarchived habits with their goals: open ones first, then by id."""
+    result = await session.execute(
+        select(Habit)
+        .where(Habit.user_id == user_id, col(Habit.archived_at).is_(None))
+        .options(HABIT_WITH_GOALS)
+        .order_by(col(Habit.id)),
+    )
+    # A stable sort keeps each half in habit-id order.
+    return sorted(result.scalars().all(), key=lambda habit: not habit.revealed)
+
+
 def _capped(candidates: list[DetectionCandidate], user_id: int) -> list[DetectionCandidate]:
     """Truncate to :data:`MAX_CANDIDATES`, warning when any are dropped."""
     if len(candidates) <= MAX_CANDIDATES:
@@ -116,6 +128,7 @@ async def gather_candidates(
     session: AsyncSession,
     user_id: int,
     *,
+    include_habits: bool = True,
     include_practices: bool = False,
 ) -> list[DetectionCandidate]:
     """Build the user's active habits into dense, capped detection candidates.
@@ -130,15 +143,11 @@ async def gather_candidates(
     the open habits, sharing the same :data:`MAX_CANDIDATES` budget and
     the dense index, so accept can log a journal-attested
     PracticeSession against the resolved UserPractice (#821).
+
+    Without ``include_habits`` no habit is read: a writer who turned Habits off
+    is not asked about them, and their names go to no model (#3073).
     """
-    result = await session.execute(
-        select(Habit)
-        .where(Habit.user_id == user_id, col(Habit.archived_at).is_(None))
-        .options(HABIT_WITH_GOALS)
-        .order_by(col(Habit.id)),
-    )
-    # Open habits first; a stable sort keeps each half in habit-id order.
-    habits = sorted(result.scalars().all(), key=lambda habit: not habit.revealed)
+    habits = await _tracked_habits(session, user_id) if include_habits else []
     split = sum(habit.revealed for habit in habits)
     candidates = _habit_candidates(habits[:split], start_index=0)
     if include_practices:

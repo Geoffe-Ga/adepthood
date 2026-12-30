@@ -103,6 +103,7 @@ from schemas.completion_suggestion import (
 )
 from schemas.journal import (
     JOURNAL_MESSAGE_MAX_LENGTH,
+    JournalEntryResponse,
     JournalEntryUpdate,
     JournalErasureReceipt,
     JournalListResponse,
@@ -141,9 +142,9 @@ from services.checkin import (
     CheckInCommand,
     CheckInContext,
     current_check_in,
+    lock_habit_for_completion_mutation,
     record_goal_completion,
 )
-from services.completion_candidates import gather_candidates
 from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
@@ -237,15 +238,16 @@ from services.llm_usage import (
     summarize_usage,
 )
 from services.marginalia import (
-    VAULT_RECEIPT,
     BotmasonResonanceLLM,
     InferenceReceipt,
     reanchor_entry_marginalia,
     reanchor_entry_promoted_quotes,
     reanchor_entry_suggestions,
     receipt_since,
+    vault_receipt,
 )
 from services.past_notes import attach_past_notes, forget_if_restricted
+from services.pending_copy import pending_copy_location
 from services.practice_habit_log import (
     AttestedSitting,
     log_attested_sitting,
@@ -270,6 +272,16 @@ from services.resonance_care import (
     care_response,
     care_surface,
     private_response,
+)
+from services.review_withholding import (
+    owe_quoting_reviews,
+    quoting_reviews,
+    replace_owed_reviews,
+)
+from services.suggestion_reads import (
+    listed_suggestions,
+    offered_already,
+    unoffered_candidates,
 )
 from services.usage import get_monthly_cap
 from services.users import get_user_timezone
@@ -876,6 +888,7 @@ def _voice_draft(note: Marginalia) -> VoiceDraftResponse:
         essay=cast("str", note.essay),
         essay_generated_at=cast("datetime", note.essay_generated_at),
         essay_source=note.essay_source,
+        essay_own_key=note.essay_own_key,
     )
 
 
@@ -930,17 +943,24 @@ async def list_voice_drafts(
     )
 
 
-@router.get("/{entry_id}", response_model=JournalMessageResponse)
+@router.get("/{entry_id}", response_model=JournalEntryResponse)
 async def get_journal_entry(
     entry: Annotated[JournalEntry, Depends(require_owned_journal_entry)],
-) -> JournalEntry:
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> JournalEntryResponse:
     """Return a single journal entry by ID, scoped to the authenticated user.
 
     Ownership is verified by ``require_owned_journal_entry``: 404 when the row
     does not exist *or* belongs to another user (enumeration-safe, matching
     PATCH and DELETE).
+
+    An Intimate page also says whether a vault copy of its words is still
+    unconfirmed (#3060), so it does not read as finished while one is owed.
     """
-    return entry
+    page = JournalEntryResponse.model_validate(entry, from_attributes=True)
+    location = await pending_copy_location(session, entry)
+    page.pending_copy = None if location is None else location.value
+    return page
 
 
 async def _apply_message_edit(
@@ -1069,7 +1089,9 @@ async def update_journal_entry(
                 session,
                 withdraw_if_denied=reingests,
             )
-            await _hand_update_to_vault(session, entry, vault, payload)
+            withdrawn = await _hand_update_to_vault(session, entry, vault, payload)
+        if withdrawn is not None:
+            await _finish_intimate_choice(session, entry, vault.client, withdrawn=withdrawn)
     logger.info("journal_entry_updated", extra={"user_id": current_user, "entry_id": entry_id})
     return entry
 
@@ -1079,25 +1101,22 @@ async def _hand_update_to_vault(
     entry: JournalEntry,
     vault: OnboardingVault,
     payload: JournalEntryUpdate,
-) -> None:
+) -> bool | None:
     """Send a re-ingesting or finishing PATCH's entry outward, under the caller's locks.
 
     An entry that may not leave (Intimate) is withdrawn when the PATCH chose
-    that, and otherwise left alone: a Finish on it never dials. A re-ingest
+    that, and otherwise left alone: a body edit or a Finish on it never dials.
+    The answer is whether the entry's own copies are confirmed gone when Intimate
+    was chosen, for :func:`_finish_intimate_choice`; ``None`` otherwise. A re-ingest
     replicates the body, and classifies it only when ``finishing``. A
     status-only Finish of an entry the vault already holds (``vault_ref``)
     classifies it without sending the body again (#3859).
     """
     reingests = bool(payload.model_fields_set & _REINGEST_FIELDS)
     if not admits_egress(entry.classification):
-        if reingests:
-            await _apply_intimate_update(
-                session,
-                entry,
-                vault.client,
-                chose_intimate="classification" in payload.model_fields_set,
-            )
-        return
+        if "classification" not in payload.model_fields_set:
+            return None
+        return await _withdraw_remote_copies(session, entry, vault.client)
     with forwarding_provider_key(vault.relay_key):
         await _replicate_or_classify(
             session,
@@ -1108,6 +1127,7 @@ async def _hand_update_to_vault(
         )
     if reingests:
         await _record_corpus_fragment(session, entry)
+    return None
 
 
 async def _replicate_or_classify(
@@ -1131,26 +1151,33 @@ async def _replicate_or_classify(
         await classify_finished_entry(session, vault.client, entry)
 
 
-async def _apply_intimate_update(
+async def _finish_intimate_choice(
     session: AsyncSession,
     entry: JournalEntry,
     vault_client: CreekVaultPipelineClient,
     *,
-    chose_intimate: bool,
+    withdrawn: bool,
 ) -> None:
-    """When Intimate was chosen, withdraw the entry's remote copies.
+    """Take a page made Intimate out of the reviews quoting it, then answer for every copy.
+
+    ``withdrawn`` is whether the page's own copies are confirmed gone. Every
+    mirrored review holding a quote of it is sent again without the quoted words
+    (:mod:`services.review_withholding`, #3060), whatever that answer was, so
+    one failing never hides the other. Any copy left is the 503.
 
     Every PATCH that sets Intimate -- including a repeat of the same value --
     owes and retries every withdrawal, so "choose Intimate again" is a real
     retry. The tier is committed first, together with the local withdrawal
-    (:func:`_stage_local_withdrawal`), and never reverted; a 503 reports only
-    that remote cleanup is pending. A body edit or Finish on an entry that is
-    already Intimate never dials: it saves, and any owed withdrawal is left to
-    the background sweep, so a vault that can never confirm (#3060 escalation
-    1) cannot hold the writer's own page hostage.
+    (:func:`_stage_local_withdrawal`) and what the reviews owe, and never
+    reverted; a 503 reports only that remote cleanup is pending. A body edit or
+    Finish on an entry that is already Intimate never comes here: it saves, and
+    any owed withdrawal is left to the background sweep, so a vault that can
+    never confirm (#3060 escalation 1) cannot hold the writer's own page hostage.
     """
-    if chose_intimate and not await _withdraw_remote_copies(session, entry, vault_client):
-        raise await _withdrawal_pending(session, entry, vault_client)
+    review = await replace_owed_reviews(session, entry, vault_client)
+    still_held = review if withdrawn else entry
+    if still_held is not None:
+        raise await _withdrawal_pending(session, still_held, vault_client)
 
 
 async def _stage_local_withdrawal(
@@ -1187,7 +1214,8 @@ async def _persist_entry_update(
 
     ``withdraw_if_denied`` (the re-ingesting branch) stages the local
     withdrawal of an entry that is Intimate after the update into the same
-    commit as the update itself.
+    commit as the update itself. So is what a change of tier makes the reviews
+    quoting this entry owe (#3060).
     """
     result = await session.execute(
         select(JournalEntry).where(
@@ -1201,12 +1229,14 @@ async def _persist_entry_update(
     if entry is None:
         raise not_found("journal_entry")
     await refuse_if_deletion_pending(session, entry)
+    quoting = await quoting_reviews(session, entry, payload.classification)
     await _apply_entry_update(entry, payload, session)
     await forget_if_restricted(session, entry)
     if withdraw_if_denied:
         await _stage_local_withdrawal(session, entry, payload)
     session.add(entry)
     try:
+        await owe_quoting_reviews(session, entry, quoting)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -2662,45 +2692,18 @@ async def list_suggestions(
     (enumeration-safe, matching the marginalia list). ``user_id`` is never
     returned. The optional ``status`` query param narrows to a single lifecycle
     state (e.g. ``?status=pending``); omitting it returns every status.
+
+    An unanswered card about a ring the writer has since turned off is held back,
+    and is there again if they turn it on (#3073). What they already answered is
+    their own record and always listed.
     """
     entry = await _load_user_entry(session, entry_id, current_user)
     if entry is None:
         raise not_found("journal_entry")
-    query = (
-        select(CompletionSuggestion)
-        .where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == current_user,  # defense-in-depth
-        )
-        .order_by(col(CompletionSuggestion.anchor_start))
-    )
-    if suggestion_status is not None:
-        query = query.where(CompletionSuggestion.status == suggestion_status)
-    result = await session.execute(query)
-    rows = result.scalars().all()
+    rows = await listed_suggestions(session, entry_id, current_user, suggestion_status)
     return CompletionSuggestionListResponse(
         items=[CompletionSuggestionResponse.model_validate(r, from_attributes=True) for r in rows]
     )
-
-
-async def _existing_suggestion_targets(
-    session: AsyncSession, entry_id: int, user_id: int
-) -> set[tuple[str, int]]:
-    """Targets this entry has already offered, including decided suggestions."""
-    result = await session.execute(
-        select(CompletionSuggestion).where(
-            CompletionSuggestion.journal_entry_id == entry_id,
-            CompletionSuggestion.user_id == user_id,
-        )
-    )
-    targets: set[tuple[str, int]] = set()
-    for row in result.scalars().all():
-        target_id = (
-            row.goal_id if row.target_type == CompletionTargetType.HABIT else row.user_practice_id
-        )
-        if target_id is not None:
-            targets.add((row.target_type, target_id))
-    return targets
 
 
 async def _lock_detection_entry(session: AsyncSession, entry_id: int, user_id: int) -> None:
@@ -2721,7 +2724,7 @@ async def _lock_and_filter_suggestion_hits(
 ) -> list[CompletionDetected]:
     """Serialize offer writes and discard targets another request already staged."""
     await _lock_detection_entry(session, entry_id, user_id)
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
+    existing = await offered_already(session, entry_id, user_id)
     return [hit for hit in hits if (hit.target_type, hit.target_id) not in existing]
 
 
@@ -2760,19 +2763,6 @@ async def _persist_detected_suggestions(
     )
 
 
-async def _unoffered_candidates(
-    session: AsyncSession, *, entry_id: int, user_id: int
-) -> list[DetectionCandidate]:
-    """Return only tracked targets this entry has never offered before."""
-    candidates = await gather_candidates(session, user_id, include_practices=True)
-    existing = await _existing_suggestion_targets(session, entry_id, user_id)
-    return [
-        candidate
-        for candidate in candidates
-        if (candidate.target_type, candidate.target_id) not in existing
-    ]
-
-
 async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> DetectionInputs:
     """Everything one detection pass needs from the database, read in one place.
 
@@ -2784,7 +2774,7 @@ async def _detection_inputs(session: AsyncSession, *, entry: JournalEntry) -> De
     ``to_user_date``: the latter refuses naive datetimes, and SQLite hands
     back exactly those for a timezone-aware column.
     """
-    candidates = await _unoffered_candidates(
+    candidates = await unoffered_candidates(
         session, entry_id=cast("int", entry.id), user_id=entry.user_id
     )
     user_tz = await get_user_timezone(session, entry.user_id)
@@ -3061,14 +3051,21 @@ def _resolve_accept_day(suggestion: CompletionSuggestion, user_tz: str) -> date:
 _ACCEPT_HABIT_OPERATION_PREFIX = "accept-suggestion:goal:"
 
 
+def _stage_habit_accept(
+    session: AsyncSession, suggestion: CompletionSuggestion, logged_on: date
+) -> None:
+    """Mark a habit card accepted for ``logged_on``, for the next commit to write."""
+    suggestion.status = SuggestionStatus.ACCEPTED
+    suggestion.accepted_at = datetime.now(UTC)
+    suggestion.logged_on = logged_on
+    session.add(suggestion)
+
+
 async def _accept_without_logging(
     session: AsyncSession, suggestion: CompletionSuggestion, ctx: CheckInContext
 ) -> AcceptSuggestionResponse:
     """Flip a habit card whose habit this entry has already logged, writing no units."""
-    suggestion.status = SuggestionStatus.ACCEPTED
-    suggestion.accepted_at = datetime.now(UTC)
-    suggestion.logged_on = today_in_tz(ctx.user_timezone)
-    session.add(suggestion)
+    _stage_habit_accept(session, suggestion, today_in_tz(ctx.user_timezone))
     await session.commit()
     await session.refresh(suggestion)
     check_in = await current_check_in(session, ctx, suggestion.logged_on)
@@ -3096,16 +3093,22 @@ async def _accept_pending_habit(
     non-null, the status guard is read before the flip rather than under it,
     and the habit lock orders concurrent accepts without collapsing them.
     Mirrors the practice branch, which has always keyed its own write.
+
+    The entry may also hold a card for a practice linked to this habit, for the
+    same thing done. The habit's lock is taken before asking whether that card
+    logged it and is held until this log commits, and the accept commits with
+    the log, so two cards accepted at once log the habit once (#4167).
     """
     goal, habit = await _resolve_suggestion_goal(session, suggestion, current_user)
     ctx = CheckInContext(goal=goal, habit=habit, user_id=current_user, user_timezone=user_tz)
+    await lock_habit_for_completion_mutation(session, goal.habit_id)
     if await practice_card_marked_habit(session, suggestion, goal.habit_id):
         # The practice's own card already logged this habit for this entry (#4161).
         return await _accept_without_logging(session, suggestion, ctx)
     logged_on = _resolve_accept_day(suggestion, user_tz)
-    # Nothing of this request is staged yet, and nothing may be: a replayed
-    # claim rolls the session back before returning, which would discard it.
-    # Keep every write on this path after this call.
+    # Staged first, so it lands in the commit that logs the habit and releases
+    # the lock.
+    _stage_habit_accept(session, suggestion, logged_on)
     check_in = await record_goal_completion(
         session,
         ctx,
@@ -3116,10 +3119,9 @@ async def _accept_pending_habit(
             idempotency_key=f"{_ACCEPT_HABIT_OPERATION_PREFIX}{suggestion.id}",
         ),
     )
-    suggestion.status = SuggestionStatus.ACCEPTED
-    suggestion.accepted_at = datetime.now(UTC)
-    suggestion.logged_on = logged_on
-    session.add(suggestion)
+    # And again after it: a check-in that wrote nothing has not committed, and a
+    # claim lost to another request rolls the session back.
+    _stage_habit_accept(session, suggestion, logged_on)
     await session.commit()
     await session.refresh(suggestion)
     return AcceptSuggestionResponse(suggestion=_suggestion_response(suggestion), check_in=check_in)
@@ -3714,7 +3716,9 @@ async def _cache_vault_letter(
             await session.commit()
             return False
         stamp_letter_surfaces(note, answer.surfaces)
-        outcome = await keep_letter(session, note, letter, VAULT_RECEIPT, charge)
+        # A letter the caller's key was to pay for is only kept when it did (#3483).
+        receipt = vault_receipt(None if clients.vault_key is None else clients.vault_key.provider)
+        outcome = await keep_letter(session, note, letter, receipt, charge)
         log_settled_essay(note, charge, summarize_usage(()), outcome)
         return True
 

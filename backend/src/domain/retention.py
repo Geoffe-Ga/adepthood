@@ -497,8 +497,10 @@ RETENTION: Mapping[str, RetentionRule] = {
                 rationale="Content-free obligation to withdraw a journal page's copy from a vault: "
                 "``pending_delete`` while a requested deletion waits on the vault, "
                 "``unconfirmed`` after the writer deleted the page here because the vault "
-                "holding the copy was out of reach (#3094), ``confirmed`` once that vault "
-                "confirmed absence. Not a foreign key into the entry, so a purge of the "
+                "holding the copy was out of reach (#3094), ``pending_withhold`` while a "
+                "review's copy still holds the words of a page since made Intimate (#3060), "
+                "``confirmed`` once that vault confirmed absence or took a copy without them. "
+                "Not a foreign key into the entry, so a purge of the "
                 "soft-deleted page never erases the record that a copy may remain. An open row "
                 "is never eligible: it must outlive the copy it tracks. A confirmed row is only "
                 "a receipt, kept 30 days. Every row is still erased with the account; an open one "
@@ -506,7 +508,7 @@ RETENTION: Mapping[str, RetentionRule] = {
                 "docs/privacy/gdpr-erasure-unreachable-vaults.md." + _RATIFIED,
                 ratified=True,
             ),
-            exempt_states=frozenset({"pending_delete", "unconfirmed"}),
+            exempt_states=frozenset({"pending_delete", "unconfirmed", "pending_withhold"}),
         )
     ),
     "lettersource": until_account_deletion(
@@ -777,7 +779,7 @@ def unratified_rules() -> tuple[str, ...]:
 #: Literal strings because this module imports no model; a test pins each set
 #: to its model's lifecycle.
 NEVER_ELIGIBLE_STATES: Mapping[str, frozenset[str]] = {
-    "journalwithdrawalobligation": frozenset({"pending_delete", "unconfirmed"}),
+    "journalwithdrawalobligation": frozenset({"pending_delete", "unconfirmed", "pending_withhold"}),
     "restoremarker": frozenset({"in_progress"}),
     "vaultteardownreceipt": frozenset({"deleting", "failed"}),
     "voicedraftretraction": frozenset({"mirror_intent", "pending"}),

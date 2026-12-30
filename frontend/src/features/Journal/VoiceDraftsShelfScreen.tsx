@@ -209,7 +209,7 @@ function DraftCard({
       </Text>
       {written ? <Text style={styles.cardDate}>{written}</Text> : null}
       <Text testID={`voice-draft-source-${item.marginalia_id}`} style={styles.cardDate}>
-        {sourceLabel(item.essay_source)}
+        {sourceLabel(item.essay_source, item.essay_own_key)}
       </Text>
     </TouchableOpacity>
   );

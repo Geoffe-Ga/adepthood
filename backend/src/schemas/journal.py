@@ -141,6 +141,24 @@ class JournalMessageResponse(BaseModel):
     reflection_scope_key: str | None = None
 
 
+#: Where a vault copy nobody has confirmed gone may be, relative to the vault
+#: connected now (:class:`services.journal_withdrawal_obligation.CopyLocation`).
+CopyLocationName = Literal[
+    "connected_vault", "previous_vault", "disconnected_vault", "unrecorded_vault"
+]
+
+
+class JournalEntryResponse(JournalMessageResponse):
+    """One page, opened on its own.
+
+    ``pending_copy`` is set while an Intimate page's words may still be in a
+    vault that has not confirmed them gone: its own copy, or that of a review
+    quoting it. ``None`` says nothing is owed, and only then (#3060).
+    """
+
+    pending_copy: CopyLocationName | None = None
+
+
 class JournalListResponse(BaseModel):
     """Paginated list of journal entries."""
 
@@ -163,7 +181,4 @@ class JournalErasureReceipt(BaseModel):
 
     entry_id: int
     remote_copy: Literal["confirmed_absent", "unconfirmed"]
-    copy_location: (
-        Literal["connected_vault", "previous_vault", "disconnected_vault", "unrecorded_vault"]
-        | None
-    )
+    copy_location: CopyLocationName | None

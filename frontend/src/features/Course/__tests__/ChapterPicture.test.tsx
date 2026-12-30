@@ -110,6 +110,21 @@ describe('a course picture', () => {
     });
   });
 
+  it('holds the place of the control under it too, offering it to nobody yet', async () => {
+    let arrive: (_address: string) => void = () => {};
+    mockImage.mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)));
+    const screen = await open();
+    const frame = within(screen.getByTestId('chapter-picture'));
+
+    expect(frame.getByText('Enlarge picture', { includeHiddenElements: true })).toBeTruthy();
+    expect(frame.queryByText('Enlarge picture', { includeHiddenElements: false })).toBeNull();
+
+    await act(async () => arrive(PICTURE));
+
+    expect(frame.getAllByText('Enlarge picture', { includeHiddenElements: true })).toHaveLength(1);
+    expect(frame.getByText('Enlarge picture', { includeHiddenElements: false })).toBeTruthy();
+  });
+
   it('is held to what fits a laptop window in one look', async () => {
     windowSize.mockReturnValue(LAPTOP);
     const tall = { ...WAVE, width: 1000, height: 2000 };

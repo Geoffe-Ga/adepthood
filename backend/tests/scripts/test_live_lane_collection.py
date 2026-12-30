@@ -2,29 +2,37 @@
 
 ``.github/workflows/live-model-check.yml`` runs ``pytest tests/live -m live``
 and treats any ``skipped`` in its log as "the provider was unreachable, no
-verdict". The resonance yield lane (#2816) also lives under ``tests/live`` with
-the ``live`` marker, but is armed only by ``LIVE_RESONANCE_CHECK``. If it
-skipped while unarmed, every scheduled model check would report a false "no
-verdict" even when the catalogue reconciled cleanly. ``tests/live/conftest.py``
-deselects it at collection instead; these tests drive that exact command.
+verdict". The resonance yield (#2816) and reflection quality (#3074) lanes also
+live under ``tests/live`` with the ``live`` marker, but are armed only by
+``LIVE_RESONANCE_CHECK``. If one skipped while unarmed, every scheduled model
+check would report a false "no verdict" even when the catalogue reconciled
+cleanly. ``tests/live/conftest.py`` deselects them at collection instead; these
+tests drive that exact command.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from tests.live.resonance_lane import KEY_ENV, OPT_IN_ENV, PROVIDER_ENV
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
-_LANE_MODULE = "test_resonance_yield.py"
+#: Each paid lane module and how many tests it holds.
+_LANES = pytest.mark.parametrize(
+    ("module", "tests"),
+    [("test_resonance_yield.py", "3"), ("test_reflection_quality.py", "1")],
+)
 _KEY = "sk-live-test-key"
 
 
-def _run_lane(overrides: Mapping[str, str], *extra: str) -> str:
+def _run_lane(module: str, overrides: Mapping[str, str], *extra: str) -> str:
     """Run the lane module with the workflow's flags; return the output."""
     env = {
         key: value
@@ -37,7 +45,7 @@ def _run_lane(overrides: Mapping[str, str], *extra: str) -> str:
             sys.executable,
             "-m",
             "pytest",
-            f"tests/live/{_LANE_MODULE}",
+            f"tests/live/{module}",
             "-m",
             "live",
             "-q",
@@ -57,17 +65,21 @@ def _run_lane(overrides: Mapping[str, str], *extra: str) -> str:
     return result.stdout + result.stderr
 
 
-def test_unarmed_resonance_lane_is_deselected_not_skipped() -> None:
+@_LANES
+def test_unarmed_resonance_lane_is_deselected_not_skipped(module: str, tests: str) -> None:
     """Unarmed, the lane is deselected and nothing in the run says "skipped"."""
-    output = _run_lane({})
+    output = _run_lane(module, {})
 
-    assert "3 deselected" in output
+    assert f"{tests} deselected" in output
     assert "skipped" not in output
 
 
-def test_armed_resonance_lane_is_collected() -> None:
+@_LANES
+def test_armed_resonance_lane_is_collected(module: str, tests: str) -> None:
     """Armed, all of the lane's scenarios are collected for a real run."""
-    output = _run_lane({OPT_IN_ENV: "1", PROVIDER_ENV: "openai", KEY_ENV: _KEY}, "--collect-only")
+    output = _run_lane(
+        module, {OPT_IN_ENV: "1", PROVIDER_ENV: "openai", KEY_ENV: _KEY}, "--collect-only"
+    )
 
-    assert "3 tests collected" in output
+    assert re.search(rf"\b{tests} tests? collected\b", output)
     assert "deselected" not in output

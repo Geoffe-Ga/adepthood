@@ -148,6 +148,10 @@ test('the payer is disclosed before a resonance pass is ever sent', async ({ pag
   await expect(page.getByTestId('resonance-explainer-cost')).toContainText(
     'Nothing is drawn from your BotMason messages',
   );
+  // The key's own provider is named as where the words go (#3057).
+  await expect(page.getByTestId('resonance-explainer-cost')).toContainText(
+    'What is sent goes to OpenAI.',
+  );
   expect(passes.length).toBe(0);
   await page.getByTestId('resonance-explainer-cancel').click();
 
