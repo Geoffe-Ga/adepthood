@@ -13,6 +13,7 @@ import { act, render } from '@testing-library/react-native';
 import React from 'react';
 import { StyleSheet, Text } from 'react-native';
 
+import { SPACING } from '../../design/tokens';
 import { ToastProvider, TOAST_TOP_OFFSET, useToast } from '../ToastProvider';
 
 // Mutable so each test drives the safe-area top inset the provider reads.
@@ -85,6 +86,18 @@ describe('ToastProvider', () => {
     // timer ID, but a strict-greater-than ensures the cleanup ran.
     expect(clearSpy.mock.calls.length).toBeGreaterThan(beforeUnmountClears);
     clearSpy.mockRestore();
+  });
+});
+
+describe('ToastProvider — side inset', () => {
+  test('keeps the capped toast off the screen edges on a phone', () => {
+    const screen = render(
+      <ToastProvider>
+        <Trigger messages={['hi']} />
+      </ToastProvider>,
+    );
+    const overlay = StyleSheet.flatten(screen.getByTestId('toast-overlay').props.style);
+    expect(overlay.paddingHorizontal).toBe(SPACING.lg);
   });
 });
 

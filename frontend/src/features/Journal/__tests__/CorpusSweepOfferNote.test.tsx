@@ -3,6 +3,7 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 /**
  * ``CorpusSweepOfferNote`` on its own (#3500): when it asks, what it does with
@@ -10,6 +11,7 @@ import React from 'react';
  * navigates -- it never starts a sweep in place.
  */
 import type { CorpusConsent, CorpusSweepEstimate } from '@/api';
+import { contentColumn } from '@/design/tokens';
 import { ranksOrShames } from '@/features/Map/__tests__/copyIntentRule';
 import { CORPUS_CONSENT_GAIN } from '@/features/Settings/corpusConsentCopy';
 import {
@@ -110,6 +112,12 @@ describe('CorpusSweepOfferNote', () => {
     expect(view.getByText(corpusSweepPendingLine(PENDING))).toBeTruthy();
     expect(mockList).toHaveBeenCalledTimes(1);
     expect(mockEstimate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps to the shared reading margin on a laptop', async () => {
+    const { findByTestId } = renderNote(1);
+    const column = await findByTestId(`${OFFER}-column`);
+    expect(StyleSheet.flatten(column.props.style)).toMatchObject(contentColumn);
   });
 
   it('asks again only when the pass count moves', async () => {

@@ -7,7 +7,7 @@ import type { ModeConfig } from '../../engine/types';
 import RitualConfiguratorSheet from '../RitualConfiguratorSheet';
 
 import { ApiError, type UserPractice } from '@/api';
-import { accent } from '@/design/tokens';
+import { accent, contentColumn } from '@/design/tokens';
 
 const updated: UserPractice = {
   id: 17,
@@ -64,6 +64,12 @@ describe('RitualConfiguratorSheet', () => {
     const { getByTestId } = renderSheet();
     expect(getByTestId('meditation-timer-form')).toBeTruthy();
     expect(getByTestId('ritual-configurator-aspect')).toBeTruthy();
+  });
+
+  it('keeps to the shared reading margin on a laptop', () => {
+    const { getByTestId } = renderSheet();
+    const sheet = getByTestId('ritual-configurator-sheet');
+    expect(StyleSheet.flatten(sheet.props.style)).toMatchObject(contentColumn);
   });
 
   it('renders the tallied_grounding form (editable, not the unknown-mode notice)', () => {

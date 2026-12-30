@@ -308,7 +308,7 @@ const ConfirmDialog = ({
       testID="mindful-anchor-confirm"
     >
       <View style={styles.backdrop}>
-        <View style={styles.dialog}>
+        <View style={styles.dialog} testID="mindful-anchor-confirm-card">
           <Text style={styles.dialogTitle}>Take another moment?</Text>
           <Text style={styles.dialogBody} testID="mindful-anchor-confirm-message">
             {`It looks like you only spent ${spent} here. Take another moment, or save anyway?`}

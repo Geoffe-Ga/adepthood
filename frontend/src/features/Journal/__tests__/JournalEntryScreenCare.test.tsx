@@ -13,6 +13,7 @@ import { StyleSheet } from 'react-native';
  * - On an ordinary pass (no care), ``care-support`` is absent entirely.
  */
 import type { CareResponse, JournalMessage, ResonanceResponse } from '@/api';
+import { contentColumn } from '@/design/tokens';
 import { DEFAULT_IDLE_DELAY_MS } from '@/hooks/useIdle';
 
 // ---------------------------------------------------------------------------
@@ -188,6 +189,13 @@ describe('JournalEntryScreen — care-support surface placement (issue #891)', (
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('holds the care surfaces to the shared reading margin on a laptop', async () => {
+    const { getByTestId } = renderScreen();
+    const surfaces = getByTestId('journal-care-surfaces');
+    expect(StyleSheet.flatten(surfaces.props.contentContainerStyle)).toMatchObject(contentColumn);
+    await act(async () => {});
   });
 
   it('mounts care-support when the resonance pass returns care', async () => {

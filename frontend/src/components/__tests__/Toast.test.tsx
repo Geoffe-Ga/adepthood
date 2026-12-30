@@ -1,7 +1,9 @@
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import { render, act, within } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
+import { dialogColumn } from '../../design/tokens';
 import Toast, { TOAST_ICONS } from '../Toast';
 import { ToastProvider, useToast } from '../ToastProvider';
 
@@ -42,6 +44,12 @@ describe('Toast component', () => {
     expect(drawn.props.color).toBe('#807f66');
     expect(drawn.props['aria-hidden']).toBe(true);
     expect(getByTestId('toast-container')).toBeTruthy();
+  });
+
+  it('stops at a dialog width on a laptop', () => {
+    const { getByTestId } = render(<Toast message="Saved" onDismiss={jest.fn()} />);
+    const toast = getByTestId('toast-container');
+    expect(StyleSheet.flatten(toast.props.style)).toMatchObject(dialogColumn);
   });
 
   it('renders without icon when not provided', () => {

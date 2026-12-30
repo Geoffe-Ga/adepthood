@@ -1,8 +1,9 @@
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
+import { contentColumn } from '../../design/tokens';
 import { ErrorBoundary } from '../ErrorBoundary';
 
 jest.mock('@/observability/sentry', () => ({
@@ -54,6 +55,16 @@ describe('ErrorBoundary', () => {
       errorBoundary: { boundary: 'ErrorBoundary' },
     });
     expect(call[1].react.componentStack).toEqual(expect.any(String));
+  });
+
+  it('holds the crash screen to the shared reading margin on a laptop', () => {
+    const { getByTestId } = render(
+      <ErrorBoundary>
+        <Boom />
+      </ErrorBoundary>,
+    );
+    const content = getByTestId('error-boundary-content').props.contentContainerStyle;
+    expect(StyleSheet.flatten(content)).toMatchObject(contentColumn);
   });
 
   it('renders the JS message and stack only in development builds (#272)', () => {

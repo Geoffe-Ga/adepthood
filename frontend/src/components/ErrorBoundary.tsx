@@ -67,7 +67,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
     return (
       <View style={styles.container} testID="error-boundary">
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView contentContainerStyle={styles.content} testID="error-boundary-content">
           <ErrorFallback
             heading="Something went wrong"
             onRetry={this.handleRetry}
