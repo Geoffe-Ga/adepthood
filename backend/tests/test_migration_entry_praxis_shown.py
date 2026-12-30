@@ -51,7 +51,7 @@ def _bootstrap(db_url: str) -> None:
 def migration_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     """A SQLite database stamped at this migration's parent revision."""
     async_url = f"sqlite+aiosqlite:///{tmp_path / 'entry_praxis.sqlite'}"
-    monkeypatch.setenv("DATAf1c6a8e3d2b9URL", async_url)
+    monkeypatch.setenv("DATABASE_URL", async_url)
     _bootstrap(async_url)
     cfg = Config(str(Path(__file__).parent.parent / "alembic.ini"))
     cfg.config_file_name = None
