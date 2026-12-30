@@ -79,7 +79,7 @@ def _nothing_shown() -> VaultPraxisListResponse:
 async def _marks_of(session: AsyncSession, user_id: int, entry_id: int) -> frozenset[str] | None:
     """The marks on ``user_id``'s own entry; none for a private one, ``None`` when not theirs.
 
-    The rollback ends the read, so no connection is held while the vault is asked.
+    The commit ends the read, so no connection is held while the vault is asked.
     """
     found = await session.execute(
         select(JournalEntry.classification, JournalEntry.praxis_shown).where(
@@ -89,7 +89,7 @@ async def _marks_of(session: AsyncSession, user_id: int, entry_id: int) -> froze
         )
     )
     entry = found.first()
-    await session.rollback()
+    await session.commit()
     if entry is None:
         return None
     classification, marks = entry
