@@ -209,6 +209,13 @@ export interface UseResonanceResult {
   acceptSuggestion: (_id: number) => Promise<void>;
   /** Dismiss a suggestion: optimistically removes it, reverts on error. */
   dismissSuggestion: (_id: number) => Promise<void>;
+  /**
+   * Ask whether a page just finished tells of a tracked habit or practice done
+   * (#4160). What it finds joins the margin as an offer; nothing is logged until
+   * the writer says so. Never rejects, and a check that could not run says
+   * nothing: finishing a page asked for no answer, so none is reported missing.
+   */
+  checkForHabits: (_entryId: number) => Promise<void>;
 }
 
 interface SuggestionsApi {
@@ -382,6 +389,7 @@ async function runAccept(id: number, deps: AcceptDeps): Promise<void> {
 
 interface GeneratePass {
   loading: boolean;
+  checkForHabits: (_entryId: number) => Promise<void>;
   requestResonance: (
     _apiKey?: string | null,
     _disclosedRoute?: ResonanceRoute,
@@ -718,6 +726,22 @@ function usePassRunner(deps: GeneratePassDeps): {
   return { loading, runPass };
 }
 
+/** The quiet check a finished page gets: offers what it finds, reports nothing. */
+function useHabitCheck(
+  mergeFromGenerate: (_incoming: CompletionSuggestion[]) => void,
+): (_entryId: number) => Promise<void> {
+  return useCallback(
+    async (entryId: number): Promise<void> => {
+      try {
+        mergeFromGenerate((await completionSuggestions.detect(entryId)).items);
+      } catch {
+        // No key yet, offline, or a busy provider: the page is saved either way.
+      }
+    },
+    [mergeFromGenerate],
+  );
+}
+
 /** The charged "generate" pass, and the free-exits request sharing its latch (#3389). */
 function useGeneratePass(deps: GeneratePassDeps): GeneratePass {
   const { loading, runPass } = usePassRunner(deps);
@@ -735,7 +759,8 @@ function useGeneratePass(deps: GeneratePassDeps): GeneratePass {
     [runPass],
   );
 
-  return { loading, requestResonance, requestFreeExits };
+  const checkForHabits = useHabitCheck(deps.mergeFromGenerate);
+  return { loading, requestResonance, requestFreeExits, checkForHabits };
 }
 
 export function useResonance({

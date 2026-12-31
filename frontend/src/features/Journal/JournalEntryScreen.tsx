@@ -3585,14 +3585,41 @@ interface EditGateArgs {
   body: string;
   navigation: ScreenNavigation;
   onConfirmEdit: () => void;
+  onFinished: (_entryId: number) => void;
+}
+
+/** The one write that closes a page, its busy state and its failure copy. */
+function useMarkFinished(
+  { finish, setStatus, onFinished }: Pick<EditGateArgs, 'finish' | 'setStatus' | 'onFinished'>,
+  setEditing: (_editing: boolean) => void,
+) {
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  // Only flip to finished once the single atomic write resolves; on failure the
+  // page stays editable (a draft stays a draft, a re-edited entry keeps its
+  // server status) and the error invites a retry.
+  const markFinished = useCallback(async () => {
+    setFinishError(null);
+    setFinishing(true);
+    try {
+      const finishedId = await finish();
+      setStatus('finished');
+      setEditing(false);
+      onFinished(finishedId);
+    } catch (error) {
+      setFinishError(isDeletionPending(error) ? DELETION_PENDING_HINT : FINISH_ERROR_MESSAGE);
+    } finally {
+      setFinishing(false);
+    }
+  }, [finish, setStatus, setEditing, onFinished]);
+  return { markFinished, finishing, finishError };
 }
 
 /** The deliberate edit gate for finished entries + the draft "Finish" action. */
-function useEditGate({ status, setStatus, finish, body, navigation, onConfirmEdit }: EditGateArgs) {
+function useEditGate(args: EditGateArgs) {
+  const { status, body, navigation, onConfirmEdit } = args;
   const [editing, setEditing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const [finishError, setFinishError] = useState<string | null>(null);
   // A finished entry is read-only until the user deliberately chooses to edit.
   const editMode = editing || status !== 'finished';
 
@@ -3607,22 +3634,7 @@ function useEditGate({ status, setStatus, finish, body, navigation, onConfirmEdi
     setConfirmOpen(false);
     navigation.push('JournalEntry');
   }, [navigation]);
-  // Only flip to finished once the single atomic write resolves; on failure the
-  // page stays editable (a draft stays a draft, a re-edited entry keeps its
-  // server status) and the error invites a retry.
-  const markFinished = useCallback(async () => {
-    setFinishError(null);
-    setFinishing(true);
-    try {
-      await finish();
-      setStatus('finished');
-      setEditing(false);
-    } catch (error) {
-      setFinishError(isDeletionPending(error) ? DELETION_PENDING_HINT : FINISH_ERROR_MESSAGE);
-    } finally {
-      setFinishing(false);
-    }
-  }, [finish, setStatus]);
+  const { markFinished, finishing, finishError } = useMarkFinished(args, setEditing);
 
   // Finish is offered whenever the page is editable: a draft, or a finished
   // entry the writer chose to edit (#3447). The edit never demotes the entry
@@ -3917,6 +3929,7 @@ function useEntryEditGate(
   autosave: AutosaveApi,
   navigation: ScreenNavigation,
   onConfirmEdit: () => void,
+  onFinished: (_entryId: number) => void,
 ) {
   const gate = useEditGate({
     status: autosave.status,
@@ -3925,9 +3938,41 @@ function useEntryEditGate(
     body: autosave.body,
     navigation,
     onConfirmEdit,
+    onFinished,
   });
   useReleaseCarryWhenEditable(autosave, gate);
   return { ...gate, carriedWords: autosave.carryHeld };
+}
+
+/**
+ * Check each finished page for tracked habits and practices it says were done
+ * (#4160), offering them in the margin. Two ways in: Finish on this screen, which
+ * calls the returned handler, and a photographed page, which arrives finished.
+ *
+ * Intimate writing is never asked about: the server refuses it whatever arrives,
+ * and this does not ask. The server also reads the same words once, so a repeat
+ * Finish or a reload of an arrived page costs nothing.
+ */
+function useHabitCheckOnFinish(
+  autosave: Pick<AutosaveApi, 'classification' | 'loadedFromServer'>,
+  checkForHabits: (_entryId: number) => Promise<void>,
+  arrivedFinishedId: number | null,
+): (_entryId: number) => void {
+  const { classification, loadedFromServer } = autosave;
+  const onFinished = useCallback(
+    (entryId: number) => {
+      if (classification !== 'intimate') void checkForHabits(entryId);
+    },
+    [classification, checkForHabits],
+  );
+  const arrivalChecked = useRef(false);
+  useEffect(() => {
+    // The tier is only known once the page has loaded.
+    if (arrivedFinishedId == null || !loadedFromServer || arrivalChecked.current) return;
+    arrivalChecked.current = true;
+    onFinished(arrivedFinishedId);
+  }, [arrivedFinishedId, loadedFromServer, onFinished]);
+  return onFinished;
 }
 
 /**
@@ -3978,7 +4023,12 @@ function useResonanceSeam({ routeEntryId, autosave, ctx, isIdle, justSaved }: Re
     isPromptCompose: ctx.weekNumber != null,
     privateMessage: resonance.privateMessage,
   });
-  return { resonance, userTimezone, explainer, gate };
+  const onFinished = useHabitCheckOnFinish(
+    autosave,
+    resonance.checkForHabits,
+    justSaved ? routeEntryId : null,
+  );
+  return { resonance, userTimezone, explainer, gate, onFinished };
 }
 
 function useJournalEntryController(
@@ -4003,7 +4053,7 @@ function useJournalEntryController(
     onCreateConflict,
   );
   const { isIdle, bump } = useResonanceIdle(autosave);
-  const { resonance, userTimezone, explainer, gate } = useResonanceSeam({
+  const { resonance, userTimezone, explainer, gate, onFinished } = useResonanceSeam({
     routeEntryId,
     autosave,
     ctx,
@@ -4014,7 +4064,7 @@ function useJournalEntryController(
   // The first save after an edit re-anchors notes AND pending quotes server-side.
   refreshersRef.current = [resonance.refresh, quote.refresh];
   const modal = useEssayModal(resonance.updateNote);
-  const editGate = useEntryEditGate(autosave, navigation, onConfirmEdit);
+  const editGate = useEntryEditGate(autosave, navigation, onConfirmEdit, onFinished);
   const saveRetry = useEntrySaveRetry(autosave, editGate.markFinished);
   const writing = useWritingSeams(navigation, autosave, bump);
 

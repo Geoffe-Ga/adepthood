@@ -145,6 +145,7 @@ from services.checkin import (
     lock_habit_for_completion_mutation,
     record_goal_completion,
 )
+from services.completion_check_record import already_checked, record_checked_version
 from services.contraction import gather_contraction_aggregates, has_active_return_arc
 from services.corpus_ingest import (
     ingest_journal_entry,
@@ -1950,6 +1951,7 @@ class _PassSettlementInput:
     ``key`` is the pass's generation, stamped on every usage row it meters.
     ``receipt`` is which side answered the notes, stamped on every row (#3062).
     ``past_notes`` are the writer's own past notes the vault drew on, by passage.
+    ``checked_version`` is the text a completion check read, if one did (#4160).
     """
 
     entry_id: int
@@ -1961,6 +1963,7 @@ class _PassSettlementInput:
     key: GenerationKey
     receipt: InferenceReceipt | None
     past_notes: Mapping[str, VaultPastNote]
+    checked_version: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2047,6 +2050,7 @@ async def _persist_settle_commit(
         )
         await attach_past_notes(session, rows, user_id=prepared.user_id, notes=prepared.past_notes)
         suggestions = _stage_suggestions(session, prepared.entry_id, prepared.user_id, fresh_hits)
+        await record_checked_version(session, prepared.entry_id, prepared.checked_version)
         spent, no_notes_message, refund = await _settle_empty_pass(
             session, prepared.user_id, spent, prepared.anchored
         )
@@ -2614,6 +2618,7 @@ async def _run_admitted_resonance(
             vault_key=clients.vault_key,
             check_by=check_by,
         )
+        checked_version = entry.content_version if detection.candidates else None
         attempt = await _run_check(check, entry, message)
         receipts = _pass_receipts(notes_receipt, usage[detection_mark:], attempt, api_key=byok_key)
         settled = await _persist_settle_commit(
@@ -2624,6 +2629,7 @@ async def _run_admitted_resonance(
                 spent=spent,
                 anchored=anchored,
                 hits=attempt.hits,
+                checked_version=checked_version if attempt.checked else None,
                 usage=usage,
                 key=key,
                 receipt=notes_receipt,
@@ -2728,28 +2734,37 @@ async def _lock_and_filter_suggestion_hits(
     return [hit for hit in hits if (hit.target_type, hit.target_id) not in existing]
 
 
+@dataclass(frozen=True, slots=True)
+class _CheckedText:
+    """The entry a standalone check read, and the version of its words that was sent."""
+
+    entry_id: int
+    user_id: int
+    version: int
+
+
 async def _persist_detected_suggestions(
     session: AsyncSession,
+    text: _CheckedText,
     *,
-    entry_id: int,
-    user_id: int,
     hits: Sequence[CompletionDetected],
     usage: Sequence[LLMResponse],
 ) -> CompletionDetectionResponse:
-    """Persist only offers this entry has not already made."""
+    """Persist only offers this entry has not already made, and which words were read."""
     # Provider calls run without a transaction. Once they return, lock the
     # entry before rechecking: concurrent tabs then take turns and the follower
     # sees the first request's committed targets instead of inserting twins.
     fresh_hits = await _lock_and_filter_suggestion_hits(
-        session, entry_id=entry_id, user_id=user_id, hits=hits
+        session, entry_id=text.entry_id, user_id=text.user_id, hits=hits
     )
-    rows = _stage_suggestions(session, entry_id, user_id, fresh_hits)
+    rows = _stage_suggestions(session, text.entry_id, text.user_id, fresh_hits)
+    await record_checked_version(session, text.entry_id, text.version)
     # Standalone detection charges nobody: its rows are keyed as an uncharged
     # generation, so the p95 charged-generation metric never samples them.
     await record_llm_usage(
         session,
-        user_id=user_id,
-        journal_entry_id=entry_id,
+        user_id=text.user_id,
+        journal_entry_id=text.entry_id,
         responses=usage,
         generation=GenerationKey.uncharged(),
     )
@@ -2832,15 +2847,13 @@ async def _detect_and_persist(
     check: _CompletionCheck,
 ) -> CompletionDetectionResponse:
     """The dial and its persistence, both inside the caller's account barrier."""
+    # Named before the dial: the words sent are these, whatever is saved meanwhile.
+    text = _CheckedText(cast("int", entry.id), entry.user_id, entry.content_version)
     attempt = await _run_check(check, entry, message)
     if not attempt.checked:
         return CompletionDetectionResponse(items=[], checked=False)
     return await _persist_detected_suggestions(
-        session,
-        entry_id=cast("int", entry.id),
-        user_id=entry.user_id,
-        hits=attempt.hits,
-        usage=_metered_usage(check.app_llm),
+        session, text, hits=attempt.hits, usage=_metered_usage(check.app_llm)
     )
 
 
@@ -2913,6 +2926,10 @@ async def detect_entry_suggestions(
 ) -> CompletionDetectionResponse:
     """Check an entry for completed habits independently of literary resonance.
 
+    The app asks when the writer finishes an entry (#4160), and again when a
+    reflection fails. Words a check has already read are not sent again: the
+    answer is ``checked: true`` with nothing new, and an edit makes them new.
+
     This route is intentionally uncharged: a short body or a literary-reflection
     refusal must not prevent the writer from receiving a habit/practice offer.
     Intimate entries keep their privacy floor and never leave the process.
@@ -2937,10 +2954,11 @@ async def detect_entry_suggestions(
         return CompletionDetectionResponse(items=[], checked=False)
 
     inputs = await _detection_inputs(session, entry=entry)
-    if not inputs.candidates:
-        # There is nothing new to send and therefore no reason to require a key,
-        # expose the journal body, or pay for a known-no-op provider call. An
-        # empty candidate set is a completed check, not a provider failure.
+    if already_checked(entry) or not inputs.candidates:
+        # A check already read these words (#4160), or there is nothing new to
+        # look for: no reason to require a key, expose the journal body, or pay
+        # for a known-no-op provider call. Either is a completed check, not a
+        # provider failure.
         await session.commit()
         return CompletionDetectionResponse(items=[], checked=True)
     require_external_ai_available()

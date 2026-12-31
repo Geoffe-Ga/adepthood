@@ -361,6 +361,7 @@ MANIFEST: Mapping[str, ExportRule] = {
             "vault_landing_at",
             "vault_landing_destination",
             "vault_revision",
+            "completions_checked_version",
         ),
     ),
     "journalwithdrawalnote": Omitted(

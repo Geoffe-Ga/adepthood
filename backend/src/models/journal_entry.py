@@ -320,6 +320,12 @@ class JournalEntry(SQLModel, table=True):
     vault_ingested_version: int | None = Field(
         default=None, sa_column=Column(Integer, nullable=True)
     )
+    # The ``content_version`` last checked for completed habits and practices
+    # (#4160), so finishing the same words twice asks a model once. NULL: never
+    # checked. Written by :mod:`services.completion_check_record`.
+    completions_checked_version: int | None = Field(
+        default=None, sa_column=Column(Integer, nullable=True)
+    )
     # The entry's per-entry vault revision (Creek contract 0.52, #3917). Every
     # dial that replicates or withdraws the entry raises it by one under the
     # entry's lock and commits it before the dial, and sends it; Creek refuses a

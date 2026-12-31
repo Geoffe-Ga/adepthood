@@ -165,8 +165,10 @@ Every entry carries a tier you choose: **Public**, **Personal**, or
 
 **Personal** is the default. A Personal entry is yours, and it is the tier
 reflections read: its text is sent to a language-model provider when you
-ask for a reflection, and up to three other pieces of your own writing may
-go along with it as context. Those three are **passages chosen out of the
+ask for a reflection, and when you finish the entry, so that the app can
+offer to log the habits and practices it says you did. With a reflection, up
+to three other pieces of your own writing may go along as context. Those
+three are **passages chosen out of the
 corpus of your own writing** — the writing you have brought into Adepthood,
 sorted by which of the ten frequencies it speaks in and picked for the one
 you are standing in now — or, while that corpus is still empty, **your
@@ -264,7 +266,9 @@ service, no tracking SDK, and no data broker anywhere in this app.
 
 **The language-model provider** (the provider whose key you saved). It
 receives: the body of a non-Intimate entry when you ask for a reflection or
-an essay, up to three other pieces of your own non-Intimate writing as
+an essay; the body of a non-Intimate entry when you finish it, with the names
+and units of the habits and practices you track, to find the ones the entry
+says you did; up to three other pieces of your own non-Intimate writing as
 context — passages chosen out of the corpus of your own writing, or your
 recent entries while that corpus is empty, and for an essay the days you
 wrote them — **at most two** of the
@@ -304,11 +308,17 @@ your export, written to a log or sent to error monitoring. It is deleted when
 you remove or replace the key in Settings, when you disconnect the vault, when
 your provider turns the key down, and with your account.
 
+That check on finishing happens once for the same words, and again only if you
+change them. It is skipped when you track no habits or practices, or none you
+have left switched on, and when no key or paid token is there to pay for it.
+What it finds is offered beside the entry, and **nothing is logged until you
+say yes**. A reflection makes the same check.
+
 **Your Creek Vault**, only if one is configured. A vault is a corpus of
 your own writing on infrastructure the operator arranges, reached over
 ordinary HTTPS. It receives non-Intimate entry bodies as they are written,
-and non-Intimate documents you upload. When you ask for a reflection on a
-non-Intimate entry, it also receives the names and units of the habits and
+and non-Intimate documents you upload. When you finish a non-Intimate entry
+or ask for a reflection on one, it also receives the names and units of the habits and
 practices you track, so that it can say which of them the entry says you did.
 Every request declares a tier
 ceiling, so the vault is told what it is allowed to do with what it was
