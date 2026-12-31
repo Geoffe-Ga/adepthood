@@ -4,7 +4,9 @@ Finishing an entry checks it, and each check spends one small model call, on the
 writer's own key when they have one. ``JournalEntry.completions_checked_version``
 notes the ``content_version`` that a check read, so finishing the same words again,
 or after a reflection already checked them, asks nobody. An edit moves the version
-on and the new words are checked. Content-free: a number.
+on and the new words are checked. A reflection the writer asks for reads the page
+afresh whatever this says: it was asked for, and a habit may be newer than the note.
+Content-free: a number.
 """
 
 from __future__ import annotations

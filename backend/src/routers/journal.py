@@ -2848,7 +2848,9 @@ async def _detect_and_persist(
 ) -> CompletionDetectionResponse:
     """The dial and its persistence, both inside the caller's account barrier."""
     # Named before the dial: the words sent are these, whatever is saved meanwhile.
-    text = _CheckedText(cast("int", entry.id), entry.user_id, entry.content_version)
+    text = _CheckedText(
+        entry_id=cast("int", entry.id), user_id=entry.user_id, version=entry.content_version
+    )
     attempt = await _run_check(check, entry, message)
     if not attempt.checked:
         return CompletionDetectionResponse(items=[], checked=False)
@@ -2937,8 +2939,10 @@ async def detect_entry_suggestions(
     """Check an entry for completed habits independently of literary resonance.
 
     The app asks when the writer finishes an entry (#4160), and again when a
-    reflection fails. Words a check has already read are not sent again: the
-    answer is ``checked: true`` with nothing new, and an edit makes them new.
+    reflection fails. Words a check has already read are not sent again by this
+    route: the answer is ``checked: true`` with nothing new, and an edit makes
+    them new. A reflection the writer asks for always looks again, since they
+    may have added a habit in between.
 
     This route is intentionally uncharged: a short body or a literary-reflection
     refusal must not prevent the writer from receiving a habit/practice offer.

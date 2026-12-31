@@ -121,6 +121,31 @@ async def test_a_reflections_own_check_counts(
 
 
 @pytest.mark.asyncio
+async def test_a_reflection_after_a_finish_finds_a_habit_added_since(
+    async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reflection was asked for, so it looks again; what is already offered is not repeated."""
+    calls: list[str] = []
+    _fake(monkeypatch, hits=_NO_MATCH, detection_calls=calls, provider="openai")
+    headers, entry_id = await _entry(async_client, db_session, "finish-then-reflect")
+    await _check(async_client, headers, entry_id)
+    await _seed_habit(db_session, await _user_id(db_session, "finish-then-reflect"), "Breakfast")
+
+    _fake(
+        monkeypatch,
+        hits=[{"index": 1, "quote": "before breakfast"}],
+        detection_calls=calls,
+        provider="openai",
+    )
+    reflected = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+
+    assert reflected.status_code == HTTPStatus.OK
+    assert [s["anchor_text"] for s in reflected.json()["suggestions"]] == ["before breakfast"]
+    assert len(calls) == 2
+    assert "Breakfast" in calls[1]
+
+
+@pytest.mark.asyncio
 async def test_a_check_that_failed_is_still_owed(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

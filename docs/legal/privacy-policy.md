@@ -312,7 +312,8 @@ That check on finishing happens once for the same words, and again only if you
 change them. It is skipped when you track no habits or practices, or none you
 have left switched on, and when no key or paid token is there to pay for it.
 What it finds is offered beside the entry, and **nothing is logged until you
-say yes**. A reflection makes the same check.
+say yes**. Asking for a reflection makes the same check each time, so that it
+finds a habit you have added since.
 
 **Your Creek Vault**, only if one is configured. A vault is a corpus of
 your own writing on infrastructure the operator arranges, reached over
