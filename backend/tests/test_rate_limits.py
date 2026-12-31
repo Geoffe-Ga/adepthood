@@ -825,6 +825,7 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.auth.login": ("5 per 1 minute",),
     "routers.auth.refresh_token": ("1 per 1 minute",),
     "routers.auth.request_password_reset": ("3 per 1 hour",),
+    "routers.auth.sign_out_everywhere": ("5 per 1 minute",),
     "routers.auth.signup": ("3 per 1 minute",),
     "routers.botmason.add_balance": ("5 per 1 minute",),
     # Each vendor read dials the caller's vault handshake, so it is budgeted per

@@ -179,6 +179,7 @@
   "settings-corpus-sharing.browser.e2e.test.ts": 30,
   "settings-gain-copy.browser.e2e.test.ts": 13,
   "settings-hub-corpus-sorting.browser.e2e.test.ts": 5,
+  "sign-out-everywhere.browser.e2e.test.ts": 20,
   "text-order.browser.e2e.test.ts": 45,
   "vault-corpus-readers.browser.e2e.test.ts": 8,
   "vault-dashboard-every-receipt.browser.e2e.test.ts": 10,

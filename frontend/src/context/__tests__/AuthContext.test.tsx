@@ -503,6 +503,24 @@ describe('AuthContext', () => {
       expect(result.current.token).toBeNull();
     });
 
+    // Signing out everywhere cancels the token this device still had requests out
+    // with. Their 401s arrive after the sign-out, about a session already over.
+    it('stays signed out when a request sent before signing out is refused after it', async () => {
+      mockLoadToken.mockResolvedValue('stored-jwt');
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.authStatus).toBe('authenticated'));
+      const unauthorized = mockSetOnUnauthorized.mock.calls.at(-1)?.[0];
+
+      await act(async () => {
+        await result.current.logout();
+      });
+      await act(async () => {
+        unauthorized?.('session_expired');
+      });
+
+      expect(result.current.authStatus).toBe('anonymous');
+    });
+
     // #3396: an anonymous 401 landing right behind the expiry, before the
     // provider re-renders, still finds the sheet open in committed state.
     it('keeps reauth-required when not_authenticated lands before the sheet renders', async () => {

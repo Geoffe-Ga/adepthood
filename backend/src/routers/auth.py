@@ -12,14 +12,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 import bcrypt
 import jwt
 from cachetools import TTLCache
 from fastapi import Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import func, text
+from sqlalchemy import Row, func, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -1075,12 +1075,41 @@ def _token_predates_password_reset(
     return ensure_aware(token_iat) < ensure_aware(password_changed_at)
 
 
+def _token_was_signed_out(
+    token_iat: datetime | None,
+    signed_out_everywhere_at: datetime | None,
+) -> bool:
+    """Return ``True`` when the token was made at or before the last sign-out everywhere.
+
+    Stricter than :func:`_token_predates_password_reset` in one way: a token that
+    does not say when it was made is refused. The person asked for every session
+    to end, and that one cannot show it began afterwards.
+    """
+    if signed_out_everywhere_at is None:
+        return False
+    return token_iat is None or ensure_aware(token_iat) <= ensure_aware(signed_out_everywhere_at)
+
+
+def _session_reject_reason(row: Row[Any] | None, token_iat: datetime | None) -> str | None:
+    """Return why this account's row refuses a session made at ``token_iat``, or ``None``."""
+    reason = _user_row_reject_reason(row)
+    if row is None or reason is not None:
+        return reason
+    if _token_predates_password_reset(token_iat, row.password_changed_at):
+        return "password_changed"
+    if _token_was_signed_out(token_iat, row.signed_out_everywhere_at):
+        return "signed_out_everywhere"
+    return None
+
+
 async def _check_user_active(
     session: AsyncSession,
     user_id: int,
     token_iat: datetime | None,
+    *,
+    hold: bool = False,
 ) -> None:
-    """Reject the request if the user is soft-disabled, soft-deleted, or pre-reset.
+    """Reject the request if the account is gated or this session has been ended.
 
     Mirrors the gate the column docstrings on ``User.is_active`` /
     ``User.deleted_at`` promise: an operator who flips ``is_active`` or
@@ -1090,26 +1119,27 @@ async def _check_user_active(
     authenticated request, paired with the revocation lookup in
     :func:`_check_token_not_revoked`.
 
-    Also enforces the SPEC R7 "log out everywhere" lever: any token
-    whose ``iat`` predates ``user.password_changed_at`` is rejected
-    with the same 401 so a successful reset implicitly revokes every
-    outstanding session.
+    Also enforces the two ways a person ends every session at once: a password
+    reset (SPEC R7) and signing out everywhere. A token made before either is
+    refused with the same 401.
+
+    ``hold`` keeps the account's row locked until the caller's transaction ends,
+    so that neither can happen between this check and what the caller does next.
 
     Returns the same 401 ``unauthorized`` as every other rejection path
     so attackers cannot distinguish disabled-account from
     invalid-token (OWASP A07:2021).
     """
-    result = await session.execute(
-        select(User.is_active, User.deleted_at, User.password_changed_at).where(User.id == user_id)
-    )
-    row = result.first()
-    reason = _user_row_reject_reason(row)
+    query = select(
+        User.is_active,
+        User.deleted_at,
+        User.password_changed_at,
+        User.signed_out_everywhere_at,
+    ).where(User.id == user_id)
+    result = await session.execute(query.with_for_update() if hold else query)
+    reason = _session_reject_reason(result.first(), token_iat)
     if reason is not None:
         logger.info("token_rejected", extra={"reason": reason})
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
-    password_changed_at = getattr(row, "password_changed_at", None)
-    if _token_predates_password_reset(token_iat, password_changed_at):
-        logger.info("token_rejected", extra={"reason": "password_changed"})
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
 
 
@@ -1248,6 +1278,11 @@ async def refresh_token(
     TTL -- the grace window the prompt requires for the
     JWT-shape change.
 
+    The account is checked again, and held, once the old token is cancelled.
+    Between the first check and here its owner may have reset their password or
+    signed out everywhere, and a token made now would be dated after that and
+    outlive it.
+
     The response also re-asserts the stored ``timezone`` so a frontend
     that hot-reloads or evicts its auth context receives the correct
     user-local zone after a refresh, not a stale ``"UTC"`` default.
@@ -1257,10 +1292,39 @@ async def refresh_token(
     # ``revokedtoken`` before minting the new one.
     old_payload = _decode_token_payload(request.headers.get("Authorization"))
     await _revoke_token_payload(session, old_payload)
+    await _check_user_active(session, user_id, _coerce_iat_to_datetime(old_payload), hold=True)
 
     new_token, _ = _create_token(user_id)
     user_timezone = await get_user_timezone(session, user_id)
     return AuthResponse(token=new_token, user_id=user_id, timezone=user_timezone)
+
+
+@router.post("/sign-out-everywhere", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def sign_out_everywhere(
+    request: Request,  # noqa: ARG001 — consumed by @limiter.limit decorator
+    user_id: Annotated[int, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """End every session this account has, the one asking included.
+
+    Logging out only forgets a token on the device, so one that got out keeps
+    working until it expires. This refuses every token made up to now.
+
+    The row is locked before the moment is read. A renewal holds the same lock
+    while it makes its token (:func:`refresh_token`), so whichever comes second
+    sees the other. What signs a person in is left alone: the password, Google,
+    Apple and a Workshop link still work afterwards, and agents connected to a
+    vault hold grants of their own, which Settings lists and stops one by one.
+    """
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
+    await session.execute(
+        update(User)
+        .where(col(User.id) == user_id)
+        .values(signed_out_everywhere_at=datetime.now(UTC))
+    )
+    await session.commit()
+    logger.info("signed_out_everywhere", extra={"user_id": user_id})
 
 
 # ---------------------------------------------------------------------------

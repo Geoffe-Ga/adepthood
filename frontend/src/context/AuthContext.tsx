@@ -427,7 +427,9 @@ async function clearTokenForReauth(
   }
   mutators.setToken(null);
   mutators.setAuthStatus((prev) => {
-    if (prev === 'loading') return 'anonymous';
+    // Nobody is signed in, so there is no session for a late 401 to end: a
+    // request sent before signing out can be refused after it.
+    if (prev === 'loading' || prev === 'anonymous') return 'anonymous';
     // #3396: the handler checked a rendered status; this is the committed one.
     if (keepsReauth(prev, reason)) return prev;
     if (reason === 'not_authenticated') return 'anonymous';

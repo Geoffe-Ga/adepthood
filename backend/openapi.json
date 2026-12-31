@@ -19537,7 +19537,7 @@
     },
     "/auth/refresh": {
       "post": {
-        "description": "Exchange a valid JWT for a fresh one.\n\nRate-limited to 1 request per minute to prevent abuse. The caller\nmust present a valid, non-expired token in the Authorization\nheader; the response contains a new token with a reset TTL for the\nsame user.\n\nThe old token's ``jti`` is revoked (BUG-AUTH-013) before the new\none is minted so a stolen-and-refreshed token cannot be replayed\nuntil its original ``exp``.  Tokens minted before the jti claim\nexisted are passed through transparently for the duration of their\nTTL -- the grace window the prompt requires for the\nJWT-shape change.\n\nThe response also re-asserts the stored ``timezone`` so a frontend\nthat hot-reloads or evicts its auth context receives the correct\nuser-local zone after a refresh, not a stale ``\"UTC\"`` default.",
+        "description": "Exchange a valid JWT for a fresh one.\n\nRate-limited to 1 request per minute to prevent abuse. The caller\nmust present a valid, non-expired token in the Authorization\nheader; the response contains a new token with a reset TTL for the\nsame user.\n\nThe old token's ``jti`` is revoked (BUG-AUTH-013) before the new\none is minted so a stolen-and-refreshed token cannot be replayed\nuntil its original ``exp``.  Tokens minted before the jti claim\nexisted are passed through transparently for the duration of their\nTTL -- the grace window the prompt requires for the\nJWT-shape change.\n\nThe account is checked again, and held, once the old token is cancelled.\nBetween the first check and here its owner may have reset their password or\nsigned out everywhere, and a token made now would be dated after that and\noutlive it.\n\nThe response also re-asserts the stored ``timezone`` so a frontend\nthat hot-reloads or evicts its auth context receives the correct\nuser-local zone after a refresh, not a stale ``\"UTC\"`` default.",
         "operationId": "refresh_token_auth_refresh_post",
         "parameters": [
           {
@@ -19650,6 +19650,119 @@
           }
         },
         "summary": "Refresh Token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/sign-out-everywhere": {
+      "post": {
+        "description": "End every session this account has, the one asking included.\n\nLogging out only forgets a token on the device, so one that got out keeps\nworking until it expires. This refuses every token made up to now.\n\nThe row is locked before the moment is read. A renewal holds the same lock\nwhile it makes its token (:func:`refresh_token`), so whichever comes second\nsees the other. What signs a person in is left alone: the password, Google,\nApple and a Workshop link still work afterwards, and agents connected to a\nvault hold grants of their own, which Settings lists and stops one by one.",
+        "operationId": "sign_out_everywhere_auth_sign_out_everywhere_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request body could not be parsed, or a value it carried was refused."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No usable credential was presented."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller is authenticated but does not own the resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "No such resource -- or none this caller is allowed to see."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the resource's current state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation -- an array of rejected fields -- or a check applied after the schema refused it, as one snake_case code."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "The caller went past a rate limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusalResponse"
+                }
+              }
+            },
+            "description": "A required dependency is temporarily unusable."
+          }
+        },
+        "summary": "Sign Out Everywhere",
         "tags": [
           "auth"
         ]

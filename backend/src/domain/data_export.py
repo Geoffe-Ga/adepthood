@@ -570,6 +570,7 @@ MANIFEST: Mapping[str, ExportRule] = {
             "monthly_messages_used",
             "monthly_reset_date",
             "password_changed_at",
+            "signed_out_everywhere_at",
             "deleted_at",
         ),
     ),

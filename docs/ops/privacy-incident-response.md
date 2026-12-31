@@ -168,6 +168,10 @@ is being replaced. Then:
   current time rejects every token issued before it. A password reset does the
   same. Rehearsed by
   `test_tabletop::test_compromised_session_revoked_by_password_changed_at`.
+  The person can also do it without you: Settings > Session > Sign out
+  everywhere. It leaves the password, a linked Workshop account and connected
+  vault agents as they are, so if one of those is what leaked, change or remove
+  it as well.
 - **Creek bearers.** The provisioning bearer and the handoff bearer are
   mounted files (`CREEK_PROVISIONING_AUTH_FILE`,
   `CREEK_PROVISIONING_HANDOFF_AUTH_FILE`), never environment values. Rotate

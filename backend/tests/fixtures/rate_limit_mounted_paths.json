@@ -34,6 +34,7 @@
   "/auth/password-reset/confirm",
   "/auth/password-reset/request",
   "/auth/refresh",
+  "/auth/sign-out-everywhere",
   "/auth/signup",
   "/auth/workshop-link",
   "/auth/workshop-link/habits",
