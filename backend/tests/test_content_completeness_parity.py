@@ -6,6 +6,9 @@ its own copy of the frontmatter stripper and of the stage count. This module,
 which runs in the full suite where ``src/`` is importable, pins both copies to
 the server's: if the copies drift, the thin-chapter check would grade a
 different body from the one readers receive.
+
+For the same reason the gate cannot know whether a preset the practice map names
+is one the app seeds, so that is checked here against the seed itself.
 """
 
 from __future__ import annotations
@@ -19,11 +22,14 @@ import pytest
 from domain.constants import TOTAL_STAGES
 from scripts.content_completeness import (
     CONTENT_DIR,
+    MAPPING_PATH,
     STAGE_COUNT,
     body_word_count,
     load_corpus,
+    load_mapping,
     strip_frontmatter,
 )
+from seed_practices import PRESET_PRACTICES
 from services.content_repository import _strip_frontmatter
 
 _BOM = "\ufeff"
@@ -95,3 +101,14 @@ def _prose_words(served: str) -> int:
 def test_stage_count_matches_total_stages() -> None:
     """The gate's stage range is the program's, not a second literal."""
     assert STAGE_COUNT == TOTAL_STAGES
+
+
+def test_every_mapped_preset_is_seeded_at_the_chapter_s_own_stage() -> None:
+    """A renamed, moved or removed preset fails here rather than leaving a dead row."""
+    stage_of = {chapter.id: chapter.stage for chapter in load_corpus(CONTENT_DIR).chapters}
+    seeded = {(preset["stage_number"], preset["name"]) for preset in PRESET_PRACTICES}
+    mapped = {
+        (stage_of[row.id], preset) for row in load_mapping(MAPPING_PATH) for preset in row.presets
+    }
+    assert mapped
+    assert mapped - seeded == set()

@@ -275,6 +275,7 @@ const EXPECTED_JOURNEYS = [
   'corpus-invitation.e2e.test.ts',
   'corpus-sweep-vault.e2e.test.ts',
   'corpus-sweep.e2e.test.ts',
+  'course-every-stage.e2e.test.ts',
   'course-read-next.e2e.test.ts',
   'course.e2e.test.ts',
   'data-export.e2e.test.ts',
