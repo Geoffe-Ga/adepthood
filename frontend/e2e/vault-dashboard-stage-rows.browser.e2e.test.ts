@@ -62,6 +62,12 @@ function stagePress(page: Page, stage: LadderStage): Promise<Response> {
   );
 }
 
+async function openDashboard(page: Page): Promise<void> {
+  await page.goto(`${frontendUrl()}/settings`);
+  await page.getByTestId('settings-row-vault').click();
+  await page.getByTestId('vault-open-dashboard').click();
+}
+
 function statusOf(page: Page, stage: LadderStage): Locator {
   return page.getByTestId(`vault-pass-status-${stage}`);
 }
@@ -137,9 +143,7 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
   // server could otherwise start here the moment the pipeline is on (#3810).
   arrangedFrom = (stageRows('arrange') as { from_id: number }).from_id;
   await vaultControl(page, 'enable-pipeline');
-  await page.goto(`${frontendUrl()}/settings`);
-  await page.getByTestId('settings-row-vault').click();
-  await page.getByTestId('vault-open-dashboard').click();
+  await openDashboard(page);
 
   // First on the page, as a table: one row per stage, in pipeline order, with
   // the whole corpus straight after it and both above what came in (#3812).
@@ -246,6 +250,23 @@ test('a stage row runs just its own stage, reads Running at once, and stays on o
     'on_demand_stage',
   );
   await expect(statusOf(page, 'classify')).toHaveText('Running');
+
+  // Where there is room for a mark, the running one really turns (#4211), and
+  // rests for a person who has asked for less motion.
+  await page.setViewportSize(DESKTOP);
+  const mark = page.getByTestId('vault-pass-classify').getByTestId('turning-glyph');
+  const turnedTo = (): Promise<string> =>
+    mark.evaluate((element) => getComputedStyle(element).transform);
+  await expect(page.getByTestId('turning-glyph')).toHaveCount(1);
+  await expectSingleLineRows(page);
+  const resting = await turnedTo();
+  await expect.poll(turnedTo).not.toBe(resting);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openDashboard(page);
+  await expect(statusOf(page, 'classify')).toHaveText('Running');
+  await expect(mark).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize(PHONE);
   await expectSingleLineRows(page);
   await page.screenshot({ path: join(STAGE_ARTIFACT_DIR, 'pipeline-table-390-running.png') });
   expect((await passesAsked(page)).slice(before)).toEqual([

@@ -46,6 +46,7 @@ credentials surface.)
 | Recorded Course content gaps (hand-reviewed) | `backend/src/curriculum/content_gaps.json` |
 | External-link inventory (generated, not a bibliography) | `backend/src/curriculum/source_references.json` |
 | Practice-recommendation inventory (generated, unreviewed) | `backend/src/curriculum/practice_recommendations.json` |
+| Chapter-to-preset practice map (hand-kept, proposed only) | `backend/src/curriculum/practice_mapping.json` |
 
 ## Provenance
 
@@ -398,9 +399,27 @@ committed file differs from a regeneration.
   rights review start from.
 - `practice_recommendations.json` lists every chapter whose title names a
   practice or protocol (`id`, `stage`, `chapter`, `title`), each with status
-  `unreviewed`. Regeneration overwrites the file, so reviewed mappings to
-  practice presets (or an explicit "unsupported") belong in a separate,
-  owner-reviewed sidecar keyed by chapter id, not in this file.
+  `unreviewed`. Regeneration overwrites the file, so the mapping to practice
+  presets lives in the hand-kept `practice_mapping.json` below.
+
+**Practice map (proposed, not reviewed).** `practice_mapping.json` holds exactly
+one row per chapter in `practice_recommendations.json`, saying what the app
+offers for it:
+
+| `disposition` | Means |
+| ------------- | ----- |
+| `presets` | the presets at the chapter's own stage that answer it; `missing` lists anything it also recommends that has no preset |
+| `unsupported` | it recommends something the app has no preset for, named in `missing` |
+| `not_a_practice` | its title says practice, but it recommends no sitting |
+
+Every row carries a `reason` and `"review": "proposed"`. It is an engineer's
+reading for the owner to check, and it does not show that the app covers the
+Course. The gate fails when a listed chapter has no row, when a row's chapter is
+no longer listed, and on any `review` but `proposed`: nothing may claim a review
+nobody has made. The gate cannot import `src/`, so
+`tests/test_content_completeness_parity.py` checks that every named preset is
+seeded at the chapter's stage. When a re-pin adds or drops a practice chapter,
+edit the map in the same PR; no command writes it.
 
 CI runs `content_completeness --check` in the `content-drift` job after the two
 checks above; `tests/scripts/test_stage_correspondence_drift_gate.py` fails if

@@ -14,8 +14,8 @@
  * ancestor, centred across it; the host chooses that frame (the quote
  * selection surface hands it a dock pinned to the foot of its scroll viewport)
  * and wires what each press means. Every surface that promotes a passage —
- * journal read mode, a review's sources, and later Course chapters and letters
- * — renders this one component, so the gesture is learned once.
+ * journal read mode, a review's sources, Course chapters and letters — renders
+ * this one component, so the gesture is learned once.
  */
 import { Quote, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
@@ -59,6 +59,9 @@ const QUOTE_ICON_SIZE = 18;
 
 /** The glass edge, in dp: the Course reader footer's hairline. */
 const GLASS_HAIRLINE_WIDTH = 1;
+
+/** How far off its frame's foot a resting pill stands, in dp. */
+const RESTING_LIFT = SPACING.xs;
 
 /** CSS backdrop blur behind the glass on web, so prose under the pill frosts rather than shows through. */
 const GLASS_BLUR_PX = 6;
@@ -109,6 +112,12 @@ export interface FloatingPromoteButtonProps {
   cancelAccessibilityLabel?: string;
   /** True while the primary's work is in flight: a working mark, and no second press. */
   busy?: boolean;
+  /**
+   * True where the pill has a row of its own at the foot of a short frame (a
+   * letter's card, #3661): it rests there, low and with no shadow for the
+   * frame's edge to cut, instead of floating a band higher over the last lines.
+   */
+  resting?: boolean;
   testID?: string;
 }
 
@@ -191,17 +200,19 @@ function ClearControl({
   onPress,
   accessibilityLabel,
   interactive,
+  resting,
   testID,
 }: {
   onPress: () => void;
   accessibilityLabel: string;
   interactive: boolean;
+  resting: boolean | undefined;
   testID: string;
 }): React.JSX.Element {
   const [pressed, setPressed] = useState(false);
   return (
     <TouchableOpacity
-      style={[styles.glass, styles.clear, WEB_GLASS_STYLE]}
+      style={[styles.glass, styles.clear, WEB_GLASS_STYLE, resting && styles.resting]}
       // The accent tint IS the press feedback, as on the reflection cards' X.
       activeOpacity={1}
       onPress={interactive ? onPress : undefined}
@@ -251,23 +262,28 @@ function PrimaryControl({
   label,
   accessibilityLabel,
   busy,
+  shared,
   interactive,
   reducedMotion,
+  resting,
   testID,
 }: {
   onPress: () => void;
   label: string;
   accessibilityLabel: string;
   busy: boolean;
+  /** A secondary action shares the row. */
+  shared: boolean;
   interactive: boolean;
   reducedMotion: boolean;
+  resting: boolean | undefined;
   testID: string;
 }): React.JSX.Element {
   // Busy or withdrawn-but-fading: no second press reaches the work.
   const enabled = interactive && !busy;
   return (
     <TouchableOpacity
-      style={styles.primary}
+      style={[styles.primary, shared && styles.primaryBesideSecondary, resting && styles.resting]}
       onPress={enabled ? onPress : undefined}
       disabled={!enabled}
       accessibilityRole="button"
@@ -281,6 +297,13 @@ function PrimaryControl({
   );
 }
 
+/** Where the pill rests, and its settle up into place as it fades in. */
+function floatingMotion(progress: Animated.Value, resting: boolean | undefined) {
+  const bottom = resting ? RESTING_LIFT : RESONANCE_BUTTON_CLEARANCE;
+  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [motion.settleY, 0] });
+  return { bottom, opacity: progress, transform: [{ translateY }] };
+}
+
 function FloatingPromoteButton({
   visible,
   onPress,
@@ -290,14 +313,14 @@ function FloatingPromoteButton({
   onCancel,
   cancelAccessibilityLabel = DEFAULT_CANCEL_LABEL,
   busy = false,
+  resting,
   testID = FLOATING_PROMOTE_TEST_ID,
 }: FloatingPromoteButtonProps): React.JSX.Element | null {
   const { mounted, progress, reducedMotion } = useFloatingPresence(visible);
   if (!mounted) return null;
-  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [motion.settleY, 0] });
   return (
     <Animated.View
-      style={[styles.anchor, { opacity: progress, transform: [{ translateY }] }]}
+      style={[styles.anchor, floatingMotion(progress, resting)]}
       // ``box-none``: the band spans its frame, so only the pills take touches
       // and a tap beside them still lands on the text beneath. Withdrawn but
       // still fading, it is hidden from every reader and inert to touch.
@@ -305,14 +328,16 @@ function FloatingPromoteButton({
       testID={`${testID}-anchor`}
       {...decorativeHidden(!visible)}
     >
-      <View style={styles.row} pointerEvents="box-none">
+      <View style={styles.row} pointerEvents="box-none" testID={`${testID}-row`}>
         <PrimaryControl
           onPress={onPress}
           label={label}
           accessibilityLabel={accessibilityLabel ?? label}
           busy={busy}
+          shared={secondaryAction != null}
           interactive={visible}
           reducedMotion={reducedMotion}
+          resting={resting}
           testID={testID}
         />
         {secondaryAction == null ? null : (
@@ -323,6 +348,7 @@ function FloatingPromoteButton({
             onPress={onCancel}
             accessibilityLabel={cancelAccessibilityLabel}
             interactive={visible}
+            resting={resting}
             testID={testID}
           />
         )}
@@ -333,21 +359,29 @@ function FloatingPromoteButton({
 
 const styles = StyleSheet.create({
   /**
-   * Lifted one resonance band above the frame's foot — the journal's floating
-   * band, where the writing timer floats too — and centred across the frame.
+   * Centred across the frame; ``floatingMotion`` lifts it above the foot, one
+   * resonance band -- the journal's floating band, where the writing timer
+   * floats too -- unless it rests in a row of its own.
    */
   anchor: {
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: RESONANCE_BUTTON_CLEARANCE,
     alignItems: 'center',
     zIndex: FLOATING_LAYER,
   },
-  /** The pills share one row, one height and one centre line (Action rows rule b). */
+  /**
+   * The pills share one row, one height and one centre line (Action rows rule
+   * b). Where the column cannot hold them -- a small phone, or enlarged text
+   * beside a secondary action -- they wrap upward from the foot, so no action
+   * is cut off at the screen's edge.
+   */
   row: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.sm,
   },
   /**
@@ -364,6 +398,10 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.circle,
     backgroundColor: accent.primary,
     ...surfaceShadow.raised,
+  },
+  /** Sharing the row with a secondary action, it gives up some of its breadth. */
+  primaryBesideSecondary: {
+    paddingHorizontal: SPACING.lg,
   },
   primaryLabel: {
     ...uiType.button,
@@ -384,11 +422,16 @@ const styles = StyleSheet.create({
     backgroundColor: colors.mystical.transparentLight,
     ...surfaceShadow.card,
   },
+  /** At the edge of its frame, where a shadow would be cut to a hard line. */
+  resting: {
+    shadowOpacity: 0,
+    elevation: 0,
+  },
   clear: {
     minWidth: touchTarget.minimum,
   },
   secondary: {
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: SPACING.md,
   },
   secondaryLabel: {
     ...uiType.button,

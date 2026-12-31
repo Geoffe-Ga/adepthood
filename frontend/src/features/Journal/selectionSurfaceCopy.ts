@@ -16,25 +16,12 @@ import type { Platform } from 'react-native';
 
 type SelectionSurfacePlatform = typeof Platform.OS;
 
-/** The two lines the surface speaks: the standing instruction and the empty-tap hint. */
-export interface SelectionSurfaceCopy {
-  instruction: string;
-  emptyHint: string;
-}
+const NATIVE_INSTRUCTION = 'Touch and hold a passage, then drag to choose it.';
 
-const NATIVE_COPY: SelectionSurfaceCopy = {
-  instruction: 'Touch and hold a passage, then drag to choose it.',
-  emptyHint: 'Choose a passage first — touch and hold the text.',
-};
+const WEB_INSTRUCTION =
+  'Select a passage — drag across it with the mouse, double-click a word, ' +
+  'or hold Shift and use the arrow keys.';
 
-const WEB_COPY: SelectionSurfaceCopy = {
-  instruction:
-    'Select a passage — drag across it with the mouse, double-click a word, ' +
-    'or hold Shift and use the arrow keys.',
-  emptyHint: 'Choose a passage first — select some of the text above.',
-};
-
-/** The instruction and empty hint for ``platform``; web speaks to a pointer and keyboard. */
-export const buildSelectionSurfaceCopy = (
-  platform: SelectionSurfacePlatform,
-): SelectionSurfaceCopy => (platform === 'web' ? WEB_COPY : NATIVE_COPY);
+/** The standing instruction for ``platform``; web speaks to a pointer and keyboard. */
+export const selectionInstruction = (platform: SelectionSurfacePlatform): string =>
+  platform === 'web' ? WEB_INSTRUCTION : NATIVE_INSTRUCTION;

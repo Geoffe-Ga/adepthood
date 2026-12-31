@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
+  Platform,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -18,16 +19,22 @@ import { BottomFade } from '../../components/layout/BottomFade';
 import { ContentContainer } from '../../components/layout/ContentContainer';
 import { colors, rhythm, surface } from '../../design/tokens';
 import ConfirmDialog from '../Habits/components/ConfirmDialog';
+import type { FloatingSecondaryAction } from '../Journal/FloatingPromoteButton';
 import QuoteSelectionSurface, { type CodePointSpan } from '../Journal/QuoteSelectionSurface';
 import { webRole } from '../Journal/ReadOnlyMarkdownText';
 
 import { resolveChapterHighlight, type ChapterHighlightSpan } from './chapterHighlight';
+import ChapterHighlightPromote from './ChapterHighlightPromote';
 import { ChapterPicture, ChapterPicturesProvider } from './ChapterPicture';
+import ChapterPromoteExplainer from './ChapterPromoteExplainer';
+import ChapterPromotionNotice from './ChapterPromotionNotice';
+import { placeOf } from './chapterSourceMarks';
 import { chapterTableRules } from './ChapterTable';
 import styles, { markdownStyles } from './Course.styles';
 import { chapterMarkdown, QUOTE_SOURCE_NODE } from './quoteSource';
 import RetryButton from './RetryButton';
 import { stripLeadingTitleHeading } from './stripLeadingTitleHeading';
+import { useChapterPromotion } from './useChapterPromotion';
 
 import { IconLabel } from '@/components/IconLabel';
 import { useMountedRef } from '@/hooks/useMountedRef';
@@ -46,8 +53,19 @@ const SCROLL_EVENT_THROTTLE = 16;
  */
 const READER_CONTROLS_REVEAL_THRESHOLD = rhythm.bottomFadeHeight;
 const PASSAGE_SELECT_TEST_ID = 'passage-select';
-const WRITE_NOTE_AFFORDANCE_LABEL = 'Write a note on a passage';
+/**
+ * One gesture for both things a passage can become (#3660): the reader selects
+ * it, and the floating pill offers Promote beside Write a note -- the same pill,
+ * learned once, as on a journal page.
+ */
+const SELECT_PASSAGE_LABEL = 'Select a passage';
+const PROMOTE_LABEL = 'Promote';
+const PROMOTE_A11Y = 'Promote this passage';
 const WRITE_NOTE_CONFIRM_LABEL = 'Write a note';
+const WRITE_NOTE_A11Y = 'Write a note on this passage';
+/** The surface's way out: back to the rendered chapter, never an undo of a promote. */
+const DONE_LABEL = 'Done';
+const DONE_A11Y = 'Back to the chapter';
 const WRITE_NOTE_DIALOG_TITLE = 'Write a note on this passage?';
 const WRITE_NOTE_DIALOG_MESSAGE = 'You can pick up right where you left off.';
 const WRITE_NOTE_DIALOG_CANCEL = 'Keep reading';
@@ -114,8 +132,14 @@ function isExternalWebUrl(url: string): boolean {
  * hands out with the page, or an absolute web address; anything else draws
  * nothing, so no arbitrary URI scheme reaches the native image loader.
  */
-const markdownRules: RenderRules = {
+export const markdownRules: RenderRules = {
   ...chapterTableRules,
+  // Code says where it was typed, as the table rules' text does (#3661).
+  code_inline: (node, _children, _parents, sheet, inherited = {}) => (
+    <Text key={node.key} style={[inherited, sheet.code_inline]} {...placeOf(node)}>
+      {node.content}
+    </Text>
+  ),
   image: (node: { key?: string; attributes?: { src?: string; alt?: string } }): React.ReactNode => {
     const src = node.attributes?.src ?? '';
     if (!isExternalWebUrl(src)) {
@@ -324,14 +348,32 @@ interface PassageSelection {
   selecting: boolean;
   /** The passage the surface mounts with chosen: a deep link's, until it is left. */
   seed: CodePointSpan | undefined;
+  /** The passage chosen right now, in the shown text; null before any is. */
+  span: CodePointSpan | null;
   dialogVisible: boolean;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   beginSelection: () => void;
   cancelSelection: () => void;
   handleSelectionChange: (_span: CodePointSpan) => void;
-  openDialog: () => Promise<void>;
+  openDialog: () => void;
+  /** Offer a note on words highlighted on the page, with no selection field open (#3661). */
+  beginNoteOn: (_span: CodePointSpan) => void;
   closeDialog: () => void;
   confirmNote: () => void;
+}
+
+/** The reader's scroll offset, and the one captured when a note was begun. */
+function useScrollCapture(): Pick<PassageSelection, 'onScroll'> & {
+  capture: () => void;
+  capturedOffset: number;
+} {
+  const latest = useRef(0);
+  const [capturedOffset, setCapturedOffset] = useState(0);
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    latest.current = event.nativeEvent.contentOffset.y;
+  }, []);
+  const capture = useCallback(() => setCapturedOffset(latest.current), []);
+  return { onScroll, capture, capturedOffset };
 }
 
 /**
@@ -353,17 +395,12 @@ function usePassageSelection(
   const [selecting, setSelecting] = useState(initialSeed != null);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [span, setSpan] = useState<CodePointSpan | null>(initialSeed ?? null);
-  const [capturedOffset, setCapturedOffset] = useState(0);
-  const scrollOffsetRef = useRef(0);
-
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
-  }, []);
+  const { onScroll, capture, capturedOffset } = useScrollCapture();
 
   const beginSelection = useCallback(() => {
-    setCapturedOffset(scrollOffsetRef.current);
+    capture();
     setSelecting(true);
-  }, []);
+  }, [capture]);
 
   const cancelSelection = useCallback(() => {
     setSeed(undefined);
@@ -371,8 +408,20 @@ function usePassageSelection(
     setSelecting(false);
   }, []);
   const handleSelectionChange = useCallback((next: CodePointSpan) => setSpan(next), []);
-  const openDialog = useCallback(async () => setDialogVisible(true), []);
-  const closeDialog = useCallback(() => setDialogVisible(false), []);
+  const openDialog = useCallback(() => setDialogVisible(true), []);
+  const beginNoteOn = useCallback(
+    (highlighted: CodePointSpan) => {
+      capture();
+      setSpan(highlighted);
+      setDialogVisible(true);
+    },
+    [capture],
+  );
+  const closeDialog = useCallback(() => {
+    setDialogVisible(false);
+    // The field keeps its passage; one highlighted on the page was let go already.
+    if (!selecting) setSpan(null);
+  }, [selecting]);
 
   const confirmNote = useCallback(() => {
     if (onWriteNote && span) {
@@ -384,18 +433,9 @@ function usePassageSelection(
     setSelecting(false);
   }, [onWriteNote, span, markdown, sourceTitle, capturedOffset]);
 
-  return {
-    selecting,
-    seed,
-    dialogVisible,
-    onScroll,
-    beginSelection,
-    cancelSelection,
-    handleSelectionChange,
-    openDialog,
-    closeDialog,
-    confirmNote,
-  };
+  const dialog = { dialogVisible, openDialog, beginNoteOn, closeDialog, confirmNote };
+  const field = { selecting, seed, span, beginSelection, cancelSelection, handleSelectionChange };
+  return { ...field, ...dialog, onScroll };
 }
 
 interface EssayEndHandlers {
@@ -489,25 +529,29 @@ interface ReadingSheetProps {
   markdown: string;
   eyebrow: string | undefined;
   title: string;
-  canWriteNote: boolean;
+  /** A chapter offers Select a passage; an introduction or a resource does not. */
+  canSelect: boolean;
   initialScrollOffset: number | undefined;
   onScroll: (_event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onLayout: (_event: LayoutChangeEvent) => void;
   onContentSizeChange: (_width: number, _height: number) => void;
   onBeginNote: () => void;
+  /** The element the chapter's words are drawn in. */
+  textRef: React.RefObject<View | null>;
 }
 
-/** The reading view: the markdown sheet plus the calm write-note invitation. */
+/** The reading view: the markdown sheet plus the calm invitation to select a passage. */
 const ReadingSheet = ({
   markdown,
   eyebrow,
   title,
-  canWriteNote,
+  canSelect,
   initialScrollOffset,
   onScroll,
   onLayout,
   onContentSizeChange,
   onBeginNote,
+  textRef,
 }: ReadingSheetProps): React.JSX.Element => (
   <ScrollView
     style={styles.readerScroll}
@@ -522,24 +566,26 @@ const ReadingSheet = ({
     <ContentContainer testID="reader-column">
       <View style={styles.readerSheet}>
         <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-        {canWriteNote && (
+        {canSelect && (
           <TouchableOpacity
             testID="reader-write-note-affordance"
             onPress={onBeginNote}
             accessibilityRole="button"
-            accessibilityLabel={WRITE_NOTE_AFFORDANCE_LABEL}
+            accessibilityLabel={SELECT_PASSAGE_LABEL}
           >
-            <Text style={styles.readerWriteNoteLink}>{WRITE_NOTE_AFFORDANCE_LABEL}</Text>
+            <Text style={styles.readerWriteNoteLink}>{SELECT_PASSAGE_LABEL}</Text>
           </TouchableOpacity>
         )}
-        <Markdown
-          style={markdownStyles}
-          rules={markdownRules}
-          markdownit={chapterMarkdown}
-          onLinkPress={isExternalWebUrl}
-        >
-          {markdown}
-        </Markdown>
+        <View ref={textRef} testID="chapter-text">
+          <Markdown
+            style={markdownStyles}
+            rules={markdownRules}
+            markdownit={chapterMarkdown}
+            onLinkPress={isExternalWebUrl}
+          >
+            {markdown}
+          </Markdown>
+        </View>
       </View>
     </ContentContainer>
   </ScrollView>
@@ -550,38 +596,19 @@ interface SelectingSheetProps {
   eyebrow: string | undefined;
   title: string;
   selection: PassageSelection;
+  /** The chapter's id and its body as served, which a promote's offsets index. */
+  promoteFrom: PromoteSource;
 }
 
-/** The selection view: the passage-select surface over the confirm dialog. */
-const SelectingSheet = ({
-  markdown,
-  eyebrow,
-  title,
-  selection,
-}: SelectingSheetProps): React.JSX.Element => (
-  <>
-    <ScrollView
-      style={styles.readerScroll}
-      contentContainerStyle={{ paddingBottom: rhythm.bottomFadeHeight }}
-    >
-      <ContentContainer testID="reader-column">
-        <View style={styles.readerSheet}>
-          <ReaderSheetHeader eyebrow={eyebrow} title={title} />
-          <QuoteSelectionSurface
-            body={markdown}
-            testID={PASSAGE_SELECT_TEST_ID}
-            confirmLabel={WRITE_NOTE_CONFIRM_LABEL}
-            // A chapter keeps its footer confirm until it moves onto the
-            // floating pill with Promote beside Write a note (#3660).
-            confirmPlacement="footer"
-            onSelectionChange={selection.handleSelectionChange}
-            onCancel={selection.cancelSelection}
-            onConfirm={selection.openDialog}
-            initialSelection={selection.seed}
-          />
-        </View>
-      </ContentContainer>
-    </ScrollView>
+/** A chapter a passage can be promoted from: its id, and the body exactly as served. */
+interface PromoteSource {
+  contentId: number;
+  served: string;
+}
+
+/** The write-note confirm, unchanged: the journal handoff begins only once the reader says so. */
+function WriteNoteDialog({ selection }: { selection: PassageSelection }): React.JSX.Element {
+  return (
     <ConfirmDialog
       visible={selection.dialogVisible}
       testID="write-note-dialog"
@@ -594,11 +621,105 @@ const SelectingSheet = ({
       onCancel={selection.closeDialog}
       onConfirm={selection.confirmNote}
     />
-  </>
-);
+  );
+}
+
+/** The selection view's scrolling sheet: the header, then the surface. */
+function SelectionScroll({
+  eyebrow,
+  title,
+  children,
+}: {
+  eyebrow: string | undefined;
+  title: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <ScrollView
+      style={styles.readerScroll}
+      contentContainerStyle={{ paddingBottom: rhythm.bottomFadeHeight }}
+    >
+      <ContentContainer testID="reader-column">
+        <View style={styles.readerSheet}>
+          <ReaderSheetHeader eyebrow={eyebrow} title={title} />
+          {children}
+        </View>
+      </ContentContainer>
+    </ScrollView>
+  );
+}
+
+/** The pill over highlighted words, named as over the selection field. */
+const PILL_NAMING = {
+  promote: { label: PROMOTE_LABEL, accessibilityLabel: PROMOTE_A11Y },
+  note: { label: WRITE_NOTE_CONFIRM_LABEL, accessibilityLabel: WRITE_NOTE_A11Y },
+} as const;
+
+/** The surface's footer way out, named for a chapter: Done, back to the rendered text. */
+const DONE_NAMING = { cancelLabel: DONE_LABEL, cancelAccessibilityLabel: DONE_A11Y } as const;
+
+/** Write a note, offered beside Promote on the pill; its testID is the old footer confirm's. */
+function useWriteNoteAction(openDialog: () => void): FloatingSecondaryAction {
+  return useMemo(
+    () => ({
+      label: WRITE_NOTE_CONFIRM_LABEL,
+      accessibilityLabel: WRITE_NOTE_A11Y,
+      onPress: openDialog,
+      testID: `${PASSAGE_SELECT_TEST_ID}-confirm`,
+    }),
+    [openDialog],
+  );
+}
+
+/**
+ * Selection on a chapter: the floating pill offers Promote, with Write a note
+ * beside it. The first Promote explains itself; its notice floats where the
+ * pill rides.
+ */
+function SelectingSheet({
+  markdown,
+  eyebrow,
+  title,
+  selection,
+  promoteFrom,
+}: SelectingSheetProps): React.JSX.Element {
+  const promotion = useChapterPromotion(
+    promoteFrom.contentId,
+    promoteFrom.served,
+    title,
+    selection.span,
+  );
+  const writeNote = useWriteNoteAction(selection.openDialog);
+  const chosen = selection.span !== null && selection.span.end > selection.span.start;
+  return (
+    <>
+      <SelectionScroll eyebrow={eyebrow} title={title}>
+        <QuoteSelectionSurface
+          body={markdown}
+          testID={PASSAGE_SELECT_TEST_ID}
+          confirmLabel={PROMOTE_LABEL}
+          confirmAccessibilityLabel={PROMOTE_A11Y}
+          secondaryAction={writeNote}
+          confirmBusy={promotion.busy}
+          clearSelectionKey={promotion.clearKey}
+          {...DONE_NAMING}
+          onSelectionChange={selection.handleSelectionChange}
+          onCancel={selection.cancelSelection}
+          onConfirm={promotion.onPromote}
+          initialSelection={selection.seed}
+        />
+      </SelectionScroll>
+      <ChapterPromotionNotice feedback={promotion.feedback} lifted={chosen} />
+      <ChapterPromoteExplainer explainer={promotion.explainer} />
+      <WriteNoteDialog selection={selection} />
+    </>
+  );
+}
 
 interface ReaderBodyProps {
   body: ContentBody;
+  /** The chapter's id, when the reading is a chapter a passage can be promoted from. */
+  contentId: number | null;
   onWriteNote?: (_passage: WriteNotePassage) => void;
   initialScrollOffset?: number;
   initialHighlight?: ChapterHighlightSpan;
@@ -607,56 +728,156 @@ interface ReaderBodyProps {
   onEndReachedChange: (_reached: boolean) => void;
 }
 
+interface ReadingViewProps extends Omit<
+  ReadingSheetProps,
+  'canSelect' | 'onBeginNote' | 'textRef'
+> {
+  selection: PassageSelection;
+  /** The chapter a passage can be taken from; null for an introduction or a resource. */
+  promoteFrom: PromoteSource | null;
+  onHighlightChange: (_highlighted: boolean) => void;
+}
+
+/**
+ * The rendered chapter under its bottom fade. The veil covers the reading sheet
+ * for all but the last inch of the scroll, so the sheet's own ground is the
+ * only color it can honestly resolve to; fading toward the desk behind the
+ * sheet printed a band of a color that was nowhere under the text.
+ */
+const ReadingView = ({
+  selection,
+  promoteFrom,
+  onHighlightChange,
+  ...sheet
+}: ReadingViewProps): React.JSX.Element => {
+  const textRef = useRef<View>(null);
+  return (
+    <>
+      <ReadingSheet
+        {...sheet}
+        canSelect={promoteFrom !== null}
+        onBeginNote={selection.beginSelection}
+        textRef={textRef}
+      />
+      <BottomFade color={surface.canvas} testID="reader-bottom-fade" />
+      {Platform.OS === 'web' && promoteFrom !== null ? (
+        <>
+          <ChapterHighlightPromote
+            {...promoteFrom}
+            markdown={sheet.markdown}
+            title={sheet.title}
+            textRef={textRef}
+            naming={PILL_NAMING}
+            onWriteNote={selection.beginNoteOn}
+            onHighlightChange={onHighlightChange}
+          />
+          <WriteNoteDialog selection={selection} />
+        </>
+      ) : null}
+    </>
+  );
+};
+
+/**
+ * Keep the chapter controls (mark read, reflect, prev / next) out of selection
+ * mode: they float at the reader's foot, where the selection footer and the
+ * Promote pill live. Back on the rendered chapter, its fresh layout reports
+ * afresh whether the essay's end is in view.
+ */
+function useControlsAwayWhileSelecting(
+  selecting: boolean,
+  onEndReachedChange: (_reached: boolean) => void,
+): void {
+  useEffect(() => {
+    if (selecting) onEndReachedChange(false);
+  }, [selecting, onEndReachedChange]);
+}
+
+/**
+ * The same while words are highlighted on the page: the pill rides where the
+ * chapter controls would, so they step aside and come back when it goes.
+ */
+function useControlsAwayWhileHighlighted(onEndReachedChange: (_reached: boolean) => void): {
+  reportEnd: (_reached: boolean) => void;
+  onHighlightChange: (_highlighted: boolean) => void;
+} {
+  const atEnd = useRef(false);
+  const highlighted = useRef(false);
+  const reportEnd = useCallback(
+    (reached: boolean) => {
+      atEnd.current = reached;
+      onEndReachedChange(reached && !highlighted.current);
+    },
+    [onEndReachedChange],
+  );
+  const onHighlightChange = useCallback(
+    (next: boolean) => {
+      if (next === highlighted.current) return;
+      highlighted.current = next;
+      onEndReachedChange(atEnd.current && !next);
+    },
+    [onEndReachedChange],
+  );
+  return { reportEnd, onHighlightChange };
+}
+
+/** The chapter a passage can be promoted from, or null for an introduction or a resource. */
+function usePromoteSource(contentId: number | null, served: string): PromoteSource | null {
+  return useMemo(() => (contentId === null ? null : { contentId, served }), [contentId, served]);
+}
+
 /** Renders the loaded body: empty notice, reading sheet, or selection surface. */
 const ReaderBody = ({
   body,
+  contentId,
   onWriteNote,
   initialScrollOffset,
   initialHighlight,
   onEndReachedChange,
 }: ReaderBodyProps): React.JSX.Element => {
-  const markdown = useMemo(
-    () => stripLeadingTitleHeading(body.body_markdown, body.title),
-    [body.body_markdown, body.title],
-  );
-  const seed = resolveChapterHighlight(body.body_markdown, body.title, initialHighlight);
-  const selection = usePassageSelection(markdown, body.title, onWriteNote, seed);
+  const { body_markdown: served, title } = body;
+  const markdown = useMemo(() => stripLeadingTitleHeading(served, title), [served, title]);
+  const seed = resolveChapterHighlight(served, title, initialHighlight);
+  const selection = usePassageSelection(markdown, title, onWriteNote, seed);
   const eyebrow = READER_EYEBROWS[body.content_type];
   const isEmpty = markdown.trim() === '';
-  const essayEnd = useEssayEndSignal(onEndReachedChange, isEmpty);
+  const { reportEnd, onHighlightChange } = useControlsAwayWhileHighlighted(onEndReachedChange);
+  const essayEnd = useEssayEndSignal(reportEnd, isEmpty);
   const handleScroll = useMergedScroll(selection.onScroll, essayEnd.onScroll);
+  useControlsAwayWhileSelecting(selection.selecting, reportEnd);
+  const promoteFrom = usePromoteSource(contentId, served);
+  const canTakePassage = onWriteNote != null ? promoteFrom : null;
 
   if (isEmpty) {
     return <EmptyView />;
   }
 
+  // Selecting, the field and its pinned footer and pill own the reader's foot,
+  // so the bottom fade stands down rather than washing over them.
   return (
     <View style={styles.readerScrollRegion}>
-      {selection.selecting ? (
+      {selection.selecting && promoteFrom !== null ? (
         <SelectingSheet
           markdown={markdown}
           eyebrow={eyebrow}
-          title={body.title}
+          title={title}
           selection={selection}
+          promoteFrom={promoteFrom}
         />
       ) : (
-        <ReadingSheet
+        <ReadingView
           markdown={markdown}
           eyebrow={eyebrow}
-          title={body.title}
-          canWriteNote={onWriteNote != null}
+          title={title}
+          selection={selection}
+          promoteFrom={canTakePassage}
+          onHighlightChange={onHighlightChange}
           initialScrollOffset={initialScrollOffset}
           onScroll={handleScroll}
           onLayout={essayEnd.onLayout}
           onContentSizeChange={essayEnd.onContentSizeChange}
-          onBeginNote={selection.beginSelection}
         />
       )}
-      {/* The veil covers the reading sheet for all but the last inch of the
-          scroll, so the sheet's own ground is the only color it can honestly
-          resolve to; fading toward the desk behind the sheet printed a band of
-          a color that was nowhere under the text. */}
-      <BottomFade color={surface.canvas} testID="reader-bottom-fade" />
     </View>
   );
 };
@@ -690,6 +911,7 @@ function useChapterControls(
 
 interface ReaderContentProps {
   body: ContentBody | null;
+  contentId: number | null;
   loading: boolean;
   error: string | null;
   retry: () => void;
@@ -702,6 +924,7 @@ interface ReaderContentProps {
 /** The reader's one live region: spinner, error, or the loaded body. */
 const ReaderContent = ({
   body,
+  contentId,
   loading,
   error,
   retry,
@@ -726,6 +949,7 @@ const ReaderContent = ({
   return (
     <ReaderBody
       body={body}
+      contentId={contentId}
       onWriteNote={onWriteNote}
       initialScrollOffset={initialScrollOffset}
       initialHighlight={initialHighlight}
@@ -753,6 +977,7 @@ const ChapterReader = ({
       <ChapterPicturesProvider images={body?.images ?? NO_PICTURES} load={loadPicture}>
         <ReaderContent
           body={body}
+          contentId={source.kind === 'content' ? source.id : null}
           loading={loading}
           error={error}
           retry={retry}

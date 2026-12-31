@@ -58,14 +58,16 @@ import { MarginNavigationProvider } from './marginNavigation';
 import MarginNote from './MarginNote';
 import PassReceiptNotice from './PassReceiptNotice';
 import PrivacyTierControl, { DEFAULT_TIER, tierLabel } from './PrivacyTierControl';
-import { PROMOTED_NOTICE_COPY } from './promoteExplainerCopy';
 import PromoteExplainerDialog from './PromoteExplainerDialog';
+import PromotionFeedback from './PromotionFeedback';
 import QuoteInclusionHint from './QuoteInclusionHint';
 import QuoteSelectionSurface, { type CodePointSpan } from './QuoteSelectionSurface';
 import { readingScrollStyle } from './readingSurfaceStyles';
 import { formatQuotePrefill } from './reflectionCopy';
 import ReflectionSourcesPanel from './ReflectionSourcesPanel';
 import { useRefreshAfterEdit } from './refreshAfterEdit';
+import RenderedSelectionPromote from './RenderedSelectionPromote';
+import { journalSourceSpan, type RenderedSpanMapper } from './renderedSourceSpan';
 import { isStoredAs, replayReconcilePatch, type SentPage } from './replayReconcile';
 import ResonanceEssayModal from './ResonanceEssayModal';
 import ResonanceExplainerDialog from './ResonanceExplainerDialog';
@@ -78,10 +80,11 @@ import { useGrowingFieldHeight } from './useGrowingFieldHeight';
 import { useLinkedHabitCheckOff } from './useLinkedHabitCheckOff';
 import { useMarginSlots } from './useMarginSlots';
 import { usePromotedQuoteHandoff } from './usePromotedQuoteHandoff';
-import { usePromoteExplainer, type PromoteExplainerGate } from './usePromoteExplainer';
+import { usePromoteGate, type PromoteGate } from './usePromoteGate';
 import { usePromotions } from './usePromotions';
 import { useQuickLaunchedSession } from './useQuickLaunchedSession';
 import { useReflectionMode } from './useReflectionMode';
+import { useRenderedSelection } from './useRenderedSelection';
 import { PAGE_NOT_SAVED, type PassFlushResult, useResonance } from './useResonance';
 import { useResonanceExplainer } from './useResonanceExplainer';
 import {
@@ -140,7 +143,6 @@ import { navigateToLanding } from '@/navigation/navigateToTab';
 import type { RootStackParamList } from '@/navigation/RootStack';
 import { useCapturedTranscriptStore } from '@/store/useCapturedTranscriptStore';
 import { selectGoalUnitById, useHabitStore } from '@/store/useHabitStore';
-import { announceOnIos } from '@/utils/announceOnIos';
 import { useDayKey } from '@/utils/dayRollover';
 
 /** Default idle delay before an edit is persisted. */
@@ -3133,7 +3135,7 @@ interface QuotePromotion {
   /** Dismiss the revealed remove card without removing (tap elsewhere in the body). */
   dismissRemove: () => void;
   /** The one-time note in front of "Promote a quote"; its ``onPress`` is the button's. */
-  explainer: PromoteExplainerGate;
+  explainer: PromoteGate;
 }
 
 /** The gesture slice of {@link QuotePromotion} owned by {@link useQuoteInteraction}. */
@@ -3196,11 +3198,11 @@ function useQuoteInteraction(
 /** Compose the promoted-quote state with its read-mode selection gestures. */
 function useQuotePromotion(routeEntryId: number | null): QuotePromotion {
   const { quotes, hint, promote, removePromotion, promoting, promoted, retryPromote, refresh } =
-    usePromotions({ entryId: routeEntryId ?? 0 });
+    usePromotions({ target: { kind: 'entry', entryId: routeEntryId ?? 0 } });
   const interaction = useQuoteInteraction(promote, removePromotion);
   // Composed here rather than in the action row, so the flag outlives the row
   // unmounting while the reader is selecting.
-  const explainer = usePromoteExplainer(interaction.startSelecting);
+  const explainer = usePromoteGate(interaction.startSelecting, promote);
   return { quotes, hint, promoting, promoted, retryPromote, refresh, ...interaction, explainer };
 }
 
@@ -3259,6 +3261,7 @@ function ReadModeControls({ quote }: { quote: QuotePromotion }): React.JSX.Eleme
       <ReadActions quote={quote} />
       <PromoteExplainerDialog
         visible={explainer.visible}
+        passageChosen={explainer.passageChosen}
         dontShowAgain={explainer.dontShowAgain}
         onToggleDontShowAgain={explainer.onToggleDontShowAgain}
         onContinue={explainer.onContinue}
@@ -3268,76 +3271,16 @@ function ReadModeControls({ quote }: { quote: QuotePromotion }): React.JSX.Eleme
   );
 }
 
-/** Copy for the promote-lifecycle notices (real ellipsis inside the in-flight line). */
-const PROMOTING_COPY = 'Promoting…';
-
-/**
- * Transient success confirmation that settles in (motion-safe via useEntrance)
- * and names where the quote went. A polite live region announces it on Android
- * and the web; VoiceOver ignores live regions, so iOS is told explicitly.
- */
-function PromotedNotice(): React.JSX.Element {
-  const settle = useEntrance();
-  useEffect(() => announceOnIos(PROMOTED_NOTICE_COPY), []);
-  return (
-    <Animated.Text
-      style={[styles.promotionSuccess, settle]}
-      testID="quote-promotion-success"
-      accessibilityRole="text"
-      accessibilityLiveRegion="polite"
-    >
-      {PROMOTED_NOTICE_COPY}
-    </Animated.Text>
-  );
-}
-
-/** The failed-promote notice: a legible error line plus a same-anchors retry. */
-function PromotionErrorNotice({ quote }: { quote: QuotePromotion }): React.JSX.Element {
-  const retry = quote.retryPromote;
-  return (
-    <>
-      <Text style={styles.promotionErrorText} testID="quote-promotion-error">
-        {quote.hint}
-      </Text>
-      {retry != null ? (
-        <Button
-          variant="tertiary"
-          label="Try again"
-          accessibilityLabel="Try again"
-          testID="quote-promotion-retry"
-          onPress={() => void retry()}
-        />
-      ) : null}
-    </>
-  );
-}
-
-/**
- * In-flight / error / success feedback for the promote lifecycle, under the body.
- * An error (``hint``) outranks a lingering success notice so a failed remove that
- * lands while a prior "Promoted" confirmation is still up reads honestly.
- */
-function QuotePromotionFeedback({ quote }: { quote: QuotePromotion }): React.JSX.Element | null {
-  if (quote.promoting) {
-    return (
-      <Text style={styles.promotionInflight} testID="quote-promotion-inflight">
-        {PROMOTING_COPY}
-      </Text>
-    );
-  }
-  if (quote.hint != null) return <PromotionErrorNotice quote={quote} />;
-  if (quote.promoted) return <PromotedNotice />;
-  return null;
-}
-
 /** The read-mode passage tree: highlighted body plus the promote-lifecycle notice. */
 function ReadBodyContent({
   body,
+  bodyRef,
   notes,
   quote,
   onOpen,
   onTaskPress,
 }: {
+  bodyRef: React.RefObject<View | null>;
   body: string;
   notes: Marginalia[];
   quote: QuotePromotion;
@@ -3356,9 +3299,39 @@ function ReadBodyContent({
         onConfirmRemove={quote.confirmRemove}
         onDismissRemove={quote.dismissRemove}
         onTaskPress={onTaskPress}
+        bodyRef={bodyRef}
       />
-      <QuotePromotionFeedback quote={quote} />
+      <PromotionFeedback
+        promoting={quote.promoting}
+        hint={quote.hint}
+        promoted={quote.promoted}
+        retryPromote={quote.retryPromote}
+      />
     </>
+  );
+}
+
+/** On the web, the pill that comes to words highlighted on the page itself (#3661). */
+function HighlightToPromote({
+  body,
+  bodyRef,
+  quote,
+}: {
+  body: string;
+  bodyRef: React.RefObject<View | null>;
+  quote: QuotePromotion;
+}): React.JSX.Element | null {
+  const toSourceSpan = useCallback<RenderedSpanMapper>(
+    (root, range) => journalSourceSpan(body, root, range),
+    [body],
+  );
+  const selection = useRenderedSelection(bodyRef, toSourceSpan);
+  return (
+    <RenderedSelectionPromote
+      selection={selection}
+      onPromote={quote.explainer.promotePassage}
+      busy={quote.promoting}
+    />
   );
 }
 
@@ -3387,6 +3360,7 @@ function ReadColumn({
   onRetrySave,
   onTaskPress,
 }: ReadColumnProps) {
+  const bodyRef = useRef<View>(null);
   return (
     <View style={[styles.writingColumn, readingScrollStyle]}>
       <View style={styles.writingColumnContent}>
@@ -3402,6 +3376,7 @@ function ReadColumn({
         ) : (
           <ReadBodyContent
             body={body}
+            bodyRef={bodyRef}
             notes={notes}
             quote={quote}
             onOpen={onOpen}
@@ -3410,6 +3385,9 @@ function ReadColumn({
         )}
         <ReadSaveStatus saveState={saveState} justSaved={justSaved} onRetry={onRetrySave} />
         {quote.selecting ? null : <ReadModeControls quote={quote} />}
+        {quote.selecting ? null : (
+          <HighlightToPromote body={body} bodyRef={bodyRef} quote={quote} />
+        )}
       </View>
     </View>
   );

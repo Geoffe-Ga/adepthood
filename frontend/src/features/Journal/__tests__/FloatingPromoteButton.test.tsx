@@ -11,7 +11,7 @@ import FloatingPromoteButton, { FLOATING_PROMOTE_TEST_ID } from '../FloatingProm
 import { RESONANCE_BUTTON_CLEARANCE } from '../JournalEntry.styles';
 import { CLOSE_PRESSED_COLOR, CLOSE_REST_COLOR } from '../ReflectionDismiss';
 
-import { accent, colors, surface, touchTarget } from '@/design/tokens';
+import { SPACING, accent, colors, surface, touchTarget } from '@/design/tokens';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 jest.mock('@/hooks/useReducedMotion', () => ({ useReducedMotion: jest.fn(() => false) }));
@@ -90,6 +90,14 @@ describe('FloatingPromoteButton -- presence', () => {
 });
 
 describe('FloatingPromoteButton -- placement (#3134)', () => {
+  it('rests low and without a shadow in a row of its own at the foot of a card (#3661)', () => {
+    const { getByTestId } = renderFab({ resting: true });
+    expect(StyleSheet.flatten(getByTestId(`${FAB}-anchor`).props.style).bottom).toBe(SPACING.xs);
+    for (const control of [FAB, `${FAB}-cancel`]) {
+      expect(StyleSheet.flatten(getByTestId(control).props.style).shadowOpacity).toBe(0);
+    }
+  });
+
   it('floats centred above the bottom band, clear of the page flow', () => {
     const { getByTestId } = renderFab();
     const anchor = StyleSheet.flatten(getByTestId(`${FAB}-anchor`).props.style);
@@ -186,6 +194,31 @@ describe('FloatingPromoteButton -- secondary action', () => {
       secondaryAction: { label: 'Write a note', onPress: jest.fn(), testID: 'write-note-fab' },
     });
     expect(getByTestId('write-note-fab').props.accessibilityLabel).toBe('Write a note');
+  });
+});
+
+describe('FloatingPromoteButton -- a column too narrow for the row (#3660)', () => {
+  it('wraps within the column instead of running its actions off the edge', () => {
+    const { getByTestId } = renderFab({
+      secondaryAction: { label: 'Write a note', onPress: jest.fn() },
+      onCancel: jest.fn(),
+    });
+    const row = getByTestId(`${FAB}-row`);
+    expect(StyleSheet.flatten(row.props.style)).toMatchObject({
+      flexWrap: 'wrap',
+      maxWidth: '100%',
+      justifyContent: 'center',
+    });
+  });
+
+  it('gives the primary its full breadth alone, and less beside a second action', () => {
+    const padding = (view: ReturnType<typeof renderFab>): unknown =>
+      StyleSheet.flatten(view.getByTestId(FAB).props.style).paddingHorizontal;
+    const alone = renderFab({});
+    expect(padding(alone)).toBe(SPACING.xl);
+    alone.unmount();
+    const beside = renderFab({ secondaryAction: { label: 'Write a note', onPress: jest.fn() } });
+    expect(padding(beside)).toBe(SPACING.lg);
   });
 });
 

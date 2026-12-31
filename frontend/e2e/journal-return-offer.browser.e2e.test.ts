@@ -134,6 +134,14 @@ function isReturnRead(request: Request): boolean {
   return request.method() === 'GET' && new URL(request.url()).pathname === '/metta-return';
 }
 
+/** Open a newly finished entry on a newly loaded page, ready to be asked for its resonance. */
+async function openFreshFinishedEntry(page: Page, token: string): Promise<void> {
+  const entryId = await seedFinishedEntry(page.request, token);
+  await page.goto(`${frontendUrl()}/journal`);
+  await page.reload();
+  await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
+}
+
 /**
  * A fresh real page/pass remounts the Return consumer without altering stores.
  *
@@ -142,10 +150,7 @@ function isReturnRead(request: Request): boolean {
  * and sent once it does (#4049), so no decline here needs to wait for it.
  */
 async function openFreshResonance(page: Page, token: string): Promise<void> {
-  const entryId = await seedFinishedEntry(page.request, token);
-  await page.goto(`${frontendUrl()}/journal`);
-  await page.reload();
-  await page.getByTestId(`journal-shelf-open-${String(entryId)}`).click();
+  await openFreshFinishedEntry(page, token);
   await askForResonance(page);
   await expect(page.getByTestId('contraction-reflection')).toBeVisible();
 }
@@ -572,11 +577,11 @@ test('a held decline cannot set aside the later eligible Return episode', async 
   await page.unroute('**/metta-return/offer/dismiss');
   // Declining the entry synchronously unmounts its Return hook. Its late
   // request must stay fenced; the next real mount observes the fresh offer.
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'GET' && new URL(response.url()).pathname === '/metta-return',
-  );
-  await openFreshResonance(page, token);
+  // The read is awaited only once the page has finished loading: the shelf reads
+  // the Return too, and the reload throws away the body of any earlier answer.
+  await openFreshFinishedEntry(page, token);
+  const refreshed = page.waitForResponse((response) => isReturnRead(response.request()));
+  await askForResonance(page);
   expect(await (await refreshed).json()).toMatchObject({
     offer_episode: advanced.offer_episode,
     offer_dismissed: false,
