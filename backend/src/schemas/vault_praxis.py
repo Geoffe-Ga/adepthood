@@ -26,6 +26,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from domain.creek_vault import VaultPraxisKind, VaultPraxisStatus
+from domain.praxis_words import PraxisText
 from domain.vault_praxis import VaultPraxisCadence, VaultPraxisDerivation
 from schemas.vault_pipeline import VaultStatusReach
 
@@ -62,7 +63,7 @@ class VaultPraxisPageResponse(BaseModel):
     praxis_type: VaultPraxisKind
     status: VaultPraxisStatus
     title: str
-    excerpt: str
+    excerpt: PraxisText
     sources: list[VaultPraxisSourceResponse]
     derivation: VaultPraxisDerivationResponse
 
@@ -88,4 +89,4 @@ class VaultPraxisDetailResponse(BaseModel):
     model_config = _CLOSED
 
     page: VaultPraxisPageResponse
-    markdown: str
+    markdown: PraxisText

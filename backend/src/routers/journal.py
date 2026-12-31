@@ -39,6 +39,7 @@ from domain.creek_vault import (
     CreekVaultClient,
     CreekVaultPipelineClient,
     VaultProviderKey,
+    VaultRelatedPraxis,
 )
 from domain.dates import (
     MAX_BACKFILL_DAYS,
@@ -181,6 +182,7 @@ from services.creek_vault_voice_drafts import (
     mark_entry_retractions_pending,
     mirror_recorded_voice_draft,
 )
+from services.entry_praxis import keep_shown_praxis
 from services.essay_answer import LetterToMirror, essay_response, letter_to_mirror
 from services.essay_settlement import (
     ESSAY_ATTEMPTS,
@@ -1950,6 +1952,7 @@ class _PassSettlementInput:
     ``key`` is the pass's generation, stamped on every usage row it meters.
     ``receipt`` is which side answered the notes, stamped on every row (#3062).
     ``past_notes`` are the writer's own past notes the vault drew on, by passage.
+    ``praxis`` are the praxis pages it showed beside the entry (#4210).
     """
 
     entry_id: int
@@ -1961,6 +1964,7 @@ class _PassSettlementInput:
     key: GenerationKey
     receipt: InferenceReceipt | None
     past_notes: Mapping[str, VaultPastNote]
+    praxis: Sequence[VaultRelatedPraxis]
 
 
 @dataclass(frozen=True, slots=True)
@@ -2046,6 +2050,9 @@ async def _persist_settle_commit(
             receipt=prepared.receipt,
         )
         await attach_past_notes(session, rows, user_id=prepared.user_id, notes=prepared.past_notes)
+        await keep_shown_praxis(
+            session, user_id=prepared.user_id, entry_id=prepared.entry_id, praxis=prepared.praxis
+        )
         suggestions = _stage_suggestions(session, prepared.entry_id, prepared.user_id, fresh_hits)
         spent, no_notes_message, refund = await _settle_empty_pass(
             session, prepared.user_id, spent, prepared.anchored
@@ -2628,6 +2635,7 @@ async def _run_admitted_resonance(
                 key=key,
                 receipt=notes_receipt,
                 past_notes=past_notes_of(reflection_llm),
+                praxis=related_surfaces(reflection_llm).praxis,
             ),
         )
         await _refresh_persisted(session, settled.rows, settled.suggestions)
@@ -2673,7 +2681,10 @@ async def list_marginalia(
         .order_by(col(Marginalia.anchor_start))
     )
     rows = result.scalars().all()
-    return MarginaliaListResponse(items=[demo_visibility.served_note(r) for r in rows])
+    return MarginaliaListResponse(
+        items=[demo_visibility.served_note(r) for r in rows],
+        has_praxis=bool(entry.praxis_shown),
+    )
 
 
 @router.get("/{entry_id}/suggestions", response_model=CompletionSuggestionListResponse)
@@ -3716,6 +3727,12 @@ async def _cache_vault_letter(
             await session.commit()
             return False
         stamp_letter_surfaces(note, answer.surfaces)
+        await keep_shown_praxis(
+            session,
+            user_id=note.user_id,
+            entry_id=note.journal_entry_id,
+            praxis=answer.surfaces.related.praxis,
+        )
         # A letter the caller's key was to pay for is only kept when it did (#3483).
         receipt = vault_receipt(None if clients.vault_key is None else clients.vault_key.provider)
         outcome = await keep_letter(session, note, letter, receipt, charge)

@@ -6,8 +6,15 @@ import React from 'react';
 import type { JournalMessage, ResonanceResponse } from '@/api';
 
 const mockGet = jest.fn() as jest.MockedFunction<(_id: number) => Promise<JournalMessage>>;
-const mockList = jest.fn() as jest.MockedFunction<(_id: number) => Promise<{ items: unknown[] }>>;
+const mockList = jest.fn() as jest.MockedFunction<
+  (_id: number) => Promise<{ items: unknown[]; has_praxis?: boolean }>
+>;
 const mockGenerate = jest.fn() as jest.MockedFunction<(_id: number) => Promise<ResonanceResponse>>;
+
+const mockPraxis = jest.fn() as jest.MockedFunction<
+  (_ask: { entryId: number }) => Promise<unknown>
+>;
+const mockNavigate = jest.fn();
 
 // ``useAuth`` throws outside a provider; the screen reads only the zone.
 // These specs are about what a pass produces, not about the note in front of it:
@@ -31,6 +38,7 @@ jest.mock('@/api', () => ({
     generate: (...args: unknown[]) =>
       (mockGenerate as unknown as (...values: unknown[]) => unknown)(...args),
   },
+  vault: { praxis: (ask: { entryId: number }) => mockPraxis(ask) },
   completionSuggestions: {
     list: jest.fn(() => Promise.resolve({ items: [] })),
     accept: jest.fn(),
@@ -84,7 +92,7 @@ function renderScreen() {
   return render(
     <Screen
       route={{ key: 'k', name: 'JournalEntry', params: { entryId: 7 } }}
-      navigation={{ navigate: jest.fn(), goBack: jest.fn(), push: jest.fn() }}
+      navigation={{ navigate: mockNavigate, goBack: jest.fn(), push: jest.fn() }}
       autosaveDelayMs={100}
     />,
   );
@@ -104,11 +112,14 @@ beforeEach(() => {
   mockGet.mockReset();
   mockList.mockReset();
   mockGenerate.mockReset();
+  mockPraxis.mockReset();
+  mockNavigate.mockReset();
+  mockPraxis.mockResolvedValue({ vault_unreachable: false, pages: [] });
   mockList.mockResolvedValue({ items: [] });
 });
 
 describe('JournalEntryScreen — related Creek pages', () => {
-  it('renders the display-only Creek band as a screen-level sibling after resonance', async () => {
+  it('renders the band as a screen-level sibling after resonance', async () => {
     const view = await runPass(
       payload({
         related_praxis: [
@@ -153,5 +164,33 @@ describe('JournalEntryScreen — related Creek pages', () => {
     const view = await runPass(response);
 
     expect(view.queryByTestId('from-your-creek')).toBeNull();
+  });
+
+  it("shows an entry's praxis pages when it is opened again, and opens one (#4210)", async () => {
+    mockGet.mockResolvedValue(entry());
+    mockList.mockResolvedValue({ items: [], has_praxis: true });
+    mockPraxis.mockResolvedValue({
+      vault_unreachable: false,
+      pages: [
+        {
+          praxis_id: 'praxis-0001',
+          cadence: 'Daily',
+          praxis_type: 'practice',
+          status: 'active',
+          title: 'Morning pages',
+          excerpt: 'Three quiet pages before the day begins.',
+          sources: [],
+          derivation: { potential: 'model', cadence: 'model' },
+        },
+      ],
+    });
+    const view = renderScreen();
+
+    fireEvent.press(await view.findByTestId('from-your-creek-toggle'));
+    fireEvent.press(await view.findByTestId('from-your-creek-praxis-praxis-0001'));
+
+    expect(mockPraxis).toHaveBeenCalledWith({ entryId: 7 });
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('VaultPraxisPage', { praxisId: 'praxis-0001' });
   });
 });

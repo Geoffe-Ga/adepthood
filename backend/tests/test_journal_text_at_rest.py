@@ -73,6 +73,7 @@ _JOURNAL_TEXT_COLUMNS: frozenset[str] = frozenset(
     {
         # The entry body, and the title the user gave it.
         "journalentry.message",
+        "journalentry.praxis_shown",
         "journalentry.title",
         # A passage the user lifted out of one entry to carry into another.
         "promotedquote.anchor_text",

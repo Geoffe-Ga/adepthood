@@ -3833,7 +3833,8 @@ async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_the
 ) -> None:
     """Bob's Praxis pages are his vault's, and never link to Alice's journal (#3908).
 
-    ``GET /vault/praxis`` takes no account or vault id, and the one id
+    ``GET /vault/praxis`` takes no account or vault id; the ``entry_id`` that
+    narrows it (#4210) is Bob's own or a 404 before any vault is dialled. The one id
     ``GET /vault/praxis/{praxis_id}`` carries names a page *in the caller's own
     vault*. So Alice's page id, asked for by Bob, reaches only Bob's vault --
     which refuses it as any unknown id -- and is ``404 praxis_not_available``.
@@ -3895,6 +3896,10 @@ async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_the
     opened = await async_client.get(
         "/vault/praxis/praxis-alice", params={"user_id": alice_id}, headers=bob_headers
     )
+    dialled_for_his_own = len(dialled)
+    beside_hers = await async_client.get(
+        "/vault/praxis", params={"entry_id": alice_entry.id}, headers=bob_headers
+    )
 
     assert listed.status_code == HTTPStatus.OK
     assert listed.json()["pages"][0]["sources"] == [
@@ -3903,6 +3908,9 @@ async def test_idor_vault_praxis_reads_only_the_callers_vault_and_links_only_the
     denied.assert_called_once_with("journal_entry", alice_entry.id, bob_id)
     assert opened.status_code == HTTPStatus.NOT_FOUND
     assert opened.json()["detail"] == "praxis_not_available"
+    assert beside_hers.status_code == HTTPStatus.NOT_FOUND
+    assert beside_hers.json()["detail"] == "journal_entry_not_found"
+    assert len(dialled) == dialled_for_his_own
     assert set(dialled) == {("v-bob-praxis.vaults.example", f"Bearer {bob_key}")}
     entries_after = (
         await db_session.execute(select(func.count()).select_from(JournalEntry))

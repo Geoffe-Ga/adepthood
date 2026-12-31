@@ -6899,6 +6899,10 @@
       "MarginaliaListResponse": {
         "description": "All marginalia for an entry (active + stale).",
         "properties": {
+          "has_praxis": {
+            "title": "Has Praxis",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/MarginaliaResponse"
@@ -6908,7 +6912,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "has_praxis"
         ],
         "title": "MarginaliaListResponse",
         "type": "object"
@@ -46314,9 +46319,29 @@
     },
     "/vault/praxis": {
       "get": {
-        "description": "Every Praxis page this account's own vault admits, grouped by the client by cadence.",
+        "description": "This account's Praxis pages, or only the ones that go with one of its entries.",
         "operationId": "list_vault_praxis_vault_praxis_get",
         "parameters": [
+          {
+            "description": "Only the pages that go with this entry.",
+            "in": "query",
+            "name": "entry_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the pages that go with this entry.",
+              "title": "Entry Id"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

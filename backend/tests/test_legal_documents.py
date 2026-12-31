@@ -152,6 +152,7 @@ _ENCRYPTED_COLUMNS = frozenset(
         "feedbackreport.intent",
         "feedbackreport.summary",
         "journalentry.message",
+        "journalentry.praxis_shown",
         "journalentry.title",
         "journalentry.vault_tags",
         "marginalia.anchor_text",
