@@ -95,7 +95,7 @@ PHASES="examples,fuzzing"
 # red rather than leaving a dead line behind -- and separately proves that each
 # one reaches the fuzzer as an `--exclude-name` argument.
 #
-# The first two entries are the load-bearing ones: both destroy the credential
+# The first three entries are the load-bearing ones: each destroys the credential
 # this whole run depends on, and losing it mid-run is invisible. Every request
 # after it answers 401, which is not a 5xx and is a refusal every operation
 # declares, so all four enabled checks pass and the job goes green having
@@ -108,6 +108,7 @@ PHASES="examples,fuzzing"
 EXCLUDED=(
   'DELETE /users/me'                    # deletes the fuzzing identity; every later request would be unauthenticated
   'POST /auth/refresh'                  # revokes the presented token's jti; every later request would be unauthenticated
+  'POST /auth/sign-out-everywhere'      # refuses the presented token from then on; every later request would be unauthenticated
   'POST /auth/signup'                   # gated on a live Gumroad license verification
   'POST /auth/oauth/google'             # verifies a token with Google
   'POST /auth/oauth/apple'              # verifies a token with Apple

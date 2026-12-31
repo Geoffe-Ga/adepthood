@@ -483,12 +483,13 @@ instead of leaving a dead line behind; proves each name reaches the fuzzer as an
 appears, since a class filter is how the list stays small on paper while the run
 shrinks; and fails if the list ever excuses half the API.
 
-Two exclusions are load-bearing, and both destroy the credential the run depends
-on: `DELETE /users/me` deletes the fuzzing identity, and `POST /auth/refresh`
-revokes the presented token's `jti` before minting its replacement. Losing the
+Three exclusions are load-bearing, and each destroys the credential the run
+depends on: `DELETE /users/me` deletes the fuzzing identity, `POST /auth/refresh`
+revokes the presented token's `jti` before minting its replacement, and
+`POST /auth/sign-out-everywhere` refuses every token made up to then. Losing the
 credential mid-run is invisible — every later request answers `401`, which is
 not a 5xx and is a refusal every operation now declares, so all four enabled
-checks pass and the job reports success having reached no handler. Those two
+checks pass and the job reports success having reached no handler. Those three
 are the only operations reachable by the fuzzer that do this: a sweep of the
 auth and user routers found `_revoke_token_payload` called from
 `/auth/refresh` alone, and the only other credential-invalidating path
