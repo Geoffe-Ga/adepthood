@@ -48,6 +48,7 @@ from domain.creek_vault import (
 from domain.resonance import NO_NOTES_MESSAGES, NoNotesReason
 from domain.vault_related import VaultRelatedThread, VaultThreadStatus
 from main import app
+from models.journal_entry import JournalEntry
 from models.marginalia import Marginalia
 from models.user import User
 from models.wallet_audit import REASON_REFUND_FAILED_RESONANCE, REASON_SPEND_MONTHLY, WalletAudit
@@ -55,6 +56,7 @@ from scripts.creek_contract_drift import BUNDLE_ROOT
 from services import marginalia as marginalia_service
 from services.botmason import STUB_MODEL_NAME, LLMResponse
 from services.creek_vault_client import HttpCreekVaultClient
+from services.entry_praxis import praxis_mark
 from services.reflection_boundary import REFLECTION_SOURCE_UNAVAILABLE, ReflectionBoundary
 from services.usage import get_monthly_cap
 from tests.support.reflecting_vault import (
@@ -761,6 +763,37 @@ async def test_vault_related_pages_reach_the_resonance_response(
         {"id": _VAULT_THREAD.id, "title": _VAULT_THREAD.title, "status": "dormant"}
     ]
     assert cloud_calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_entry_remembers_it_was_shown_a_praxis_page_and_none_of_its_words(
+    async_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Reopening the entry says there are pages to ask for; what is stored is a mark (#4210)."""
+    fake_vault = ReflectingVaultClient(
+        reflect_result=_vault_reflection(
+            VaultReflectionNote(kind="theme", quote=_VERBATIM_QUOTE, note=_VAULT_NOTE),
+            related_praxis=(_VAULT_PRAXIS,),
+        )
+    )
+    _bind_to_vault(fake_vault)
+    headers = await _signup(async_client, "vault_read_praxis_kept")
+    entry_id = await _create_entry(async_client, headers)
+    listing = f"/journal/{entry_id}/marginalia"
+    assert (await async_client.get(listing, headers=headers)).json()["has_praxis"] is False
+    before = await db_session.get_one(JournalEntry, entry_id)
+    updated_at = before.updated_at
+
+    for _pass in range(2):
+        resp = await async_client.post(f"/journal/{entry_id}/resonance", headers=headers)
+        assert resp.status_code == HTTPStatus.OK
+
+    assert (await async_client.get(listing, headers=headers)).json()["has_praxis"] is True
+    await db_session.refresh(before)
+    assert before.praxis_shown == [
+        praxis_mark(before.user_id, _VAULT_PRAXIS.praxis_type.value, _VAULT_PRAXIS.title)
+    ]
+    assert before.updated_at == updated_at
 
 
 @pytest.mark.asyncio

@@ -39,6 +39,7 @@ from main import app
 from models.journal_entry import JournalEntry
 from services.creek_vault_client import HttpCreekVaultClient, LocalFallbackCreekVaultClient
 from services.creek_vault_departures import _PRAXIS_CALL, _VAULT_TOTAL_DEADLINE_SECONDS
+from services.entry_praxis import praxis_mark
 from tests.helpers.oauth import signup
 from tests.helpers.openapi_errors import declared_response_schema, live_document, response_validator
 
@@ -315,6 +316,132 @@ async def test_an_account_with_no_vault_is_not_connected(async_client: AsyncClie
     assert listing.json()["vault_status"] == "not_connected"
     assert page.status_code == HTTPStatus.CONFLICT
     assert page.json()["detail"] == "vault_not_connected"
+
+
+# --- the pages that go with one entry (#4210) -------------------------------------
+
+
+async def _marked_entry(
+    db_session: AsyncSession, user_id: int, title: str, *, tier: str = "personal"
+) -> int:
+    """An entry the published ``habit`` page called ``title`` was shown beside."""
+    entry_id = await _entry(db_session, user_id)
+    entry = await db_session.get_one(JournalEntry, entry_id)
+    entry.classification = tier
+    entry.praxis_shown = [praxis_mark(user_id, "habit", title)]
+    await db_session.commit()
+    return entry_id
+
+
+@pytest.mark.asyncio
+async def test_an_entry_lists_the_pages_shown_beside_it_and_no_other(
+    async_client: AsyncClient, db_session: AsyncSession, serve: Callable[[_Creek], None]
+) -> None:
+    """The page it was shown comes back with the id that opens it; the rest stay out."""
+    headers, user_id = await signup(async_client, "praxis_entry")
+    listing = _cell("success")
+    entry_id = await _marked_entry(db_session, user_id, listing["pages"][0]["title"])
+    serve(_Creek(listing))
+
+    response = await async_client.get(_LIST, params={"entry_id": entry_id}, headers=headers)
+
+    _validate(response, _LIST)
+    body = response.json()
+    assert body["vault_status"] == "ok"
+    assert [page["praxis_id"] for page in body["pages"]] == [_PAGE_ID]
+    assert body["keyword_derived"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_entry_also_lists_the_pages_made_from_it(
+    async_client: AsyncClient, db_session: AsyncSession, serve: Callable[[_Creek], None]
+) -> None:
+    """A page whose source is the entry goes with it, though a renamed one no longer does."""
+    headers, user_id = await signup(async_client, "praxis_entry_source")
+    entry_id = await _marked_entry(db_session, user_id, "A name the page had before")
+    serve(_Creek(_listing_with_source(str(entry_id))))
+
+    response = await async_client.get(_LIST, params={"entry_id": entry_id}, headers=headers)
+
+    assert [page["praxis_id"] for page in response.json()["pages"]] == [_PAGE_ID]
+
+
+@pytest.mark.parametrize("tier", ["personal", "intimate"], ids=["none-shown", "made-private"])
+@pytest.mark.asyncio
+async def test_an_entry_with_nothing_to_show_asks_no_vault(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+    tier: str,
+) -> None:
+    """No page was shown beside it, or it is private now: empty, and nothing is dialled."""
+    headers, user_id = await signup(async_client, f"praxis_entry_none_{tier}")
+    if tier == "intimate":
+        title = _cell("success")["pages"][0]["title"]
+        entry_id = await _marked_entry(db_session, user_id, title, tier=tier)
+    else:
+        entry_id = await _entry(db_session, user_id)
+    creek = _Creek()
+    serve(creek)
+
+    body = (await async_client.get(_LIST, params={"entry_id": entry_id}, headers=headers)).json()
+
+    assert body["pages"] == []
+    assert body["vault_unreachable"] is False
+    assert creek.requests == []
+
+
+@pytest.mark.asyncio
+async def test_an_entrys_pages_say_when_the_vault_is_out(
+    async_client: AsyncClient, db_session: AsyncSession, serve: Callable[[_Creek], None]
+) -> None:
+    """An outage is named, so the reader is never told the entry has no pages."""
+    headers, user_id = await signup(async_client, "praxis_entry_out")
+    entry_id = await _marked_entry(db_session, user_id, "Any page")
+    serve(_Creek(_cell("unavailable-service"), status=HTTPStatus.SERVICE_UNAVAILABLE))
+
+    body = (await async_client.get(_LIST, params={"entry_id": entry_id}, headers=headers)).json()
+
+    assert body["vault_unreachable"] is True
+
+
+@pytest.mark.parametrize("whose", ["another account's", "deleted"])
+@pytest.mark.asyncio
+async def test_an_entry_that_is_not_the_callers_is_not_found(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    serve: Callable[[_Creek], None],
+    whose: str,
+) -> None:
+    """Someone else's entry and a deleted one answer alike, before any vault is dialled."""
+    headers, user_id = await signup(async_client, f"praxis_entry_mine_{len(whose)}")
+    if whose == "deleted":
+        entry_id = await _entry(db_session, user_id, deleted=True)
+    else:
+        _other, other_id = await signup(async_client, "praxis_entry_theirs")
+        entry_id = await _entry(db_session, other_id)
+    creek = _Creek()
+    serve(creek)
+
+    response = await async_client.get(_LIST, params={"entry_id": entry_id}, headers=headers)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json()["detail"] == "journal_entry_not_found"
+    assert creek.requests == []
+
+
+@pytest.mark.asyncio
+async def test_an_older_pages_sentence_about_its_own_file_is_never_served(
+    async_client: AsyncClient, serve: Callable[[_Creek], None]
+) -> None:
+    """Creek's published pages open on their stored values; the reader sees neither."""
+    headers, _user_id = await signup(async_client, "praxis_plain")
+    serve(_Creek())
+
+    pages = (await async_client.get(_LIST, headers=headers)).json()["pages"]
+
+    assert all("as_needed" in page["excerpt"] for page in _cell("success")["pages"])
+    assert [page["excerpt"] for page in pages] == ["", ""]
 
 
 # --- opening one page -----------------------------------------------------------

@@ -53,7 +53,7 @@ describe('vault.praxis', () => {
   test('GETs /vault/praxis and returns the listing', async () => {
     mockFetch.mockReturnValueOnce(jsonResponse(LISTING));
 
-    await expect(vault.praxis('tok')).resolves.toEqual(LISTING);
+    await expect(vault.praxis({ token: 'tok' })).resolves.toEqual(LISTING);
     expect(mockFetch.mock.calls[0][0]).toBe('http://test/vault/praxis');
   });
 
@@ -64,7 +64,7 @@ describe('vault.praxis', () => {
   ])('refuses a page outside the published vocabulary: %j', async (drift) => {
     mockFetch.mockReturnValueOnce(jsonResponse({ ...LISTING, pages: [{ ...PAGE, ...drift }] }));
 
-    await expect(vault.praxis('tok')).rejects.toBeInstanceOf(ApiValidationError);
+    await expect(vault.praxis({ token: 'tok' })).rejects.toBeInstanceOf(ApiValidationError);
   });
 });
 

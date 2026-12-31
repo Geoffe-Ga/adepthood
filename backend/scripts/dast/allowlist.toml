@@ -139,6 +139,13 @@ reason   = "praxis_id names a page inside the caller's own vault, not an adeptho
 
 [[route]]
 method   = "GET"
+path     = "/vault/praxis"
+category = "no_seed_strategy"
+field    = "entry_id"
+reason   = "the pages come from a connected vault, which this lane has none of, so the owner's own entry and one with no pages answer the same empty list and no evidence can be planted; tests/security/test_idor.py asks for another account's entry and gets the 404 of an id that does not exist, with no vault dialled (#4210)"
+
+[[route]]
+method   = "GET"
 path     = "/practices/share/{token}"
 category = "capability_token"
 reason   = "share tokens are bearer capabilities; a second user holding one is the point"

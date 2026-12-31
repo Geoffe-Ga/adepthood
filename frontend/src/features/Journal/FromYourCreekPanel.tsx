@@ -1,11 +1,15 @@
 /**
- * A quiet, display-only reading of the compiled pages this entry touched in
- * the writer's Creek vault. It lives beside the journal page, not in its
- * margin: praxis, eddies and threads describe corpus-level patterns rather
- * than a span of the current entry. A letter carries the same panel under its
- * text (#3778), flush with the letter's own margins.
+ * A quiet reading of the compiled pages this entry touched in the writer's
+ * Corpus. It lives beside the journal page, not in its margin: praxis, eddies
+ * and threads describe corpus-level patterns rather than a span of the current
+ * entry. A letter carries the same panel under its text (#3778), flush with the
+ * letter's own margins.
+ *
+ * Its praxis pages stay with the entry: they come back when it is opened again,
+ * and each opens to the page itself (#4210).
  */
-import React, { useState } from 'react';
+import { ChevronRight } from 'lucide-react-native';
+import React, { useContext, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -15,7 +19,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import type { RelatedEddy, RelatedPraxis, RelatedPraxisStatus, RelatedThread } from '@/api';
+import { EntryPraxisContext } from './entryPraxisContext';
+import type { EntryPraxisReach } from './useEntryPraxis';
+
+import type { RelatedEddy, RelatedPraxis, RelatedThread, VaultPraxisPage } from '@/api';
+import { decorativeHidden } from '@/components/a11yHidden';
+import { NAV_ICON_SIZE } from '@/components/drawer/navIcon';
 import {
   BORDER_RADIUS,
   SPACING,
@@ -28,6 +37,11 @@ import {
   surfaceShadow,
   touchTarget,
 } from '@/design/tokens';
+import {
+  PRAXIS_DID_NOT_LOAD,
+  PRAXIS_STILL_LOADING,
+  praxisMetaLine,
+} from '@/features/Settings/vaultPraxisCopy';
 
 export interface FromYourCreekPanelProps {
   praxis: RelatedPraxis[];
@@ -75,9 +89,27 @@ const THREAD_STATUS_LABELS: Record<RelatedThread['status'], string> = {
   resolved: 'has run its course',
 };
 
-/** The vault's lifecycle language, softened where an internal status is terse. */
-function statusLabel(status: RelatedPraxisStatus): string {
-  return status === 'released' ? 'set down' : status;
+/** One praxis row: a page a pass or a letter named, with its id once that is known. */
+type PraxisRowItem = RelatedPraxis & Partial<Pick<VaultPraxisPage, 'praxis_id'>>;
+
+function isSamePage(one: PraxisRowItem, other: PraxisRowItem): boolean {
+  return one.title === other.title && one.praxis_type === other.praxis_type;
+}
+
+/**
+ * The rows to show: what was named here, each as the entry's own listing has it,
+ * then -- beside the page, not under a letter -- the rest of the entry's pages.
+ */
+function praxisRows(
+  named: RelatedPraxis[],
+  kept: VaultPraxisPage[],
+  withTheRest: boolean,
+): PraxisRowItem[] {
+  const rows: PraxisRowItem[] = named.map(
+    (item) => kept.find((page) => isSamePage(page, item)) ?? item,
+  );
+  if (!withTheRest) return rows;
+  return [...rows, ...kept.filter((page) => !rows.some((row) => isSamePage(row, page)))];
 }
 
 /** Read a contract date without timezone conversion moving it into another month. */
@@ -101,26 +133,70 @@ function sentence(value: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-function PraxisPages({ items }: { items: RelatedPraxis[] }): React.JSX.Element | null {
-  if (items.length === 0) return null;
+/** One page: its title, what kind it is and how it opens; pressed, it opens in full. */
+function PraxisRow({ item }: { item: PraxisRowItem }): React.JSX.Element {
+  const { open } = useContext(EntryPraxisContext);
+  const meta = praxisMetaLine(item);
+  const label = [item.title, meta, item.excerpt].map(sentence).filter(Boolean).join(' ');
+  const words = (
+    <View style={styles.pageWords}>
+      <Text style={styles.pageTitle}>{item.title}</Text>
+      <Text style={styles.caption}>{meta}</Text>
+      {item.excerpt.length === 0 ? null : <Text style={styles.prose}>{item.excerpt}</Text>}
+    </View>
+  );
+  const praxisId = item.praxis_id;
+  if (praxisId === undefined || open === undefined) {
+    return (
+      <View style={styles.page} accessible accessibilityRole="summary" accessibilityLabel={label}>
+        {words}
+      </View>
+    );
+  }
+  return (
+    <TouchableOpacity
+      style={[styles.page, styles.opens]}
+      onPress={() => open(praxisId)}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      testID={`from-your-creek-praxis-${praxisId}`}
+    >
+      {words}
+      <ChevronRight color={accent.primary} size={NAV_ICON_SIZE} {...decorativeHidden()} />
+    </TouchableOpacity>
+  );
+}
+
+/** What is said while the entry's pages have not come; nothing once they have. */
+const REACH_LINES: Record<EntryPraxisReach, string | null> = {
+  ready: null,
+  loading: PRAXIS_STILL_LOADING,
+  stopped: PRAXIS_DID_NOT_LOAD,
+};
+
+function PraxisPages({
+  items,
+  reachLine,
+}: {
+  items: PraxisRowItem[];
+  reachLine: string | null;
+}): React.JSX.Element | null {
+  if (items.length === 0 && reachLine === null) return null;
   return (
     <View style={styles.section} testID="from-your-creek-praxis">
       <Text style={styles.sectionHeading}>{PRAXIS_HEADING}</Text>
       {items.map((item, index) => (
-        <View
-          key={`${item.title}-${index}`}
-          style={styles.page}
-          accessible
-          accessibilityRole="summary"
-          accessibilityLabel={`${item.title}. ${item.praxis_type}, ${statusLabel(item.status)}. ${item.excerpt}`}
-        >
-          <Text style={styles.pageTitle}>{item.title}</Text>
-          <Text style={styles.caption}>
-            {item.praxis_type} · {statusLabel(item.status)}
-          </Text>
-          <Text style={styles.prose}>{item.excerpt}</Text>
-        </View>
+        <PraxisRow key={`${item.title}-${index}`} item={item} />
       ))}
+      {reachLine === null ? null : (
+        <Text
+          style={styles.reachLine}
+          accessibilityLiveRegion="polite"
+          testID="from-your-creek-praxis-reach"
+        >
+          {reachLine}
+        </Text>
+      )}
     </View>
   );
 }
@@ -180,6 +256,35 @@ function ThreadPages({ items }: { items: RelatedThread[] }): React.JSX.Element |
   );
 }
 
+/** The panel's one line: its name, and how much is in it, or only what kind while none has come. */
+function PanelToggle({
+  pageCount,
+  expanded,
+  onToggle,
+}: {
+  pageCount: number;
+  expanded: boolean;
+  onToggle: () => void;
+}): React.JSX.Element {
+  return (
+    <TouchableOpacity
+      style={styles.toggle}
+      onPress={onToggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} related pages from your Corpus`}
+      testID="from-your-creek-toggle"
+    >
+      <Text style={styles.toggleTitle} testID="from-your-creek-title">
+        From your Corpus
+      </Text>
+      <Text style={styles.toggleCount}>
+        {pageCount === 0 ? 'Praxis' : `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}`}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
 /** Collapsed by default, following the sources panel's invitation-to-expand. */
 function FromYourCreekPanel({
   praxis,
@@ -189,8 +294,12 @@ function FromYourCreekPanel({
 }: FromYourCreekPanelProps): React.JSX.Element | null {
   const [expanded, setExpanded] = useState(false);
   const { height } = useWindowDimensions();
-  const pageCount = praxis.length + eddies.length + threads.length;
-  if (pageCount === 0) return null;
+  const kept = useContext(EntryPraxisContext);
+  const beside = placement === 'desk';
+  const rows = praxisRows(praxis, kept.pages, beside);
+  const reachLine = beside ? REACH_LINES[kept.reach] : null;
+  const pageCount = rows.length + eddies.length + threads.length;
+  if (pageCount === 0 && reachLine === null) return null;
 
   return (
     <View
@@ -198,21 +307,11 @@ function FromYourCreekPanel({
       testID="from-your-creek-band"
     >
       <View style={styles.panel} testID="from-your-creek">
-        <TouchableOpacity
-          style={styles.toggle}
-          onPress={() => setExpanded((value) => !value)}
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} related pages from your creek`}
-          testID="from-your-creek-toggle"
-        >
-          <Text style={styles.toggleTitle} testID="from-your-creek-title">
-            From your creek
-          </Text>
-          <Text style={styles.toggleCount}>
-            {pageCount} {pageCount === 1 ? 'page' : 'pages'}
-          </Text>
-        </TouchableOpacity>
+        <PanelToggle
+          pageCount={pageCount}
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
         {expanded ? (
           <ScrollView
             style={[styles.body, { maxHeight: height * MAX_EXPANDED_VIEWPORT_RATIO }]}
@@ -220,7 +319,7 @@ function FromYourCreekPanel({
             nestedScrollEnabled
             testID="from-your-creek-body"
           >
-            <PraxisPages items={praxis} />
+            <PraxisPages items={rows} reachLine={reachLine} />
             <EddyPages items={eddies} />
             <ThreadPages items={threads} />
           </ScrollView>
@@ -292,6 +391,20 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.md,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  opens: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    minHeight: touchTarget.minimum,
+  },
+  pageWords: {
+    flexShrink: 1,
+    flexGrow: 1,
+  },
+  reachLine: {
+    ...editorialType.note,
+    color: ink.soft,
   },
   pageTitle: {
     ...editorialType.note,

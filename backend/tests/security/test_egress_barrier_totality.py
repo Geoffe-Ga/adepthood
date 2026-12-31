@@ -151,7 +151,8 @@ EXCLUSIONS: Mapping[_Route, str] = {
     ),
     ("GET", "/vault/praxis"): (
         "read-only dial: read_praxis_pages asks the caller's own vault to list "
-        "its Praxis pages (#3908) with no body and no parameter, and transmits "
+        "its Praxis pages (#3908) with no body and no parameter -- entry_id "
+        "narrows the answer here and is never sent (#4210) -- and transmits "
         "no stored adepthood content, so a late call after erasure exposes nothing"
     ),
     ("GET", "/vault/praxis/{praxis_id}"): (

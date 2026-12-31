@@ -150,6 +150,7 @@ class SinkId(enum.StrEnum):
     FEEDBACK_REPORT_INTENT = "db.feedbackreport.intent"
     FEEDBACK_REPORT_SUMMARY = "db.feedbackreport.summary"
     JOURNAL_MESSAGE = "db.journalentry.message"
+    JOURNAL_PRAXIS_SHOWN = "db.journalentry.praxis_shown"
     JOURNAL_TITLE = "db.journalentry.title"
     JOURNAL_VAULT_TAGS = "db.journalentry.vault_tags"
     MARGINALIA_ANCHOR = "db.marginalia.anchor_text"
@@ -370,6 +371,8 @@ _ROWS: Final[tuple[Sink, ...]] = (
     _encrypted(SinkId.FEEDBACK_REPORT_SUMMARY, NO_TIERS),
     _encrypted(SinkId.JOURNAL_MESSAGE, ALL_TIERS),
     _encrypted(SinkId.JOURNAL_TITLE, ALL_TIERS),
+    # Marks of the pages a vault returned (#4210), under the same rule.
+    _encrypted(SinkId.JOURNAL_PRAXIS_SHOWN, EGRESS_TIERS),
     # Labels a vault returned, so only for an entry a vault was allowed to see.
     _encrypted(SinkId.JOURNAL_VAULT_TAGS, EGRESS_TIERS),
     _encrypted(SinkId.MARGINALIA_ANCHOR, EGRESS_TIERS),

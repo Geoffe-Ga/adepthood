@@ -194,6 +194,7 @@ async def test_an_own_voice_letter_says_so_and_keeps_its_pages_on_every_read(
 
     assert listing.status_code == HTTPStatus.OK
     [listed] = listing.json()["items"]
+    assert listing.json()["has_praxis"] is True
     for body in (written, reopened, listed):
         assert body["essay"] == _LETTER
         assert body["essay_voice"] == "owner"
