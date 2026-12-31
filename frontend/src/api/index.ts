@@ -5036,6 +5036,10 @@ export const auth = {
       schema: loginAuthResponseSchema,
     });
   },
+  /** End every session this account has, the one asking included. */
+  signOutEverywhere(token?: string): Promise<void> {
+    return request<void>('/auth/sign-out-everywhere', { method: 'POST', token });
+  },
   /**
    * Kick off password recovery.  Always resolves on a 202 with the
    * generic anti-enumeration message; the caller should NOT distinguish

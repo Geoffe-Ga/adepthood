@@ -15,9 +15,10 @@ named ``schemathesis`` first on ``PATH`` that records its own argv and exits
 with whatever this file tells it to. Every assertion below is about the argument
 list the script actually built, not about text somebody wrote in a file.
 
-Two exclusions are load-bearing and are asserted by name. ``DELETE /users/me``
+Three exclusions are load-bearing and are asserted by name. ``DELETE /users/me``
 deletes the fuzzing identity; ``POST /auth/refresh`` revokes the presented
-token's ``jti`` before minting its replacement. Either one kills the credential
+token's ``jti`` before minting its replacement; ``POST /auth/sign-out-everywhere``
+refuses every token made up to then. Any one of them kills the credential
 partway through a run, and the loss is invisible: every later request answers
 401, which is not a 5xx and is a refusal every operation declares, so all four
 enabled checks pass and the job reports success having reached no handler.
@@ -55,6 +56,8 @@ _IDENTITY_DESTROYING_OPERATION = "DELETE /users/me"
 # Revokes the *presented* token before minting the replacement, so the header
 # the CLI sends for the whole run is dead from this operation onward.
 _TOKEN_REVOKING_OPERATION = "POST /auth/refresh"
+# Refuses every token the account had, the presented one included.
+_SESSION_ENDING_OPERATION = "POST /auth/sign-out-everywhere"
 
 # The two downloads that were excused from the run while the document declared
 # their bodies as JSON. Named rather than derived, because the derived guard
@@ -416,6 +419,11 @@ def test_the_identity_destroying_operation_is_excluded(fuzz_run: FuzzRun) -> Non
 def test_the_token_revoking_operation_is_excluded(fuzz_run: FuzzRun) -> None:
     """``POST /auth/refresh`` revokes the header the whole run is authenticated by."""
     assert _TOKEN_REVOKING_OPERATION in fuzz_run.values_for(_ALLOWED_FILTER_FLAG)
+
+
+def test_the_session_ending_operation_is_excluded(fuzz_run: FuzzRun) -> None:
+    """``POST /auth/sign-out-everywhere`` ends the session every later call is made in."""
+    assert _SESSION_ENDING_OPERATION in fuzz_run.values_for(_ALLOWED_FILTER_FLAG)
 
 
 def test_the_downloads_are_fuzzed_rather_than_excused(fuzz_run: FuzzRun) -> None:

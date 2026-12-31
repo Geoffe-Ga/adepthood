@@ -34,6 +34,7 @@ import { CorpusConsentRows } from './CorpusConsentRows';
 import { CORPUS_SWEEP_ROW_LABEL, corpusSweepRowDescription } from './corpusSweepCopy';
 import { LEGAL_DOCUMENTS } from './legalLinks';
 import { SettingsRow } from './shared/SettingsRow';
+import SignOutEverywhereRow from './SignOutEverywhereRow';
 import { useCorpusConsent } from './useCorpusConsent';
 import { CORPUS_SWEEP_SOURCE, refreshSweepEstimate, useCorpusSweepPending } from './useCorpusSweep';
 import { useVaultConnectionState } from './useVaultConnectionState';
@@ -303,8 +304,8 @@ interface SessionSectionProps {
 }
 
 /**
- * Session group: the destructive log-out action, and below it the permanent
- * one. Account deletion lives here rather than behind a support email because
+ * Session group: logging out here, signing out everywhere, and below them the
+ * permanent one. Account deletion lives here rather than behind a support email because
  * App Store Guideline 5.1.1(v) requires the path to be inside the app — and
  * because a journal you cannot leave is not one you fully own.
  */
@@ -318,6 +319,7 @@ const SessionSection = ({ onLogout, onDeleteAccount }: SessionSectionProps): Rea
       testID="settings-row-logout"
       destructive
     />
+    <SignOutEverywhereRow />
     <SettingsRow
       icon={Trash2}
       label="Delete account"

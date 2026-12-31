@@ -4270,6 +4270,28 @@ async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
 
 
 @pytest.mark.asyncio
+async def test_idor_sign_out_everywhere_ends_only_the_callers_sessions(
+    async_client: AsyncClient,
+) -> None:
+    """Bob names Alice wherever a request can carry an id, and signs out only himself."""
+    alice, alice_id = await oauth_flow.signup(async_client, "alice")
+    bob, _ = await oauth_flow.signup(async_client, "bob")
+
+    answer = await async_client.post(
+        "/auth/sign-out-everywhere",
+        params={"user_id": alice_id},
+        json={"user_id": alice_id},
+        headers=bob,
+    )
+
+    assert answer.status_code == HTTPStatus.NO_CONTENT
+    still_in = await async_client.get("/auth/workshop-link", headers=alice)
+    signed_out = await async_client.get("/auth/workshop-link", headers=bob)
+    assert still_in.status_code == HTTPStatus.OK
+    assert signed_out.status_code == HTTPStatus.UNAUTHORIZED
+
+
+@pytest.mark.asyncio
 async def test_idor_workshop_link_is_scoped_to_the_caller(
     async_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

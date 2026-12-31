@@ -141,6 +141,13 @@ class User(SQLModel, table=True):
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
+    # When this person last signed out everywhere (Settings). Every session made
+    # at or before it is refused, the same lever as ``password_changed_at``
+    # without a new password. ``NULL`` means they never have.
+    signed_out_everywhere_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
     habits: list["Habit"] = Relationship(back_populates="user")
     journals: list["JournalEntry"] = Relationship(back_populates="user")
     responses: list["PromptResponse"] = Relationship(back_populates="user")

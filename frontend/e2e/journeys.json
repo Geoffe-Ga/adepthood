@@ -40,6 +40,23 @@
     "coveredBy": "frontend/e2e/session-lifetime.e2e.test.ts"
   },
   {
+    "id": "auth.sign-out-everywhere",
+    "description": "A signed-in person ends every session their account has from Settings > Session. 'Log out' above it forgets the token on this device only; a token held anywhere else goes on working, and the spec shows that first. 'Sign out everywhere' asks once, saying that this device is included, and 'Stay signed in' changes nothing. Accepting POSTs /auth/sign-out-everywhere, after which the server refuses every token made up to then: this browser lands on Get Started with no re-auth sheet over it, a second browser is asked to sign back in at its next request, and a token on no screen at all is refused. Signing in again works in both, and the old token stays refused. A failure is said on the question and leaves this device signed in. Screenshots at 390px and 1280px land in e2e/artifacts/sign-out-everywhere. The renewal that races the sign-out is pinned on PostgreSQL in backend/tests/integration/test_sign_out_everywhere_race.py.",
+    "crosses": {
+      "screen": "frontend/src/features/Settings/SignOutEverywhereRow.tsx",
+      "client": ["auth", "uiFlags"],
+      "routes": [
+        "POST /auth/signup",
+        "POST /auth/login",
+        "POST /auth/sign-out-everywhere",
+        "GET /ui-flags"
+      ],
+      "tables": ["user"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/sign-out-everywhere.browser.e2e.test.ts"
+  },
+  {
     "id": "auth.reauth-sheet-survives-anonymous-401",
     "description": "A session whose credential expires while the user is on Habits opens the re-auth sheet over that screen: the stored token is refused and its /auth/refresh fails (#3396). The app now holds no token, so the still-mounted screen's next GET /ui-flags goes out anonymous and the real backend answers 401 not_authenticated. That 401 must not collapse the sheet to Get Started; the sheet stays open, the person signs back in from it through the real /auth/login, and lands on Habits with their seeded habit. Only the expired credential is faked in the browser; the anonymous 401 and the new session's requests reach the real server. Asserted at 390 and 1280, with the sheet's controls inside the viewport at normal and doubled text. Jest covers the controls: a genuinely anonymous session still lands on anonymous, signing out from the sheet still signs out, another account signing in from the sheet still wipes, and a not_authenticated 401 racing the expiry before the sheet renders still leaves it open.",
     "crosses": {
