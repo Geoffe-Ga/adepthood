@@ -1,7 +1,7 @@
 """Remember when an account last signed out everywhere (ADR 0016).
 
 Revision ID: a6d3c9e1f582
-Revises: d7e1a4c92b36
+Revises: c4b9e6d2f718
 Create Date: 2026-12-31 00:00:00.000000
 
 One nullable column with no default and no backfill, so nobody is signed out by
@@ -16,7 +16,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a6d3c9e1f582"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "d7e1a4c92b36"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "c4b9e6d2f718"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
