@@ -2915,6 +2915,16 @@ async def _standalone_check(
     return _CompletionCheck(inputs=inputs, client=caller.vault_client, app_llm=llm)
 
 
+def _nothing_left_to_check(entry: JournalEntry, inputs: DetectionInputs) -> bool:
+    """Whether a check already read these words (#4160), or there is nothing to look for.
+
+    Either way there is no reason to require a key, expose the journal body, or
+    pay for a known-no-op provider call, and either is a completed check, not a
+    provider failure.
+    """
+    return already_checked(entry) or not inputs.candidates
+
+
 @router.post("/{entry_id}/suggestions/detect", response_model=CompletionDetectionResponse)
 @limiter.limit("10/minute")
 async def detect_entry_suggestions(
@@ -2954,11 +2964,7 @@ async def detect_entry_suggestions(
         return CompletionDetectionResponse(items=[], checked=False)
 
     inputs = await _detection_inputs(session, entry=entry)
-    if already_checked(entry) or not inputs.candidates:
-        # A check already read these words (#4160), or there is nothing new to
-        # look for: no reason to require a key, expose the journal body, or pay
-        # for a known-no-op provider call. Either is a completed check, not a
-        # provider failure.
+    if _nothing_left_to_check(entry, inputs):
         await session.commit()
         return CompletionDetectionResponse(items=[], checked=True)
     require_external_ai_available()
