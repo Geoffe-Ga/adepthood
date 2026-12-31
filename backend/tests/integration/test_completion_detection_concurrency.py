@@ -39,6 +39,7 @@ from models.completion_suggestion import CompletionSuggestion
 from models.goal import Goal, GoalTier
 from models.habit import Habit
 from models.user import User
+from routers.journal import _CheckedText as CheckedText
 from routers.journal import _persist_detected_suggestions as persist_detected_suggestions
 from services import marginalia as marginalia_service
 from services.botmason import STUB_MODEL_NAME, LLMResponse
@@ -282,8 +283,7 @@ async def test_two_overlapping_persists_still_write_one_offer(
         async with factory() as session:
             answered = await persist_detected_suggestions(
                 session,
-                entry_id=entry_id,
-                user_id=user_id,
+                CheckedText(entry_id=entry_id, user_id=user_id, version=1),
                 hits=hits,
                 usage=(),
             )
