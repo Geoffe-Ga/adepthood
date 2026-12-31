@@ -146,8 +146,14 @@ _EXPORT_CALL = _CallDepartures(
     contract_minor=VAULT_EXPORT_SINCE_MINOR, deadline=EXPORT_DEADLINE_SECONDS
 )
 
-# The two praxis reads (#3908): 0.49, on those calls alone.
-_PRAXIS_CALL = _CallDepartures(contract_minor=PRAXIS_PAGES_SINCE_MINOR)
+# The two praxis reads (#3908): 0.49, on those calls alone. Like the status read
+# below, they grow with the corpus, and a managed vault's share of a core is
+# small: a large one outlasts the ten-second phase budget every time, so the
+# deadline is named to make it reachable (#4209, #4210). The frontend waits past
+# it as ``VAULT_READ_DEADLINE_MS``.
+_PRAXIS_CALL = _CallDepartures(
+    contract_minor=PRAXIS_PAGES_SINCE_MINOR, deadline=_VAULT_TOTAL_DEADLINE_SECONDS
+)
 
 # The access-log read (#3886), by the minor it declares: 0.54, whose grant rows
 # carry their reason, to a vault listing it, else 0.53.
@@ -167,9 +173,11 @@ def _revisioned(revision: int | None) -> _CallDepartures:
 
 
 # The pipeline status read (#3775, #3795), by the minor it declares: 0.37, whose
-# answer carries whole-corpus totals, to a vault listing it, else 0.34.
+# answer carries whole-corpus totals, to a vault listing it, else 0.34. Its
+# deadline is named for the reason ``_PRAXIS_CALL``'s is.
 _PIPELINE_STATUS_CALLS: Final = {
-    minor: _CallDepartures(contract_minor=minor) for minor in PIPELINE_STATUS_MINORS
+    minor: _CallDepartures(contract_minor=minor, deadline=_VAULT_TOTAL_DEADLINE_SECONDS)
+    for minor in PIPELINE_STATUS_MINORS
 }
 
 # The job-status poll against a vault that serves contract 0.26, which is the

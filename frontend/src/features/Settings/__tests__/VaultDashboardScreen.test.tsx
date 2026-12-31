@@ -39,7 +39,7 @@ import {
   VAULT_DASHBOARD_NOTHING_YET,
   VAULT_DASHBOARD_READ_FAILURE,
   VAULT_DASHBOARD_TITLE,
-  VAULT_DASHBOARD_UNREACHABLE,
+  VAULT_DASHBOARD_NOT_ANSWERING,
   VAULT_UPDATE_NEEDED,
   VAULT_UPLOADS_EARLIER_FAILED,
   VAULT_UPLOADS_SHOW_EARLIER,
@@ -163,6 +163,7 @@ describe('VaultDashboardScreen', () => {
       vault_status: 'ok',
       vault_unreachable: false,
       vault_waking: false,
+      vault_answered: true,
       pages: [],
       keyword_derived: 0,
     });
@@ -344,14 +345,19 @@ describe('VaultDashboardScreen', () => {
     expect(screen.queryByTestId('vault-dashboard-shape')).toBeNull();
   });
 
-  test('an unreachable vault reads as the outage it is, with the way to check again', async () => {
+  test('a vault that never answered says so in one line, with nothing to press', async () => {
     mockPipeline.mockResolvedValue(
-      pipelineAnswer({ vault: null, vault_status: 'unreachable', vault_unreachable: true }),
+      pipelineAnswer({
+        vault: null,
+        vault_status: 'unreachable',
+        vault_unreachable: true,
+        vault_answered: false,
+      }),
     );
     const screen = await renderScreen();
 
-    expect(await screen.findByText(VAULT_DASHBOARD_UNREACHABLE)).toBeTruthy();
-    expect(screen.getByTestId('vault-check-now')).toBeTruthy();
+    expect(await screen.findByText(VAULT_DASHBOARD_NOT_ANSWERING)).toBeTruthy();
+    expect(screen.queryByTestId('vault-check-now')).toBeNull();
     expect(screen.queryByText(VAULT_DASHBOARD_READ_FAILURE)).toBeNull();
   });
 
@@ -659,7 +665,7 @@ describe('VaultDashboardScreen whole-corpus totals (#3796)', () => {
   });
 
   test.each([
-    ['unreachable', true, 'vault-dashboard-unreachable'],
+    ['unreachable', true, 'vault-dashboard-still-loading'],
     ['not_connected', false, 'vault-dashboard-not-connected'],
     ['update_needed', false, 'vault-dashboard-update-needed'],
   ] as const)(

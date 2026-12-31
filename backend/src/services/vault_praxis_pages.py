@@ -88,6 +88,7 @@ class _Gate:
 
     reach: VaultStatusReach
     waking: bool = False
+    answered: bool = True
 
 
 def _handshake_timed_out(client: CreekVaultPipelineClient) -> bool:
@@ -101,10 +102,12 @@ def _handshake_timed_out(client: CreekVaultPipelineClient) -> bool:
 async def _gate(client: CreekVaultPipelineClient) -> _Gate:
     """Handshake the caller's own vault and say whether it serves the praxis reads."""
     if not reaches_a_vault(client):
-        return _Gate(VaultStatusReach.NOT_CONNECTED)
+        return _Gate(VaultStatusReach.NOT_CONNECTED, answered=False)
     handshake = await client.handshake()
     if not client.is_available():
-        return _Gate(VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client))
+        return _Gate(
+            VaultStatusReach.UNREACHABLE, waking=_handshake_timed_out(client), answered=False
+        )
     if not praxis_offered(handshake):
         return _Gate(VaultStatusReach.UPDATE_NEEDED)
     return _Gate(VaultStatusReach.OK)
@@ -183,6 +186,7 @@ def _absent(gate: _Gate) -> VaultPraxisListResponse:
         vault_status=gate.reach,
         vault_unreachable=gate.reach is VaultStatusReach.UNREACHABLE,
         vault_waking=gate.waking,
+        vault_answered=gate.answered,
         pages=[],
         keyword_derived=0,
     )
@@ -217,6 +221,7 @@ async def read_praxis_pages(
         vault_status=VaultStatusReach.OK,
         vault_unreachable=False,
         vault_waking=False,
+        vault_answered=True,
         pages=[_page(page, owned) for page in listing.pages],
         keyword_derived=listing.keyword_derived,
     )

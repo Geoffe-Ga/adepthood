@@ -7,16 +7,16 @@
  * own journal entries opens that entry; any other is shown by its title alone.
  *
  * A page the Corpus will not serve here (``404 praxis_not_available``) says it
- * is not available -- never that it is gone. A Corpus that cannot be reached
- * (``503``) shows the dashboard's own outage sentence. The answer is bound to
- * the account and session it was asked under.
+ * is not available -- never that it is gone. Any other failure, a Corpus too
+ * slow to answer included, says the page didn't load and offers to try again.
+ * The answer is bound to the account and session it was asked under.
  */
 import { useFocusEffect } from '@react-navigation/native';
 import { ChevronRight } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { VAULT_DASHBOARD_RETRY, VAULT_DASHBOARD_UNREACHABLE } from './vaultDashboardCopy';
+import { VAULT_DASHBOARD_RETRY } from './vaultDashboardCopy';
 import {
   PRAXIS_DRAWN_FROM,
   PRAXIS_KEYWORD_LABEL,
@@ -49,22 +49,17 @@ import {
 import ReadOnlyMarkdownText from '@/features/Journal/ReadOnlyMarkdownText';
 
 const HTTP_NOT_FOUND = 404;
-const HTTP_SERVICE_UNAVAILABLE = 503;
 
 type PageRead =
   | { kind: 'loading' }
   | { kind: 'page'; detail: VaultPraxisDetail }
   | { kind: 'not_available' }
-  | { kind: 'unreachable' }
   | { kind: 'failed' };
 
-/** How a failed read reads: a refused id, an unreachable Corpus, or anything else. */
+/** How a failed read reads: a refused id, or anything else. */
 export function failedRead(error: unknown): PageRead {
   if (error instanceof ApiError && error.status === HTTP_NOT_FOUND)
     return { kind: 'not_available' };
-  if (error instanceof ApiError && error.status === HTTP_SERVICE_UNAVAILABLE) {
-    return { kind: 'unreachable' };
-  }
   return { kind: 'failed' };
 }
 
@@ -196,7 +191,6 @@ const PageNotice = ({
   const t = typeRamp(width);
   const words = {
     not_available: PRAXIS_NOT_AVAILABLE,
-    unreachable: VAULT_DASHBOARD_UNREACHABLE,
     failed: PRAXIS_READ_FAILURE,
   }[read.kind];
   return (

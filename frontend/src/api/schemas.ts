@@ -2319,6 +2319,8 @@ export const vaultPipelineSchema = z.object({
   vault_unreachable: z.boolean(),
   /** The outage case's refinement: the handshake ran out of time -- a vault still booting. */
   vault_waking: z.boolean(),
+  /** Whether the vault answered this read's handshake, whatever became of the read (#4209). */
+  vault_answered: z.boolean(),
   /**
    * Whether the vault, as heard on this read, offers Creek's model-judged voice
    * pass (``voice-profiles`` and contract 0.50, #3816); null when it was not heard.
@@ -2423,6 +2425,7 @@ export const vaultPraxisListSchema = z.object({
   vault_status: z.enum(VAULT_STATUS_REACHES),
   vault_unreachable: z.boolean(),
   vault_waking: z.boolean(),
+  vault_answered: z.boolean(),
   pages: z.array(vaultPraxisPageSchema),
   keyword_derived: z.number().int().nonnegative(),
 });

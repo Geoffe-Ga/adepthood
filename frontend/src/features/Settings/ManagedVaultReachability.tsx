@@ -14,17 +14,9 @@
  * **Three answers, never more certainty than the server had.** A request that
  * could not be asked at all reads as "couldn't tell", the same as a check that
  * landed without settling it, because nothing showed an outage.
- *
- * **Two settings, one control.** On Settings nothing has been said about the
- * vault's health, so the button is "Check now" and the answer is the whole
- * sentence. On the Corpus dashboard the outage notice stands right above it
- * (``alreadySaidOut``): the press is a second attempt, so the button is "Try
- * again", a vault still out leaves one short status line ("Still not reachable
- * · checked 2:14 PM") instead of the notice's own sentence a second time, and a
- * vault that answers says nothing here because the screen takes over.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { settingsFormStyles } from './shared/settingsFormLayout';
 import {
@@ -33,14 +25,12 @@ import {
   VAULT_CHECK_TOO_SOON,
   VAULT_REACHABILITY_UNKNOWN,
   VAULT_REACHABLE,
-  VAULT_STILL_UNREACHABLE,
-  VAULT_TRY_AGAIN_BUTTON,
   VAULT_UNREACHABLE,
 } from './vaultCopy';
 
 import { ApiError, vault, type VaultReachabilityAnswer } from '@/api';
 import { Button } from '@/components/Button';
-import { ink, SPACING, type as typeRamp } from '@/design/tokens';
+import { SPACING } from '@/design/tokens';
 import { detectDeviceTimezone, formatTimeInTZ } from '@/utils/dateUtils';
 
 /** The status the server answers a check refused for its per-account budget with. */
@@ -69,19 +59,13 @@ export function checkedAtSentence(checkedAt: string): string {
   return `Checked ${timeChecked(checkedAt)}.`;
 }
 
-/** One status line under a standing notice: what the try found, then when, "Still not reachable · checked 2:14 PM". */
-export function checkedStatusLine(found: string, checkedAt: string | null): string {
-  const lead = found.replace(/\.$/u, '');
-  return checkedAt ? `${lead} · checked ${timeChecked(checkedAt)}` : found;
-}
-
 function outcomeOfFailure(error: unknown): CheckOutcome {
   const tooSoon = error instanceof ApiError && error.status === HTTP_TOO_MANY_REQUESTS;
   return { state: tooSoon ? 'too_soon' : 'unknown', checkedAt: null };
 }
 
 /** One press, one request; the answer lands only while the card is still on screen. */
-function useReachabilityCheck(onReachable?: () => void): {
+function useReachabilityCheck(): {
   pending: boolean;
   outcome: CheckOutcome | null;
   check: () => void;
@@ -102,7 +86,6 @@ function useReachabilityCheck(onReachable?: () => void): {
         if (!mounted.current) return;
         setOutcome({ state: answer.state, checkedAt: answer.checked_at });
         setPending(false);
-        if (answer.state === 'reachable') onReachable?.();
       },
       (error: unknown) => {
         if (!mounted.current) return;
@@ -110,7 +93,7 @@ function useReachabilityCheck(onReachable?: () => void): {
         setPending(false);
       },
     );
-  }, [onReachable]);
+  }, []);
   return { pending, outcome, check };
 }
 
@@ -128,52 +111,24 @@ const CheckedAnswer = ({ outcome }: { outcome: CheckOutcome }): React.JSX.Elemen
   </View>
 );
 
-/**
- * The answer under a notice that already says the vault is out: one line, and
- * nothing at all once the vault answers, because the screen says that itself.
- */
-const TryAgainStatus = ({ outcome }: { outcome: CheckOutcome }): React.JSX.Element | null => {
-  const { width } = useWindowDimensions();
-  if (outcome.state === 'reachable') return null;
-  const found =
-    outcome.state === 'unreachable' ? VAULT_STILL_UNREACHABLE : sentenceFor(outcome.state);
-  return (
-    <View testID="vault-reachability-result" style={styles.result}>
-      <Text style={[typeRamp(width).label, styles.status]}>
-        {checkedStatusLine(found, outcome.checkedAt)}
-      </Text>
-    </View>
-  );
-};
-
 /** The control and, once pressed, what it found. */
-export function ManagedVaultReachability({
-  onReachable,
-  alreadySaidOut = false,
-}: {
-  /** Called once a check finds the vault answering, so a screen that read it as out can read again. */
-  onReachable?: () => void;
-  /** The screen around this has already said the vault is out, so the press is a second attempt. */
-  alreadySaidOut?: boolean;
-} = {}): React.JSX.Element {
-  const { pending, outcome, check } = useReachabilityCheck(onReachable);
-  const idleLabel = alreadySaidOut ? VAULT_TRY_AGAIN_BUTTON : VAULT_CHECK_NOW_BUTTON;
-  const Answer = alreadySaidOut ? TryAgainStatus : CheckedAnswer;
+export function ManagedVaultReachability(): React.JSX.Element {
+  const { pending, outcome, check } = useReachabilityCheck();
   return (
-    <View style={alreadySaidOut ? undefined : styles.card}>
+    <View style={styles.card}>
       <Button
-        label={pending ? VAULT_CHECKING_BUTTON : idleLabel}
+        label={pending ? VAULT_CHECKING_BUTTON : VAULT_CHECK_NOW_BUTTON}
         onPress={check}
         variant="secondary"
         busy={pending}
         disabled={pending}
         testID="vault-check-now"
-        accessibilityLabel={idleLabel}
+        accessibilityLabel={VAULT_CHECK_NOW_BUTTON}
         style={styles.button}
       />
       {/* Always mounted: a live region has to exist before its words change to be announced. */}
       <View testID="vault-reachability-live" accessibilityLiveRegion="polite">
-        {outcome ? <Answer outcome={outcome} /> : null}
+        {outcome ? <CheckedAnswer outcome={outcome} /> : null}
       </View>
     </View>
   );
@@ -192,9 +147,5 @@ const styles = StyleSheet.create({
   sentence: {
     ...settingsFormStyles.body,
     marginBottom: 0,
-  },
-  status: {
-    color: ink.soft,
-    fontWeight: '400',
   },
 });

@@ -38,6 +38,7 @@ const LISTING: VaultPraxisList = {
   vault_status: 'ok',
   vault_unreachable: false,
   vault_waking: false,
+  vault_answered: true,
   pages: [PAGE],
   keyword_derived: 1,
 };

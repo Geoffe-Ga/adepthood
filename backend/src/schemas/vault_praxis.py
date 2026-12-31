@@ -75,6 +75,9 @@ class VaultPraxisListResponse(BaseModel):
     vault_status: VaultStatusReach
     vault_unreachable: bool
     vault_waking: bool
+    #: As on the dashboard's own read: the vault answered its handshake, whatever
+    #: became of the listing.
+    vault_answered: bool
     pages: list[VaultPraxisPageResponse]
     keyword_derived: int = Field(ge=0, description="Listed pages not provably the model's.")
 

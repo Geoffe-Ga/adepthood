@@ -20,8 +20,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from routers.journal import _PASS_CHECK_BY_SECONDS
 from services.creek_vault_client import _LETTER_CALL, _REFLECTION_CALL
+from services.creek_vault_departures import (
+    _PIPELINE_STATUS_CALLS,
+    _PRAXIS_CALL,
+    _CallDepartures,
+)
 from services.marginalia import PROVIDER_PASS_DEADLINE_SECONDS
 
 _FRONTEND_API = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "index.ts"
@@ -47,6 +54,14 @@ def test_the_frontend_mirrors_the_letter_deadline() -> None:
     assert _LETTER_CALL.deadline is not None
     mirrored = _frontend_constant("VAULT_REFLECTION_DEADLINE_MS")
     assert mirrored == _LETTER_CALL.deadline * _MS_PER_SECOND
+
+
+@pytest.mark.parametrize("call", [*_PIPELINE_STATUS_CALLS.values(), _PRAXIS_CALL])
+def test_the_frontend_mirrors_the_corpus_page_deadline(call: _CallDepartures) -> None:
+    """Your Corpus waits past the same deadline for its status and praxis reads (#4209)."""
+    assert call.deadline is not None
+    mirrored = _frontend_constant("VAULT_READ_DEADLINE_MS")
+    assert mirrored == call.deadline * _MS_PER_SECOND
 
 
 def test_the_margin_leaves_the_server_room_around_the_vault_call() -> None:

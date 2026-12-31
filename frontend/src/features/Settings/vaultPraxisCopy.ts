@@ -20,6 +20,9 @@ export const PRAXIS_KEYWORD_LABEL = 'Found by keyword matching, not by the model
 export const PRAXIS_NONE_YET =
   'No praxis pages yet. They fill as practices surface in your writing.';
 
+/** Under the heading until the list comes; the page keeps asking for it. */
+export const PRAXIS_STILL_LOADING = 'Still loading your praxis pages.';
+
 /** The heading over a page's sources. */
 export const PRAXIS_DRAWN_FROM = 'Drawn from';
 

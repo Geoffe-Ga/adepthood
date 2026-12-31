@@ -14370,6 +14370,10 @@
               }
             ]
           },
+          "vault_answered": {
+            "title": "Vault Answered",
+            "type": "boolean"
+          },
           "vault_status": {
             "$ref": "#/components/schemas/VaultStatusReach"
           },
@@ -14402,6 +14406,7 @@
           "vault_status",
           "vault_unreachable",
           "vault_waking",
+          "vault_answered",
           "voice_offered"
         ],
         "title": "VaultPipelineResponse",
@@ -14573,6 +14578,10 @@
             "title": "Pages",
             "type": "array"
           },
+          "vault_answered": {
+            "title": "Vault Answered",
+            "type": "boolean"
+          },
           "vault_status": {
             "$ref": "#/components/schemas/VaultStatusReach"
           },
@@ -14589,6 +14598,7 @@
           "vault_status",
           "vault_unreachable",
           "vault_waking",
+          "vault_answered",
           "pages",
           "keyword_derived"
         ],
