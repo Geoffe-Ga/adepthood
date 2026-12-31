@@ -69,6 +69,7 @@ import {
 import { ApiError, vault, type StageRun, type VaultPipeline, type VaultPipelineStage } from '@/api';
 import { Button } from '@/components/Button';
 import { Glyph } from '@/components/Glyph';
+import { TurningGlyph } from '@/components/TurningGlyph';
 import {
   accent,
   BORDER_RADIUS,
@@ -243,7 +244,7 @@ const HeaderRow = ({ marked }: { marked: boolean }): React.JSX.Element => {
   );
 };
 
-/** A row's status: its mark where there is room, and its word or two, on one line. */
+/** A row's status: its mark where there is room, turning while the stage runs, and its word or two, on one line. */
 const StatusCell = ({
   pass,
   marked,
@@ -254,11 +255,12 @@ const StatusCell = ({
   const { width } = useWindowDimensions();
   const t = typeRamp(width);
   const tone: TextStyle = { color: STATUS_INK[pass.state] };
+  const Mark = pass.state === 'running' ? TurningGlyph : Glyph;
   return (
     <View style={styles.status} role="cell">
       {marked ? (
         <View style={styles.markRoom}>
-          <Glyph icon={STATUS_MARKS[pass.state]} textStyle={[t.caption, tone]} />
+          <Mark icon={STATUS_MARKS[pass.state]} textStyle={[t.caption, tone]} />
         </View>
       ) : null}
       <Text

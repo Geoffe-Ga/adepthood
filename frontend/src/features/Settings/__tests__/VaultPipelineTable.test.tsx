@@ -42,6 +42,7 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import React from 'react';
 import { StyleSheet } from 'react-native';
 
+import { refreshVaultPipeline } from '../useVaultPipeline';
 import {
   PASS_VOICE_WAITING_FOR_AI,
   PASS_WAITING_FOR_AI,
@@ -68,6 +69,8 @@ import { pipelineAnswer, stageRun } from '@/testing/vaultPipelineFixtures';
 
 const PHONE_WIDTH = 390;
 const SMALL_PHONE_WIDTH = 360;
+/** Room for the status marks beside their words. */
+const WIDE_WIDTH = 1280;
 
 /**
  * The 13k-vault dashboard the request was written against, as an older server
@@ -424,6 +427,22 @@ describe('a row’s button', () => {
     expect(StyleSheet.flatten(label.props.style).fontSize).toBeGreaterThanOrEqual(
       INTERACTIVE_TEXT_MIN,
     );
+  });
+
+  test('the running stage alone has a turning mark, which rests once it settles', async () => {
+    mockWidth = WIDE_WIDTH;
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: EMBEDDINGS_GOING }));
+    const screen = await renderScreen();
+
+    expect(screen.getAllByTestId('turning-glyph')).toHaveLength(1);
+    const running = within(screen.getByTestId('vault-pass-embeddings'));
+    expect(running.getByTestId('turning-glyph')).toBeTruthy();
+
+    mockPipeline.mockResolvedValue(pipelineAnswer({ stage_runs: THIRTEEN_K_RUNS }));
+    await act(async () => {
+      await refreshVaultPipeline();
+    });
+    expect(screen.queryByTestId('turning-glyph')).toBeNull();
   });
 
   test('is absent from the running stage and dimmed on the others while one is going', async () => {
