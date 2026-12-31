@@ -230,6 +230,7 @@ const EXPECTED_BROWSER_JOURNEYS = [
   'return-relaunch.browser.e2e.test.ts',
   'restart-program.browser.e2e.test.ts',
   'settings-workshop-link.browser.e2e.test.ts',
+  'auth-workshop-sign-in.browser.e2e.test.ts',
   'sign-out-everywhere.browser.e2e.test.ts',
   'screen-choices-returning.browser.e2e.test.ts',
   'screen-title-heading.browser.e2e.test.ts',

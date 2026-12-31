@@ -106,6 +106,7 @@ type MockAuth = {
   signup: jest.Mock;
   loginWithGoogle: jest.Mock;
   loginWithApple: jest.Mock;
+  loginWithWorkshop: jest.Mock;
   logout: jest.Mock;
   onUnauthorized: jest.Mock;
   dismissReauth: jest.Mock;
@@ -124,6 +125,7 @@ function buildAuth(overrides: Partial<MockAuth> = {}): MockAuth {
     signup: jest.fn(() => Promise.resolve()),
     loginWithGoogle: jest.fn(() => Promise.resolve({ kind: 'success' })),
     loginWithApple: jest.fn(() => Promise.resolve({ kind: 'success' })),
+    loginWithWorkshop: jest.fn(() => Promise.resolve({ kind: 'success' })),
     logout: jest.fn(() => Promise.resolve()),
     onUnauthorized: jest.fn(),
     dismissReauth: jest.fn(() => Promise.resolve()),

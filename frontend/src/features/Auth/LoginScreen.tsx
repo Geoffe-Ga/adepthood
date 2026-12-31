@@ -9,7 +9,7 @@ import { AuthErrorBanner } from './components/AuthErrorBanner';
 import { EmailField } from './components/EmailField';
 import { PasswordField } from './components/PasswordField';
 import { REQUIRED_FIELD_HINT } from './requiredFieldValidation';
-import { SocialAuthButtons } from './SocialAuthButtons';
+import { LogInSocialAuthButtons } from './SocialAuthButtons';
 import { useAuthSubmit } from './useAuthSubmit';
 
 import { AppLink } from '@/components/AppLink';
@@ -152,7 +152,7 @@ export default function LoginScreen({ navigation }: Props) {
         onNavigateForgot={() => navigation.navigate('ForgotPassword')}
       />
       {/* Below the primary action on purpose: an offered option, not a push. */}
-      <SocialAuthButtons />
+      <LogInSocialAuthButtons />
     </AuthScreenContainer>
   );
 }

@@ -13,6 +13,7 @@ import {
   setTokenGetter,
   type AuthResponse,
   type UnauthorizedReason,
+  type WorkshopSignIn,
 } from '@/api';
 import { reportDiagnostic } from '@/observability/diagnostics';
 import {
@@ -111,6 +112,13 @@ type LoginWithApple = (
   _licenseKey?: string,
 ) => Promise<SocialSignInResult>;
 
+/**
+ * Open the account a finished Workshop sign-in is linked to (ADR 0016). Throws
+ * what the server said, as ``login`` does: there is no licence step to branch to,
+ * because it never makes an account.
+ */
+type LoginWithWorkshop = (_signIn: WorkshopSignIn) => Promise<void>;
+
 interface AuthContextValue {
   token: string | null;
   authStatus: AuthStatus;
@@ -159,6 +167,8 @@ interface AuthContextValue {
    * arguments the context never retains — the caller owns their lifetime.
    */
   loginWithApple: LoginWithApple;
+  /** Sign in with a linked Workshop account. The one-time code is never retained. */
+  loginWithWorkshop: LoginWithWorkshop;
   logout: () => Promise<void>;
   onUnauthorized: () => void;
   /** User dismissed the re-auth sheet: treat as an explicit logout. */
@@ -633,6 +643,7 @@ function useLoadStoredToken(
 interface SocialLogins {
   loginWithGoogle: LoginWithGoogle;
   loginWithApple: LoginWithApple;
+  loginWithWorkshop: LoginWithWorkshop;
 }
 
 interface AuthActions extends SocialLogins {
@@ -816,7 +827,15 @@ function useSocialLogins(mutators: AuthMutators): SocialLogins {
     [mutators],
   );
 
-  return useMemo(() => ({ loginWithGoogle, loginWithApple }), [loginWithGoogle, loginWithApple]);
+  const loginWithWorkshop = useCallback<LoginWithWorkshop>(
+    async (signIn) => applyAuthResponse(await authApi.workshopSignIn(signIn), mutators),
+    [mutators],
+  );
+
+  return useMemo(
+    () => ({ loginWithGoogle, loginWithApple, loginWithWorkshop }),
+    [loginWithGoogle, loginWithApple, loginWithWorkshop],
+  );
 }
 
 /**

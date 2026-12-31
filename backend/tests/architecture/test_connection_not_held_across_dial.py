@@ -152,8 +152,9 @@ _MODULES_IMPORTING_A_TRANSPORT = frozenset(
         # fetch. Its one caller, dependencies.habit_goblin, verifies the note
         # before the dependency that opens the session.
         "services.workshop_assertions",
-        # Trades a Workshop sign-in's one-time code over httpx (#4058). Its one
-        # caller, routers.workshop_link, commits the request's transaction first.
+        # Trades a Workshop sign-in's one-time code over httpx (#4058). Of its two
+        # callers, routers.workshop_link commits the request's transaction first
+        # and routers.workshop_sign_in has not made a query yet.
         "services.clerk_sign_in",
         # Encodes and decodes tokens with the same library; never fetches.
         "routers.auth",

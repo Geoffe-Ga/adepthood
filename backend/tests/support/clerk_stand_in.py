@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -48,6 +49,7 @@ RS256: Final = "RS256"
 SESSION_LIFETIME: Final = timedelta(seconds=60)
 
 _LOOPBACK: Final = "127.0.0.1"
+_PERSON_COOKIE: Final = "standin_person"
 _RSA_PUBLIC_EXPONENT: Final = 65537
 _RSA_KEY_SIZE: Final = 2048
 _REFUSAL: Final = "the Clerk stand-in issuer runs only in an explicit development or e2e lane"
@@ -164,6 +166,12 @@ class ClerkStandIn:
         self.key = SigningKey(f"standin-key-{len(self.published) + 1}")
         self.published.append(self.key)
 
+    def key_document(self) -> bytes:
+        """Answer one fetch of the published keys."""
+        self.key_fetches += 1
+        keys = {"keys": [key.public_jwk() for key in self.published]}
+        return self.key_answer or json.dumps(keys).encode()
+
     def session_token(self, user_id: str, **claims: object) -> str:
         """A native session token for ``user_id``; ``claims`` add to or replace its own."""
         return self.key.sign({**native_claims(self.issuer, user_id), **claims})
@@ -197,6 +205,15 @@ class ClerkStandIn:
             "id_token": self.identity_token(issued.user_id),
         }
 
+    def token_reply(self, form: Mapping[str, str]) -> tuple[HTTPStatus, bytes]:
+        """What the token endpoint sends for ``form``: ``token_answer`` where one is set."""
+        answer = self.trade(form)
+        if self.token_answer is not None:
+            return self.token_answer
+        if answer is None:
+            return HTTPStatus.BAD_REQUEST, b'{"error": "invalid_grant"}'
+        return HTTPStatus.OK, json.dumps(answer).encode()
+
     def identity_token(self, user_id: str) -> str:
         """An OAuth identity token for Adepthood's client."""
         now = datetime.now(UTC)
@@ -211,15 +228,11 @@ class ClerkStandIn:
         }
         return self.key.sign({name: value for name, value in claims.items() if value is not None})
 
-    def sign_in_page(self, query: Mapping[str, str]) -> str:
-        """The page a person meets: sign in as somebody new, or turn back."""
+    def sign_in_page(self, query: Mapping[str, str], user_id: str) -> str:
+        """The page a person meets: sign in as ``user_id``, or turn back."""
         state = query.get("state", "")
         redirect_uri = query["redirect_uri"]
-        code = self.code_for(
-            f"user_standin{secrets.token_hex(8)}",
-            challenge=query["code_challenge"],
-            redirect_uri=redirect_uri,
-        )
+        code = self.code_for(user_id, challenge=query["code_challenge"], redirect_uri=redirect_uri)
         done = f"{redirect_uri}?{urlencode({'code': code, 'state': state})}"
         turned_back = f"{redirect_uri}?{urlencode({'error': 'access_denied', 'state': state})}"
         return (
@@ -227,6 +240,12 @@ class ClerkStandIn:
             f'<p><a href="{html.escape(done)}">Sign in</a></p>'
             f'<p><a href="{html.escape(turned_back)}">Cancel</a></p>'
         )
+
+
+def _person_in(cookies: str | None) -> str:
+    """Who this browser was here before, as Clerk's own cookie says, or somebody new."""
+    remembered = SimpleCookie(cookies or "").get(_PERSON_COOKIE)
+    return remembered.value if remembered else f"user_standin{secrets.token_hex(8)}"
 
 
 def _handler_for(stand_in: ClerkStandIn) -> type[BaseHTTPRequestHandler]:
@@ -237,12 +256,11 @@ def _handler_for(stand_in: ClerkStandIn) -> type[BaseHTTPRequestHandler]:
             """Serve the key document or the sign-in page."""
             address = urlsplit(self.path)
             if address.path == JWKS_PATH:
-                stand_in.key_fetches += 1
-                keys = {"keys": [key.public_jwk() for key in stand_in.published]}
-                self._send(HTTPStatus.OK, stand_in.key_answer or json.dumps(keys).encode())
+                self._send(HTTPStatus.OK, stand_in.key_document())
             elif address.path == AUTHORIZE_PATH:
-                page = stand_in.sign_in_page(dict(parse_qsl(address.query)))
-                self._send(HTTPStatus.OK, page.encode(), "text/html; charset=utf-8")
+                person = _person_in(self.headers.get("Cookie"))
+                page = stand_in.sign_in_page(dict(parse_qsl(address.query)), person)
+                self._send(HTTPStatus.OK, page.encode(), "text/html; charset=utf-8", person)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -252,16 +270,18 @@ def _handler_for(stand_in: ClerkStandIn) -> type[BaseHTTPRequestHandler]:
             if self.path != TOKEN_PATH:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            answer = stand_in.trade(dict(parse_qsl(body)))
-            if stand_in.token_answer is not None:
-                self._send(*stand_in.token_answer)
-            elif answer is None:
-                self._send(HTTPStatus.BAD_REQUEST, b'{"error": "invalid_grant"}')
-            else:
-                self._send(HTTPStatus.OK, json.dumps(answer).encode())
+            self._send(*stand_in.token_reply(dict(parse_qsl(body))))
 
-        def _send(self, status: HTTPStatus, body: bytes, kind: str = "application/json") -> None:
+        def _send(
+            self,
+            status: HTTPStatus,
+            body: bytes,
+            kind: str = "application/json",
+            person: str | None = None,
+        ) -> None:
             self.send_response(status)
+            if person is not None:
+                self.send_header("Set-Cookie", f"{_PERSON_COOKIE}={person}; HttpOnly")
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

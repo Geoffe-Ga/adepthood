@@ -15,7 +15,7 @@ jest.mock('../SocialAuthButtons', () => {
   const ReactModule = require('react');
   const { Text } = require('react-native');
   return {
-    SocialAuthButtons: () =>
+    LogInSocialAuthButtons: () =>
       ReactModule.createElement(Text, { testID: 'social-auth-section' }, 'Continue with Google'),
   };
 });

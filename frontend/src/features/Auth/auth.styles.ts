@@ -110,6 +110,10 @@ export const authStyles = StyleSheet.create({
   // width like the Google button above it, and the shared 44dp floor that
   // matches ``Button.base.minHeight`` and clears Apple's HIG minimum.
   appleButton: { width: '100%', height: touchTarget.minimum, marginTop: SPACING.md },
+  // The Workshop's button is the app's own, set under the providers' at the same gap.
+  workshopButton: { marginTop: SPACING.md },
+  // Its refusal sits under the button it answers, where ``error`` sits over one.
+  workshopError: { marginTop: SPACING.md, marginBottom: 0 },
   licenseStep: { marginTop: SPACING.lg },
   licenseStepLead: { color: ink.soft, marginBottom: SPACING.sm },
   link: { textAlign: 'center', color: ink.soft },

@@ -40,6 +40,25 @@
     "coveredBy": "frontend/e2e/session-lifetime.e2e.test.ts"
   },
   {
+    "id": "auth.sign-in-with-workshop",
+    "description": "Somebody who linked a Workshop account signs in with it, with no password and nobody signed in (ADR 0016). The log-in screen, and the sheet that asks somebody to sign back in, carry 'Sign in with Workshop' where GET /auth/workshop-sign-in gives a way to start; the sign-up screen never does, because it makes no account. Pressing it opens the Workshop's own page in its own window. Turning back there says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server opens the account that person linked: the spec reads the account id out of the session the browser then holds. A person who never linked is told to, and gets no session. A real code brought back under a state this page never made is dropped before anything is sent. After 'Sign out everywhere' in one browser, a second one is asked to sign back in and does so from the sheet, landing on the screen it was on. The button's box matches the Log In button's, and its refusal fits, at 390px and 1280px; screenshots land in e2e/artifacts/auth-workshop-sign-in. The Workshop is the lane's stand-in issuer, not Clerk.",
+    "crosses": {
+      "screen": "frontend/src/features/Auth/LoginScreen.tsx",
+      "client": ["auth", "workshopLink"],
+      "routes": [
+        "POST /auth/signup",
+        "GET /auth/workshop-sign-in",
+        "POST /auth/workshop-sign-in",
+        "GET /auth/workshop-link",
+        "POST /auth/workshop-link",
+        "POST /auth/sign-out-everywhere"
+      ],
+      "tables": ["user", "authidentity"]
+    },
+    "status": "covered",
+    "coveredBy": "frontend/e2e/auth-workshop-sign-in.browser.e2e.test.ts"
+  },
+  {
     "id": "auth.sign-out-everywhere",
     "description": "A signed-in person ends every session their account has from Settings > Session. 'Log out' above it forgets the token on this device only; a token held anywhere else goes on working, and the spec shows that first. 'Sign out everywhere' asks once, saying that this device is included, and 'Stay signed in' changes nothing. Accepting POSTs /auth/sign-out-everywhere, after which the server refuses every token made up to then: this browser lands on Get Started with no re-auth sheet over it, a second browser is asked to sign back in at its next request, and a token on no screen at all is refused. Signing in again works in both, and the old token stays refused. A failure is said on the question and leaves this device signed in. Screenshots at 390px and 1280px land in e2e/artifacts/sign-out-everywhere. The renewal that races the sign-out is pinned on PostgreSQL in backend/tests/integration/test_sign_out_everywhere_race.py.",
     "crosses": {
@@ -2851,7 +2870,7 @@
   },
   {
     "id": "settings.link-workshop-account",
-    "description": "A signed-in person links their Workshop account from Settings, lets Habit Goblin use their habits, and unlinks it again (#4058, #4186, ADR 0016). Settings > Account carries 'Workshop account' only where GET /auth/workshop-link says linking is available and gives a way to start; nowhere does today's sign-in change. Pressing it opens the Workshop's own sign-in in its own window. Turning back there links nothing and says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server trades it for who signed in. The row then reads linked, and still does after a reload. Pressing it again asks once, and only 'Unlink' DELETEs the link. A Workshop account already tied to another Adepthood account is refused in words under the row. While linked, and where the server offers it, a Habit Goblin switch sits under the row, off. Turning it on PUTs the permission and turning it off DELETEs it; it holds across a reload, a refused change goes back and says so, and unlinking removes it, so linking again finds it off. The covering spec reads the link and the permission back from the server past the page at each step, and compares the row's layout and type with the Time zone row's at 390px and 1280px; screenshots land in e2e/artifacts/settings-workshop-link-4058. The Workshop is the lane's stand-in issuer, not Clerk.",
+    "description": "A signed-in person links their Workshop account from Settings, lets Habit Goblin use their habits, and unlinks it again (#4058, #4186, ADR 0016). Settings > Account carries 'Workshop account' only where GET /auth/workshop-link says linking is available and gives a way to start. What a link lets somebody do at the log-in screen is auth.sign-in-with-workshop. Pressing it opens the Workshop's own sign-in in its own window. Turning back there links nothing and says nothing. Signing in brings back a one-time code, which the app POSTs with the secret this attempt began with, and the server trades it for who signed in. The row then reads linked, and still does after a reload. Pressing it again asks once, and only 'Unlink' DELETEs the link. A Workshop account already tied to another Adepthood account is refused in words under the row. While linked, and where the server offers it, a Habit Goblin switch sits under the row, off. Turning it on PUTs the permission and turning it off DELETEs it; it holds across a reload, a refused change goes back and says so, and unlinking removes it, so linking again finds it off. The covering spec reads the link and the permission back from the server past the page at each step, and compares the row's layout and type with the Time zone row's at 390px and 1280px; screenshots land in e2e/artifacts/settings-workshop-link-4058. The Workshop is the lane's stand-in issuer, not Clerk.",
     "crosses": {
       "screen": "frontend/src/features/Settings/WorkshopLinkRow.tsx",
       "client": ["auth", "workshopLink"],

@@ -14,8 +14,10 @@ import { canonicalizeEmail } from './canonicalizeEmail';
 import { AuthErrorBanner } from './components/AuthErrorBanner';
 import { EmailField } from './components/EmailField';
 import { PasswordField } from './components/PasswordField';
+import { WorkshopSignInButton } from './components/WorkshopSignInButton';
 import { REQUIRED_FIELD_HINT } from './requiredFieldValidation';
 import { useAuthSubmit } from './useAuthSubmit';
+import { useWorkshopOffer } from './useWorkshopSignIn';
 
 import { Button } from '@/components/Button';
 import { useAuth } from '@/context/AuthContext';
@@ -62,6 +64,7 @@ function ReauthActions({
   onSubmit: () => void;
   onDismiss: () => void;
 }): React.JSX.Element {
+  const workshop = useWorkshopOffer();
   return (
     <>
       <Button
@@ -73,6 +76,9 @@ function ReauthActions({
         testID="reauth-submit"
         label="Sign in"
       />
+      {workshop === null ? null : (
+        <WorkshopSignInButton offer={workshop} style={localStyles.submitSpacing} />
+      )}
       <TouchableOpacity
         accessibilityLabel="Sign out"
         accessibilityRole="button"

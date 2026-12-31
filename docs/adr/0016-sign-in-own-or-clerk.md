@@ -324,6 +324,26 @@ Phase 3 meets the same wall. Before #4062, choose between moving the web app
 under the Workshop's domain, Clerk's satellite domains (which its documentation
 lists as a paid feature), and signing in through this same OAuth flow.
 
+**Signing in with a linked account (added 2026-12-31).** The owner asked for the
+first piece of phase 3 before the MVP, for people who have already linked. The
+log-in screen offers "Sign in with Workshop", which uses the OAuth flow above and
+the redirect already registered for linking. It works with nobody signed in,
+because the flow needs no Clerk cookie at Adepthood's address. The server trades
+the code, finds the account the Clerk user is linked to, and starts Adepthood's
+own session (`/auth/workshop-sign-in`).
+
+- The link alone decides whose account opens. An address in Clerk's answer is
+  never matched, and an unlinked person is told to link, not given an account:
+  the import (#4060) and the licence gate (#4061) are still ahead.
+- The session is Adepthood's, so #4063's work (re-authentication, the
+  account-switch purge, offline start) is not needed for this and still is for
+  a Clerk session in the app.
+- "Sign out everywhere" in Settings (`/auth/sign-out-everywhere`) refuses every
+  session made before it. It keeps the link, so this stays a way back in.
+- A link is now a way in, so whoever makes one on an account holds a key to it.
+  Making one takes Adepthood's own session and an account with no link yet, and
+  a password reset removes it. Signing out everywhere does not.
+
 **Phase 2. Bring the accounts over.**
 6. Owner: Google and Apple on Clerk Production, with the same Google project
    and Apple team. (#4059)
