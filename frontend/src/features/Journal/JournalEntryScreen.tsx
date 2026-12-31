@@ -32,6 +32,7 @@ import CorpusSweepOfferNote from './CorpusSweepOfferNote';
 import { claimCreateAttempt, type CreateKey, type CreateKeyRef } from './createKey';
 import { DELETION_PENDING_DETAIL, WITHDRAWAL_PENDING_LOCATIONS } from './deleteEntryCopy';
 import EditConfirmDialog from './EditConfirmDialog';
+import { EntryPraxisContext, type EntryPraxisAccess } from './entryPraxisContext';
 import { FocusScrollProvider, useFocusScrollHost, type FocusScrollHost } from './focusSpanScroll';
 import FromYourCreekPanel from './FromYourCreekPanel';
 import type { FundingOutcome } from './fundingOutcome';
@@ -5177,6 +5178,32 @@ function EntryWritingCanvas({
   );
 }
 
+/**
+ * The entry's praxis pages, and the way to open one (#4210). A letter that names
+ * one closes first, so the page is not left behind it.
+ */
+function EntryPraxisProvider({
+  ctl,
+  navigation,
+  children,
+}: {
+  ctl: Controller;
+  navigation: ScreenNavigation;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const { entryPraxis } = ctl.resonance;
+  const { onCloseNote } = ctl.modal;
+  const open = useCallback(
+    (praxisId: string) => {
+      onCloseNote();
+      navigation.navigate('VaultPraxisPage', { praxisId });
+    },
+    [onCloseNote, navigation],
+  );
+  const access = useMemo<EntryPraxisAccess>(() => ({ ...entryPraxis, open }), [entryPraxis, open]);
+  return <EntryPraxisContext.Provider value={access}>{children}</EntryPraxisContext.Provider>;
+}
+
 /** Corpus-level vault pages sit beside the journal page, never in its margin. */
 function EntryCreekSurface({ ctl }: { ctl: Controller }): React.JSX.Element | null {
   return (
@@ -5332,44 +5359,45 @@ function JournalEntryScreen({
 }: JournalEntryScreenProps): React.JSX.Element {
   const { ctx, initialText, bodyPlaceholder, initialClassification } = readEntrypoint(route.params);
   const currentEntryId = route.params?.entryId ?? null;
-  const justSaved = route.params?.justSaved ?? false;
   const ctl = useJournalEntryController(
     currentEntryId,
     autosaveDelayMs,
     navigation,
     ctx,
     initialText,
-    justSaved,
+    route.params?.justSaved ?? false,
     initialClassification,
   );
   const entryDrawer = useEntryDrawerWithHandoff(navigation, ctl, route.params?.injectQuotes);
   useOpenLetterOnArrival(route.params, ctl);
   const openApiKey = useOpenApiKey(navigation, ctl.explainer.cancelPending);
   return (
-    <SafeAreaView style={styles.safeArea} testID="journal-screen">
-      <EntryNotesAbovePage ctl={ctl} navigation={navigation} />
-      <EntryNotices autosave={ctl.autosave} />
-      <EntryExits
-        ctl={ctl}
-        navigation={navigation}
-        returnTo={route.params?.returnTo}
-        onOpenApiKey={openApiKey}
-      />
-      <EntryWritingCanvas
-        ctl={ctl}
-        bodyPlaceholder={bodyPlaceholder}
-        focusSpan={route.params?.highlightSpan}
-        launch={route.params?.writingSession}
-      />
-      <EntryOverlays
-        modal={ctl.modal}
-        editGate={ctl.editGate}
-        explainer={ctl.explainer}
-        entryDrawer={entryDrawer}
-        currentEntryId={currentEntryId}
-        onOpenApiKey={openApiKey}
-      />
-    </SafeAreaView>
+    <EntryPraxisProvider ctl={ctl} navigation={navigation}>
+      <SafeAreaView style={styles.safeArea} testID="journal-screen">
+        <EntryNotesAbovePage ctl={ctl} navigation={navigation} />
+        <EntryNotices autosave={ctl.autosave} />
+        <EntryExits
+          ctl={ctl}
+          navigation={navigation}
+          returnTo={route.params?.returnTo}
+          onOpenApiKey={openApiKey}
+        />
+        <EntryWritingCanvas
+          ctl={ctl}
+          bodyPlaceholder={bodyPlaceholder}
+          focusSpan={route.params?.highlightSpan}
+          launch={route.params?.writingSession}
+        />
+        <EntryOverlays
+          modal={ctl.modal}
+          editGate={ctl.editGate}
+          explainer={ctl.explainer}
+          entryDrawer={entryDrawer}
+          currentEntryId={currentEntryId}
+          onOpenApiKey={openApiKey}
+        />
+      </SafeAreaView>
+    </EntryPraxisProvider>
   );
 }
 
