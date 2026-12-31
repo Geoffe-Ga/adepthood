@@ -519,11 +519,14 @@ async def _drive_every_operation(
     writer: tuple[dict[str, str], int],
     chain: FoldedLineage,
 ) -> None:
-    """Resonance, detection, a body edit and a first letter on the review."""
+    """Detection, resonance, a body edit and a first letter on the review.
+
+    Detection first: it does not dial again for words a pass already checked (#4160).
+    """
     headers, user_id = writer
-    await _resonate(client, headers, chain.review_id)
     detect = await client.post(f"/journal/{chain.review_id}/suggestions/detect", headers=headers)
     assert detect.status_code == HTTPStatus.OK, detect.text
+    await _resonate(client, headers, chain.review_id)
     review = await session.get(JournalEntry, chain.review_id)
     assert review is not None
     patch = await client.patch(
