@@ -1,9 +1,10 @@
 """Finish a Workshop (Clerk) sign-in that began in the app (ADR 0016).
 
 The Workshop's session belongs to the Workshop's own web address, so a browser
-never hands it to Adepthood, which lives at another. To link an account the app
-asks the Workshop directly: it opens Clerk's sign-in page, and Clerk sends back
-a one-time code. This module trades that code for the identity it stands for.
+never hands it to Adepthood, which lives at another. To link an account, or to
+sign in with a linked one, the app asks the Workshop directly: it opens Clerk's
+sign-in page, and Clerk sends back a one-time code. This module trades that code
+for the identity it stands for.
 
 It is the ordinary OAuth code flow for a public client, with PKCE. The app makes
 a secret for one attempt, shows Clerk only its hash at the start, and gives the
@@ -149,9 +150,14 @@ async def _verified_claims(application: _Application, identity: str) -> dict[str
 
 
 async def _identify(application: _Application, identity: str) -> str:
-    """Return the Clerk user the token names, once everything about it checks out."""
+    """Return the Clerk user the token names, once everything about it checks out.
+
+    ``act`` names somebody else signed in as this person, which Clerk's dashboard
+    allows its operators. A session made that way is refused, and so is this.
+    """
     claims = await _verified_claims(application, identity)
-    if not names_a_clerk_user(claims) or claims.get("email_verified", True) is not True:
+    proven = claims.get("email_verified", True) is True and "act" not in claims
+    if not names_a_clerk_user(claims) or not proven:
         raise ClerkSessionError(ClerkRefusal.BAD_IDENTITY)
     return str(claims["sub"])
 

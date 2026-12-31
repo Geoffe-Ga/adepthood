@@ -2128,6 +2128,18 @@ def _auth_response_for(user: User) -> AuthResponse:
     return AuthResponse(token=token, user_id=user_id, timezone=user.timezone)
 
 
+async def open_account(session: AsyncSession, user_id: int) -> AuthResponse | None:
+    """Start a session on ``user_id`` for a caller already proven to own it.
+
+    ``None`` for an account that is gone, disabled or deleted. This judges the
+    account and never the caller: whoever calls it has done that.
+    """
+    user = await session.get(User, user_id)
+    if user is None or _user_state_reject_reason(user) is not None:
+        return None
+    return _auth_response_for(user)
+
+
 def _linkable_email(claims: OIDCIdentity) -> str | None:
     """Return the normalized address an identity may link or create with.
 

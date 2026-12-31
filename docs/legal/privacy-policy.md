@@ -411,9 +411,10 @@ accounts on and you use yours with Adepthood. Clerk is the service that signs
 people in to the Creekmasons Workshop. Signing in happens on the Workshop's own
 page, and Adepthood receives the signed token that proves it. To check that
 token, the server fetches Clerk's published keys; that request carries nothing
-about you. When you link the account in Settings, Clerk hands Adepthood a
-one-time code, and the server gives that code back to Clerk to learn which
-Workshop account it stands for. It carries nothing else about you.
+about you. When you link the account in Settings, or sign in to Adepthood with
+it, Clerk hands Adepthood a one-time code, and the server gives that code back
+to Clerk to learn which Workshop account it stands for. It carries nothing else
+about you.
 
 If you turn on **Habit Goblin** in Settings, the Creekmasons Workshop's own
 Habit Goblin can read the habits on your list, their goals and what you logged,

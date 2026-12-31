@@ -151,9 +151,10 @@ function useResponseBridge(
  * "Continue with Google": prompt for an ID token, trade it for a session, and
  * fall into the inline license step when the server asks for a key.
  *
- * The only sign-in that talks to ``expo-auth-session``; linking a Workshop
- * account in Settings is its other user (``useWorkshopLink``). Everything that is not Google-shaped — the held credential, the epoch and mount guards,
- * the license retry — lives in the shared flow controller.
+ * The Workshop's page is the other user of ``expo-auth-session``
+ * (``useWorkshopPrompt``). Everything that is not Google-shaped — the held
+ * credential, the epoch and mount guards, the license retry — lives in the
+ * shared flow controller.
  */
 export function useGoogleAuth(): GoogleAuthState {
   const { loginWithGoogle } = useAuth();

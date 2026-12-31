@@ -25,8 +25,8 @@ const ROW = 'settings-row-workshop';
 const HABIT_GOBLIN = 'settings-row-habit-goblin';
 const HABIT_GOBLIN_ON = 'On. Turn it off and it stops right away. Your habits stay here.';
 const NEIGHBOUR = 'settings-row-timezone';
-const UNLINKED = 'Link the account you use for the Workshop.';
-const LINKED = 'Linked. You still sign in here the same way.';
+const UNLINKED = 'Link the account you use for the Workshop, and you can sign in here with it too.';
+const LINKED = 'Linked. You can sign in here with it too.';
 const VIEWPORTS = [
   { width: 390, height: 844 },
   { width: 1280, height: 720 },

@@ -2009,6 +2009,16 @@ export const workshopLinkStatusSchema = z.object({
 export type WorkshopLinkStatusT = z.infer<typeof workshopLinkStatusSchema>;
 
 /**
+ * How a log-in screen starts signing in with a linked Workshop account (mirrors
+ * the backend ``WorkshopSignInStatus``, ADR 0016); null where nobody can.
+ */
+export const workshopSignInStatusSchema = z.object({
+  sign_in: z.object({ authorization_endpoint: z.string(), client_id: z.string() }).nullable(),
+});
+
+export type WorkshopSignInStatusT = z.infer<typeof workshopSignInStatusSchema>;
+
+/**
  * One call an agent (or the app) made against this account's vault, in plain
  * words (mirrors the backend ``AgentActivityRowResponse``, #3535).
  *

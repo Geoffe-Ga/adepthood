@@ -2,48 +2,19 @@
  * Whether a Workshop account can be linked here, whether one is, and the two
  * things a person can do about it (#4058, ADR 0016).
  *
- * Linking opens the Workshop's own sign-in page and comes back with a one-time
- * code. The app cannot use that code and does not try: it hands it to the
- * server, with the secret this attempt was started with, and the server learns
- * from Clerk who signed in.
+ * Linking goes through the Workshop's own sign-in page (``useWorkshopPrompt``),
+ * and the server, not the app, learns who signed in there.
  */
-import { makeRedirectUri, useAuthRequest } from 'expo-auth-session';
-import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { WORKSHOP_LINK_FAILED, WORKSHOP_UNLINK_FAILED } from './workshopLinkCopy';
 
-import {
-  ApiError,
-  workshopLink,
-  type WorkshopLinkStatus,
-  type WorkshopSignIn,
-  type WorkshopSignInOffer,
-} from '@/api';
+import { ApiError, workshopLink, type WorkshopLinkStatus, type WorkshopSignInOffer } from '@/api';
 import { formatApiError } from '@/api/errorMessages';
+import { useWorkshopPrompt } from '@/features/Auth/useWorkshopPrompt';
 import { captureCourseSession } from '@/features/Course/courseSession';
 
-// On web the Workshop's page opens in a window of its own, which comes back to
-// this app and has to hand its result to the window that opened it. Must run at
-// module scope, before any component mounts.
-WebBrowser.maybeCompleteAuthSession();
-
-/**
- * Where the Workshop sends people back to: a path on this web address, or the
- * app's own scheme on a phone. Both are registered with Clerk (DEPLOYMENT.md).
- */
-const RETURN_PATH = 'workshop-link';
-
-/** Who the person is, and nothing else about them. */
-const SCOPES = ['openid'];
-
-/** What the Workshop reports when somebody turns back: a choice, not a failure. */
-const DECLINED_CODE = 'access_denied';
-
 const ALREADY_LINKED = 'workshop_account_already_linked';
-
-type AuthRequest = NonNullable<ReturnType<typeof useAuthRequest>[0]>;
-type SignInResult = Awaited<ReturnType<ReturnType<typeof useAuthRequest>[2]>>;
 
 /** What the row knows, and how each action reports back to it. */
 export interface WorkshopLink {
@@ -105,49 +76,20 @@ export function useWorkshopLink(): WorkshopLink {
   return { status, error, setLinked, setHabitsAllowed, setError, reread };
 }
 
-/** What came back from the Workshop's page. */
-type Outcome =
-  { kind: 'signed-in'; signIn: WorkshopSignIn } | { kind: 'turned-back' } | { kind: 'failed' };
-
-const TURNED_AROUND: Outcome = { kind: 'turned-back' };
-
-/** Read the result; ``success`` only means the Workshop's page came back at all. */
-function outcomeOf(result: SignInResult, request: AuthRequest): Outcome {
-  if (result.type !== 'success' && result.type !== 'error') return TURNED_AROUND;
-  if ((result.error?.code ?? result.params?.error) === DECLINED_CODE) return TURNED_AROUND;
-  const code = result.type === 'success' ? result.params.code : undefined;
-  if (code === undefined || request.codeVerifier === undefined) return { kind: 'failed' };
-  return {
-    kind: 'signed-in',
-    signIn: {
-      code,
-      code_verifier: request.codeVerifier,
-      redirect_uri: request.redirectUri,
-    },
-  };
-}
-
 /** ``start`` opens the Workshop's sign-in and links whoever signs in there. */
 export function useLinking(
   offer: WorkshopSignInOffer,
   link: WorkshopLink,
 ): { pending: boolean; start: () => void } {
-  const [request, , promptAsync] = useAuthRequest(
-    {
-      clientId: offer.client_id,
-      redirectUri: makeRedirectUri({ path: RETURN_PATH }),
-      scopes: SCOPES,
-    },
-    { authorizationEndpoint: offer.authorization_endpoint },
-  );
+  const prompt = useWorkshopPrompt(offer);
   const { setError, setLinked, reread } = link;
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
 
   const run = useCallback(async (): Promise<void> => {
     const session = captureCourseSession();
-    if (request === null || session === null) return;
-    const outcome = outcomeOf(await promptAsync(), request);
+    if (prompt === null || session === null) return;
+    const outcome = await prompt();
     // Somebody else may be signed in by now. The link was asked for by whoever
     // pressed, so it is made for them or not at all.
     if (outcome.kind === 'turned-back' || !session.current()) return;
@@ -157,7 +99,7 @@ export function useLinking(
     }
     await workshopLink.link(outcome.signIn, session.token);
     setLinked(true);
-  }, [promptAsync, request, setError, setLinked]);
+  }, [prompt, setError, setLinked]);
 
   const start = useCallback((): void => {
     if (inFlight.current) return;

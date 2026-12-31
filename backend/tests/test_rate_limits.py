@@ -886,6 +886,7 @@ _DECLARED_ROUTE_LIMITS: dict[str, tuple[str, ...]] = {
     "routers.vault_provisioning_internal.agent_token_status": ("60 per 1 minute",),
     "routers.workshop_link.create_workshop_link": ("5 per 1 minute",),
     "routers.workshop_link.allow_habit_goblin": ("20 per 1 minute",),
+    "routers.workshop_sign_in.sign_in_with_workshop": ("5 per 1 minute",),
     # Habit Goblin's calls, per account rather than per its one address (ADR 0017).
     "routers.agent_habits.read_access": ("120 per 1 minute",),
     "routers.agent_habits.read_today": ("120 per 1 minute",),

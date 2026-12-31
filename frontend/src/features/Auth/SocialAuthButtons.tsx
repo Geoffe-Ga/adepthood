@@ -9,12 +9,15 @@ import { Text, View } from 'react-native';
 import { authStyles as styles } from './auth.styles';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { LicenseKeyField } from './components/LicenseKeyField';
+import { WorkshopSignInButton } from './components/WorkshopSignInButton';
 import { validateLicenseKey } from './licenseKeyValidation';
 import { isGoogleAuthConfigured } from './oauthConfig';
 import type { SocialAuthView } from './socialFlow';
 import { useAppleAuth, useAppleSignInAvailable } from './useAppleAuth';
 import { useGoogleAuth } from './useGoogleAuth';
+import { useWorkshopOffer } from './useWorkshopSignIn';
 
+import type { WorkshopSignInOffer } from '@/api';
 import { Button } from '@/components/Button';
 import { GUMROAD_HELP_URL } from '@/config';
 import { useTheme } from '@/design/ThemeContext';
@@ -269,17 +272,35 @@ function AppleSignIn(): React.JSX.Element {
  * and no dead control, and with neither available the whole aside disappears
  * and email is the only path. Both gates are read before any provider hook
  * mounts, so an unconfigured build never reaches the provider SDK.
+ *
+ * ``workshop`` is how to sign in with a linked Workshop account, or null. Only
+ * the log-in screen has it to give: that button opens an account and makes none.
  */
-export function SocialAuthButtons(): React.JSX.Element | null {
+export function SocialAuthButtons({
+  workshop = null,
+}: {
+  workshop?: WorkshopSignInOffer | null;
+}): React.JSX.Element | null {
   const appleAvailable = useAppleSignInAvailable();
   const googleConfigured = isGoogleAuthConfigured();
-  if (!googleConfigured && !appleAvailable) return null;
+  if (!googleConfigured && !appleAvailable && workshop === null) return null;
 
   return (
     <View style={styles.socialSection}>
       <AuthDivider />
       {googleConfigured ? <GoogleSignIn /> : null}
       {appleAvailable ? <AppleSignIn /> : null}
+      {workshop === null ? null : (
+        <WorkshopSignInButton
+          offer={workshop}
+          style={googleConfigured || appleAvailable ? styles.workshopButton : undefined}
+        />
+      )}
     </View>
   );
+}
+
+/** The log-in screen's: every way into an account that exists already. */
+export function LogInSocialAuthButtons(): React.JSX.Element | null {
+  return <SocialAuthButtons workshop={useWorkshopOffer()} />;
 }

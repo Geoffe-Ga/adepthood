@@ -176,6 +176,8 @@ import {
   type FeedbackTriageSummaryT,
   workshopLinkStatusSchema,
   type WorkshopLinkStatusT,
+  workshopSignInStatusSchema,
+  type WorkshopSignInStatusT,
 } from './schemas';
 import {
   beginAuthSession,
@@ -5023,6 +5025,24 @@ export const auth = {
     return request<AuthResponse>('/auth/oauth/apple', {
       method: 'POST',
       body: payload,
+      schema: loginAuthResponseSchema,
+    });
+  },
+  /** How to start signing in with a linked Workshop account (ADR 0016). Anonymous. */
+  workshopOffer(): Promise<WorkshopSignInStatusT> {
+    return request<WorkshopSignInStatusT>('/auth/workshop-sign-in', {
+      schema: workshopSignInStatusSchema,
+    });
+  },
+  /**
+   * Trade a finished Workshop sign-in for a session on the account it is linked
+   * to. Anonymous by design, like the Google exchange above, and never retried:
+   * the code works once, so a second try could only be refused.
+   */
+  workshopSignIn(signIn: WorkshopSignIn): Promise<AuthResponse> {
+    return request<AuthResponse>('/auth/workshop-sign-in', {
+      method: 'POST',
+      body: signIn,
       schema: loginAuthResponseSchema,
     });
   },

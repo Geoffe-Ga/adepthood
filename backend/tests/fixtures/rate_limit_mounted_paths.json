@@ -38,6 +38,7 @@
   "/auth/signup",
   "/auth/workshop-link",
   "/auth/workshop-link/habits",
+  "/auth/workshop-sign-in",
   "/corpus/consent",
   "/corpus/consent/{source}",
   "/corpus/import",

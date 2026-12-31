@@ -11,8 +11,10 @@ Workshop's, so no browser would give it the second.
 
 A link says who somebody is and allows nothing. Letting Habit Goblin use one's
 habits is a second decision with a route of its own (#4185), and it too takes
-Adepthood's own session: nothing that signs in through the Workshop can grant
-itself this.
+Adepthood's own session: a program holding a person's Workshop session cannot
+grant itself this. The person can, having signed in here with the Workshop
+(``routers.workshop_sign_in``), because that takes them finishing a sign-in made
+for Adepthood.
 """
 
 from __future__ import annotations

@@ -95,7 +95,7 @@ from models.vault_operator_grant import VaultOperatorGrantEvent
 from models.vault_pipeline_run import VaultPipelineRun
 from routers.auth import get_current_user
 from security.idempotency import hash_idem_key
-from services import clerk_sessions, corpus_sort_run, vault_bulk_import_run
+from services import clerk_sessions, clerk_sign_in, corpus_sort_run, vault_bulk_import_run
 from services import frequency_classification as fc
 from services.content_repository import (
     ContentRepository,
@@ -118,7 +118,7 @@ from tests.helpers.feedback_triage import (
     seed_report,
 )
 from tests.support.account_service_stand_in import running_account_service
-from tests.support.clerk_stand_in import running_stand_in
+from tests.support.clerk_stand_in import CLIENT_ID, running_stand_in, s256
 
 # Severity: probe attempts use a sentinel id well above any seeded row so
 # the missing-row branch is the same code path as a malicious enumeration.
@@ -4259,6 +4259,48 @@ async def test_idor_return_rescore_settle_cannot_clear_another_users_mark(
     denials = _denial_records(caplog)
     assert len(denials) == 1, "expected exactly one resource_access_denied audit log entry"
     assert getattr(denials[0], "user_id", None) == bob_id
+
+
+@pytest.mark.asyncio
+async def test_idor_workshop_sign_in_opens_only_the_linked_account(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bob finishes his own Workshop sign-in and names Alice wherever he can.
+
+    Unlinked, that opens nothing. Linked to himself, it opens himself.
+    """
+    alice, alice_id = await oauth_flow.signup(async_client, "alice")
+    bob, bob_id = await oauth_flow.signup(async_client, "bob")
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv(clerk_sign_in.CLERK_OAUTH_CLIENT_ID_ENV_VAR, CLIENT_ID)
+    verifier, back = "bobs-own-secret-for-this-one-attempt-at-signing-in", "https://app.example/"
+
+    with running_stand_in() as workshop:
+        monkeypatch.setenv(clerk_sessions.CLERK_ISSUER_URL_ENV_VAR, workshop.issuer)
+
+        def _bobs_sign_in() -> dict[str, str]:
+            code = workshop.code_for("user_bobs", challenge=s256(verifier), redirect_uri=back)
+            return {"code": code, "code_verifier": verifier, "redirect_uri": back}
+
+        async def _link(headers: dict[str, str], person: str) -> None:
+            proof = {"session_token": workshop.session_token(person)}
+            made = await async_client.post("/auth/workshop-link", json=proof, headers=headers)
+            assert made.status_code == HTTPStatus.NO_CONTENT
+
+        async def _sign_in() -> Response:
+            named = {**_bobs_sign_in(), "user_id": alice_id, "email": "alice@example.com"}
+            return await async_client.post(
+                "/auth/workshop-sign-in", json=named, params={"user_id": alice_id}, headers=alice
+            )
+
+        await _link(alice, "user_alices")
+        unlinked = await _sign_in()
+        await _link(bob, "user_bobs")
+        opened = await _sign_in()
+
+    assert unlinked.status_code == HTTPStatus.CONFLICT
+    assert "token" not in unlinked.json()
+    assert (opened.status_code, opened.json()["user_id"]) == (HTTPStatus.OK, bob_id)
 
 
 @pytest.mark.asyncio

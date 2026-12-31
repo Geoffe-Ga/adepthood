@@ -1,4 +1,4 @@
-"""Request and response shapes for linking a Workshop account (ADR 0016)."""
+"""Request and response shapes for linking and signing in with a Workshop account (ADR 0016)."""
 
 from __future__ import annotations
 
@@ -53,6 +53,12 @@ class WorkshopSignInOffer(BaseModel):
 
     authorization_endpoint: str
     client_id: str
+
+
+class WorkshopSignInStatus(BaseModel):
+    """Answer for ``GET /auth/workshop-sign-in``: how to start, or null where nobody can."""
+
+    sign_in: WorkshopSignInOffer | None
 
 
 class HabitGoblinPermission(BaseModel):

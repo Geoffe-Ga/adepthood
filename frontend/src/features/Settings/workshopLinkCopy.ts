@@ -2,9 +2,9 @@
  * Copy for Settings › Workshop account (#4058) and the Habit Goblin switch
  * under it (#4186).
  *
- * Linking changes nothing about signing in to Adepthood yet, and the row says
- * so rather than hint at more. Failures the server names have their words in
- * ``api/errorMessages.ts``.
+ * A linked account is a second way to sign in, beside whichever one somebody
+ * already uses, and the row says so before and after. Failures the server names
+ * have their words in ``api/errorMessages.ts``.
  */
 
 /** The Settings row's label, linked or not. */
@@ -12,13 +12,13 @@ export const WORKSHOP_LINK_LABEL = 'Workshop account';
 
 /** The row's one line before linking. */
 export const WORKSHOP_LINK_DESCRIPTION =
-  'Link the account you use for the Workshop. You still sign in here the same way.';
+  'Link the account you use for the Workshop, and you can sign in here with it too.';
 
 /** The row's one line while the Workshop's own page is open. */
 export const WORKSHOP_LINKING_DESCRIPTION = 'Linking. Finish signing in to the Workshop.';
 
 /** The row's one line once linked. */
-export const WORKSHOP_LINKED_DESCRIPTION = 'Linked. You still sign in here the same way.';
+export const WORKSHOP_LINKED_DESCRIPTION = 'Linked. You can sign in here with it too.';
 
 /** Shown under the row when linking did not go through. */
 export const WORKSHOP_LINK_FAILED = 'That did not go through, so nothing was linked. Try again.';
@@ -27,8 +27,7 @@ export const WORKSHOP_LINK_FAILED = 'That did not go through, so nothing was lin
 export const WORKSHOP_UNLINK_HEADING = 'Unlink your Workshop account?';
 
 /** What unlinking does. */
-export const WORKSHOP_UNLINK_BODY =
-  'Adepthood will no longer know that the two accounts are yours.';
+export const WORKSHOP_UNLINK_BODY = 'You will no longer be able to sign in to Adepthood with it.';
 
 /** What unlinking does while Habit Goblin is on. */
 export const WORKSHOP_UNLINK_BODY_HABITS = `${WORKSHOP_UNLINK_BODY} Habit Goblin stops too, and stays off until you turn it on again.`;

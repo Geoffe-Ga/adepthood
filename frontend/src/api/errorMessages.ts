@@ -136,6 +136,10 @@ export const USER_FACING_ERROR_MESSAGES: Readonly<Record<string, string>> = Obje
   invalid_token: 'You have been signed out for security. Sign in again to continue.',
   // Linking a Workshop account in Settings (#4058).
   invalid_workshop_session: 'That did not go through, so nothing was linked. Try again.',
+  // Signing in with a Workshop account from the log-in screen (ADR 0016).
+  workshop_sign_in_failed: 'That sign-in did not go through. Try again, or use your email instead.',
+  workshop_sign_in_not_linked:
+    'That Workshop account is not linked to Adepthood yet. Sign in the way you usually do, then link it in Settings.',
   workshop_account_in_use:
     'That Workshop account is linked to another Adepthood account. Unlink it there first, or sign in to the Workshop with a different one.',
   workshop_account_already_linked:

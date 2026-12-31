@@ -101,6 +101,7 @@ from routers.vault_pipeline import router as vault_pipeline_router
 from routers.vault_praxis import router as vault_praxis_router
 from routers.vault_provisioning_internal import router as vault_provisioning_internal_router
 from routers.workshop_link import router as workshop_link_router
+from routers.workshop_sign_in import router as workshop_sign_in_router
 from seed_content import seed_content
 from seed_practice_recipes import seed_practice_recipes
 from seed_practices import seed_practices
@@ -1462,6 +1463,7 @@ app.include_router(admin_router)
 app.include_router(admin_feedback_router)
 app.include_router(auth_router)
 app.include_router(workshop_link_router)
+app.include_router(workshop_sign_in_router)
 app.include_router(botmason_router)
 app.include_router(course_router)
 app.include_router(practices_router)
