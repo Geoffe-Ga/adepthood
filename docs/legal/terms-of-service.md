@@ -63,7 +63,7 @@ writing to train a model.
 To run the service, Adepthood needs narrow permission to handle your
 writing on your behalf: to store it, to show it back to you, to send a
 non-Intimate entry to a language-model provider when you ask for a
-reflection, and to replicate it to your own vault if you have configured
+reflection or finish the entry, and to replicate it to your own vault if you have configured
 one. That permission exists only to provide the features you are using, it
 extends no further, and it ends when you delete the content or the account.
 

@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from http import HTTPStatus
 
@@ -925,7 +925,9 @@ async def test_no_vault_still_uses_app_provider(
     assert [note["note"] for note in resp.json()["marginalia"]] == [_CLOUD_NOTE]
     assert len(sink.calls) == _APP_PROVIDER_RESONANCE_CALLS
 
-    detect = await _detect(async_client, writer)
+    # A second page: the pass has already checked the first one's words (#4160).
+    unread = await _create_entry(async_client, writer.headers, _BODY)
+    detect = await _detect(async_client, replace(writer, entry_id=unread))
 
     assert detect.status_code == HTTPStatus.OK
     assert detect.json()["checked"] is True

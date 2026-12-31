@@ -61,6 +61,7 @@
   "journal-dark-system-header.browser.e2e.test.ts": 7,
   "journal-entry-controls.browser.e2e.test.ts": 10,
   "journal-failed-checkoff.browser.e2e.test.ts": 6,
+  "journal-finish-habit-offer.browser.e2e.test.ts": 9,
   "journal-finished-task-toggle.browser.e2e.test.ts": 37,
   "journal-fold-selected-promoted-quotes.browser.e2e.test.ts": 35,
   "journal-format-toolbar-scroll.browser.e2e.test.ts": 16,
