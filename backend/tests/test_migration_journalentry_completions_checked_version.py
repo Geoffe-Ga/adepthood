@@ -17,7 +17,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, create_engine, inspect, text
 
-_BASE_REVISION = "d7e1a4c92b36"  # pragma: allowlist secret
+_BASE_REVISION = "c4b9e6d2f718"  # pragma: allowlist secret
 _REVISION = "f3c8b5d17e42"  # pragma: allowlist secret
 
 _TABLE = "journalentry"

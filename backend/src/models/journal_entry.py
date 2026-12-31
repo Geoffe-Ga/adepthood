@@ -275,6 +275,13 @@ class JournalEntry(SQLModel, table=True):
     vault_tags: list[str] | None = Field(
         default=None, sa_column=Column(EncryptedJSONList(), nullable=True)
     )
+    # Which praxis pages a reflection or a letter showed beside this entry
+    # (#4210): a mark each (:func:`services.entry_praxis.praxis_mark`), never a
+    # title or an excerpt, so deleting the note a page came from leaves none of
+    # its words here. Encrypted like everything read out of the writing.
+    praxis_shown: list[str] | None = Field(
+        default=None, sa_column=Column(EncryptedJSONList(), nullable=True)
+    )
     # Opaque fingerprint of the vault this entry was offered to, written and
     # committed *before* the ingest is dialled. A withdrawal is trusted only
     # from that same destination: a replaced connection answering "unknown id,

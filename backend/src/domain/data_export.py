@@ -357,6 +357,7 @@ MANIFEST: Mapping[str, ExportRule] = {
         drop_columns=(
             "vault_ref",
             "vault_tags",
+            "praxis_shown",
             "idem_key",
             "vault_landing_at",
             "vault_landing_destination",

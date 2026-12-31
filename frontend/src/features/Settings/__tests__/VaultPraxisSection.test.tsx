@@ -96,7 +96,7 @@ describe('VaultPraxisSection', () => {
     );
     expect(screen.queryByTestId('vault-praxis-group-Seasonal')).toBeNull();
     expect(screen.getByTestId('vault-praxis-page-praxis-frag-abc')).toHaveTextContent(
-      /Habit · Proposed/,
+      /Habit(?! ·)/,
     );
   });
 

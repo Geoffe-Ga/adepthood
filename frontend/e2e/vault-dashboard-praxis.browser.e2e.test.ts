@@ -177,7 +177,7 @@ test('Your Corpus lists its Praxis pages by cadence and opens one to its markdow
   expect((await opened).status()).toBe(HTTP_OK);
   await expect(page.getByTestId('praxis-page-screen')).toBeVisible();
   await expect(page.getByTestId('praxis-page-markdown')).toContainText(LANE_MARKDOWN_LINE);
-  await expect(page.getByTestId('praxis-page-meta')).toHaveText('Habit · Proposed');
+  await expect(page.getByTestId('praxis-page-meta')).toHaveText('Habit');
   await expect(page.getByTestId('praxis-page-keyword')).toHaveCount(0);
 
   // Its source is the writer's own entry, and opens it: with a pointer, and

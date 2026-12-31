@@ -1,7 +1,7 @@
 """Note which text of an entry was already checked for completed habits (#4160).
 
 Revision ID: f3c8b5d17e42
-Revises: d7e1a4c92b36
+Revises: c4b9e6d2f718
 Create Date: 2026-12-31 00:00:00.000000
 
 Finishing an entry checks it for the habits and practices it says were done, and
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "f3c8b5d17e42"  # pragma: allowlist secret
-down_revision: str | Sequence[str] | None = "d7e1a4c92b36"  # pragma: allowlist secret
+down_revision: str | Sequence[str] | None = "c4b9e6d2f718"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

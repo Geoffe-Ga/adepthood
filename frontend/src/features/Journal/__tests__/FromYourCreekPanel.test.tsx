@@ -1,12 +1,14 @@
 /* eslint-env jest */
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 import { Dimensions, StyleSheet } from 'react-native';
 
+import { EntryPraxisContext, type EntryPraxisAccess } from '../entryPraxisContext';
 import FromYourCreekPanel from '../FromYourCreekPanel';
+import type { EntryPraxisReach } from '../useEntryPraxis';
 
-import type { RelatedEddy, RelatedPraxis, RelatedThread } from '@/api';
+import type { RelatedEddy, RelatedPraxis, RelatedThread, VaultPraxisPage } from '@/api';
 import { INTERACTIVE_TEXT_MIN, ink, surface } from '@/design/tokens';
 
 const PRAXIS: RelatedPraxis = {
@@ -45,7 +47,7 @@ describe('FromYourCreekPanel', () => {
 
     expect(toggle.props.accessibilityRole).toBe('button');
     expect(toggle.props.accessibilityState).toEqual({ expanded: false });
-    expect(toggle.props.accessibilityLabel).toBe('Expand related pages from your creek');
+    expect(toggle.props.accessibilityLabel).toBe('Expand related pages from your Corpus');
     expect(view.queryByText(PRAXIS.title)).toBeNull();
     expect(view.queryByText(EDDY.title)).toBeNull();
 
@@ -55,10 +57,10 @@ describe('FromYourCreekPanel', () => {
       expanded: true,
     });
     expect(view.getByTestId('from-your-creek-toggle').props.accessibilityLabel).toBe(
-      'Collapse related pages from your creek',
+      'Collapse related pages from your Corpus',
     );
     expect(view.getByText(PRAXIS.title)).toBeTruthy();
-    expect(view.getByText('practice · set down')).toBeTruthy();
+    expect(view.getByText('Practice · Set down')).toBeTruthy();
     expect(view.getByText(PRAXIS.excerpt)).toBeTruthy();
     expect(view.getByText(EDDY.title)).toBeTruthy();
     expect(view.getByText(EDDY.description)).toBeTruthy();
@@ -67,7 +69,7 @@ describe('FromYourCreekPanel', () => {
     expect(bodyStyle.maxHeight).toBeLessThan(Dimensions.get('window').height);
     expect(
       view.getByLabelText(
-        'Morning pages. practice, set down. Three quiet pages before the day begins.',
+        'Morning pages. Practice · Set down. Three quiet pages before the day begins.',
       ),
     ).toBeTruthy();
     expect(
@@ -159,5 +161,82 @@ describe('FromYourCreekPanel', () => {
     expect(bandStyle.backgroundColor).toBe(surface.raised);
     expect(labelStyle.color).toBe(ink.primary);
     expect(labelStyle.fontSize).toBeGreaterThanOrEqual(INTERACTIVE_TEXT_MIN);
+  });
+});
+
+describe('the praxis pages kept with the entry (#4210)', () => {
+  const KEPT: VaultPraxisPage = {
+    praxis_id: 'praxis-0001',
+    cadence: 'Situational',
+    praxis_type: 'practice',
+    status: 'released',
+    title: 'Morning pages',
+    excerpt: 'Three quiet pages before the day begins.',
+    sources: [],
+    derivation: { potential: 'model', cadence: 'model' },
+  };
+
+  function renderWith(
+    access: Partial<EntryPraxisAccess>,
+    panel: React.ReactElement = <FromYourCreekPanel praxis={[]} eddies={[]} />,
+  ) {
+    const view = render(
+      <EntryPraxisContext.Provider value={{ pages: [], reach: 'ready', ...access }}>
+        {panel}
+      </EntryPraxisContext.Provider>,
+    );
+    fireEvent.press(view.getByTestId('from-your-creek-toggle'));
+    return view;
+  }
+
+  it('shows them when the entry is opened again, and opens one', () => {
+    const open = jest.fn();
+    const view = renderWith({ pages: [KEPT], open });
+
+    fireEvent.press(view.getByRole('button', { name: /^Morning pages\. Practice/u }));
+
+    expect(open).toHaveBeenCalledWith('praxis-0001');
+  });
+
+  it('opens a page the latest reflection named, and lists it once', () => {
+    const open = jest.fn();
+    const view = renderWith(
+      { pages: [KEPT], open },
+      <FromYourCreekPanel praxis={[PRAXIS]} eddies={[]} />,
+    );
+
+    expect(view.getAllByText('Morning pages')).toHaveLength(1);
+    fireEvent.press(view.getByTestId('from-your-creek-praxis-praxis-0001'));
+    expect(open).toHaveBeenCalledWith('praxis-0001');
+  });
+
+  it('opens a page a letter named, and adds none the letter did not', () => {
+    const other: VaultPraxisPage = { ...KEPT, praxis_id: 'praxis-0002', title: 'Evening walk' };
+    const view = renderWith(
+      { pages: [KEPT, other], reach: 'loading', open: jest.fn() },
+      <FromYourCreekPanel praxis={[PRAXIS]} eddies={[]} placement="letter" />,
+    );
+
+    expect(view.getByTestId('from-your-creek-praxis-praxis-0001')).toBeTruthy();
+    expect(view.queryByText('Evening walk')).toBeNull();
+    expect(view.queryByTestId('from-your-creek-praxis-reach')).toBeNull();
+  });
+
+  it.each<[EntryPraxisReach, string]>([
+    ['loading', 'Still loading your praxis pages.'],
+    ['stopped', "Your praxis pages didn't load this time."],
+  ])('says so while they are %s', (reach, line) => {
+    const view = renderWith({ reach });
+
+    expect(view.getByText(line)).toBeTruthy();
+    expect(view.getByTestId('from-your-creek-toggle')).not.toHaveTextContent(/0 pages/u);
+  });
+
+  it('shows no words where a page has none, and never the stored stage of a new one', () => {
+    const view = renderWith({ pages: [{ ...KEPT, status: 'proposed', excerpt: '' }] });
+
+    expect(view.getByText('Practice')).toBeTruthy();
+    expect(view.queryByText(/proposed/iu)).toBeNull();
+    expect(view.getByLabelText('Morning pages. Practice.')).toBeTruthy();
   });
 });
