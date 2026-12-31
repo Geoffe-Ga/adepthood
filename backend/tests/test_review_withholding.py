@@ -11,20 +11,26 @@ routes against a vault that remembers what it holds, and pin that:
   reported gone, and is withdrawn by the background sweep;
 * a copy in a vault since left, or one no record places, stays owed;
 * nothing else is touched: a review quoting another page, a page's own time of
-  editing, a deletion already asked for.
+  editing, a deletion already asked for;
+* the one-time backfill (``d7e1a4c92b36``) replaces a copy made before all this.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import cast
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from httpx import AsyncClient
+from sqlalchemy import Connection, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, delete, select
 
@@ -798,3 +804,61 @@ async def test_opening_an_intimate_page_no_vault_ever_held_says_nothing_is_owed(
 
     assert await writer.pending_copy(int(response.json()["id"])) is None
     assert vault.copies == {}
+
+
+# --- reviews mirrored before the fix -------------------------------------------
+
+
+async def _left_by_the_old_build(writer: _Writer) -> tuple[int, int]:
+    """A page made Intimate with nothing owed, as the build before the fix left it."""
+    source_id, review_id = await _page_and_review(writer)
+    await writer.session.execute(
+        update(JournalEntry)
+        .where(col(JournalEntry.id) == source_id)
+        .values(classification=JournalClassification.INTIMATE)
+    )
+    await writer.session.commit()
+    return source_id, review_id
+
+
+async def _run_the_backfill(session: AsyncSession) -> None:
+    """The one-time migration's own ``upgrade``, on the test's database."""
+    path = Path(__file__).parents[1] / "migrations/versions/d7e1a4c92b36_owe_old_review_copies.py"
+    spec = importlib.util.spec_from_file_location("owe_old_review_copies", path)
+    assert spec is not None
+    assert spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    def _upgrade(connection: Connection) -> None:
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+
+    await (await session.connection()).run_sync(_upgrade)
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_backfill_replaces_an_old_copy_and_leaves_one_it_could_not_replace(
+    async_client: AsyncClient, db_session: AsyncSession, vault: _RememberingVault
+) -> None:
+    """The review stays as written, and a copy without the words takes the old one's place."""
+    writer = await _writer(async_client, db_session, "withhold_backfill")
+    await writer.consent()
+    _, review_id = await _left_by_the_old_build(writer)
+    unasked = await _writer(async_client, db_session, "withhold_backfill_unasked")
+    _, left_id = await _left_by_the_old_build(unasked)
+    written = (await writer.row(review_id)).message
+    assert {review_id, left_id} <= set(vault.holders_of(_PASSAGE))
+
+    await _run_the_backfill(db_session)
+    await _sweep(db_session, vault)
+    await _resend(db_session, vault)
+
+    assert _PASSAGE not in vault.copies[review_id]
+    assert _PROSE in vault.copies[review_id]
+    assert await writer.owed(review_id) == _CONFIRMED
+    review = await writer.row(review_id)
+    assert (review.message, review.deleted_at) == (written, None)
+    assert _PASSAGE in vault.copies[left_id]
+    assert await unasked.owed(left_id) is None
